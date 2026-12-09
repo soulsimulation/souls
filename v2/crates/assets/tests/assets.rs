@@ -9,7 +9,7 @@
 use assets::check::{Format, Limits, Refused, check};
 use assets::child::{Checker, Ran};
 use assets::hold::{Classifier, Verdict};
-use assets::store::{State, Store, placeable};
+use assets::store::{State, Store, WorldLimits, placeable};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use replica::apply::Replica;
 use replica::edit::{Edit, Op, Ref, Spot, World, check as check_edit};
@@ -635,10 +635,11 @@ fn a4_upload_then_place_through_g1s_gate() {
             .code,
         "upload.not-the-creator"
     );
-    let receipt = s.upload(creator(), &file).expect("uploaded");
+    let (receipt, kept) = s.upload(creator(), &file).expect("uploaded");
     assert_eq!(receipt.state, State::Allowed);
     assert_eq!(receipt.hash, Hash::of(Purpose::Upload, &file));
-    assert_eq!(s.served(receipt.reference), Some(&file[..]));
+    assert_eq!(kept, file, "the checked bytes, handed back to keep");
+    assert!(allowed(&s, receipt.reference));
 
     // Placed through G1's gate: checked on a copy, the upload gate beside it, committed through the one write.
     let edit = Edit {
@@ -667,7 +668,7 @@ fn a4_upload_then_place_through_g1s_gate() {
         s.hide(creator(), receipt.reference).expect("hidden").state,
         State::Hidden
     );
-    assert_eq!(s.served(receipt.reference), None);
+    assert!(!allowed(&s, receipt.reference));
     assert_eq!(
         placeable(&edit, &s).expect_err("hidden").name,
         "upload.not-placeable"
@@ -679,7 +680,7 @@ fn a4_upload_then_place_through_g1s_gate() {
         "upload.not-allowed"
     );
     s.show(creator(), receipt.reference).expect("shown");
-    assert_eq!(s.served(receipt.reference), Some(&file[..]));
+    assert!(allowed(&s, receipt.reference));
     placeable(&edit, &s).expect("shown again, placeable");
     let copy = live.frozen();
     let checked = check_edit(edit, &copy, &world).expect("checked");
@@ -740,23 +741,23 @@ fn a5_hold_point() {
     // No classifier plugged in: allowed.
     let mut s = store();
     assert_eq!(s.classifier.name(), "none");
-    let r = s.upload(creator(), &file).expect("uploaded");
+    let (r, _) = s.upload(creator(), &file).expect("uploaded");
     assert_eq!(r.state, State::Allowed);
-    assert!(s.served(r.reference).is_some());
+    assert!(allowed(&s, r.reference));
     // A test classifier that holds, fails, panics or runs past its time: held, neither served nor placeable.
     let root = Id::new(Scope([0x01; 16]), 0).expect("an id");
     for answer in ["hold", "fail", "panic", "slow"] {
         let mut s = store();
         s.classifier = Arc::new(Hold(answer));
         s.classify_within = Duration::from_millis(100);
-        let r = s.upload(creator(), &file).expect("stored, held");
+        let (r, _) = s.upload(creator(), &file).expect("stored, held");
         assert!(matches!(r.state, State::Held(_)), "{answer}: {:?}", r.state);
         assert_eq!(
             s.record(r.reference).map(|x| &x.state),
             Some(&r.state),
             "{answer}: the record is kept"
         );
-        assert_eq!(s.served(r.reference), None, "{answer}: not served");
+        assert!(!allowed(&s, r.reference), "{answer}: not served");
         assert_eq!(
             s.hide(creator(), r.reference).expect_err("held").code,
             "upload.not-allowed",
@@ -783,5 +784,54 @@ fn a5_hold_point() {
     assert_eq!(
         s.upload(creator(), &file).expect_err("rejected").code,
         "upload.rejected"
+    );
+}
+
+/// Whether `reference` names an allowed upload in `s`: the only kind served or placed.
+fn allowed(s: &Store, reference: Id) -> bool {
+    s.record(reference).map(|r| &r.state) == Some(&State::Allowed)
+}
+
+/// #6583: the limits count once per hash, and a store started with what the world already holds counts it.
+#[test]
+fn a6_limits_count_each_file_once_and_what_was_kept_before() {
+    let (one, two) = (png(4, 4, 2, None), png(8, 8, 2, None));
+    let mut s = store();
+    assert_eq!(
+        s.limits,
+        WorldLimits {
+            count: 2_000,
+            bytes: 500_000_000
+        }
+    );
+    s.limits.count = 1;
+    let (first, kept) = s.upload(creator(), &one).expect("uploaded");
+    s.upload(creator(), &one).expect("the same file again");
+    assert_eq!(
+        s.used(),
+        WorldLimits {
+            count: 1,
+            bytes: kept.len() as u64
+        }
+    );
+    assert_eq!(
+        s.upload(creator(), &two).expect_err("a second file").code,
+        "upload.world-count"
+    );
+    // Started again on what the world holds: the limit holds.
+    let mut again = store();
+    again.counting(first.hash.to_string(), kept.len() as u64);
+    again.counting(first.hash.to_string(), kept.len() as u64);
+    assert_eq!(again.used().count, 1, "a hash counts once");
+    again.limits.bytes = kept.len() as u64;
+    again
+        .upload(creator(), &one)
+        .expect("kept already, adds nothing");
+    assert_eq!(
+        again
+            .upload(creator(), &two)
+            .expect_err("over the bytes")
+            .code,
+        "upload.world-bytes"
     );
 }

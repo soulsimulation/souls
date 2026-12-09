@@ -262,6 +262,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([(id, body)])),
         carrying: Arc::new(BTreeSet::new()),
@@ -279,6 +280,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -696,6 +698,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -713,6 +716,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -722,7 +726,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         .plus(place.orientation.rotate(local).unwrap())
         .unwrap();
     let (floor, on) = sight("r1a")
-        .area_floor(id, 2, ground, at, skills::form_runner::REACH)
+        .area_floor(id, 2, ground, at, skills::form_runner::REACH, false)
         .expect("a room of a building, on its room's floor");
     assert_eq!(floor, floor1, "the upstairs room's floor");
     assert_eq!(on.y, room_y, "at the room's height, not the point's");
@@ -733,19 +737,117 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     // C22 sweep (#1960): an area that is no room, and that no floor stands a body near (none here: no walk map), is
     // planned as any other point, on the ground under it, as today's game walks to an area.
     assert_eq!(
-        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("attic").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "no room, no floor standing a body near it: as any other point"
     );
     assert_eq!(
-        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH),
+        sight("door").area_floor(id, 2, ground, at, skills::form_runner::REACH, false),
         None,
         "not an area: as before"
     );
     assert_eq!(
-        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH),
+        sight("r1a").area_floor(id, 3, ground, at, skills::form_runner::REACH, false),
         None,
         "another step: as before"
+    );
+}
+
+/// #6820: a walk to an area of a thing drawn in the world's frame (placed at the origin, its outline a field), with a
+/// floor and no rooms, keeps the point already laid on its outline (`drawn`); only a point in the kind's own frame is
+/// fitted from the kind's areas onto the floors. Fitted again, a flower garden's path, at the middle of an outline
+/// 12 m by 34 m about (-190, 77) m, went about 670 m west, where no walk reaches.
+#[test]
+fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
+    use replica::rules::json::{Value as Json, parse};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let area = "[[-196000, 60000], [-184000, 60000], [-184000, 94000], [-196000, 94000]]";
+    let mut facts = parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"ref": "core-bed-area@1", "hash": "{}", "name": "core:bed_area", "form": "area",
+                        "layer": "solid", "door": false, "mesh": false, "slots": 0}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-bed-area@1"))
+                ))
+                .unwrap(),
+            ),
+            ("things", Json::Arr(a)) => a.push(
+                parse(&format!(
+                    r#"{{"id": "drawn", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "beds",
+                        "worldShape": true, "shape": {{"area": {area}}},
+                        "floors": [{{"level": 0, "y": 50, "polygon": {area}, "tag": "bed"}}]}}"#
+                ))
+                .unwrap(),
+            ),
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ground, thing) = (imported.nodes["ground"], imported.nodes["drawn"]);
+    let tree = &imported.tree;
+    let n = tree.node(tree.handle(thing).unwrap()).unwrap();
+    // The kind's areas: beds 1.7 m either side of a path at its middle, as a flower garden's entry lays them.
+    let entry = parse(
+        r#"{"geometry": {"bounds_mm": [6000, 600, 3000]}, "areas": {
+            "beds_left": {"at_mm": [-1700, 0, 0], "radius_mm": 1200},
+            "beds_right": {"at_mm": [1700, 0, 0], "radius_mm": 1200},
+            "path": {"at_mm": [0, 0, 0], "radius_mm": 500}}}"#,
+    )
+    .unwrap();
+    let on = on_drawn_shape(&n, &entry, "path").expect("the path on the drawn outline");
+    assert_eq!(
+        (on.x, on.z),
+        (-190_000_000, 77_000_000),
+        "the outline's middle"
+    );
+    let kinds = Json::Obj(vec![(entry_of(&n).to_owned(), entry)]);
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::new()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree,
+        split: None,
+        builds: Arc::new(BTreeMap::new()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::from([(id, (2, thing, Name::new("path").unwrap()))]),
+        approaches: Default::default(),
+        sit_walks: BTreeMap::new(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        map: Arc::new(Versions::default()),
+    };
+    let reach = skills::form_runner::REACH;
+    // No walk map here, so no floor stands a body near it: the point is planned on the ground under it.
+    let (node, kept) = sight
+        .area_floor(id, 2, ground, on, reach, true)
+        .expect("an area of a thing with floors");
+    assert_eq!(node, ground);
+    assert_eq!(
+        (kept.x, kept.z),
+        (on.x, on.z),
+        "kept where the outline has it"
+    );
+    let (_, fitted) = sight
+        .area_floor(id, 2, ground, on, reach, false)
+        .expect("an area of a thing with floors");
+    assert!(
+        (fitted.x - on.x).abs() > 100_000_000,
+        "a point taken as the kind's own is fitted onto the floors: {fitted:?}"
     );
 }
 
@@ -773,6 +875,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
     let kinds = Json::Obj(Vec::new());
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -790,6 +893,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -967,6 +1071,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
     let id = Id::new(Scope([0xca; 16]), 1).unwrap();
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = |thing: Id, point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
@@ -984,6 +1089,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1232,6 +1338,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
         carrying: Arc::new(BTreeSet::new()),
@@ -1254,6 +1361,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1330,6 +1438,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
     );
     let toward = BTreeMap::from([(me, room), (you, building)]);
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let aimed = |entry: &Json, body: Id, point: &str| {
         let kinds = Json::Obj(vec![(plain(b.kind()).to_owned(), entry.clone())]);
         Sight {
@@ -1349,6 +1458,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             goals: BTreeSet::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
+            makes: &makes,
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1453,6 +1563,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     }
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1470,6 +1581,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1600,6 +1712,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
         carrying: Arc::new(BTreeSet::new()),
@@ -1617,6 +1730,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
+        makes: &makes,
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {
@@ -1685,6 +1799,40 @@ fn a_harvests_basket_loads_its_count_with_its_roles_left_out() {
     let picked = def.state.get(&28).expect("field 28");
     println!("loaded {} with field 28 {}", names[0], picked.name.as_str());
     assert!(picked.name.as_str().ends_with("picked"));
+}
+
+/// #6822: a closed container's count (a wardrobe's `garments`, field 29, named in its `closed` section with no audience
+/// of its own) loads for F4 with the section's audience. Without it the loader refused the whole entry, and the take's
+/// fall of the count was refused `field-unknown`.
+#[test]
+fn i6822_a_closed_containers_count_loads_with_the_sections_audience() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/storage/wardrobe.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let closed = entry.get("closed").expect("the entry has a closed section");
+    let count = closed
+        .get("fields")
+        .and_then(Json::arr)
+        .and_then(|f| f.first())
+        .and_then(Json::str)
+        .expect("a closed field");
+    let field = entry
+        .get("state")
+        .and_then(|s| s.get(count))
+        .expect("its field");
+    assert!(
+        field.get("audience").is_none(),
+        "the field declares no audience"
+    );
+    let n = match field.get("n") {
+        Some(Json::Int(n)) => u64::try_from(*n).unwrap(),
+        _ => panic!("its number"),
+    };
+    let kinds = loaded(&Json::object([("eden:wardrobe", entry.clone())]));
+    let names = kinds.admits().into_keys().collect::<Vec<_>>();
+    assert_eq!(names.len(), 1, "the kind loaded: {:?}", kinds.refused());
+    let def = kinds.get(&names[0]).expect("its kind");
+    assert!(def.state.contains_key(&n), "field {n} loaded");
 }
 
 /// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
@@ -1962,4 +2110,277 @@ fn a_here_selector_ranks_the_same_from_the_cells_on_all_of_eden() {
         found * 2 >= compared,
         "most lists find something: {found} of {compared}"
     );
+}
+
+/// #6520: a run that ended keeps nothing of its places. With no run at the asking cursor any more, the tick drops its
+/// ask and a plan already made for it, and an answer that comes back from the checker after the run ended is not kept.
+#[test]
+fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let body = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut acts = Acts::new(Json::Obj(Vec::new()), Vec::new(), header, body.scope());
+    let key = |step| MakeKey {
+        body,
+        intent: Id::new(Scope([0x74; 16]), 9).unwrap(),
+        stage: 0,
+        step,
+    };
+    let pose = replica::pose::Pose {
+        frame: Frame {
+            node: body,
+            slot: None,
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: replica::pose::Support::Slot,
+    };
+    {
+        let mut m = acts.makes.borrow_mut();
+        m.asked.insert(
+            key(1),
+            MakeAsked {
+                pose,
+                kinds: vec![Name::new("test:piece").unwrap()],
+                again: false,
+                sent: true,
+            },
+        );
+        m.ready.insert(key(2), MakePlan::Places(Vec::new()));
+    }
+    // The checker's answer for the ended run arrives.
+    acts.made(key(1), Err(refusal("setdown.no-room", "late")));
+    acts.judge_makes(None);
+    let m = acts.makes.borrow();
+    assert!(m.asked.is_empty(), "the ask is dropped");
+    assert!(
+        m.ready.is_empty(),
+        "no plan is kept, the late answer's nor the earlier one"
+    );
+    assert!(m.back.is_empty(), "the answer is taken off the queue");
+}
+
+/// #6485: the away rule takes a member out of a thing only where the thing's own leave passes a link on (a turn): the
+/// card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing on
+/// (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no link the leave is for is not
+/// taken out.
+#[test]
+fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
+    use skills::form_runner::Effect as E;
+    let table = content_entry("games/card_table");
+    let held = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let leave = passing_leave(&table, "eden:card_table", &held(&["eden:player"]))
+        .expect("the table's leave");
+    assert!(
+        matches!(&leave[0], E::Unlink { ty, to: Some(r), all: false, .. }
+        if ty.as_str() == "eden:turn" && r.as_str() == "eden:player")
+    );
+    assert!(passing_leave(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
+    assert!(passing_leave(&table, "eden:card_table", &held(&[])).is_none());
+    for (path, plain_links) in [
+        ("games/chess_table", vec!["white", "black"]),
+        ("rest/piano", vec!["player"]),
+        ("floors/stage", vec!["on_stage"]),
+    ] {
+        let entry = content_entry(path);
+        let kind = entry.get("kind").and_then(Json::str).expect("a kind");
+        let links: Vec<String> = plain_links
+            .iter()
+            .map(|l| replica::audience::link_type(kind, l))
+            .collect();
+        // It has a form for those links (its leave), and that leave passes nothing on.
+        let forms = entry.get("forms").and_then(Json::obj).expect("forms");
+        assert!(
+            forms.iter().any(|(_, g)| g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)
+                .is_some_and(|w| links.contains(&replica::audience::link_type(kind, w)))),
+            "{path}: a form for its links"
+        );
+        assert!(passing_leave(&entry, kind, &links).is_none(), "{path}");
+    }
+}
+
+/// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
+/// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
+fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    use replica::encode::Value;
+    use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
+    use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let entry = replica::rules::json::parse(&text).expect("JSON");
+    let kind = entry
+        .get("kind")
+        .and_then(Json::str)
+        .expect("a kind")
+        .to_owned();
+    let kinds = parse_kinds(&format!(
+        "{{1: \"t28:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}}\n\
+         {{1: \"t28:walker\", 2: \"family\", 6: {{1: [\"thing\"], 2: [\"thing\"]}}}}\n\
+         {{1: \"{kind}\", 2: \"thing\"}}"
+    ))
+    .expect("kinds");
+    let link = |id: u64, ty: &str, soul: u64| {
+        format!(
+            "{{1: {id}, 2: \"{kind_ns}:{ty}\", 3: [{soul}, 100], 4: 1, 5: \"everyone\"}}",
+            kind_ns = kind.split(':').next().unwrap()
+        )
+    };
+    let world = format!(
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
+        link(300, "member", 51),
+        link(301, "member", 52),
+        link(302, "teller", 51),
+    );
+    let (tree, rules) = Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
+    let zone = Id::new(FIXTURE_SCOPE_A, 1).unwrap();
+    let pinned: Vec<Value> = rules
+        .kinds
+        .keys()
+        .map(|k| Value::Text(Name::new(k).expect("a name")))
+        .collect();
+    let header = Header::read(
+        &replica::encode::encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
+            ),
+            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+            (3, Value::Bytes(zone.scope().0.to_vec())),
+            (4, zone.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pinned)),
+            (7, Value::Array(Vec::new())),
+        ])))
+        .expect("bytes"),
+    )
+    .expect("a header");
+    let acts = Acts::new(
+        Json::object([(kind.as_str(), entry)]),
+        Vec::new(),
+        header,
+        Scope([0x28; 16]),
+    );
+    let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
+    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
+    (
+        tree,
+        acts,
+        [soul(51), soul(52)],
+        a(2),
+        [a(300), a(301), a(302)],
+    )
+}
+
+/// The `souls:member-gone` fields of the first entry of `out`, and every change it writes.
+fn member_gone(
+    out: &[Effect],
+) -> (
+    BTreeMap<u64, replica::encode::Value>,
+    Vec<replica::effects::Change>,
+) {
+    let said = out
+        .first()
+        .and_then(|e| e.events.as_ref())
+        .and_then(|es| es.first())
+        .expect("an event on the first entry");
+    assert_eq!(said.name.as_str(), replica::activity::MEMBER_GONE);
+    let changes = out
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(c) => c.iter().map(|r| r.change.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (said.fields.clone(), changes)
+}
+
+/// #7028: an away holder whose pass the world cannot write (no id left to mint the next holder's link) has the turn
+/// taken down, never left with it: `souls:member-gone` says the round is over (field 5 `1`) and why (field 6,
+/// `id-counter-exhausted`), and no link is written.
+#[test]
+fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    acts.mint = Minter::at(Scope([0x28; 16]), u64::MAX);
+    let out = acts.away_leaves(&tree, s51, body, 0, 1_000);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)), "the round is over");
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("id-counter-exhausted").unwrap()))
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: teller }),
+        "the turn is down: {changes:?}"
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: member }),
+        "and it is out"
+    );
+    assert!(
+        !changes.iter().any(|c| matches!(c, Change::Link { .. })),
+        "nobody is linked: {changes:?}"
+    );
+}
+
+/// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
+/// [`AWAY_TRIES`] refusals the next ask passes nothing on and only takes the turn down (`away-leave-unwritten`), so a
+/// turn never stays held while the world is awake. A write that lands forgets the count.
+#[test]
+fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [_, _, teller]) = story_circle_held();
+    let mut away = crate::away::Away::default();
+    away.apply(
+        &sim::recorder::Input::Presence {
+            here: Vec::new(),
+            away: vec![s51],
+            whole: true,
+        },
+        0,
+    );
+    let since = away.since(s51).expect("away");
+    let passes = |acts: &mut Acts| {
+        let (fields, changes) = member_gone(&acts.away_leaves(&tree, s51, body, since, 1_000));
+        changes.iter().any(|c| matches!(c, Change::Link { .. })) && !fields.contains_key(&6)
+    };
+    let refused = || {
+        Err(Refusal {
+            name: "test-refused",
+            detail: String::new(),
+        })
+    };
+    let mut now = crate::away::GONE_AFTER;
+    assert_eq!(away.gone(now), vec![(s51, since)], "gone after the delay");
+    for k in 1..=AWAY_TRIES {
+        assert!(passes(&mut acts), "try {k} still passes the turn on");
+        acts.away_leave_answered(&mut away, s51, since, now, refused());
+        let due = away.gone(now + crate::away::AGAIN);
+        assert_eq!(due, vec![(s51, since)], "refusal {k}: asked again shortly");
+        now += crate::away::AGAIN;
+    }
+    // Refused six times: nothing is passed on, the turn is only taken down, and the world says why.
+    let out = acts.away_leaves(&tree, s51, body, since, now);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)));
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("away-leave-unwritten").unwrap()))
+    );
+    assert!(changes.contains(&Change::Unlink { link: teller }));
+    assert!(!changes.iter().any(|c| matches!(c, Change::Link { .. })));
+    // Written at last: the count is forgotten, and a later away passes the turn on again.
+    acts.away_leave_answered(&mut away, s51, since, now, Ok(()));
+    assert!(passes(&mut acts));
 }

@@ -1,0 +1,100 @@
+// #5365: the new camera films the past. In a past range the page's Follow is the planner's, the Soul filmed alone by
+// where it is and where it walks (the world's facts are of the present); a jump of the tick is a cut.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import type { NodeRec, PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { entityOf } from '../v2-engine/bridge.ts';
+
+// what the page lends the camera's chunk: a worker for the space map, the address (the planner's seed)
+const g = globalThis as unknown as Record<string, unknown>;
+g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
+g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+g.window ??= globalThis;
+const { NewFollow, groupsIn, plannerFilms } = await import('./follow-page.ts');
+type Entity = import('./follow-page.ts').Entity;
+type ChunkLike = import('./follow-page.ts').ChunkLike;
+
+test('A1: a Follow of a Soul is the planner\'s in the past as live (main\'s switch had !past)', () => {
+  const follow = { following: true, viewing: 'follow', focus: true, soul: true, flight: false, shot: false, eyes: false };
+  assert.equal(plannerFilms(follow), true, 'a past moment is filmed by the planner: the switch has no past in it');
+  // what still hands the camera elsewhere
+  for (const k of ['flight', 'shot', 'eyes'] as const) assert.equal(plannerFilms({ ...follow, [k]: true }), false, k);
+  for (const k of ['following', 'focus', 'soul'] as const) assert.equal(plannerFilms({ ...follow, [k]: false }), false, k);
+  assert.equal(plannerFilms({ ...follow, viewing: 'broadcast' }), false);
+});
+
+const Q = 2 ** 30;
+const node = (id: string, kind: string, parent: string | null, extra: Partial<NodeRec> = {}): NodeRec =>
+  ({ id, kind, parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, ...extra });
+const crew = (role: string, body: string) => ({ role, body, soul: `soul-${body}`, link: `l-${body}`, intent: `i-${body}` });
+const A = entityOf('a'), B = entityOf('b');
+
+/** One NewFollow whose live facts say: a and b dance together (started), and a has reserved the bench it stands at. */
+function staged() {
+  const nf = new NewFollow(), w = nf.world;
+  const world: SnapshotRec = { removed: [], nodes: [
+    node('ground', 'eden:ground@1', null),
+    node('bench', 'core/bench@1', 'ground', { solids: [[0, 0, 900, 250, 0, 0, 450, 0, 0]], links: [['souls:reserves', 'a']] }),
+    node('dance', 'souls:dance@abc', 'ground', { crewMembers: [crew('lead', 'a'), crew('follow', 'b')], fields: { 2: 2 } }),
+    node('a', 'souls:body@1', 'ground', { soul: 'soul-a', links: [['souls:member', 'dance']] }),
+    node('b', 'souls:body@1', 'ground', { soul: 'soul-b', links: [['souls:member', 'dance']] }),
+  ] };
+  w.facts.snapshot(world);
+  w.nodeOf.set(A, 'a'); w.nodeOf.set(B, 'b');
+  const entities: Record<string, Entity> = { [A]: { p: [0, 0, 0.6], yaw: 0, activity: 'dance' }, [B]: { p: [1.5, 0, 0.6], yaw: Math.PI, activity: 'dance' } };
+  return { nf, w, entities };
+}
+const frame = (entities: Record<string, Entity>, past: boolean, chunks: readonly ChunkLike[] = [], tick = 100) =>
+  ({ id: A, entities, chunks, tick, dt: 0.05, step: 1 / 60, fov: 50, aspect: 16 / 9, roots: [], past });
+
+test('A2: in the past a body with an activity, a partner and a reserved thing in the live facts is one subject, no things', () => {
+  const { nf, w, entities } = staged();
+  // live: the facts are used (so the past's empty subject is the past's doing, not a world that says nothing)
+  const live = nf.subject(frame(entities, false))!;
+  assert.equal(w.facts.of('a')!.reserved!.id, 'bench');
+  assert.deepEqual(live.company!.map((m) => m.id), [B], 'live: its dance partner is its company');
+  assert.deepEqual(live.things!.map((t) => t.id), ['bench'], 'live: the bench it reserved and stands at is a thing in use');
+  assert.match(live.doing ?? '', /dance/);
+  // the past: the Soul alone
+  const past = nf.subject(frame(entities, true))!;
+  assert.deepEqual(past.members.map((m) => m.id), [A]);
+  assert.deepEqual(past.things, []);
+  assert.deepEqual(past.company, []);
+  assert.equal(past.goal, null);
+  assert.equal(past.kind, 'soul');
+  assert.equal(past.doing, 'dance', 'what it is drawn doing is of the past, and stays');
+  assert.equal(nf.interior.goal, null, 'no room goal from a reservation of the present');
+  // the group finder (Broadcast's stage): bodies as drawn, their own activity kept, no published activity
+  const gLive = groupsIn(w, entities, [], 100, 0.05, null), gPast = groupsIn(w, entities, [], 100, 0.05, null, true);
+  assert.deepEqual(gLive.activities!.map((a) => a.id), ['dance']);
+  assert.deepEqual(gPast.activities, []);
+  assert.deepEqual(gPast.bodies.map((b) => [b.id, b.active ?? 0]), [[A, 1], [B, 1]], 'drawn doing something: of the past, kept');
+});
+
+/** A chunk of a walk along +x at 1.4 m/s, samples `every` ticks apart (mm). */
+function walk(from: number, to: number, every: number): ChunkLike {
+  const tracks: number[][] = [];
+  for (let k = 0; k <= to - from; k += every) tracks.push([k, (from + k) * 0.05 * 1400, 0, 0]);
+  return { fromTick: from, toTick: to, take: { startTick: from, tracks: { [A]: tracks } } };
+}
+
+test('A3: after a jump of the tick the page releases the planner, and its next pose is a cut, not a blend', () => {
+  const { nf } = staged();
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000), target = new THREE.Vector3();
+  camera.position.set(8, 3, 8);
+  const chunks = [walk(0, 400, 20), walk(5000, 5400, 20)];
+  const at = (tick: number) => ({ [A]: { p: [tick * 0.05 * 1.4, 0, 0], yaw: 0 } as Entity });
+  const run = (tick: number) => nf.frame({ ...frame(at(tick), true, chunks, tick), camera, target });
+  for (let t = 20; t < 200; t += 1.2) assert.ok(run(t));
+  const before = camera.position.clone();
+  // no jump: the next pose moves on from the one before (a blend)
+  run(201.2);
+  assert.equal(nf.pose!.cut, false, 'a frame later, no cut');
+  assert.ok(camera.position.distanceTo(before) < 1, 'the camera moved on from where it stood');
+  // a seek in the past, as the page does it (LiveWorld: a jump of the tick makes the Follow fresh: release())
+  nf.release();
+  run(5100);
+  assert.equal(nf.pose!.cut, true, 'the first pose after the jump is a cut');
+  assert.ok(camera.position.distanceTo(new THREE.Vector3(5100 * 0.05 * 1.4, 0, 0)) < 30, 'set down by the Soul where it is now');
+});

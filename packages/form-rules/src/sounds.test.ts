@@ -69,7 +69,13 @@ test('A4: every sounding kind states its reach, and an unstated or wrong one is 
   assert.ok(bad({ sound: 'kazoo' }).some((m) => m.includes('.sound')));
   assert.ok(bad({ event: 'struck' }).some((m) => m.includes('one of the two')));
   assert.ok(bad({ at: { true: 1500 } }).some((m) => m.includes('loudness')));
-  assert.ok(bad({ sound: 'tune' }).some((m) => m.includes('names its tune or its mood')));
+  assert.ok(bad({ sound: 'tune' }).some((m) => m.includes('names its tune, its mood or the field')));
+  // #6484: a tune's piece from an enum field of the kind; one source of the piece only
+  const fields = { x: { type: 'bool' }, piece: { type: 'enum', values: ['none', 'waltz'] } };
+  assert.deepEqual(checkTable([{ ...ok, sound: 'tune', tune_from: 'piece' }], fields), []);
+  assert.ok(checkTable([{ ...ok, sound: 'tune', tune_from: 'x' }], fields).some((m) => m.includes('enum state field')));
+  assert.ok(bad({ sound: 'tune', tune: 'tune:a', tune_from: 'piece' }).some((m) => m.includes('one of the three')));
+  assert.ok(bad({ tune_from: 'piece' }).some((m) => m.includes('only a tune')));
   assert.ok(bad({ mood: 'sad' }).some((m) => m.includes('only a tune')));
   assert.ok(bad({ link: 'a b' }).some((m) => m.includes('link')));
   assert.ok(bad({ mode: 'echo' }).some((m) => m.includes('mode')));

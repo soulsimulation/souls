@@ -402,6 +402,11 @@ pub const QUIET_EVERY_US: Micros = stream::PERIOD_US;
 /// synced; before this the writer wrote it at each idle (every 20 ms), and on a busy disk that storm of syncs held
 /// back the parts after it (the page held, then skipped, after each activity accept).
 pub const PUBLIC_QUIET_EVERY_US: Micros = SETTLE_US;
+
+/// How often the public writer counts the world's started joint activities, µs of world time (#6808, 10 s): the world
+/// list's `activities`, at most this stale plus the health file's and the directory's own.
+pub const ACTIVITIES_EVERY_US: Micros = 10_000_000;
+
 /// Parts in one public generation before the next baseline (#3825): 2 minutes of a busy world at 2 parts a second,
 /// so a new viewer fetches the baseline and at most 2 minutes of parts.
 pub const GENERATION_PARTS: u64 = 240;
@@ -1444,11 +1449,18 @@ pub struct PublicWriter<S> {
     /// the published version and part count then (#3603). While all three stand nothing new can be public, so the
     /// whole tree is not projected again: on full Eden one projection is about 170 ms, and idle runs every 20 ms.
     still_at: Option<(u64, u64, u64)>,
+    /// The world time the joint activities were last counted at (#6808, [`PublicWriter::activities`]).
+    counted_at: Option<Micros>,
     /// While [`PublicWriter::sleep`] writes its pointer: the next due change's world time, or none (#2731).
     asleep: Option<Option<Micros>>,
     /// The world time a still world's pointer was last brought up to (its quiet time, or the newest part's end), so
     /// [`PublicWriter::idle`] writes it every [`PUBLIC_QUIET_EVERY_US`] (rule 11), not each 20 ms.
     quiet_from: Option<Micros>,
+    /// #6893: the world time every record before which the stream has taken ([`PublicWriter::reached`]), when the
+    /// world says so. An idle never cuts a stretch or says the world is still past it: on a loaded machine the clock's
+    /// records reach the stream later than [`SETTLE_US`], and a stretch cut by the clock alone was followed by a second
+    /// part for the same half second, its records in time the pointer had already called still.
+    reached: Option<Micros>,
     /// The wall time, ms, at which the newest world time the pointer last published (its newest part's end, or the
     /// quiet time it is still up to) fell, by that pointer's own anchor; `i64::MIN` before the first. How far a viewer
     /// is behind the world is the wall time now less this (`stream_behind_ms` in `health.json`).
@@ -2632,8 +2644,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             whole_cuts: 0,
             refs: None,
             still_at: None,
+            counted_at: None,
             asleep: None,
             quiet_from: None,
+            reached: None,
             shown_wall_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
             files: None,
             broken: false,
@@ -5069,6 +5083,53 @@ impl<S: ObjectStore> PublicWriter<S> {
     pub fn idle(&mut self, real: i64) -> R<()> {
         self.quiet_now(real).map(|_| ())
     }
+    /// #6893: every record before world time `to` has been pushed; idle cuts and quiet time stay at or before it.
+    pub fn reached(&mut self, to: Micros) {
+        self.reached = Some(self.reached.map_or(to, |r| r.max(to)));
+    }
+    /// #6893: after a start, before the world says how far it has handed: what the recovered stream holds (its newest
+    /// part's end, else nothing). The log's catch-up records queued behind it may still belong to its open half
+    /// second, so until [`PublicWriter::reached`] says more an idle cuts nothing and calls nothing still past it.
+    pub fn reached_restored(&mut self) {
+        self.reached(self.last_to.unwrap_or(Micros::MIN));
+    }
+    /// The started joint activities with two or more members in the public state (#6808), counted when
+    /// [`ACTIVITIES_EVERY_US`] of world time has passed since the last count (the first, at once); none between, or
+    /// before the world's clock is mapped. The rule is general: an activity node of any kind (its fields decode as
+    /// `replica::activity::Node`) that is public, not kept out in a closed container, started, and whose members row
+    /// holds two or more. Asked on the stream's thread, never the clock's; it reads the writer's own copy and refuses
+    /// nothing, so it never stops the stream.
+    pub fn activities(&mut self, real: i64) -> Option<u64> {
+        let world = mapped_now(self.canonical.tree().time(), self.clock_seed, real).ok()?;
+        if self
+            .counted_at
+            .is_some_and(|at| world < at.saturating_add(ACTIVITIES_EVERY_US))
+        {
+            return None;
+        }
+        self.counted_at = Some(world);
+        Some(self.count_activities())
+    }
+    fn count_activities(&self) -> u64 {
+        use replica::activity::{F_MEMBERS, F_STATE, Node, State};
+        let tree = self.canonical.tree();
+        let mut n = 0;
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
+            let Some(node) = tree.node(h) else { continue };
+            let f = node.fields();
+            // The cheap test first: only a node whose state field says started and whose members row holds two.
+            if f.get(&F_STATE) == Some(&Value::Uint(2))
+                && matches!(f.get(&F_MEMBERS), Some(Value::Array(m)) if m.len() >= 2)
+                && Node::from_fields(f).is_ok_and(|a| a.state == State::Started)
+                && self.visible(tree, node.id())
+            {
+                n += 1;
+            }
+            todo.extend_from_slice(tree.children(h).unwrap_or_default());
+        }
+        n
+    }
     /// [`PublicWriter::idle`]: whether it wrote the pointer quiet.
     fn quiet_now(&mut self, real: i64) -> R<bool> {
         self.whole_on_disk()?;
@@ -5076,9 +5137,14 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         let world = mapped_now(self.canonical.tree().time(), self.clock_seed, real)?;
+        // #6893: never past what the world has handed (a sleeping world has handed all: the stream drained it).
+        let settled = match (self.reached, self.asleep) {
+            (Some(r), None) => world.saturating_sub(SETTLE_US).min(r),
+            _ => world.saturating_sub(SETTLE_US),
+        };
         if self
             .window
-            .is_some_and(|w| world >= (w + 1) * stream::PERIOD_US + SETTLE_US)
+            .is_some_and(|w| settled >= (w + 1) * stream::PERIOD_US)
         {
             self.flush()?;
         }
@@ -5086,7 +5152,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
-        let quiet = world.saturating_sub(SETTLE_US);
+        let quiet = settled;
+        // #6893: a fresh start before the world's first word holds nothing to call still.
+        if quiet == Micros::MIN {
+            return Ok(false);
+        }
         if self.asleep.is_none()
             && self
                 .quiet_from

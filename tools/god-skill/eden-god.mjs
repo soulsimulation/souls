@@ -3129,7 +3129,7 @@ function findPlaywright({ timeoutMs = 6e4 } = {}) {
       return process.cwd();
     }
   })();
-  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, readWarm()?.pwFrom, process.cwd(), here, resolve6(here, "../.."), resolve6(here, "../../.."), resolve6(here, "../../../mars/viewer"), resolve6(here, "../../mars/viewer"), resolve6(here, "../mars/viewer")].filter(Boolean);
+  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, readWarm()?.pwFrom, process.cwd(), here, resolve6(here, "../.."), resolve6(here, "../../.."), resolve6(here, "../../../apps/web"), resolve6(here, "../../apps/web"), resolve6(here, "../apps/web")].filter(Boolean);
   for (const b of bases) {
     const pkg = existsSync7(resolve6(b, "package.json")) ? resolve6(b, "package.json") : resolve6(b, "noop.js");
     for (const name of ["playwright-core", "playwright", "@playwright/test"]) {

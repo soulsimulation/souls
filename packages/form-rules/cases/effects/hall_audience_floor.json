@@ -1,0 +1,218 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:hall_audience_floor (#6479), each form done once: a speaker takes the stage, a listener joins the audience and leaves it, the speaker leaves the stage.",
+  "cases": [
+    {
+      "name": "audience_floor_stage_join_leave",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "a1"
+            ]
+          },
+          "a1": {
+            "kind": "eden:hall_audience_floor"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "actor": "b1",
+          "act": {
+            "this": "a1",
+            "form": "take_the_stage"
+          },
+          "receipt": "af1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "a1",
+                "link": "speaker",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "a1",
+                  "slot": "on_the_stage"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:took_the_stage",
+                "node": "a1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stood_on_the_stage",
+                "node": "a1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "a1",
+            "form": "join_the_audience",
+            "args": {
+              "spot": {
+                "node": "a1",
+                "slot": "in_the_audience"
+              }
+            }
+          },
+          "receipt": "af2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "a1",
+                "link": "listener",
+                "n": 2,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "a1",
+                  "slot": "in_the_audience"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_audience",
+                "node": "a1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stood_in_the_audience",
+                "node": "a1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "a1",
+            "form": "leave_the_audience"
+          },
+          "receipt": "af3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "a1",
+                "link": "listener",
+                "n": 2,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "room"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:left_the_audience",
+                "node": "a1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stepped_out_of_the_audience",
+                "node": "a1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b1",
+          "act": {
+            "this": "a1",
+            "form": "leave_the_stage"
+          },
+          "receipt": "af4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "a1",
+                "link": "speaker",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "room"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:left_the_stage",
+                "node": "a1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stepped_off_the_stage",
+                "node": "a1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

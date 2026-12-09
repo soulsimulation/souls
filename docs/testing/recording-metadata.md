@@ -20,7 +20,7 @@ A tool's own sidecar (`<clip>.json`: local addresses, page errors, pacing) stays
 | `worldTime` | `{from, to, unit}`: world ticks (`unit: tick`) or the world clock as the camera opened | when known |
 | `wallTime` | `{from, to}`, UTC | when known |
 | `kind` | `live` or `staged` | when the tool knows (staged scenes and the camera reel say `staged`) |
-| `camera` | `{mode, …settings}`: the tool's camera mode and the settings that shaped the picture | always |
+| `camera` | `{mode, …settings}`: the tool's camera mode and the settings that shaped the picture. A take whose shot file names the page's own camera (#6515) says which: `{mode: "follow", body}`, `{mode: "wide", thing}` or `{mode: "wide", at: [x, z]}`, `{mode: "broadcast", seed}`; a Follow whose body was never drawn adds `fallback: "wide"` and `why` | always |
 | `width`, `height`, `fps` | read from the produced file with ffprobe: the frames it holds over its length, never the rate asked for | when ffprobe is installed |
 | `change`, `author` | the pull request number and the GitHub login, from `RECORDING_CHANGE` and `RECORDING_AUTHOR` | when set |
 

@@ -402,6 +402,9 @@ pub enum Event {
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
     SetDown(Box<(Id, R<SetDownChecked>)>),
+    /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
+    /// refusal: handed to the forms at the next tick (`Acts::made`).
+    Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
@@ -438,6 +441,8 @@ pub struct Door {
     syncs: Sender<ToSync>,
     /// The gateway's connections: an ended one's answers go to the next ([`crate::handover`]).
     pub handover: Arc<crate::handover::Handover>,
+    /// A served test's clock (#6999): the intents handed to the clock thread so far, counted once each is queued.
+    pub counted: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Door {
@@ -451,14 +456,19 @@ impl Door {
             .measures
             .as_ref()
             .map_or((Stamps::default(), 0), |m| m.arrive());
-        self.events
+        let sent = self
+            .events
             .send(Event::Arrival {
                 bytes,
                 reply,
                 stamps,
                 key,
             })
-            .is_ok()
+            .is_ok();
+        if let Some(n) = &self.counted {
+            n.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        sent
     }
 }
 
@@ -489,6 +499,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
+    /// served test's clock reads which intents its ticks answered).
+    pub answered: Vec<Vec<u8>>,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -829,6 +842,10 @@ pub struct Config {
     /// Each log record once it is on the disk, input records included, in order (C1, #3365): `worldd serve`'s own
     /// view tier and shipper read them here, off the clock thread.
     pub synced: Option<Sender<Synced>>,
+    /// #6893: the world time (µs) every record before which has been sent on `synced`: raised by the answers thread
+    /// after it sends a batch's records, and, once no tick waits for the disk, to the clock's newest tick. A reader of
+    /// `synced` that has taken everything sent before it read this knows the world got that far, records or none.
+    pub synced_to: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// The clock's rate, world µs per real µs as `(num, den)` (E7b, #3516). With one, the mapping in force is
     /// published on the zone root ([`replica::time::F_CLOCK_WORLD`]) with its time effect, at the first tick of each
     /// start that applies a mapping: a first start's (world time is real time), or a new one when the rate differs
@@ -1092,6 +1109,7 @@ impl Config {
             edits: None,
             creator: None,
             synced: None,
+            synced_to: None,
             planner_wait: None,
             planned: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
@@ -1190,6 +1208,7 @@ impl World {
             measures: self.measures.clone(),
             syncs: self.syncs.clone(),
             handover: self.handover.clone(),
+            counted: None,
         }
     }
 
@@ -1411,6 +1430,8 @@ struct Tick {
     ran: Option<(Sender<Ran>, Ran)>,
     /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
     size: u64,
+    /// #6893: the world time its tick ends at (its records are all earlier); none for a lockstep run's report.
+    to: Option<Micros>,
 }
 
 struct Clock {
@@ -1484,6 +1505,8 @@ struct Clock {
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
     set_down: Vec<(Id, R<SetDownChecked>)>,
+    /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
+    made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
@@ -1555,6 +1578,8 @@ struct Clock {
     define: Option<(Definitions, Minter)>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
+    /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
+    point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -1642,7 +1667,11 @@ impl EditQueue {
         // A job that reads the bodies: the next snapshot point builds them.
         if matches!(
             job,
-            CheckJob::Edit(..) | CheckJob::Undo(_) | CheckJob::SetDown(_) | CheckJob::Part(_)
+            CheckJob::Edit(..)
+                | CheckJob::Undo(_)
+                | CheckJob::SetDown(_)
+                | CheckJob::Make(_)
+                | CheckJob::Part(_)
         ) {
             self.walkers.want();
         }
@@ -1684,6 +1713,8 @@ enum CheckJob {
     Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
+    /// A form's things made where its body stands (#6520), by its run's cursor.
+    Make(Box<(acts::MakeKey, crate::setdown::MakeAsk)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
     Wear(Box<WearRequest>),
@@ -3018,9 +3049,9 @@ impl Clock {
                 &e,
                 self.lineage,
                 &mut self.next_intent,
-                self.edits
-                    .as_ref()
-                    .map_or(0, |q| buildsafe::parts_ids(&e, &q.parts)),
+                self.edits.as_ref().map_or(0, |q| {
+                    buildsafe::parts_ids(&e, &q.parts, self.replica.tree())
+                }),
             ) {
                 Ok(reserved) => {
                     if let Some(tx) = &self.edits
@@ -3175,6 +3206,43 @@ impl Clock {
             && let Some(tx) = &self.edits
         {
             let _ = tx.send(CheckJob::Release(kept));
+        }
+    }
+
+    /// The forms' asks for the places of things made where a body stands (#6520), each to the edit checker's thread as
+    /// one job, counted outstanding until it comes back (lockstep waits for it, as for a set-down). With no checker
+    /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
+    /// refuses it `setdown-off`.
+    fn makes_out(&mut self, now: Micros) {
+        for (key, pose, kinds) in self.forms.make_asks() {
+            let soul = match self.open.get(&key.intent).map(|o| o.actor) {
+                Some(Actor::Soul(s)) => s,
+                _ => key.body,
+            };
+            let ask = crate::setdown::MakeAsk {
+                id: key.intent,
+                soul,
+                body: key.body,
+                pose: Some(pose),
+                kinds,
+                planned: self.replica.version(),
+                at: now,
+            };
+            let sent = self
+                .edits
+                .as_ref()
+                .is_some_and(|tx| tx.send(CheckJob::Make(Box::new((key, ask)))).is_ok());
+            if sent {
+                self.outstanding += 1;
+            } else {
+                self.forms.made(
+                    key,
+                    Err(Refusal {
+                        name: EDIT_NO_CHECKER,
+                        detail: String::new(),
+                    }),
+                );
+            }
         }
     }
 
@@ -4877,21 +4945,29 @@ impl Clock {
             events: None,
             rest: Rest::new(),
         };
+        let first = self.parts.len();
         if self.try_own(vec![effect(creates.clone())]).is_ok() {
             println!("kinds defined: {} [{}]", names.len(), names.join(", "));
-            return;
+        } else {
+            let mut written = Vec::new();
+            for (create, name) in creates.into_iter().zip(names) {
+                match self.try_own(vec![effect(vec![create])]) {
+                    Ok(()) => written.push(name),
+                    Err(r) => eprintln!(
+                        "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
+                        r.name, r.detail
+                    ),
+                }
+            }
+            println!("kinds defined: {} [{}]", written.len(), written.join(", "));
         }
-        let mut written = Vec::new();
-        for (create, name) in creates.into_iter().zip(names) {
-            match self.try_own(vec![effect(vec![create])]) {
-                Ok(()) => written.push(name),
-                Err(r) => eprintln!(
-                    "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
-                    r.name, r.detail
-                ),
+        // The edit checker's town takes the definitions too, as a set-down's commit (#6802): a creator's first place of
+        // an added kind is committed on it before any other edit has rebuilt it.
+        if let Some(w) = &self.walkers {
+            for part in &self.parts[first..] {
+                w.committed(Arc::clone(part), self.replica.version(), None);
             }
         }
-        println!("kinds defined: {} [{}]", written.len(), written.join(", "));
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
@@ -4925,6 +5001,39 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![set], "the default body's family");
+    }
+
+    /// Step 1 at a start's first tick: where the world's host puts new Souls ([`Join::entry`], `world.json`'s arrival
+    /// else its entry) on the world's root ([`replica::arrival::F_POINT`], #6723), so a creator's copy holds it.
+    /// Written only when the root does not hold exactly that, so a restart of an unchanged world writes nothing; a
+    /// world that births no bodies writes none.
+    fn put_point(&mut self, now: Micros) {
+        if std::mem::replace(&mut self.point_put, true) {
+            return;
+        }
+        let Some(l) = self.life.as_ref() else { return };
+        let to = replica::arrival::point_value(l.at.1);
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let field = replica::arrival::F_POINT;
+        if root.fields().get(&field) == Some(&to) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field,
+                to,
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "where the host puts new Souls");
     }
 
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
@@ -5102,6 +5211,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            // Two walking hand in hand hold each other: a follow with a place beside its leader.
+            let beside = e.following().into_iter();
+            b.runner.holding_each_other(
+                beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
+            );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
             for (activity, members) in e.activity_groups() {
                 for body in members {
@@ -5167,6 +5281,10 @@ impl Clock {
             self.settle(id, how, now);
         }
         let tick = u64::try_from(self.tick).unwrap_or(0);
+        // The places back from the checker (#6520), judged by the forms as the bodies stand now.
+        for (key, checked) in std::mem::take(&mut self.made) {
+            self.forms.made(key, checked);
+        }
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -5177,7 +5295,8 @@ impl Clock {
                 &b.town,
                 now,
             );
-            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have.
+            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have, or
+            // are left off theirs where nothing more would move them (#7044).
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
             // places that is already acting on its own (a harvest's pick sent as the offer was accepted, a tea made
             // while a hug is accepted) is placed where it stands: the place walk, a walk of its own Soul, would end
@@ -5187,9 +5306,9 @@ impl Clock {
                 .pending_places(&b.runner.controller)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
-            let mut done = b.take_places(&todo);
-            done.extend(acting.iter().map(|t| (t.0, t.1)));
-            e.placed(self.replica.tree(), &mut b.runner.controller, &done, now);
+            let mut taken = b.take_places(&todo);
+            taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
+            e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
         }
     }
 
@@ -5502,6 +5621,20 @@ impl Clock {
         if let Some(e) = self.engine.as_mut() {
             effects.extend(e.out());
             assembled = e.assembled();
+        }
+        // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
+        // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
+        // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
+        // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
+        let mut floor = self
+            .effects
+            .iter()
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(Micros::MIN);
+        for e in &mut effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
         }
         if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
@@ -6416,6 +6549,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
+        // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
+        self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         at[3] = mark();
@@ -6505,6 +6640,8 @@ impl Clock {
         self.start_moves(now);
         self.follow_orders(now);
         self.write_forms(now);
+        // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
+        self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
@@ -6630,6 +6767,7 @@ impl Clock {
                 words: self.text.marks().0,
                 ran: None,
                 size,
+                to: Some(now + self.tick_us),
             });
         }
         self.records += written;
@@ -6752,6 +6890,26 @@ impl Clock {
             }
         }
         self.answer_started(started, now);
+        // #6485: one holding a link its thing's own leave passes on (a turn) is taken out of that thing as the leave
+        // takes it out, the turn going to the next member ([`crate::acts::Acts::away_leaves`]): a dropped agent holds
+        // up no round.
+        for &(soul, since) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul))
+                .unwrap_or(soul);
+            let out = self
+                .forms
+                .away_leaves(self.replica.tree(), soul, body, since, now);
+            // #7028: a leave the world refuses to write is named and asked again shortly, so the turn is not left
+            // with one who has gone; refused too often, the next ask only takes its links down.
+            if !out.is_empty() {
+                let written = self.try_own(out);
+                self.forms
+                    .away_leave_answered(&mut self.away, soul, since, now, written);
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6863,6 +7021,7 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            answered: Vec::new(),
         }
     }
 }
@@ -6965,13 +7124,20 @@ fn answer_loop<S: Storage + 'static>(
     tier: Option<Arc<Tier>>,
     measures: Option<Arc<Measures>>,
     synced: Option<Sender<Synced>>,
+    progress: Option<(
+        Arc<std::sync::atomic::AtomicI64>,
+        Arc<std::sync::atomic::AtomicI64>,
+    )>,
     served: Option<crate::views::served::Feed>,
     mut follow: Option<Offer>,
     syncs: Sender<ToSync>,
     text: Arc<Store>,
     halted: Option<Box<dyn FnOnce(String) + Send>>,
+    lockstep: bool,
 ) {
     let trace = std::env::var_os("SOULS_JOIN_DELIVERY_TRACE").is_some_and(|v| v == "1");
+    // Lockstep: the answer frames sent since the last report, handed to the next (`Ran::answered`).
+    let mut answered: Vec<Vec<u8>> = Vec::new();
     // A failed log or text store ends the thread for good (`sim::log` rule 6), said by name and handed to `halted`.
     let mut halted = halted;
     let mut halt = |why: String| {
@@ -6988,7 +7154,27 @@ fn answer_loop<S: Storage + 'static>(
     // answers sent, in tick order. A batch stops at `batch_bytes` ([`BATCH_BYTES`]): after a stall, the thousands of ticks that waited
     // go to the disk a few MB at a time, so their copies (the log's, the views', the stream's) are made for one batch
     // at once, never for all of them.
-    while let Ok(first) = ticks.recv() {
+    // #6893: how far the world got, said to `synced`'s reader (Config::synced_to): a batch's newest tick once its
+    // records are sent; with no tick waiting, the clock's newest tick (one with no record sends none here).
+    let mut next: Option<Tick> = None;
+    loop {
+        let first = match next.take() {
+            Some(t) => t,
+            None if progress.is_none() => match ticks.recv() {
+                Ok(t) => t,
+                Err(_) => break,
+            },
+            None => match ticks.recv_timeout(PROGRESS_EVERY) {
+                Ok(t) => t,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(p) = &progress {
+                        pass_progress(p, &ticks, &mut next, None);
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+        };
         let mut bytes = first.size;
         let mut batch = vec![first];
         while bytes < batch_bytes
@@ -7064,6 +7250,7 @@ fn answer_loop<S: Storage + 'static>(
             halt(format!("the log failed: {e}"));
             return;
         }
+        let batch_to = done.iter().filter_map(|(t, _, _)| t.to).max();
         for (key, (t, appended, durable_part)) in keys.zip(done) {
             if trace {
                 for (_, frame, _) in &t.replies {
@@ -7104,13 +7291,17 @@ fn answer_loop<S: Storage + 'static>(
                         if sent.is_ok() { "queued" } else { "closed" },
                     );
                 }
+                if lockstep {
+                    answered.push(frame);
+                }
             }
             for (waiters, frame) in t.bare {
                 for w in waiters {
                     let _ = w.send(frame.clone());
                 }
             }
-            if let Some((done, ran)) = t.ran {
+            if let Some((done, mut ran)) = t.ran {
+                ran.answered = std::mem::take(&mut answered);
                 let _ = done.send(ran);
             }
             if let Some(m) = &measures {
@@ -7120,6 +7311,44 @@ fn answer_loop<S: Storage + 'static>(
         }
         let left = measures.as_ref().map_or(0, |m| m.log_waiting.bytes());
         give_back.after_batch(bytes, left);
+        if let Some(p) = &progress {
+            pass_progress(p, &ticks, &mut next, batch_to);
+        }
+    }
+}
+
+/// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
+const PROGRESS_EVERY: Duration = Duration::from_millis(10);
+
+/// The clock's newest tick's end, and [`Config::synced_to`].
+type SyncedProgress = (
+    Arc<std::sync::atomic::AtomicI64>,
+    Arc<std::sync::atomic::AtomicI64>,
+);
+
+/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
+/// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
+fn pass_progress(
+    progress: &SyncedProgress,
+    ticks: &Receiver<Tick>,
+    next: &mut Option<Tick>,
+    to: Option<Micros>,
+) {
+    use std::sync::atomic::Ordering;
+    let (ticked, synced_to) = progress;
+    if let Some(to) = to {
+        synced_to.fetch_max(to, Ordering::Release);
+    }
+    if next.is_some() {
+        return;
+    }
+    let clock = ticked.load(Ordering::Acquire);
+    match ticks.try_recv() {
+        Ok(t) => *next = Some(t),
+        Err(_) => {
+            synced_to.fetch_max(clock, Ordering::Release);
+        }
     }
 }
 
@@ -7806,6 +8035,9 @@ pub fn start<S: Storage + 'static>(
     let durable = log.durable_mark();
     let world_durable = log.durable_mark();
     let synced = cfg.synced.take();
+    // #6893: the end of the clock's newest tick, raised after its records are sent to the answers thread.
+    let ticked = Arc::new(std::sync::atomic::AtomicI64::new(Micros::MIN));
+    let progress = cfg.synced_to.take().map(|to| (Arc::clone(&ticked), to));
     let served = cfg.served.take();
     // Seal any remaining changes before the clock runs. The sync thread (C16) starts from the sealed world and
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
@@ -7834,6 +8066,7 @@ pub fn start<S: Storage + 'static>(
     let answer_text = Arc::clone(&text);
     let halted = cfg.halted.take();
     let batch_bytes = cfg.batch_bytes;
+    let answer_lockstep = cfg.lockstep;
     let answering = thread::Builder::new()
         .name("answers".into())
         .spawn(move || {
@@ -7844,11 +8077,13 @@ pub fn start<S: Storage + 'static>(
                 answer_tier,
                 answer_measures,
                 synced,
+                progress,
                 served,
                 follow,
                 answer_syncs,
                 answer_text,
                 halted,
+                answer_lockstep,
             )
         })
         .map_err(io)?;
@@ -7899,6 +8134,7 @@ pub fn start<S: Storage + 'static>(
         edits,
         editing,
         set_down: Vec::new(),
+        made: Vec::new(),
         seated: Vec::new(),
         ways,
         ways_back: Vec::new(),
@@ -7950,6 +8186,7 @@ pub fn start<S: Storage + 'static>(
         sky,
         define,
         family_put: false,
+        point_put: false,
         tick_us,
         text,
         put_off: BTreeMap::new(),
@@ -7972,6 +8209,7 @@ pub fn start<S: Storage + 'static>(
     let thread_beat = Arc::clone(&beat);
     let quiet = Arc::new(Quiet::default());
     let thread_quiet = Arc::clone(&quiet);
+    let thread_ticked = Arc::clone(&ticked);
     let clock_syncs = syncs.clone();
     let clock = thread::Builder::new()
         .name("clock".into())
@@ -8092,6 +8330,10 @@ pub fn start<S: Storage + 'static>(
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.set_down.push(*k);
                     }
+                    Event::Made(k) => {
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.made.push(*k);
+                    }
                     Event::Part(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.seated.push(*k);
@@ -8177,8 +8419,11 @@ pub fn start<S: Storage + 'static>(
                         let _ = c.text.wait(c.text.marks().0);
                         let Ok(due) = ticker.due() else { break };
                         *shared.lock().unwrap_or_else(|p| p.into_inner()) = due;
-                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s))
-                        {
+                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
+                            c.tick(n, s);
+                            thread_ticked
+                                .fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                        }) {
                             eprintln!("worldd: {}", e.name());
                             stop = true;
                         }
@@ -8195,6 +8440,7 @@ pub fn start<S: Storage + 'static>(
                         ran: Some((done, c.ran())),
                         parts: Vec::new(),
                         size: 0,
+                        to: None,
                     };
                     if let Err(e) = c.answers.send(ran)
                         && let Some((done, ran)) = e.0.ran
@@ -8207,7 +8453,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                    c.tick(n, s);
+                    thread_ticked.fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                }) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
@@ -8360,6 +8609,8 @@ fn edit_checker(
         .spawn(move || {
             let mut town = buildsafe::TownCopy::new(kinds.clone());
             let structure = sim::structure::Structure::from_entries(&entries);
+            // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
+            let mut made_kinds = acts::loaded(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -8528,6 +8779,67 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    // A form's things made where its body stands (#6520): E4's makes and G2's rule on the town, off
+                    // the clock, as a set-down's; flat things only, so no walkers' maps.
+                    CheckJob::Make(job) => {
+                        let (key, a) = *job;
+                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
+                            Ok(s) => (s, false),
+                            Err(s) => (s, true),
+                        };
+                        let needed = snapshot
+                            .map
+                            .as_ref()
+                            .map_or(edited, |m| edited.max(m.version))
+                            .max(a.planned);
+                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let ground = buildsafe::open_ground(&copy);
+                        // Each kind as the world's header pins it, read as the one loaded here of its plain name.
+                        for k in &a.kinds {
+                            if made_kinds.get(k.as_str()).is_none()
+                                && let Some(n) = made_kinds.admits().into_keys().find(|n| {
+                                    replica::world_model::plain(n)
+                                        == replica::world_model::plain(k.as_str())
+                                })
+                            {
+                                made_kinds.also_named(k.as_str(), &n);
+                            }
+                        }
+                        let checked = match &mut set_downs {
+                            _ if late || copy.version() < needed => Err(Refusal {
+                                name: "edit.stale",
+                                detail: if late {
+                                    "the bodies at the job's tick were not built in time".into()
+                                } else {
+                                    "the published copy has not reached the map basis".into()
+                                },
+                            }),
+                            Some((rules, mint)) => {
+                                let souls = buildsafe::souls(&copy, &kinds);
+                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                let t = town.on(&copy, ground, false);
+                                crate::setdown::check_makes(
+                                    &a,
+                                    &copy,
+                                    t,
+                                    rules,
+                                    &made_kinds,
+                                    mint,
+                                    &bodies,
+                                    &snapshot.classes,
+                                    souls,
+                                )
+                            }
+                            None => Err(Refusal {
+                                name: "setdown-off",
+                                detail: String::new(),
+                            }),
+                        };
+                        if events.send(Event::Made(Box::new((key, checked)))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     // A crew's take or seating (0.135 A2): the walkers' maps from its part, as a set-down's.
                     CheckJob::Part(job) => {
                         let (r, planned) = *job;
@@ -8659,7 +8971,7 @@ fn edit_checker(
                         Some(c) => {
                             world.creator = c;
                             let mut e = e;
-                            buildsafe::with_buildings(&mut e, &entries, &world.kinds)
+                            buildsafe::with_buildings(&mut e, &entries, &world.kinds, copy.tree())
                                 .and_then(|parts| {
                                     buildsafe::stand_as_kinds(
                                         &mut e, &entries, &structure, &parts,
@@ -9024,6 +9336,57 @@ mod tests {
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
+    /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
+    /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
+    #[test]
+    fn synced_to_never_passes_a_tick_not_yet_sent() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let tick = |to: Micros| Tick {
+            inputs: None,
+            record: Some(vec![1]),
+            replies: Vec::new(),
+            started: None,
+            handed: None,
+            parts: Vec::new(),
+            words: 0,
+            bare: Vec::new(),
+            ran: None,
+            size: 1,
+            to: Some(to),
+        };
+        let progress: SyncedProgress = (
+            Arc::new(AtomicI64::new(Micros::MIN)),
+            Arc::new(AtomicI64::new(Micros::MIN)),
+        );
+        let said = || progress.1.load(Ordering::Acquire);
+        let (tx, rx) = channel();
+        let mut next = None;
+        // The clock sent the tick ending at 1.05 s, then raised its mark; the answers thread has not taken it yet.
+        tx.send(tick(1_050_000)).unwrap();
+        progress.0.store(1_050_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(
+            said(),
+            Micros::MIN,
+            "a tick in the queue holds the mark back"
+        );
+        assert!(next.is_some(), "and is kept for the next batch");
+        // Its batch sent: its end is said, and with nothing waiting, the clock's mark (no newer tick sent).
+        let t = next.take().unwrap();
+        pass_progress(&progress, &rx, &mut next, t.to);
+        assert_eq!(said(), 1_050_000);
+        // Still ticks with no record (none sent): the clock's mark is passed once no tick waits.
+        progress.0.store(1_200_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(said(), 1_200_000);
+        // A tick sent while a batch was on the disk: the batch's end is said, never the clock's past the waiting tick.
+        tx.send(tick(1_300_000)).unwrap();
+        progress.0.store(1_300_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, Some(1_250_000));
+        assert_eq!(said(), 1_250_000);
+        assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
     #[test]
     fn k2_a_links_id_is_reserved_at_intake() {
         let id = |n| Id::new(Scope([0x42; 16]), n).unwrap();

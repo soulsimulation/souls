@@ -131,7 +131,8 @@
    ["indoors", "1 when a room is among the body's parents in the world's tree, else 0"]
   ],
   "optional": [
-   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"]
+   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"],
+   ["past", "frame field: 1 when the new camera filmed the past (a rewind, a moment's link, a track), the Soul alone without the present's facts (#5365), else 0"]
   ]
  },
  "derived": {
@@ -1486,6 +1487,54 @@
     {"t": 200, "who": "f", "cmd": ["together", "leave", "oral-story-circle"]},
     {"t": 205, "who": "e", "cmd": ["act", "dance", "for=20s"], "event": "solo"},
     {"t": 210, "who": "d", "cmd": ["act", "sit:@bench"]}
+   ]
+  },
+  {
+   "n": 50,
+   "id": "broadcast-events-hamlet",
+   "set": "tuning",
+   "kind": "broadcast.events",
+   "world": "hello-hamlet",
+   "souls": ["a", "b", "c", "d"],
+   "camera": {"mode": "broadcast"},
+   "shape": "landscape",
+   "light": "day",
+   "length_s": 180,
+   "space": "outdoors",
+   "provokes": [],
+   "why": "Eventful Souls (#6510): three minutes of Broadcast in the quiet hamlet with four Souls. Two talk on the lane for most of it (tier 1) while things change near the other two: the creator places a thing beside them, a Soul switches on a light the creator set beside it, the creator places a second thing beside the two talking (the camera waits for their close), and the light is switched off. Each change is a published fact (a thing added, a state field changed); `events` gives each its Souls, its time and its tier, for score.mjs `scoreRundown`.",
+   "gap": "The creator is not a Soul: its steps (`who: \"creator\"`) are the creator client's `batch` (v2/client/src/creator/souls-god.mjs), paired once per world by run.mjs; `{ground}` is the world's open ground, and a `capture` key of a batch is the name of one of its places (its `names`).",
+   "events": [
+    {"name": "talk", "tier": 1, "souls": ["c", "d"], "from": 5, "to": 160},
+    {"name": "placed", "tier": 2, "souls": ["a", "b"], "from": 25, "to": 37},
+    {"name": "lamp-on", "tier": 2, "souls": ["b"], "from": 60, "to": 70},
+    {"name": "placed-by-talk", "tier": 2, "souls": ["c", "d"], "from": 100, "to": 112},
+    {"name": "lamp-off", "tier": 2, "souls": ["b"], "from": 135, "to": 145}
+   ],
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:0,0", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:2,1", "gait=run", "--wait"]},
+    {"who": "c", "cmd": ["act", "walk:14,-2", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["act", "walk:15.5,-3", "gait=run", "--wait"]},
+    {"who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:bollard_light\",\"in\": \"{ground}\",\"at\": [3.6, 0, 1],\"title\": \"reel light\"}]"], "capture": {"lamp": "1"}},
+    {"who": "d", "cmd": ["converse", "start", "$c", "Hello."]},
+    {"who": "c", "cmd": ["wait", "15"], "capture": {"conv": "conversation"}},
+    {"who": "c", "cmd": ["converse", "accept", "{conv}"]}
+   ],
+   "steps": [
+    {"t": 5, "who": "d", "cmd": ["converse", "say", "{conv}", "The lane is quiet today."], "event": "talk"},
+    {"t": 14, "who": "c", "cmd": ["converse", "say", "{conv}", "Quiet until someone builds."]},
+    {"t": 25, "who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:pruning_shrub\",\"in\": \"{ground}\",\"at\": [-1.5, 0, 2.5],\"title\": \"reel shrub\"}]"], "event": "placed"},
+    {"t": 32, "who": "d", "cmd": ["converse", "say", "{conv}", "Something new by the cottage."]},
+    {"t": 45, "who": "c", "cmd": ["converse", "say", "{conv}", "I saw it go up."]},
+    {"t": 60, "who": "b", "cmd": ["act", "switch_on:{lamp}"], "event": "lamp-on"},
+    {"t": 72, "who": "d", "cmd": ["converse", "say", "{conv}", "The light is on now."]},
+    {"t": 86, "who": "c", "cmd": ["converse", "say", "{conv}", "It makes the lane warmer."]},
+    {"t": 100, "who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:pruning_shrub\",\"in\": \"{ground}\",\"at\": [16, 0, -0.5],\"title\": \"reel shrub by the lane\"}]"], "event": "placed-by-talk"},
+    {"t": 115, "who": "d", "cmd": ["converse", "say", "{conv}", "And one more beside us."]},
+    {"t": 125, "who": "c", "cmd": ["converse", "say", "{conv}", "The creator is busy."]},
+    {"t": 135, "who": "b", "cmd": ["act", "switch_off:{lamp}"], "event": "lamp-off"},
+    {"t": 148, "who": "d", "cmd": ["converse", "say", "{conv}", "Good night, light."]}
    ]
   }
  ]

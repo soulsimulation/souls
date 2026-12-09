@@ -93,6 +93,8 @@ export class WorldTour {
   constructor(views: readonly TourView[], seed?: number) { this.views = views; if (seed !== undefined) this.next = rng(seed); }
   reset() { this.move = null; this.from = null; this.last = null; this.recentViews = []; this.recentTypes = []; this.count = 0; this.run = 0; }
   get current() { return this.move; }
+  /** #6511: a new list of views (the found views are remade as Souls move); the move running keeps its own view. */
+  setViews(views: readonly TourView[]) { if (views.length) this.views = views; }
 
   private weight(v: TourView, daylight: number | null) {
     const night = daylight !== null && daylight < .3, golden = daylight !== null && daylight >= .3 && daylight < .65;

@@ -777,3 +777,179 @@ fn a_stored_worlds_load_is_read_from_its_entries_at_each_cut() {
         );
     }
 }
+
+/// One `entry` placed at the yard's middle, then turned by `turn` and raised `lift` µm: the town, its ground and the
+/// thing.
+fn posed(label: &str, entry: Json, turn: Quat, lift: i64) -> (Town, Id, Id) {
+    use replica::effects::{
+        Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+    };
+    use replica::pose::Pose;
+    use replica::world_model::Audience;
+    let p = Placed {
+        name: label.into(),
+        entry,
+        at: [0, 0],
+    };
+    let (t, ground, ids) = yard(&[p], [-8000, -8000, 8000, 8000]);
+    let mut tree = t.tree.frozen();
+    let n = tree.node(tree.handle(ids[0]).unwrap()).unwrap();
+    let old = n.place().unwrap();
+    let frame = Frame {
+        node: n.parent().unwrap(),
+        slot: n.slot(),
+    };
+    let part = Part::of_effects(
+        t.doors.header.hash().to_bytes(),
+        vec![Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 1,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ids[0],
+            },
+            body: EffectBody::Changes(vec![ChangeRec {
+                change: Change::Reparent {
+                    node: ids[0],
+                    from: frame,
+                    pose: Pose {
+                        frame,
+                        position: Vec3::new(0, lift, 0),
+                        orientation: turn,
+                        support: old.support,
+                    },
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }],
+    )
+    .unwrap();
+    tree.apply(&t.doors.header, &part).unwrap();
+    (Town::new(tree, ground, t.doors).unwrap(), ground, ids[0])
+}
+
+#[test]
+fn posed_low_boxes_keep_collision_and_only_actual_horizontal_walking_tops() {
+    let roll = |angle| {
+        let [w, _, y, _] = Quat::from_yaw_mdeg(angle).unwrap().parts();
+        Quat::new(w, 0, 0, y).unwrap()
+    };
+    for (label, entry, turn, lift, expected) in [
+        (
+            "oblique",
+            kit_box("fixed", [2000, 150, 2000]),
+            roll(2000),
+            0,
+            None,
+        ),
+        (
+            "level",
+            kit_box("fixed", [2000, 150, 2000]),
+            Quat::IDENTITY,
+            0,
+            Some(150_000),
+        ),
+        (
+            "carryable",
+            load_box("load", [2000, 200, 2000]),
+            Quat::IDENTITY,
+            0,
+            None,
+        ),
+        (
+            "quarter",
+            kit_box("fixed", [150, 2000, 2000]),
+            roll(90_000),
+            75_000,
+            Some(150_000),
+        ),
+    ] {
+        let (town, ground, thing) = posed(label, entry, turn, lift);
+        let scene = sim::ground::scene::Scene::of(&town.tree, ground).unwrap();
+        assert_eq!(scene.solids.len(), 1, "{label}: collision row retained");
+        let projected = replica::kinds::solid::now(
+            town.tree
+                .node(town.tree.handle(thing).unwrap())
+                .unwrap()
+                .fields(),
+            Vec3::new(0, lift, 0),
+            turn,
+        )
+        .unwrap();
+        assert_eq!(
+            scene.solids[0].ring, projected[0].ring,
+            "{label}: exact collision ring"
+        );
+        assert_eq!(
+            (scene.solids[0].y0, scene.solids[0].y1),
+            (projected[0].y0, projected[0].y1),
+            "{label}: exact collision band"
+        );
+        assert_eq!(
+            scene.tops.first().map(|s| s.y),
+            expected,
+            "{label}: only real admitted faces"
+        );
+        let x = if label == "quarter" { -1000 } else { 0 };
+        assert_eq!(
+            stood(&town, ground, id(3), x, 0).map(|b| b.pose.position.y),
+            expected,
+            "{label}: cut and standing height agree"
+        );
+    }
+}
+
+/// #6493: a low, wide, fixed box turned to any yaw, or tilted by less than 1/1024, is stood on at its top: its top
+/// is its collision box's own ring, so the walk cut and the terrain's tops agree whatever the rounding. At 15°, 37°
+/// and 45° most box sizes round a corner added from two turned half-axes 1 µm off one turned whole.
+#[test]
+fn a_low_box_turned_to_any_yaw_or_barely_tilted_is_stood_on() {
+    let tiny = {
+        let [w, _, y, _] = Quat::from_yaw_mdeg(1).unwrap().parts();
+        Quat::new(w, 0, 0, y).unwrap()
+    };
+    let mut turns: Vec<(String, Quat)> = [15_000, 37_000, 45_000, 123_456]
+        .map(|y| (format!("yaw {y}"), Quat::from_yaw_mdeg(y).unwrap()))
+        .to_vec();
+    turns.push((
+        "yaw 37000, tilt 1".into(),
+        Quat::from_yaw_mdeg(37_000).unwrap().then(tiny).unwrap(),
+    ));
+    for size in [
+        [2000, 150, 2000],
+        [2400, 150, 1500],
+        [3000, 120, 1300],
+        [1800, 150, 1600],
+    ] {
+        for (turn_label, turn) in &turns {
+            let label = format!("{size:?} {turn_label}");
+            let (town, ground, thing) = posed(&label, kit_box("fixed", size), *turn, 0);
+            let scene = sim::ground::scene::Scene::of(&town.tree, ground).unwrap();
+            let fields = town
+                .tree
+                .node(town.tree.handle(thing).unwrap())
+                .unwrap()
+                .fields();
+            let collision = replica::kinds::solid::now(fields, Vec3::ZERO, *turn).unwrap();
+            let top = collision[0].y1;
+            assert!(
+                (size[1] * 1000..size[1] * 1000 + 100).contains(&top),
+                "{label}: top {top}"
+            );
+            assert_eq!(
+                scene.tops.iter().map(|s| s.y).collect::<Vec<_>>(),
+                vec![top],
+                "{label}: its top is a terrain top"
+            );
+            assert_eq!(
+                stood(&town, ground, id(3), 0, 0).map(|b| b.pose.position.y),
+                Some(top),
+                "{label}: stood on, not kept off"
+            );
+        }
+    }
+}

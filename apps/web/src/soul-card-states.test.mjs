@@ -29,11 +29,11 @@ test('Connected: status button, place, the now line with its age, message box + 
  assert.doesNotMatch(t,/Reconnect|This mind|Activity|Agent access|one-use|Copy start prompt|Standing around|tired/);
  assert.doesNotMatch(html,/data-link-details/,'details closed by default');
 });
-test('Connected, details open: holder, Disconnect, Pair another session with the window-code prompt and Copy',()=>{
+test('Connected, details open: holder, Disconnect, Pair another session with the prompt, which names no command, and Copy',()=>{
  const html=card('connected-open'),t=text(html);
  assert.match(html,/aria-expanded="true"/);assert.match(html,/data-caret="up"/);assert.match(t,/Held by your agent/);assert.match(t,/eden-agent 1\.9\.16 · paired \d\d:\d\d · listening now/);
  assert.match(t,/Disconnect/);assert.match(t,/Pair another session/);assert.match(t,/approving it disconnects the current one/);
- assert.match(t,/pair-soul "s_7f3mickey" --for K7QX-M2PA/);assert.match(t,/Copy prompt/);assert.ok(has.box(html),'the message box stays');
+ assert.match(t,/carry on with my Soul "Mickey" in Eden 2026\. It already exists: do not make another\./);assert.doesNotMatch(t,/soul\.mjs|\bnode\b/);assert.match(t,/Copy prompt/);assert.ok(has.box(html),'the message box stays');
 });
 test('Connected idle: the reflex word in the dim slot, still Connected',()=>{
  const t=text(card('connected-idle'));assert.match(t,/Connected · dozing by the pond/);assert.match(t,/40 min ago/);

@@ -129,7 +129,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   recovers the chain from this disk (the spool's head, its objects and `kept/`) and serves viewers without waiting on
   the store, with the exact bytes they were shown; only a chain the machine did not write (no `stream-backup/`) is
   read from the store, and what it reads is kept. Do not delete `stream-backup/` on a running machine. A stop
-  (SIGTERM) and a sleep give the backup up to 8 s and 3 s to catch up first.
+  (SIGTERM) and a sleep give the backup up to 8 s and 3 s to catch up first. A stop also first writes the history's
+  open window to the archive store (#5731). After the backup's drain it waits at most 2 s for that, within the stop's
+  9.5 s, so an archiver that never opened or has stopped on an error costs the full 2 s. The journal then says
+  `worldd: the history's last window is written before the stop`, or `… is not written before the stop`.
 - **Old stream pieces left in the store** (#4954). Generations before the previous one are deleted from the store by
   their own thread (`stream-cleanup`, its own store client), handed over at the first rollover or restart at least 10
   minutes after they close, and deleted only once the store holds the current chain's head (a backup pass begun after

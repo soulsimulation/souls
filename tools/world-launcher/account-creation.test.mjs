@@ -21,7 +21,7 @@ test('account creation caps use verified owner, survive restart, serialize concu
   writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${origin}`,
     `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${preload}`, ''].join('\n'));
   let launcher;
-  const open = () => openLauncher({ port: P0 + 2, range: [P0, P0 + 1], dataDir, templatesDir, authEnvFile: envFile, publicOrigin: origin, eager: 0, idleMs: 0, maxWorldsPerAccount: 2, log: () => {} });
+  const open = () => openLauncher({ port: P0 + 2, range: [P0, P0 + 1], dataDir, templatesDir, authEnvFile: envFile, publicOrigin: origin, eager: 0, oldEngine: true, idleMs: 0, maxWorldsPerAccount: 2, log: () => {} });
   const post = async (name, subject, extra = {}, ip = '192.0.2.1') => fetch(`${origin}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await keys.sign(subject)}`, 'x-forwarded-for': ip }, body: JSON.stringify({ name, ...extra }) });
   const sql = fn => { const db = new DatabaseSync(join(dataDir, 'accounts.sqlite')); try { return fn(db); } finally { db.close(); } };
   try {

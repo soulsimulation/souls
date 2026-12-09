@@ -58,12 +58,19 @@ canary_back() {
   tail -15 "$data/logs/$(kj handover.canary).log" 2>/dev/null || true
   exit 1
 }
+# #6555: Caddy answers /mars-assets/* from the blobs folder before the launcher; restage what the live release changed
+# there (deploy/blobs-follow.mjs). Production only; a failure is said and never stops or rolls back an activation.
+follow_blobs() {
+  [ "$STAGE" = production ] || return 0
+  node "$1/tools/world-launcher/deploy/blobs-follow.mjs" "$1/mars-web" || echo "WARNING blobs-follow failed: /mars-assets may serve older files than $1"
+}
 rollback() {
   local prev; prev="$(readlink "$ROOT/$STAGE.previous" 2>/dev/null || true)"
   [ -n "$prev" ] || { echo "no $STAGE.previous to roll back to"; exit 1; }
   point "$prev" "$ROOT/$STAGE"
   echo "rolling back to $prev ($MODE)"
   if ! activate "$MODE"; then echo "reload rollback incomplete: restarting"; restart_unit; fi
+  follow_blobs "$prev"
   echo "rolled back to $prev"; exit 1
 }
 
@@ -82,4 +89,5 @@ for slug in $(node -e 'const d=require(process.argv[1]);for(const w of (Array.is
   ok=0; for i in $(seq 1 90); do if curl -fsS -m 5 "http://127.0.0.1:$port$base/w/$slug/v1/config" >/dev/null 2>&1; then ok=1; break; fi; sleep 1; done
   if [ "$ok" = 1 ]; then echo "world $slug boots"; else echo "world $slug FAILED to boot on $BUILD"; tail -15 "$data/logs/$slug.log" 2>/dev/null || true; rollback; fi
 done
+follow_blobs "$REL"
 echo "activated $BUILD on $STAGE by $MODE in $(( $(date +%s) - t0 )) s"

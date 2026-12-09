@@ -1,8 +1,9 @@
 // A greeting's bow on the old page (#4456, #4482): the engine starts each member's 1.15 s bow the tick the members finish
 // walking to their places. Drawn through the replay path (HumanViews.setFrame) with the replay's own walk weight
 // (walk-ease.ts): the bow is drawn while the walk eases out, its arc goes on through a take window that begins inside
-// it with no history, and when it ends, before its 2.5 s arc has come back up, the
-// body rises over BOW_RETURN instead of snapping upright in one frame (0.30 m of head travel in 50 ms before).
+// it with no history (its age and return from the take's gesture record, #5624), and when it ends, before its 2.5 s arc
+// has come back up, the body rises over BOW_RETURN instead of snapping upright in one frame (0.30 m of head travel in
+// 50 ms before).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -11,8 +12,9 @@ import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {gaitSegments,walkWeightAt} from '../../../mars/viewer/app/engine-view/walk-ease.ts';
 import {POS_Q,type PoseSample} from '../../../mars/viewer/engine/take/types.ts';
+import {GESTURE_SPAN_TAIL} from '../src/v2-engine/takes.ts';
 
-const DT=.05,BOW=23;
+const DT=.05,BOW=23,tail=Math.round(GESTURE_SPAN_TAIL/1e6/DT);
 async function views(){
  const source=readFileSync(new URL('../../../mars/viewer/public/modular/environment/animated-casual.glb',import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;
@@ -39,7 +41,10 @@ async function afterWalk(act:string,lag:number){
   const x=xAt(k),w=walkWeightAt(seg,k,DT),speed=Math.abs(xAt(k+3)-xAt(k-3))/(6*DT),bowing=k>=start&&k<start+BOW;
   const f={id,p:[x,0,0],yaw:0,walk:w,walkDist:x,speed,activity:bowing?act:speed>.3?'walk':'idle',
    // the page's live take windows are 10 ticks: one that begins inside the bow, or after it, carries no history
-   ...(bowing?{...(k-start<10?{activityAge:(k-start)*DT}:{}),partner:other}:{})} as SampledHuman;
+   ...(bowing?{...(k-start<10?{activityAge:(k-start)*DT}:{}),partner:other}:{}),
+   // #5624: what every window does carry, the take's record of the newest one-off gesture (takes.ts gestureSpanRec),
+   // from its start until GESTURE_SPAN_TAIL after its end: the bow's age and its return come from it and the clock
+   ...(k>=start&&k<start+BOW+tail?{gestureSpan:{activity:act,start:start*DT*1e6,end:(start+BOW)*DT*1e6},gestureSpanTime:k*DT*1e6}:{})} as SampledHuman;
   const g={id:other,p:[stopAt+1.5,0,0],yaw:Math.PI,walk:0,walkDist:0,activity:'idle'} as SampledHuman;
   v.setFrame([f,g],k*DT);v.render(1);
   const b=v.bones(id)[id] as unknown as {head:number[];arms:{palm:number[]}[]};

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {WorldModel} from '@souls/world-compiler';
 import {tmpdir} from 'node:os';
-const {build} = createRequire(new URL('../../../mars/viewer/package.json', import.meta.url))('esbuild');
+const {build} = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('esbuild');
 
 test('ghost previews require the caller’s authenticated loader and cannot repaint after ownership clears', async t => {
   const scratch = process.env.SAFETY_ISOLATION_TMP ?? tmpdir();

@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const root=process.cwd(),run=root+'/.e2e/runs/soulfocus-transient-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const origin='http://127.0.0.1:4967',baselinePin='562870fa',id='7d411406-a83c-4a69-a0f9-0baf94082190';
 if(!process.env.SIM_SAVED_REQUESTS){console.log('skip: set SIM_SAVED_REQUESTS to the saved p0 receipts (EXACT-SAVED-REQUESTS.json, not in the repo)');process.exit(0);}
 const saved=JSON.parse(readFileSync(process.env.SIM_SAVED_REQUESTS,'utf8')),classroom=saved.find(r=>r.requestId===id).receipt;

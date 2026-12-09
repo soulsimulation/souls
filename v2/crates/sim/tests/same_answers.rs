@@ -30,8 +30,13 @@ use std::fmt::Write;
 /// no walk, spot, passage or place to stand changed. Before: d70a15d3... Re-pinned by #6183: where the straight
 /// stretch from the first aim to the second would leave its piece, only the second aim moves, and an aim beside a
 /// portal's end where something stands keeps 1 m off it rather than going to the middle. Of 1,237 answers, 6 routes
-/// differ, each only in its first line and waypoints (none with those left out). Before: a0d8b317...
-const BEFORE: &str = "ac8927c2aa607aa75812810d808838de273a2684a4ee163b0d285332115162b3";
+/// differ, each only in its first line and waypoints (none with those left out). Before: a0d8b317... Re-pinned by
+/// #6817: a link's end on the open ground stands on the dry ground a body lands on, at the height of the tops there. Of
+/// 1,237 answers, 9 routes are 8 to 9 mm longer (their `length` only) and 7 walks 9 mm longer; no spot, passage, place
+/// to stand or hop changed. Before: ac8927c2...
+/// Re-pinned by #6717: the start's and the goal's legs are weighed by the line inside their piece, not straight
+/// (alone on ac8927c2: 6 routes differ, each over the same number of patches and links). Before: b4ecf5d9...
+const BEFORE: &str = "3018d403b1fe63fe99705044a0b2f65f924bb5189581894f8d0d911b78d24908";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {

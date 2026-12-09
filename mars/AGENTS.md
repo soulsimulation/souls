@@ -24,9 +24,6 @@ From the repo root:
 
 ```sh
 pnpm test:mars                                   # engine suite (node --test engine/test/*.test.ts)
-pnpm --filter mars-campus-viewer test            # deploy/*.test.mjs
 pnpm --filter mars-campus-viewer typecheck
 pnpm --filter mars-campus-viewer lint
-pnpm --filter mars-campus-viewer e2e             # Playwright; see viewer/e2e/README.md
-pnpm test:mars:release                           # full gate (lint, tests, tsc, e2e, take and determinism checks)
 ```

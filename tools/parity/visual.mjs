@@ -59,7 +59,7 @@ function inspectView() {
 
 export async function captureVisual({root,oldUrl,candidateUrl,poses,outDir,setHour,timeout=180000,sampleHours=true}) {
   safeLocalUrl(oldUrl);safeLocalUrl(candidateUrl);mkdirSync(outDir,{recursive:true});
-  const {chromium}=createRequire(resolve(root,'mars/viewer/package.json'))('@playwright/test');
+  const {chromium}=createRequire(resolve(root,'apps/web/package.json'))('@playwright/test');
   const release=await chromeLease('parity');let browser;
   const stop=()=>{void Promise.resolve(browser?.close()).finally(()=>{release();process.exit(130);});};
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
