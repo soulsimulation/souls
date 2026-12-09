@@ -1506,10 +1506,10 @@ struct Clock {
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
-    /// The crews' lifts and landings of one tick prepared and written together, as one part with one map (#7128):
-    /// each such part's lifts and landings, by the activity of its first.
+    /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
+    /// part's lifts, by the activity of its first.
     together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
-    /// The crews whose lift or landing is prepared alone next: its part written together with others was refused.
+    /// The crews whose lift is prepared alone next: its part written together with others was refused.
     alone: BTreeSet<Id>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
     ways: Option<Sender<engine::WayAsk>>,
@@ -1930,39 +1930,18 @@ type PartChecked = (
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
-    maps: buildsafe::PreparedMaps,
+    /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
+    maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
     souls: Vec<sim::edit::safety::Who>,
     /// The bodies the guard does not judge: a lift's or landing's own carriers (#7128), [`crew_holders`].
     holders: BTreeSet<Id>,
 }
 
-/// The bodies holding the load of a crew's lift or landing (#7128): the members of each crew its entries are on.
-/// The guard does not judge them for it: a holder stands where it holds, and steps out of the load's footprint once it
-/// is down, as before. A take or seating has none.
-fn crew_holders(tree: &replica::tree::Tree, r: &crate::assembly::Ready) -> BTreeSet<Id> {
-    use crate::assembly::Step;
-    if !matches!(
-        r.step,
-        Step::GenericLift | Step::GenericLanding | Step::Together
-    ) {
-        return BTreeSet::new();
-    }
-    let crews: BTreeSet<Id> = std::iter::once(r.activity)
-        .chain(r.effects.iter().map(|e| e.envelope.node))
-        .collect();
-    crews
-        .into_iter()
-        .flat_map(|crew| {
-            tree.links_at(crew)
-                .iter()
-                .filter(|e| tree.ty(e).as_str() == replica::activity::MEMBER)
-                .filter_map(|e| tree.link(e.link))
-                .filter(|(_, ends, _, _)| ends[1] == crew)
-                .map(|(_, ends, _, _)| ends[0])
-                .collect::<Vec<_>>()
-        })
-        .collect()
+/// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
+/// ([`crate::assembly::Ready::holders`]). A body that joins the crew later is judged.
+fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
+    r.holders.iter().copied().collect()
 }
 
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
@@ -3321,11 +3300,10 @@ impl Clock {
                     continue;
                 }
             }
-            // #7128: a tick's lifts and landings are prepared and written as one part, so no one of them makes the
-            // others' maps stale; one that part refused is prepared alone.
-            if matches!(r.step, Step::GenericLift | Step::GenericLanding)
-                && !self.alone.remove(&r.activity)
-            {
+            // #7128: a tick's lifts are prepared and written as one part, so no one of them makes the others' maps
+            // stale; one that part refused is prepared alone. A lift only takes a load off the ground; a landing,
+            // which puts one down, is judged alone, with only its own holders not judged.
+            if r.step == Step::GenericLift && !self.alone.remove(&r.activity) {
                 together.push(r);
                 continue;
             }
@@ -3337,6 +3315,7 @@ impl Clock {
                 activity: together[0].activity,
                 step: Step::Together,
                 effects: together.iter().flat_map(|r| r.effects.clone()).collect(),
+                holders: together.iter().flat_map(|r| r.holders.clone()).collect(),
             };
             self.together.insert(r.activity, together);
             self.part_job(r);
@@ -3368,7 +3347,7 @@ impl Clock {
         }
     }
 
-    /// Several crews' lifts and landings written as one part (#7128), or refused. Written, each is told to the engine
+    /// Several crews' lifts written as one part (#7128), or refused. Written, each is told to the engine
     /// and its intent answered with its own entries. Refused, each is prepared again: alone, unless only the walkers'
     /// maps went stale, so the one that cannot be written is found and the others are written.
     fn together_written(
@@ -3444,9 +3423,10 @@ impl Clock {
             engine::Engine::lift_from(&mut r.effects, now);
             let mut checked = checked;
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
-                && let Err(e) = b.check_map(&pm.maps)
+                && let Some(maps) = &pm.maps
+                && let Err(e) = b.check_map(maps)
             {
-                kept.push(std::mem::take(&mut pm.maps.surfaces));
+                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
@@ -3458,7 +3438,7 @@ impl Clock {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                 bodies.retain(|w| !pm.holders.contains(&w.body));
                 if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
-                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }
             }
@@ -3472,7 +3452,7 @@ impl Clock {
                 && let Some(reason) = members.iter().find_map(|m| engine.ready_current(m).err())
             {
                 if let Ok(Some(pm)) = &mut checked {
-                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
                 checked = Err(reason.into());
             }
@@ -3481,9 +3461,10 @@ impl Clock {
                 .as_ref()
                 .ok()
                 .and_then(|m| m.as_ref())
-                .map(|m| Arc::clone(&m.maps.part));
+                .and_then(|m| m.maps.as_ref())
+                .map(|m| Arc::clone(&m.part));
             let done = checked.and_then(|pm| {
-                let maps = pm.map(|pm| pm.maps);
+                let maps = pm.and_then(|pm| pm.maps);
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -3546,7 +3527,15 @@ impl Clock {
                 continue;
             }
             let written = done.is_ok();
-            // #7128: a landing refused for the bodies in its way waits for them, said by the world.
+            // #7128: a landing refused for the bodies in its way waits for them, said by the world; one refused for
+            // anything else is set down on the clock, as before.
+            if let Err(refused) = &done
+                && refused.unsafe_bodies.is_empty()
+                && r.step == crate::assembly::Step::GenericLanding
+                && let Some(e) = self.engine.as_mut()
+            {
+                e.landing_unmapped(r.activity);
+            }
             if let Err(refused) = &done {
                 let said = self.engine.as_mut().map_or_else(
                     || Ok(Vec::new()),
@@ -3575,7 +3564,7 @@ impl Clock {
                     // A lift or landing written without prepared maps (its holder's place left in its footprint)
                     // goes to the walkers whole, as an ordinary part does.
                     let town = town.or_else(|| {
-                        let generic = !crew_holders(self.replica.tree(), &r).is_empty();
+                        let generic = !crew_holders(&r).is_empty();
                         generic.then(|| Arc::clone(&part))
                     });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
@@ -9164,7 +9153,7 @@ fn edit_checker(
                                     e.envelope.sequence = copy.version() + k as u64;
                                 }
                                 // G2's rule on the seating as walkers see it, its guard kept for the commit.
-                                let holders = crew_holders(copy.tree(), &r);
+                                let holders = crew_holders(&r);
                                 let mut souls = buildsafe::souls(&copy, &kinds);
                                 souls.retain(|w| !holders.contains(&w.body));
                                 let mut bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
@@ -9192,27 +9181,42 @@ fn edit_checker(
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
+                                    let p = Arc::new(p);
+                                    let refused = |e: Refused| Refusal {
+                                        name: e.name,
+                                        detail: e.detail,
+                                    };
                                     let maps = match buildsafe::PreparedMaps::prepare_part(
                                         &copy,
-                                        Arc::new(p),
+                                        Arc::clone(&p),
                                         source,
                                         &snapshot.movers,
                                     ) {
-                                        Ok(maps) => maps,
+                                        Ok(maps) => Some(maps),
                                         // #7128: a landing's own holder left inside its footprint has no place on
-                                        // the prepared ground; the part is written and the walkers' ground rebuilt
-                                        // from it, which steps the holder out, as a set-down's always was.
+                                        // the prepared ground. When every body off it is a holder (the ground is
+                                        // prepared for the others), the part is written without prepared maps,
+                                        // judged again at its commit, and the walkers' ground rebuilt from it,
+                                        // which steps the holder out, as a set-down's always was.
                                         Err(e)
                                             if e.name == "off-surface" && !holders.is_empty() =>
                                         {
-                                            return Ok(None);
+                                            let others: Vec<_> = snapshot
+                                                .movers
+                                                .iter()
+                                                .filter(|m| !holders.contains(&m.moved.id))
+                                                .cloned()
+                                                .collect();
+                                            buildsafe::PreparedMaps::prepare_part(
+                                                &copy,
+                                                Arc::clone(&p),
+                                                source,
+                                                &others,
+                                            )
+                                            .map_err(refused)?;
+                                            None
                                         }
-                                        Err(e) => {
-                                            return Err(Refusal {
-                                                name: e.name,
-                                                detail: e.detail,
-                                            });
-                                        }
+                                        Err(e) => return Err(refused(e)),
                                     };
                                     Ok(Some(PartMaps {
                                         maps,

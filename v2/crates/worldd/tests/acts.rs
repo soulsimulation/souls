@@ -3204,8 +3204,9 @@ fn sealed() -> Vec3 {
 }
 
 /// Two posts at far corners of the open ground. A world with no terrain has open ground only over the squares its
-/// things' boxes span (`sim::ground::OpenGround::squares`): without them, a crew lifting the plank at that edge takes
-/// the square under its own carriers away, and its lift, now judged with the walkers' maps (#7128), would bury them.
+/// things' boxes span (`sim::ground::OpenGround::squares`): without them, lifting the plank, the one box over its
+/// square, takes that square from under the Souls standing on it, and the lift, now judged with the walkers' maps
+/// (#7128), is refused `edit.would-bury`.
 fn corner_posts(g: Id) -> Vec<(Id, Change)> {
     let int =
         |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);

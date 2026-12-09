@@ -474,6 +474,9 @@ pub struct Engine {
     /// Each crew's final landing prepared and waiting for its commit through the walkers' maps (#7128): the carry,
     /// its load at its track's last sample, kept until the landing is written or refused.
     carry_landings: BTreeMap<Id, Carry>,
+    /// Crews whose landing could not be prepared, or was refused for a reason other than bodies in its way (#7128):
+    /// set down on the clock as before this cut, never left hanging ([`Engine::landing_unmapped`]).
+    landings_unmapped: BTreeSet<Id>,
     /// The lifts and landings to commit through the walkers' maps, as a crew's takes and seatings are.
     carry_ready: Vec<crate::assembly::Ready>,
     /// The bodies each waiting landing was last said to wait for (`souls:landing-waiting`), said again only when
@@ -1043,6 +1046,18 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
+fn carrying<V, W, X>(
+    carries: &BTreeMap<Id, V>,
+    commits: &BTreeMap<Id, W>,
+    landings: &BTreeMap<Id, X>,
+    activity: Id,
+) -> bool {
+    carries.contains_key(&activity)
+        || commits.contains_key(&activity)
+        || landings.contains_key(&activity)
+}
+
 /// Where `body` is for a join's reach (E106): the floor it is on and its point there (x, z µm). One standing is where it
 /// stands (`sim::index::place_of`); one resting in a seat or a standing slot is at its seat's slot point, on the floor
 /// the seat stands on (its place's `floor`). A seat that moves (a ride, a boat) is not where it was placed: one riding
@@ -1279,6 +1294,7 @@ impl Engine {
             answered: Vec::new(),
             carry_commits: BTreeMap::new(),
             carry_landings: BTreeMap::new(),
+            landings_unmapped: BTreeSet::new(),
             carry_ready: Vec::new(),
             landing_waits: BTreeMap::new(),
             goals: BTreeMap::new(),
@@ -1665,8 +1681,16 @@ impl Engine {
                 let resent = e
                     .members(activity)
                     .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
-                // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down.
-                if !resent && self.carries.contains_key(&activity) {
+                // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down. #7128:
+                // nor while its lift or landing is being written, so a landing's holders are the crew it was lifted by.
+                if !resent
+                    && carrying(
+                        &self.carries,
+                        &self.carry_commits,
+                        &self.carry_landings,
+                        activity,
+                    )
+                {
                     return Err(refusal("carry-lifted", show(activity)));
                 }
                 // #5372: anyone may join an open activity at a place or `any`, standing within its role's distance of
@@ -1710,8 +1734,12 @@ impl Engine {
             Verb::Accept => {
                 let offer = target("accept-needs-an-offer")?;
                 // 0.135 C5: nobody joins a crew's carry while its load is lifted; a replacement joins at a set-down.
-                if self.carries.contains_key(&offer)
-                    && e.offered(offer).is_some_and(|(k, _)| k.most > 2)
+                if carrying(
+                    &self.carries,
+                    &self.carry_commits,
+                    &self.carry_landings,
+                    offer,
+                ) && e.offered(offer).is_some_and(|(k, _)| k.most > 2)
                 {
                     return Err(refusal("carry-lifted", show(offer)));
                 }
@@ -2587,6 +2615,7 @@ impl Engine {
                         activity,
                         step: crate::assembly::Step::GenericLift,
                         effects,
+                        holders: self.holders(activity),
                     });
                     self.carry_commits
                         .insert(activity, (carry, Some((a.id, a.soul))));
@@ -3369,11 +3398,20 @@ impl Engine {
                 // #7128: at its track's end the load's landing is written with the walkers' maps, judged against
                 // the bodies as they stand then; until it is, the carry holds the load at its last sample.
                 // It is prepared on the tick before the track's end, so it is written as the track ends.
-                let end = self.carries.get(&a).and_then(|c| c.hoist).map(|h| h.t1);
+                // One that could not be prepared, or was refused for a reason other than bodies in its way, is set
+                // down on the clock as before (its recovery below), never left hanging.
+                let mapped = !self.landings_unmapped.contains(&a);
+                let end = self
+                    .carries
+                    .get(&a)
+                    .and_then(|c| c.hoist)
+                    .map(|h| h.t1)
+                    .filter(|_| mapped);
                 if end.is_some_and(|t1| now >= t1) {
                     let carry = self.carries.remove(&a).expect("carry checked above");
                     if let Err(error) = self.prepare_landing(tr, a, carry, now) {
                         eprintln!("worldd: a landing was not prepared: {error}");
+                        self.landings_unmapped.insert(a);
                     }
                     continue;
                 }
@@ -3402,10 +3440,12 @@ impl Engine {
                         let carry = self.carries.remove(&a).expect("a carry lowering");
                         if let Err(error) = self.prepare_landing(tr, a, carry, now) {
                             eprintln!("worldd: a landing was not prepared: {error}");
+                            self.landings_unmapped.insert(a);
                         }
                     }
                     Ok(false) => {}
                     Ok(true) => {
+                        self.landings_unmapped.remove(&a);
                         self.carries.remove(&a);
                         self.landed.insert(a);
                         self.unhold(a);
@@ -3438,6 +3478,7 @@ impl Engine {
                                 h.rest.0 = ground.unwrap_or(h.rest.0);
                             }
                             _ => {
+                                self.landings_unmapped.remove(&a);
                                 self.carries.remove(&a);
                                 self.unhold(a);
                                 let_go(
@@ -4313,6 +4354,7 @@ impl Engine {
                 activity,
                 step: crate::assembly::Step::Retired,
                 effects,
+                holders: Vec::new(),
             }),
             _ => self.kept_word(tree, activity, part, now, by)?,
         }
@@ -5446,6 +5488,7 @@ impl Engine {
             activity,
             step: crate::assembly::Step::Laid,
             effects,
+            holders: Vec::new(),
         });
         Ok(())
     }
@@ -5682,9 +5725,27 @@ impl Engine {
             activity,
             step: crate::assembly::Step::GenericLanding,
             effects,
+            holders: self.holders(activity),
         });
         self.carry_landings.insert(activity, carry);
         Ok(())
+    }
+
+    /// The bodies holding crew `activity`'s load (#7128): its members, who cannot change while it carries
+    /// ([`carrying`]).
+    fn holders(&self, activity: Id) -> Vec<Id> {
+        self.activities
+            .members(activity)
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.body)
+            .collect()
+    }
+
+    /// A landing refused for a reason other than bodies in its way (#7128: no ground, a stale map past its retries,
+    /// no checker): set down on the clock from then, as before this cut, so a load never hangs at its track's end.
+    pub fn landing_unmapped(&mut self, activity: Id) {
+        self.landings_unmapped.insert(activity);
     }
 
     /// The bodies a landing waits for (#7128), said by the world as `souls:landing-waiting` on the crew: field 1 the
@@ -5757,6 +5818,19 @@ impl Engine {
                 .carry_commits
                 .get(&ready.activity)
                 .is_none_or(|(_, by)| *by != ready.by)
+        {
+            return Err(refusal(
+                "carry.lift-cancelled",
+                "a carrier left before the lift was written",
+            ));
+        }
+        // A holder gone from its crew meanwhile (left, or left the world) cancels its lift too.
+        let members = self.activities.members(ready.activity).unwrap_or_default();
+        if ready.step == crate::assembly::Step::GenericLift
+            && !ready
+                .holders
+                .iter()
+                .all(|b| members.iter().any(|m| m.body == *b))
         {
             return Err(refusal(
                 "carry.lift-cancelled",

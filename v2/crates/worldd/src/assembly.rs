@@ -168,7 +168,7 @@ pub enum Step {
     GenericLift,
     /// The final generic lower transfer; intermediate motion remains on its existing track.
     GenericLanding,
-    /// Several crews' lifts and landings of one tick, prepared and written as one part with one map (#7128).
+    /// Several crews' lifts of one tick, prepared and written as one part with one map (#7128).
     Together,
     Taken,
     Seated,
@@ -185,6 +185,9 @@ pub struct Ready {
     pub activity: Id,
     pub step: Step,
     pub effects: Vec<Effect>,
+    /// The bodies holding the load of a lift or landing as it was prepared (#7128): its guard does not judge them,
+    /// who stand where they hold and step out once it is down. None for a take or seating.
+    pub holders: Vec<Id>,
 }
 
 impl Ready {
@@ -1899,6 +1902,7 @@ impl Assembly {
             activity,
             step,
             effects,
+            holders: Vec::new(),
         });
     }
 
