@@ -40,3 +40,28 @@ fn i7192_a_sit_while_flopped_on_the_same_sofa_is_refused_with_what_holds_the_bod
         "a sit into the seat it holds is done where it is: {here:?}"
     );
 }
+
+/// #7272: a Soul lying along a sofa's seat that asks to sit with its seat left out is not answered done while it
+/// still lies there. The seat it holds is not the sit's (its posture differs), so the sit goes to the sofa's other
+/// seat, whose walk the lying body's hold refuses `resource-held` with what holds it; the Soul lies on.
+#[test]
+fn i7272_a_sit_asked_lying_on_the_sofa_is_not_answered_done_lying() {
+    let (run, mut a, _b) = serve("i7272");
+    let lie = a.act("test:stretch_out", Some(sofa()), seat_named("seat_1"));
+    println!("#7272 stretch out: {lie:?}");
+    lie.expect("lay along the sofa");
+    let sit = a.act("test:sit", Some(sofa()), BTreeMap::new());
+    let detail = a.detail();
+    println!("#7272 sit: {sit:?} {detail:?}");
+    run.stop();
+    assert_eq!(
+        sit,
+        Err("resource-held".to_owned()),
+        "never done while it still lies there"
+    );
+    let d = detail.expect("the refusal says what holds the body");
+    assert!(
+        d.contains("held by") && d.contains("try "),
+        "names the hold and what would work: {d}"
+    );
+}
