@@ -65,12 +65,21 @@ fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
     let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
     let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     let soul = Id::new(replica::ids::Scope([8; 16]), 1).unwrap();
+    // The form's one slot argument, by the name the entry gives it.
+    let arg = entry
+        .get("forms")
+        .and_then(|f| f.get("sit_in"))
+        .and_then(|f| f.get("takes"))
+        .and_then(Json::obj)
+        .and_then(|t| t.first())
+        .map(|(k, _)| k.clone())
+        .expect("its slot argument");
     let all = skills::form_runner::Args::from([(
-        "seat".to_owned(),
+        arg,
         skills::form_runner::Arg::Name("south".to_owned()),
     )]);
     let t = tie_of(&entry, "sit_in", &all, node, soul).expect("a tie");
-    assert!(!t.stand, "a seat");
+    assert!(!t.stand, "a sitting place, not a standing one");
     assert_eq!((t.on, t.slot), (node, 3), "its own third slot");
     assert_eq!(t.links, vec!["eden:player", "eden:turn"]);
     assert_eq!(t.soul, soul);
@@ -2602,7 +2611,7 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
     assert_eq!(
         out.links,
         vec![(node, member), (node, teller)],
-        "both links from the Soul end with the seat"
+        "both links from the Soul end as the body leaves its place"
     );
     assert!(acts.ties.is_empty(), "the tie is over");
 }
