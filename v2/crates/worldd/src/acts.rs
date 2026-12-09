@@ -262,6 +262,43 @@ fn puts_in_place(f: &Json, key: &str) -> bool {
         })
 }
 
+/// Where form `f` puts its thing argument `key` into a place ([`puts_in_place`]), mm in the thing's frame: the stand
+/// point the place names (`stand`, where the body puts it from), else the place's own point (#7196 review). The place
+/// is the slot argument the effect puts it `into`, as bound in `all`. None when the form names no such place, or its
+/// place has no point.
+fn put_point(
+    entry: &Json,
+    f: &Json,
+    key: &str,
+    all: &skills::form_runner::Args,
+) -> Option<[i64; 3]> {
+    let into = f
+        .get("effects")
+        .and_then(Json::arr)?
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
+        })
+        .find_map(|e| e.get("into")?.get("arg").and_then(Json::str))?;
+    let skills::form_runner::Arg::Name(slot) = all.get(into)? else {
+        return None;
+    };
+    let place = entry.get("slots")?.get(slot)?;
+    let mm = |v: Option<&Json>| -> Option<[i64; 3]> {
+        let a = v?.arr()?;
+        let n = |i: usize| match a.get(i) {
+            Some(Json::Int(x)) => i64::try_from(*x).ok(),
+            _ => None,
+        };
+        Some([n(0)?, n(1)?, n(2)?])
+    };
+    match place.get("stand").and_then(Json::str) {
+        Some(stand) => mm(entry.get("points")?.get(stand)?.get("at_mm")),
+        None => mm(place.get("at_mm")),
+    }
+}
+
 /// Whether slot argument `take` of a form is a thing's place chosen from this thing's own free slots (`select` of
 /// `free_slots` `in` `this`): a stand of a rack a bicycle is parked in, a bay a crate is stowed in (#7196).
 fn selects_thing_slot(take: &Json) -> bool {
@@ -3711,23 +3748,6 @@ impl Acts {
             // A thing's place the caller left out, which the form selects from this thing's free slots (a stand of a
             // rack, #7196), is the free one its selector ranks from the body; none free is refused by name, as a
             // body's seat is. After the things are chosen: a missing bicycle is told before its stand.
-            // A thing so chosen that the form puts into a place of its own, with no take of it first (a bicycle
-            // wheeled into a rack's stand, #7196 review), is one the body holds or has within reach now: one further
-            // off is refused `out-of-reach` by its name before any walk, never moved to the place from afar.
-            let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
-                selected.iter().find(|(key, t)| {
-                    let n = tree.handle(*t).and_then(|h| tree.node(h));
-                    puts_in_place(f, key)
-                        && n.as_ref().and_then(|n| n.parent()) != Some(body)
-                        && !n
-                            .and_then(|n| entry_in(&self.kinds, tree, &n))
-                            .is_some_and(|e| within_reach(tree, &e, body, body_at, *t, more))
-                })
-            });
-            if let Some((key, _)) = far_off {
-                first.get_or_insert(refusal("out-of-reach", key.clone()));
-                continue;
-            }
             let mut no_place = None;
             if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
                 for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
@@ -3785,6 +3805,33 @@ impl Acts {
                         }
                     }
                 }
+            }
+            // A thing so chosen that the form puts into a place of its own, with no take of it first (a bicycle
+            // wheeled into a rack's stand, #7196 review), is one the body holds, or one within reach of where the put
+            // is made ([`put_point`]: the place's stand point, else its own; the act's thing when the place is not
+            // known): the body walks there alone, so one further off is refused `out-of-reach` by its name before any
+            // walk, never moved to the place from afar. Told before a place none free: the bicycle first.
+            let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
+                selected.iter().find(|(key, t)| {
+                    let n = tree.handle(*t).and_then(|h| tree.node(h));
+                    let put_at = put_point(entry, f, key, &all)
+                        .and_then(|p| {
+                            let micro = |v: i64| v.checked_mul(1000);
+                            let local = Vec3::new(micro(p[0])?, micro(p[1])?, micro(p[2])?);
+                            carried(tree, Some(*node), local)
+                        })
+                        .or_else(|| world_at(tree, *node));
+                    puts_in_place(f, key)
+                        && n.as_ref().and_then(|n| n.parent()) != Some(body)
+                        && !n
+                            .and_then(|n| entry_in(&self.kinds, tree, &n))
+                            .zip(put_at.zip(world_at(tree, *t)))
+                            .is_some_and(|(e, (from, at))| reach_between(&e, from, at, more))
+                })
+            });
+            if let Some((key, _)) = far_off {
+                first.get_or_insert(refusal("out-of-reach", key.clone()));
+                continue;
             }
             if let Some(key) = no_place {
                 first.get_or_insert(none_free_refusal(&key));

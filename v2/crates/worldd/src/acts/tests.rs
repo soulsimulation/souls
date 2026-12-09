@@ -2477,3 +2477,45 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
         "a bed's sides are bodies' places"
     );
 }
+
+/// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
+/// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
+/// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
+/// off. One beside the rack's stand point is within reach. With no place bound there is no put point.
+#[test]
+fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
+    let rack = content_entry("vehicles/bike_rack");
+    let bike = content_entry("vehicles/bicycle");
+    let park = rack.get("forms").and_then(|f| f.get("park")).unwrap();
+    let all = skills::form_runner::Args::from([(
+        "stand".to_owned(),
+        skills::form_runner::Arg::Name("stand_3".to_owned()),
+    )]);
+    assert_eq!(
+        put_point(&rack, park, "bike", &all),
+        Some([0, 0, 1200]),
+        "the stand's own stand point, where the body puts it from"
+    );
+    assert_eq!(
+        put_point(&rack, park, "bike", &skills::form_runner::Args::new()),
+        None
+    );
+    // The rack at the zone's origin, unturned: its put point at 1.2 m south.
+    let put_at = Vec3::new(0, 0, 1_200_000);
+    let far_bike = Vec3::new(0, 0, 15_000_000);
+    let beside_it = Vec3::new(500_000, 0, 15_000_000);
+    assert!(
+        reach_between(&bike, beside_it, far_bike, 0),
+        "the old rule, from the body before its walk, accepted it"
+    );
+    assert!(
+        !reach_between(&bike, put_at, far_bike, 0),
+        "from where it is put it is 13.8 m off: refused, never moved into the stand from afar"
+    );
+    assert!(reach_between(
+        &bike,
+        put_at,
+        Vec3::new(500_000, 0, 2_500_000),
+        0
+    ));
+}
