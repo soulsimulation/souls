@@ -1989,6 +1989,7 @@ impl Engine {
                     }
                     self.leave_waits.insert(a.id, (activity, in_way));
                     self.hold(activity, a);
+                    self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
                 self.leave_waits.remove(&a.id);
