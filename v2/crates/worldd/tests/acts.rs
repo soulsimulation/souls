@@ -139,29 +139,37 @@ fn humanoid() -> Family {
 }
 
 /// N2's test world as a town and its ground: the replica's zone is rooted at a place over that ground ([`zone_place`]),
-/// so a body the town stands on the ground stands on the ground's node, as in a served world.
+/// so a body the town stands on the ground stands on the ground's node, as in a served world. Its doors carry the
+/// world's header and kinds, as a served world's town does: a crew's lift and landing are written to it (#7128).
 fn town() -> (Town, Id) {
+    let (town, nodes) = town_named();
+    (town, nodes["ground"])
+}
+
+/// [`town`], with the test world's nodes by name (`building/floor-0`, ...).
+fn town_named() -> (Town, BTreeMap<String, Id>) {
     let w = testworld::generate(1, 0).expect("the test world");
     let Import {
-        tree, rules, nodes, ..
+        tree,
+        mut rules,
+        nodes,
+        ..
     } = import_eden::load(&w.text).expect("the test world loads");
-    let v = Value::Map(BTreeMap::from([
-        (
-            1,
-            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/c2-town/1").to_bytes()),
-        ),
-        (2, Value::Bytes(schema_hash().to_bytes())),
-        (3, Value::Bytes(nodes["world"].scope().0.to_vec())),
-        (4, nodes["world"].to_value()),
-        (5, Value::Uint(0)),
-        (6, Value::Array(Vec::new())),
-        (7, Value::Array(Vec::new())),
-    ]));
-    let header = Header::read(&encode(&v).unwrap()).unwrap();
+    // The world's own kinds too, and its ground admits what the world's does (its activities): the town takes the
+    // parts the world writes to it.
+    let world_rules = tree_rules();
+    let admits = world_rules.kinds[&fullname(OPEN_GROUND)].children.clone();
+    for (name, kind) in &mut rules.kinds {
+        if name.starts_with(&format!("{OPEN_GROUND}@")) {
+            kind.children.extend(admits.iter().cloned());
+        }
+    }
+    rules.kinds.extend(world_rules.kinds);
     let next = tree.to_state().next;
     let ground = nodes["ground"];
-    let town = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
-    (town, ground)
+    let doors = Doors::new(header(zone_place()), rules, next);
+    let town = Town::new(tree, ground, doors).expect("the town");
+    (town, nodes)
 }
 
 fn ground() -> Id {
@@ -628,6 +636,9 @@ fn built() -> Vec<(Id, Change)> {
             Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
         ),
     ]
+    .into_iter()
+    .chain(corner_posts(g))
+    .collect()
 }
 
 /// N2's test world's ground with `changes` written on it as built.
@@ -669,12 +680,20 @@ fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
 
 fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
-    let frame = Frame {
-        node: ground,
-        slot: None,
+    bodies_on(town, ground, [(ground, at1()), (ground, at2())])
+}
+
+/// [`bodies`], the two walkers standing where `at` says: each a floor (or the ground) and a point in its frame.
+fn bodies_on(
+    town: Town,
+    ground: Id,
+    at: [(Id, Vec3); 2],
+) -> Result<Bodies, replica::effects::Refusal> {
+    let on = |who: Id, (node, p): (Id, Vec3)| {
+        let frame = Frame { node, slot: None };
+        town.surfaces[&node].place(who, frame, p, Quat::IDENTITY)
     };
-    let p1 = town.surfaces[&ground].place(w1(), frame, at1(), Quat::IDENTITY)?;
-    let p2 = town.surfaces[&ground].place(w2(), frame, at2(), Quat::IDENTITY)?;
+    let (p1, p2) = (on(w1(), at[0])?, on(w2(), at[1])?);
     let mut b = Bodies::new(town, 50_000)?;
     b.add_body(humanoid(), p1)?;
     b.add_body(humanoid(), p2)?;
@@ -1865,6 +1884,8 @@ mod crowd_gate;
 mod effect_refused;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
+#[path = "acts/form_walk_marks.rs"]
+mod form_walk_marks;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
@@ -3281,6 +3302,29 @@ fn sealed() -> Vec3 {
     Vec3::new(-30_000_000, 0, 54_000_000)
 }
 
+/// Two posts at far corners of the open ground. A world with no terrain has open ground only over the squares its
+/// things' boxes span (`sim::ground::OpenGround::squares`): without them, lifting the plank, the one box over its
+/// square, takes that square from under the Souls standing on it, and the lift, now judged with the walkers' maps
+/// (#7128), is refused `edit.would-bury`.
+fn corner_posts(g: Id) -> Vec<(Id, Change)> {
+    let int =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    [
+        (id(92), Vec3::new(-64_000_000, 0, -80_000_000)),
+        (id(93), Vec3::new(-16_000_000, 0, 96_000_000)),
+    ]
+    .into_iter()
+    .map(|(post, at)| {
+        let (on, mut c) = create(post, WALLS, g, at);
+        if let Change::Create { fields, .. } = &mut c {
+            let row = Value::Array([0, 0, 50, 50, 0, 0, 1_000].map(int).to_vec());
+            fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]));
+        }
+        (on, c)
+    })
+    .collect()
+}
+
 /// The zone's place: the replica's root, the open ground under it (so a carry reads its fixed geometry, 0.135 C7).
 fn zone_place() -> Id {
     id(90)
@@ -3291,6 +3335,7 @@ fn zone_place() -> Id {
 fn crews_world() -> Replica {
     let g = ground();
     let mut changes = vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    changes.extend(corner_posts(g));
     let (on, mut wall) = create(id(91), WALLS, g, sealed());
     let int =
         |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
@@ -3565,14 +3610,16 @@ fn r2_a_lift_whose_way_is_late_is_refused_by_name() {
 #[test]
 fn r2_two_carriers_lift_one_carry_in_one_tick_and_nothing_is_kept() {
     let both = crews_lift(None, true);
+    // #7128: a lift is answered when it is written with the walkers' maps, the tick after its way comes back; the
+    // twenty crews' lifts are written together, all in that tick.
     for (k, pair) in both.answers.chunks(2).enumerate() {
         assert!(
-            matches!(&pair[0], (5, Ok(_))),
+            matches!(&pair[0], (6, Ok(_))),
             "crew {k}'s front lifts: {:?}",
             pair[0]
         );
         assert!(
-            matches!(&pair[1], (5, Ok(_))),
+            matches!(&pair[1], (6, Ok(_))),
             "crew {k}'s back: already done, {:?}",
             pair[1]
         );

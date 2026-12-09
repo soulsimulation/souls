@@ -103,12 +103,13 @@ function runNode(args, { env, cwd, timeoutMs = COMMAND_MS }) {
 }
 
 /** The world's address as a world serves its agents: the pinned client's set (`/v1/config`, `soul.mjs`, …) from
- *  `served`, everything else (the gateway's socket included) passed to `upstream`. → {url, close} */
+ *  `served` (a folder, or a function giving it, so a run can switch the served release), everything else (the
+ *  gateway's socket included) passed to `upstream`. → {url, close} */
 export async function front(served, upstream) {
   const { answer } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/served/serve.mjs')).href);
   const up = new URL(upstream);
   const server = createServer(async (req, res) => {
-    const a = req.method === 'GET' || req.method === 'HEAD' ? answer(served, new URL(req.url, 'http://x').pathname) : null;
+    const a = req.method === 'GET' || req.method === 'HEAD' ? answer(typeof served === 'function' ? served() : served, new URL(req.url, 'http://x').pathname) : null;
     if (a) { res.writeHead(a.status, { 'content-type': a.type }); return res.end(a.body); }
     const chunks = [];
     for await (const c of req) chunks.push(c);

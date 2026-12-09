@@ -569,7 +569,7 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
       client: { version: config?.soulClient?.version ?? null, sha256: config?.soulClient?.sha256 ?? null, from: served ? 'a served set built from a soul checkout (--served)' : 'the pinned release' },
       name: () => NAMES[n++ % NAMES.length], now: Date.now, until: async (at) => { if (at > Date.now()) { log(`waiting ${Math.round((at - Date.now()) / 1000)} s for the old card`); await pause(at - Date.now()); } },
       agent: ({ node = null, world = null, home = null, page = null } = {}) => {
-        if (!home) { home = walkHome(repo); homes.push(home); }
+        if (!home) { home = walkHome(repo, undefined, { keychains: null }); homes.push(home); }   // the stand-in agent signs in to nothing
         const w = world ?? sides[0].world, read = (x) => fetch(`${x}/instructions.md`).then((r) => r.text());
         return { ...standIn({ world: w, home, node, readPage: page ? async (x) => page(await read(x)) : read }), folder: (name) => { const d = join(home, name); mkdirSync(d, { recursive: true }); return d; } };
       },

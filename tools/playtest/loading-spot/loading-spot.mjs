@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Crews of two, four and six Souls carry heavy loads to the Mars camp's loading spot, each Soul driven only by its own
-// client commands (`v2/client/src/cli/souls.mjs`: `carry …`), in its own folder. Nothing reaches into the world any other
+// client commands (`src/cli/souls.mjs`, seat.mjs `seatClient`: `carry …`), in its own folder. Nothing reaches into the world any other
 // way: every step below is one Soul's own command line, logged with its answer.
 //
 // The Mars camp template (worlds/templates/mars-camp.json, its `loading` batch) holds a loading spot of four bays at

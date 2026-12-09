@@ -34,7 +34,7 @@
 // - An event's name is `namespace:name`, the declaring kind's namespace before the name its entry writes.
 // No float decides anything; nothing here imports more than the rules.
 
-import { chosenSlots, decide, measure, seatsOnce, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
+import { chosenSlots, decide, heldAsAsked, measure, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
 
 export type Place = { node: string; slot: string } | { node: string; hand: string } | { node: string };
 export type Change =
@@ -186,9 +186,9 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
   const inOwn = (e: (typeof effectList)[number]): boolean => {
     if (!e || e.change !== 'reparent' || e.what !== 'actor') return false;
     const p = slotPlace(e.into, actor);
-    if (typeof p === 'string' || !('slot' in p) || p.node !== self || !seatsOnce(entry.forms![act.form])) return false;
+    if (typeof p === 'string' || !('slot' in p) || p.node !== self) return false;
     const def = kinds[work[p.node]?.kind ?? '']?.slots?.[p.slot];
-    return typeof def?.posture === 'string' && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
+    return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
   };
   const there = effectList.some(inOwn);
   for (let i = 0; i < effectList.length; i++) {

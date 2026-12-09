@@ -205,6 +205,27 @@ fn pairs() -> ActivityKind {
     k
 }
 
+/// #6481 A2: [`dance`] (its move on the beat, as the jumping jacks' is) whose second role stands in rows 1.5 m apart,
+/// facing the slot's way, as `group_jumping_jacks.json` says (`shape: rows, apart_mm: 1500`), up to its link's 30.
+fn rows() -> ActivityKind {
+    let mut k = ActivityKind {
+        name: name(&full(ROWS)),
+        proposal_lasts: 180_000_000,
+        most: 30,
+        ..dance()
+    };
+    if let Some(link) = &mut k.roles[1].link {
+        link.most = Some(29);
+    }
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Rows,
+        apart: Some(1_500_000),
+        row: None,
+        facing: replica::arrange::Facing::Front,
+    });
+    k
+}
+
 /// A conversation: two members and no moves, as content's.
 fn talk() -> ActivityKind {
     let mut k = touch(TALK, 60_000_000, "souls:none");
@@ -237,6 +258,11 @@ const GROUP_AT: &str = "test:group_at";
 const RING: &str = "test:ring";
 /// #6491: a partner dance, its members in pairs.
 const PAIRS: &str = "test:partner_dance";
+/// #6481 A2: content's group jumping jacks (`calisthenics/group_jumping_jacks.json`): its participants in rows 1.5 m
+/// apart, its move on the beat.
+const ROWS: &str = "test:rows";
+/// The most Souls a test world holds (#6481 A2: twenty in rows); [`serve`]'s world has the first four.
+const MOST_SOULS: u64 = 20;
 /// Content's handshake, hug, high-five and holding hands, standing where their entries place them (0.134 item 5).
 const W_HANDSHAKE: &str = "test:w_handshake";
 const W_HUG: &str = "test:w_hug";
@@ -286,6 +312,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         (GROUP_AT, pinned(GROUP_AT, 23)),
         (RING, pinned(RING, 24)),
         (PAIRS, pinned(PAIRS, 25)),
+        (ROWS, pinned(ROWS, 26)),
     ]
 }
 
@@ -469,6 +496,15 @@ fn soul(n: u64) -> Id {
 /// Where the bodies stand on the test world's open ground, west of the square, µm: Souls 1 and 2 0.6 m apart, as a
 /// handshake's roles place them, and Soul 3 2 m on; Soul 4 a dancer 1.5 m north of them.
 fn at(n: u64) -> Vec3 {
+    // #6481 A2: Souls 5 to 20 two lines of eight, 0.8 m apart, south of the first four.
+    if n >= 5 {
+        let k = i64::try_from(n - 5).unwrap();
+        return Vec3::new(
+            -40_000_000 - (k % 8) * 800_000,
+            0,
+            31_600_000 + (k / 8) * 800_000,
+        );
+    }
     let x = match n {
         1 => -40_000_000,
         2 => -40_600_000,
@@ -542,6 +578,7 @@ fn tree_rules() -> TreeRules {
                         GROUP_AT,
                         RING,
                         PAIRS,
+                        ROWS,
                     ],
                 ),
             ),
@@ -569,18 +606,24 @@ fn tree_rules() -> TreeRules {
             (full(GROUP_AT), k("activity", &[])),
             (full(RING), k("activity", &[])),
             (full(PAIRS), k("activity", &[])),
+            (full(ROWS), k("activity", &[])),
         ]),
-        souls: [soul(1), soul(2), soul(3), soul(4)].into(),
+        souls: (1..=MOST_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
     }
 }
 
 /// The world as built: three walkers on the ground.
 fn world() -> Replica {
+    world_of(4)
+}
+
+/// [`world`] with Souls 1 to `souls` (#6481 A2).
+fn world_of(souls: u64) -> Replica {
     let g = ground();
     let h = header(g);
     let mut r = Replica::start(h.stored()).expect("a replica");
-    let effects: Vec<Value> = (1..=4)
+    let effects: Vec<Value> = (1..=souls)
         .map(|n| {
             Effect {
                 envelope: Envelope {
@@ -647,6 +690,15 @@ fn bodies_on(
     indoor: bool,
     placed: &worldd::bodies::Placed,
 ) -> Result<Bodies, replica::effects::Refusal> {
+    bodies_of(indoor, placed, 4)
+}
+
+/// [`bodies_on`] with Souls 1 to `souls` (#6481 A2).
+fn bodies_of(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+    souls: u64,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
@@ -654,7 +706,7 @@ fn bodies_on(
         let frame = Frame { node, slot: None };
         town.surfaces[&node].place(soul(n), frame, p, Quat::IDENTITY)
     };
-    let starts = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
+    let starts = (1..=souls).map(on).collect::<Result<Vec<_>, _>>()?;
     let mut b = Bodies::new(town, 50_000)?;
     for p in starts {
         b.add_body_at(humanoid(), p, placed)?;
@@ -790,8 +842,17 @@ fn serve_with(tag: &str, store: Mem, indoor: bool) -> Run {
 
 /// [`serve_with`] where a Soul's client away `gone_after` leaves its activities (#5378).
 fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
-    let (cfg, rules) = config(indoor, gone_after);
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    serve_souls(tag, store, indoor, gone_after, 4)
+}
+
+/// [`serve_gone`] with Souls 1 to `souls` on the ground (#6481 A2).
+fn serve_souls(tag: &str, store: Mem, indoor: bool, gone_after: Micros, souls: u64) -> Run {
+    let (mut cfg, rules) = config(indoor, gone_after);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_of(indoor, placed, souls)
+    }));
+    let world =
+        answers::start(world_of(souls), rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -831,6 +892,7 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
             group_at(),
             ring(),
             pairs(),
+            rows(),
             content_touch(W_HANDSHAKE, "handshake", "souls:handshake"),
             content_touch(W_HUG, "hug", "souls:hug"),
             content_touch(W_HIGH_FIVE, "high_five", "souls:high_five"),
@@ -899,6 +961,7 @@ impl Run {
                             GROUP_AT,
                             RING,
                             PAIRS,
+                            ROWS,
                         ]
                         .iter()
                         .any(|k| kind.as_str() == full(k))
@@ -3146,5 +3209,100 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
         "the new pair holds hands"
     );
     together(&run.starts(dance)[started..], 3, 4);
+    run.stop();
+}
+
+/// #6481 A2 on a served world: twenty Souls do jumping jacks in rows on one beat. One offers content's group jumping
+/// jacks (rows 1.5 m apart, its move on the beat) to the other nineteen, who all accept; each walks to its place in the
+/// rows (never more than 0.2 m a tick), no two nearer than the rows' 1.5 m, and every member's first move starts on the
+/// same beat. Prints each member's place and first start tick.
+#[test]
+fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
+    const N: u64 = MOST_SOULS;
+    const TICK: Micros = 50_000;
+    let run = serve_souls(
+        "rows",
+        Mem::with(Vec::new()),
+        false,
+        worldd::away::GONE_AFTER,
+        N,
+    );
+    let mut c: Vec<Client> = (1..=N).map(|n| run.client(n)).collect();
+    let start: BTreeMap<Id, Vec3> = (1..=N).map(|n| (soul(n), at(n))).collect();
+    let asked = Value::Array((2..=N).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(ROWS)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to nineteen");
+    let rows = run.created(&offered);
+    for cl in c.iter_mut().skip(1) {
+        cl.act("activity:accept", Some(rows), &[])
+            .expect("accepted");
+    }
+    // Until every member has made a move, or 40 s.
+    for _ in 0..80 {
+        let moved: BTreeSet<Id> = run.starts(rows).into_iter().map(|s| s.0).collect();
+        if moved.len() == N as usize {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    std::thread::sleep(Duration::from_millis(2_000));
+    let mut step = 0;
+    let mut last = start.clone();
+    for (b, p) in run.poses() {
+        if let Some(l) = last.get_mut(&b) {
+            step = step.max(apart(p.position, *l));
+            *l = p.position;
+        }
+    }
+    let starts = run.starts(rows);
+    let mut first: BTreeMap<Id, Micros> = BTreeMap::new();
+    for (b, t) in &starts {
+        first.entry(*b).or_insert(*t);
+    }
+    let placed: Vec<(u64, Vec3)> = (1..=N).map(|n| (n, run.last(n).0)).collect();
+    let nearest = |n: u64, p: Vec3| {
+        placed
+            .iter()
+            .filter(|(m, _)| *m != n)
+            .map(|(_, q)| apart(p, *q))
+            .min()
+            .unwrap()
+    };
+    println!("a2: | Soul | place x, z (m) | nearest other (m) | first jump start (tick) |");
+    for (n, p) in &placed {
+        println!(
+            "a2: | {n} | {:.2}, {:.2} | {:.2} | {} |",
+            p.x as f64 / 1e6,
+            p.z as f64 / 1e6,
+            nearest(*n, *p) as f64 / 1e6,
+            first
+                .get(&soul(*n))
+                .map_or("none".to_owned(), |t| (t / TICK).to_string())
+        );
+    }
+    let ticks: BTreeSet<Micros> = first.values().map(|t| t / TICK).collect();
+    let spread = ticks.last().zip(ticks.first()).map(|(a, b)| a - b);
+    let gaps: Vec<i64> = placed.iter().map(|(n, p)| nearest(*n, *p)).collect();
+    let (near, far) = (gaps.iter().min().unwrap(), gaps.iter().max().unwrap());
+    println!(
+        "a2: {} of {N} jumped; first starts at ticks {ticks:?} (spread {spread:?} ticks); nearest neighbour {near} to {far} µm; largest step {step} µm",
+        first.len()
+    );
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    assert_eq!(first.len(), N as usize, "all twenty jump: {first:?}");
+    assert_eq!(spread, Some(0), "on one beat: ticks {ticks:?}");
+    assert!(
+        *near >= 1_450_000 && *far <= 1_550_000,
+        "rows 1.5 m apart: nearest neighbour {near} to {far} µm"
+    );
     run.stop();
 }
