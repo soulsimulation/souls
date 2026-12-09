@@ -176,12 +176,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   const args = ['-p', '--input-format', 'stream-json', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
-  let buf = '', err = '', current = null, init = null, closed = false;
+  let buf = '', err = '', current = null, init = null, closed = false, busy = false;
   const endTurn = (extra = {}) => {
     const t = current; if (!t) return;
     current = null; clearTimeout(t.timer);
-    const reply = t.events.findLast((e) => e.type === 'result' && String(e.result ?? '').trim()) ?? null;
-    const result = reply ?? t.events.findLast((e) => e.type === 'result') ?? null;
+    const reply = t.events.findLast((e) => e.type === 'result' && !e._skipped && String(e.result ?? '').trim()) ?? null;
+    const result = reply ?? t.events.findLast((e) => e.type === 'result' && !e._skipped) ?? null;
     t.ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events: t.events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t.t0,
       exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), ...extra });
   };
@@ -192,7 +192,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       if (!line.trim()) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       if (e.type === 'system' && e.subtype === 'init') init ??= e;
+      // a turn a background task's notice began: running from its notice (or first words) to its result
+      if (e.type === 'result') busy = false; else if (e.type === 'assistant' || (e.type === 'system' && e.subtype === 'task_notification')) busy = true;
       if (!current) continue;   // between turns: a background task's notice, not the person's ask
+      // the result of the notice's turn that ran when the person spoke: not the reply to the ask, which is queued
+      // after it (a run's "say hello" was answered by the notice's "no change" and then never done)
+      if (e.type === 'result' && current.skip) { current.skip--; current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
       e._at = Date.now() - current.t0; current.events.push(e);
       let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
       if (r === 'stop') { endTurn({ stopped: true }); continue; }
@@ -205,7 +210,7 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   return {
     say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
       if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
-      current = { ok, onEvent, events: [], t0: Date.now() };
+      current = { ok, onEvent, events: [], t0: Date.now(), skip: busy ? 1 : 0 };
       current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
       p.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
     }),

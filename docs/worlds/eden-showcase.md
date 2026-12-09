@@ -17,6 +17,38 @@ music, usable) with `node ~/souls/soul.mjs god apply-batch <batch.json>`; `--dry
 | Makers | the barn and the market pavilion | make paper, pots, cloth, candles, a bound book, a braid, a mosaic, embroidery and spun yarn; carve a wooden blank at the vice or the carving bench; work leather; fold at the folding desk |
 | Usable scenery (S15, #6232) | the classrooms, the cliff village chapel and the abbey church, the six notice boards, the three washing lines | sit at a school desk (in its chair) and write a page at it; take the lectern to speak, step down; pin a signed note on a notice board (two places on each); take a camp linen down from a washing line and hang one up. The desk, lectern and washing-line forms come with the release after 0.157; the notes work as soon as the plan is applied |
 | Music | the music room | play the piano, the melody box, the rhythm box, the glass harp, the flute and the guitar; play a record; ring the wind chime outside the door; the six benches are the audience |
+| Workshop (#7204) | the makers' yard, workshop 1 | withdraw the indexing head's pin, release the locking fence, unlock the telescopic trestle's collar, set the combination latch's dials, unlock the street cabinet, open the recycling bins; bore the drilling panel on the drill press, carve the radial sculpture, sieve gravel, hone the camp knife; take the lacquer brush and restore the cracked bowl at the gold seam station; take the hammer or the awl; sit on the cracked bench |
+| Studio (#7204) | the makers' yard, workshop 2 | shape the clay relief, crush and grind pigment, coat and scratch a sgraffito tile, take a rubbing of the rubbing stone, cut the cutting sheet, write an intention and burn it, weave the reed basket, turn the open sign; take down the linen and hide it in the wall niche, leave a thing on the swap shelf, put one in the display case; take paper, stones, driftwood, cloth, cord, a folded bird and boat, a pressed sheet, a candle, a bound volume or a leather pouch |
+| Camp (#7204) | the makers' yard, workshop 3 | clear and light the ash hearth, prepare kindling, refill and light the oil lantern, wash the mess kit, add to a cold wrap, assemble a camp chair, unroll the practice mat, patch the camp pillow, crank the crank lamp, light the candle stand, sit on the camp bench; take a ration tin, a loaf, kindling or a wrapper and stock the pantry, stow it on the provision rack, hide it in the hollow stump or hand it in at the lost and found; mend the camp tent with the awl |
+| Hall (#7204) | the campus library annex's reading room, its north wall | present on the board, take a notice, show interest in the calendar entry, put up a poster, signal at the semaphore station |
+| Hotel (#7204) | the first seafront hotel's lobby, its east half | ring the reception bell, open the chest of drawers, open and close the curtained window and the window with a blind, open the beach parasol, do rises on the exercise chair, play checkers, write and seal a letter, write a page of the field journal at its desk, take up a hand of cards |
+| Greenhouse (#7204) | the makers' yard, greenhouse 1 | pick into the harvest basket (two together), feed the rabbit, dig and fill the earth column with the soil pail, take the garden litter |
+
+## Every family (#7204)
+
+The six plans dated 20261208 (camp, greenhouse, hall, hotel, studio, workshop) place 90 of the 111 entries with an
+act a Soul can start that Eden placed nowhere (#7200's second table), into four buildings that stood empty (the
+makers' yard workshops and its first greenhouse) and the free halves of two furnished rooms (the annex's reading
+room, the hotel lobby). With #7200's command, coverage goes from 69.6 % to 94.5 % (345 of 365). Not placed, and why:
+
+- Already in Eden, placed by its buildings' generators rather than by the template, so the audit does not see them:
+  bath, toilet, hearth and chest (the map's `live` rows) and window (every building's windows).
+- Not a thing: the body (`eden:humanoid`) and the lecture (an activity started at a lectern).
+- Too big for any free floor in a named place without moving Eden's furniture: the dance floor (10.8 x 13.8 m; the
+  dome's floor already holds the dance), the hall audience floor and panel, the projector screen, the quiz and the
+  theatre seats (Eden has its theatre rows).
+- Their place is the open ground, which takes no new things (#6665): the field and garden gates, the fire-laying and
+  trail-sign sites and the trail sign, and the rowing punt (water).
+- The bass guitar: the music room has no free floor; the music family has its other 21 entries placed.
+
+Each placed kind is tried by one act in the local walk (each plan's `acts.json`, medium bodies, fake minds). Three are
+placed but their act is not seen done, each refused by a stated rule:
+
+- The camp tent's `mend` needs a torn tent (`field_differs`); it starts whole and nothing in Eden tears it.
+- The talk poster's `put_up` is out of reach (`out-of-reach`, 794 mm to the sheet from the poster wall's stand point,
+  a body reaches 600 mm): the poster wall's stand point is 0.8 m from its face.
+- The harvest basket's `pick` is for a Soul that holds its role `one`; `join` answers `activity-missing`, so no Soul
+  can take the role yet.
 
 ## Bodies
 
