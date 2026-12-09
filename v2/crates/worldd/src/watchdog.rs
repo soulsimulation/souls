@@ -45,6 +45,8 @@ pub const HARD_MS: i64 = if cfg!(feature = "heap-profile") {
 };
 /// Ticks a second.
 const RATE: i64 = 20;
+/// How often the watchdog tells the service manager it is alive and compares the machine's clock with the world's, µs.
+const HALF_US: i64 = 500_000;
 /// The wall clock read once at start, carried on by the monotonic clock: µs from the Unix epoch. The world's loop
 /// paces itself by the same clock (`worldd::answers`, K18).
 pub use worldd::answers::Real;
@@ -115,10 +117,14 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
         let mut w = Watch::new(limit_ms, hard_ms);
         let ahead_ms = &worldd::measures::CLOCK_AHEAD_MS;
         let mut said = ahead_ms.load(std::sync::atomic::Ordering::Relaxed);
-        for k in 1u64.. {
+        // #7137: the half-second looks are due by the steady clock, not by a count of 10 ms sleeps: on a busy host
+        // each sleep wakes late, and fifty late wakes once put a step's name past two seconds.
+        let mut due = real.now() + HALF_US;
+        loop {
             std::thread::sleep(Duration::from_millis(10));
             let (tick, at) = beat.read();
-            let quiet = (real.now() - at) / 1000;
+            let now = real.now();
+            let quiet = (now - at) / 1000;
             // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
             match w.look(quiet) {
                 Verdict::Wedged => {
@@ -162,7 +168,8 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
                 Verdict::Quiet => {}
             }
             // Short of the hard limit: alive, told to the service manager twice a second (O1, #2730).
-            if k % 50 == 0 {
+            if now >= due {
+                due = now + HALF_US;
                 crate::alive();
                 // O10 (#2806): the machine's clock against the world's, each half second. The world runs on the
                 // steady clock, so a step of the machine's moves nothing; it is said by name and kept in `health.json`.

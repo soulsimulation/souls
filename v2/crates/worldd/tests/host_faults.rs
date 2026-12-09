@@ -410,7 +410,8 @@ fn o10_a_stepped_host_clock_never_freezes_a_world() {
         println!("A3 {label}: named {named:?}");
         assert!(
             named.is_some(),
-            "{label}: clock.stepped is named within 2 s"
+            "{label}: clock.stepped is named within 2 s; it printed:\n{}",
+            world.said()
         );
         let ms = next(&mut c, label, Duration::from_secs(10));
         // Viewers: the public stream shows the walk's last effect within 5 s, whatever the machine's clock says.
