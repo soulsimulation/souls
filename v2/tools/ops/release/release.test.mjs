@@ -32,7 +32,7 @@ const standInClient = (client) => {
   const soul = [
     "import { mkdirSync, writeFileSync } from 'node:fs';",
     "const at = process.env.SOULS_HOME + '/bin/client/1.0.0-0123456789abcdef/src/mcp';",
-    "mkdirSync(at, { recursive: true });",
+    "mkdirSync(at, { recursive: true, mode: 0o700 });",   // private, as the real client unpacks a person's home
     `writeFileSync(at + '/server.mjs', ${JSON.stringify(STAND_IN_SERVER)});`,
   ].join('\n');
   writeFileSync(join(client, 'pin.mjs'), [
@@ -240,6 +240,8 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /souls-mcp\.service answers 200/);
   assert.equal(read(join(ok.units, 'souls-mcp.service')), read(join(unitsDir, 'souls-mcp.service')));
   assert.equal(read(join(ok.lib, 'mcp/app/src/mcp/server.mjs')), STAND_IN_SERVER, 'the pinned client\'s own connector (#7361)');
+  // root unpacks mcp.tar and souls-mcp.service runs as souls (#7410): the client's private folders are readable by others
+  for (const d of ['mcp/app', 'mcp/app/src', 'mcp/app/src/mcp']) assert.equal(statSync(join(ok.lib, d)).mode & 0o055, 0o055, d);
   assert.equal(read(join(ok.lib, 'mcp/pkg/replica.js')), read(join(pkg, 'replica.js')));
   assert.equal(read(join(ok.lib, 'mcp/version.env')), 'MCP_VERSION=0.135.1\n');
   const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
