@@ -129,7 +129,8 @@ day it read below it with every day between read, the day is not after the world
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
 events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
-context (`webglcontextlost` on a connected canvas) fails its world with one line, "the GPU runner lost the WebGL
+context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
+`WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
 context (<slug>, during "<step>")", in place of the step timeouts that follow (the rest are
 `skipped-after-webgl-context-lost`): a runner fault, not a code fault; in the release it is also the job's error
 annotation. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is

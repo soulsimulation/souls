@@ -132,10 +132,34 @@ export const SKIPPED_AFTER_LOAD = 'skipped-after-load-failure';
  *  world with this one line instead, so the release owner can tell a runner fault from a code fault. */
 export const GL_LOST = 'the GPU runner lost the WebGL context';
 export const SKIPPED_AFTER_GL_LOST = 'skipped-after-webgl-context-lost';
-/** Calls `onLost` when any page of the Playwright context `ctx` loses a WebGL context on a connected canvas. */
+/** #7106: a page may release a context itself (`WEBGL_lose_context.loseContext()`, as three's forceContextLoss and the
+ *  arrival light's end do, on a canvas still in the page). Chromium then fires the same `webglcontextlost` as for a GPU
+ *  fault, so from the day this check began watching (#6319) every world "lost" its context as its arrival light ended. An init script (runs in the page, so
+ *  self-contained): it notes each canvas whose context the page released, and calls `__controlsGlLost` only for a loss
+ *  the page did not ask for on a connected canvas. `g` is the page's global (a stand-in in the tests). */
+export function glLossWatch(g = globalThis) {
+  const released = new WeakSet(), wrapped = new WeakSet();
+  for (const P of [g.WebGLRenderingContext?.prototype, g.WebGL2RenderingContext?.prototype]) {
+    if (!P) continue;
+    const get = P.getExtension;
+    P.getExtension = function (name) {
+      const ext = get.call(this, name), canvas = this.canvas;
+      if (ext && String(name).toLowerCase() === 'webgl_lose_context' && !wrapped.has(ext)) {
+        wrapped.add(ext);
+        const lose = ext.loseContext;
+        ext.loseContext = function () { released.add(canvas); return lose.call(this); };
+      }
+      return ext;
+    };
+  }
+  g.addEventListener('webglcontextrestored', (e) => released.delete(e.target), true);
+  g.addEventListener('webglcontextlost', (e) => { if (e.target?.isConnected && !released.has(e.target)) g.__controlsGlLost?.(); }, true);
+}
+/** Calls `onLost` when any page of the Playwright context `ctx` loses a WebGL context on a connected canvas that the page
+ *  did not release itself (glLossWatch). */
 export async function watchGlLoss(ctx, onLost) {
   await ctx.exposeBinding('__controlsGlLost', () => onLost());
-  await ctx.addInitScript(() => addEventListener('webglcontextlost', (e) => { if (e.target?.isConnected) globalThis.__controlsGlLost?.(); }, true));
+  await ctx.addInitScript(glLossWatch);
 }
 
 /** A world's verdict from its steps and the errors seen on its own origin. Steps skipped after a failed load are named
