@@ -3,9 +3,8 @@
 //!
 //! - **A set-down onto a stranger** is refused by name before the load moves, naming the body in the way and the next
 //!   step; the crew keeps holding, the stranger stands where it stood, and the load comes down once it steps clear.
-//! - **A restart moves nobody.** A body found inside a resting load's outline (here: a walker that reached the middle
-//!   of a set-down load, which the walkers' map does not yet hold) stays where it stands across restarts, with no
-//!   transient move published, and the overlap is reported by the world; its own next walk takes it out.
+//! - **A restart moves nobody.** A walker sent to the middle of a set-down load stops outside it (the walkers' map holds
+//!   the landing, #7128), and every body stays where it stands across restarts, with no transient move published.
 //!
 //! The load is a plain two-grip crate with no assembly roles: the rule is the general one. Adapted from the #5735
 //! walk-map cases (b3, b5) on the V1 integration branch.
@@ -306,12 +305,13 @@ fn restarts_after_a_set_down_move_nobody() {
             .zip(&before)
             .map(|(soul, position)| (body_of(&c.w, *soul), *position))
             .collect();
-    let stranger = body_of(&c.w, c.w.souls[2]);
     let inside = under(before[2], at);
-    // Until the walkers' map holds a crew's load (#6392's map cut), a walker sent to its middle stands inside it.
+    // #7128: the walkers' map holds a crew's landing now, so a walker sent to the load's middle stops outside it (before,
+    // it stood inside, and each restart reported the overlap and its own walk took it out). No walk reaches inside a
+    // resting load any more; what is left to check is that a restart moves nobody.
     assert!(
-        inside,
-        "the walker stands inside the set-down load: {:?}, load {at:?}",
+        !inside,
+        "the walker stops outside the set-down load: {:?}, load {at:?}",
         before[2]
     );
     for restart in 1..=5 {
@@ -320,7 +320,6 @@ fn restarts_after_a_set_down_move_nobody() {
         let after: Vec<_> = (0..3).map(|i| c.at(i)).collect();
         assert_eq!(after, before, "restart {restart} moved a body");
         // Answer-only and empty-effect records too: a startup jump followed by a correction back fails here.
-        let mut reported = false;
         for part in &logged(&c.w)[first..] {
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
@@ -332,39 +331,6 @@ fn restarts_after_a_set_down_move_nobody() {
                     }
                 }
             }
-            // The overlap is said by the world on the body, where it stands (`souls:restarted`, `resume-overlap`).
-            reported |= part
-                .effects
-                .iter()
-                .flat_map(|e| e.events.iter().flatten())
-                .any(|e| {
-                    e.name.as_str() == worldd::unstick::RESTARTED
-                        && e.fields.get(&1) == Some(&stranger.to_value())
-                        && e.fields.get(&2) == Some(&Value::Bytes(b"resume-overlap".to_vec()))
-                        && e.fields.get(&4) == e.fields.get(&5)
-                });
         }
-        assert!(
-            reported,
-            "restart {restart}: the body found inside the load is reported"
-        );
     }
-    // Never stuck: its own next walk takes it out and on.
-    let goal = Vec3::new(before[2].x + 3 * M, 0, before[2].z);
-    let first = logged(&c.w).len();
-    let got = c.aim(2, goal);
-    c.settle();
-    let said: Vec<String> = logged(&c.w)[first..]
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .filter(|e| e.envelope.node == stranger)
-        .flat_map(|e| e.events.iter().flatten())
-        .map(|e| e.name.as_str().to_owned())
-        .collect();
-    assert_eq!(got.kind, 1, "its walk is done: {got:?}, said {said:?}");
-    assert!(
-        !under(c.at(2), at),
-        "its own walk took it out of the load: {:?}, said {said:?}",
-        c.at(2)
-    );
 }
