@@ -172,8 +172,9 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
   hash mismatch, redirect, other origin status or oversize body is 502. Nothing refused is stored.
 
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
-CORS permits exactly `https://soul.game`, `https://souls.game` and `https://sim.eden.art`, including cached responses, errors, HEAD,
-OPTIONS and 304. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
+CORS permits exactly `https://soul.game` and `https://souls.game` (`APP_ORIGINS` in `god-uploads.js`), including cached
+responses, errors, HEAD, OPTIONS and 304. `https://sim.eden.art` left the list in #4972, as the CDN redirects that whole
+host; the deployed Worker keeps allowing it until its next deploy (seen 8 Dec 2026). Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
 SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visitor can add `?godcdn=0`.
