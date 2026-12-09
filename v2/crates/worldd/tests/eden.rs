@@ -3041,7 +3041,7 @@ fn public_samples(dir: &Path) -> Vec<(u64, replica::pose::HandOff)> {
 /// stream `worldd serve` wrote carries its body's motion: samples that grow in number, positions that change over
 /// time while it walks, the hand-off into the seat's slot and the one out of it, read by the normal public reader.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #6824, no hand-off into the bed's slot on the stream"]
 // A real process on the real clock: its waits and rates are real time.
 #[allow(clippy::disallowed_methods)]
 fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
@@ -8121,7 +8121,7 @@ fn body_places(dir: &Path) -> BTreeMap<Id, Vec<(Id, replica::pose::Vec3)>> {
 // A real process on the real clock: the answers' seconds are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+#[ignore = "fails: #7122, the walk back from an old-town floor ends goal-unreachable (Eden facts, see the module doc)"]
 fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();

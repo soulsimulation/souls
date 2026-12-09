@@ -376,7 +376,7 @@ mod served {
     /// ground, asleep, each the world's record. Its agent comes back and walks: the world writes it awake, and the walk
     /// runs. `EDEN_FACTS=<facts> cargo test --release -p worldd --test wind_down -- --ignored --nocapture`.
     #[test]
-    #[ignore = "needs the generated Eden 2026 facts file and a built worldd"]
+    #[ignore = "fails: #7125, a 70 m jump in one row (Eden 2026 facts file, a built worldd)"]
     fn b16_served_eden_winds_down_a_soul_whose_agent_went_and_wakes_it_on_return() {
         let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
         let dir: PathBuf = std::env::temp_dir().join(format!("b16-{}", std::process::id()));
