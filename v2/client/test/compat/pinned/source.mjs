@@ -27,8 +27,10 @@ export async function pinnedClient({ pin = readPin(), release = pin, cache = CAC
     await served({ out: set, pin: { ...pin, ...release }, ...(release === pin && process.env.SOUL_RELEASE_FROM ? { from: process.env.SOUL_RELEASE_FROM } : {}) });
     const r = spawnSync(process.execPath, [join(set, 'soul.mjs'), 'version'], { encoding: 'utf8', env: { PATH: process.env.PATH, SOULS_HOME: partHome, HOME: join(part, 'home') } });
     if (r.status !== 0 || !clientRoot(partHome, release.version)) throw new Error(`the pinned client ${release.version} did not unpack: ${r.stderr}${r.stdout}`);
-    rmSync(at, { recursive: true, force: true });
-    try { renameSync(part, at); } catch (e) { if (!clientRoot(home, release.version)) throw e; rmSync(part, { recursive: true, force: true }); }
+    // Test files run at once each unpack into their own part folder; the first to rename wins and the rest keep its
+    // copy (a folder is only ever renamed in whole, so one that exists is complete).
+    try { renameSync(part, at); } catch (e) { if (!clientRoot(home, release.version)) throw e; }
+    rmSync(part, { recursive: true, force: true });
     root = clientRoot(home, release.version);
   }
   const src = join(root, 'src');
