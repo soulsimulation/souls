@@ -8,7 +8,8 @@
 //!   9 s it passes with a shoulder turn; at 15 s its order ends by name, `goal-unreachable`, naming what it waited for.
 //!   The walk's receipt is that refusal by name.
 //! - **The last rung.** A body the runner found off the ground after an edit (`Runner::off_ground`, G3) walks out to
-//!   the nearest point it may stand on, at walking speed, collision off.
+//!   the nearest point it may stand on, at walking speed, collision off. One a restart found inside a thing's boxes
+//!   ([`Unstuck::found`], #7129) is never moved for the overlap: it walks out only when its own walk runs.
 //! - **Recorded.** Every rung climbed is one entry of the world's own, actor and cause the world, on the walker (on
 //!   the body moved for a step aside): an event named for the rung ([`event`]), with the walker and its order, and
 //!   what the rung names.
@@ -33,6 +34,11 @@ pub struct Unstuck {
     pub ladder: Ladder,
     /// The bodies off the ground a walk-out was asked for (each once while it is off the ground).
     asked_out: BTreeSet<Id>,
+    /// The bodies a restart found off the ground over no seat (#7129: inside a thing's boxes): never moved to resolve
+    /// the overlap, each is walked out only when its own walk runs, and that walk goes on from where it lands. A body
+    /// walked out stays in `Runner::off_ground` until a ground change finds it again (`Runner::reground`), as after an
+    /// edit; its held mark is cleared when it lands, so its walks run.
+    pub found: BTreeSet<Id>,
 }
 
 impl Default for Unstuck {
@@ -40,6 +46,7 @@ impl Default for Unstuck {
         Unstuck {
             ladder: Ladder::served(),
             asked_out: BTreeSet::new(),
+            found: BTreeSet::new(),
         }
     }
 }
@@ -75,10 +82,12 @@ impl Unstuck {
     /// go. Returns the world's entries for the rungs climbed since the last call.
     pub fn after(&mut self, runner: &mut Runner, town: &mut Town) -> Vec<Effect> {
         self.asked_out.retain(|b| runner.off_ground.contains(b));
+        self.found.retain(|b| runner.off_ground.contains(b));
         let off: Vec<Id> = runner
             .off_ground
             .iter()
             .filter(|b| !self.asked_out.contains(*b))
+            .filter(|b| !self.found.contains(*b) || runner.running(**b))
             .copied()
             .collect();
         for b in off {
@@ -195,7 +204,7 @@ pub const RESTARTED: &str = "souls:restarted";
 /// again where the log had it (`crate::bodies::Bodies::add_body_at_built`): on the body, at `at`, changing nothing, so
 /// its Soul's client reads it as it reads the ladder's entries on its body. Its event's fields: 1 the body, 2 how, by
 /// name (`climb-out`, `resume-nearest`, `resume-seated`, `resume-seated-other`, `resume-placed`, `resume-stood`,
-/// `resume-lifted`, `resume-entry`), 3 the
+/// `resume-lifted`, `resume-entry`, `resume-overlap`: found inside a thing's boxes and left there, #7129), 3 the
 /// node it is on now, 4 where the log had it, 5 where it is placed (carried on: where it lands).
 pub fn restarted(at: Micros, body: Id, how: &str, node: Id, from: Vec3, to: Vec3) -> Effect {
     Effect {

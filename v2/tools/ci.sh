@@ -419,7 +419,10 @@ step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --l
 # The creator's command (G7, #2796): a creator's daemon checks batches on its copy with no frame sent, and edits.
 # `move` and `clone` read the open ground's heights through packages/ground, whose one dependency is zod (#3728).
 step client-creator bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
-  cargo build -p gatewayd -p worldd -p directoryd -p assets --bins --locked --quiet && node --test client/src/creator/*.test.mjs'
+  cargo build -p gatewayd -p worldd -p directoryd -p assets --bins --locked --quiet && node --test $(ls client/src/creator/*.test.mjs | grep -v /forsake.test.mjs)'
+# Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591): world-side, so
+# it runs from tools/ops/tests; the carried client copy beside the creator's tests is soul's and is not run here.
+step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
 # The client's trace and stats (R10, #2702): per achieved intent, local only, with the network refused.
 step client-stats node --test client/src/stats/*.test.mjs
 # The local check (R8, #2703): R2's rules on the copy, at `can` and again at send time (the daemon's side is above).

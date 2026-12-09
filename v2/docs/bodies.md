@@ -183,7 +183,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
    (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
    corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
-   named (`resume-lifted`, from the height the log had to the one it stands at); else seated again in the seat it was
+   named (`resume-lifted`, from the height the log had to the one it stands at); a body off its floor over no seat it
+   could be climbing out of (inside a thing's boxes, as a load set down where it stood) is left where the log had it
+   and named (`resume-overlap`, #7129), held until its own next walk, which first walks it out at walking speed (the
+   ladder's last rung): a restart never moves a body to resolve an overlap; else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
@@ -335,7 +338,10 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
   nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
   (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
-  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A form
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A move
+  done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
+  `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. On open ground
+  or a floor, not in a slot, it makes them as any move. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot

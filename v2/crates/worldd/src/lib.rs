@@ -23,6 +23,7 @@ pub mod measures;
 pub mod moves;
 pub mod needs;
 pub mod orders;
+pub mod parts;
 pub mod places;
 pub mod removal;
 pub mod said;
