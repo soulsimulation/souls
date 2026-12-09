@@ -168,6 +168,8 @@ pub enum Step {
     GenericLift,
     /// The final generic lower transfer; intermediate motion remains on its existing track.
     GenericLanding,
+    /// Several crews' lifts and landings of one tick, prepared and written as one part with one map (#7128).
+    Together,
     Taken,
     Seated,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
@@ -3157,7 +3159,8 @@ impl Assembly {
             | (Step::Laid, _)
             | (Step::Retired, _)
             | (Step::GenericLift, _)
-            | (Step::GenericLanding, _) => {}
+            | (Step::GenericLanding, _)
+            | (Step::Together, _) => {}
         }
     }
 

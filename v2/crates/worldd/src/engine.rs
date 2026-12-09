@@ -1829,6 +1829,21 @@ impl Engine {
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
                 let activity = target("leave-needs-an-activity")?;
+                // #7128: a member's leave cancels its crew's lift waiting for its commit (nothing of it is written);
+                // a leave while the crew's landing waits for its commit runs again once it is written or refused.
+                if self.carry_landings.contains_key(&activity) {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
+                if self.carry_commits.contains_key(&activity)
+                    && self
+                        .activities
+                        .members(activity)
+                        .is_some_and(|m| m.iter().any(|m| m.body == a.body))
+                {
+                    self.carry_commits.remove(&activity);
+                    self.unhold(activity);
+                }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
                 if self.taking.contains_key(&activity)
@@ -2531,14 +2546,17 @@ impl Engine {
                     carry.load = load;
                     let out_start = self.out.len();
                     // #5067: the lift is a track from where the load lies up into its carriers' hands, said at once.
-                    let times = carry.lift(&mut tree, now, f, k, lay, transfer)?;
+                    // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
+                    // later starts when it is ([`Engine::lift_written`]).
+                    let start = now + sim::activity::carry::HOIST_TICK;
+                    let times = carry.lift(&mut tree, start, f, k, lay, transfer)?;
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
                         .collect();
                     self.take(&mut carry, Some((a.id, a.soul)));
                     self.activities.next = tree.next();
-                    let by = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
+                    let by = (start, Actor::Soul(a.soul), Cause::Intent(a.id));
                     self.activities.carry_track(
                         &mut tree,
                         activity,
@@ -3350,18 +3368,16 @@ impl Engine {
             for a in lower {
                 // #7128: at its track's end the load's landing is written with the walkers' maps, judged against
                 // the bodies as they stand then; until it is, the carry holds the load at its last sample.
-                if self
-                    .carries
-                    .get(&a)
-                    .and_then(|c| c.hoist)
-                    .is_some_and(|h| now >= h.t1)
-                {
+                // It is prepared on the tick before the track's end, so it is written as the track ends.
+                let end = self.carries.get(&a).and_then(|c| c.hoist).map(|h| h.t1);
+                if end.is_some_and(|t1| now >= t1) {
                     let carry = self.carries.remove(&a).expect("carry checked above");
                     if let Err(error) = self.prepare_landing(tr, a, carry, now) {
                         eprintln!("worldd: a landing was not prepared: {error}");
                     }
                     continue;
                 }
+                let last = end.is_some_and(|t1| now + sim::activity::carry::HOIST_TICK >= t1);
                 let Some(carry) = self.carries.get_mut(&a) else {
                     continue;
                 };
@@ -3382,6 +3398,12 @@ impl Engine {
                     self.activities.stream.push(e);
                 }
                 match landed {
+                    Ok(false) if last => {
+                        let carry = self.carries.remove(&a).expect("a carry lowering");
+                        if let Err(error) = self.prepare_landing(tr, a, carry, now) {
+                            eprintln!("worldd: a landing was not prepared: {error}");
+                        }
+                    }
                     Ok(false) => {}
                     Ok(true) => {
                         self.carries.remove(&a);
@@ -5611,8 +5633,10 @@ impl Engine {
             .hoist
             .ok_or_else(|| refusal("carry.landing-state", "no lowering track"))?;
         let mut candidate = live.frozen();
+        // The landing's own time: its track's end, or now when that has passed.
+        let now = now.max(h.t1);
         let mint = &mut self.mint;
-        let result = carry.lower(&mut candidate, now.max(h.t1), || {
+        let result = carry.lower(&mut candidate, now, || {
             mint.mint()
                 .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
         });
@@ -5764,8 +5788,9 @@ impl Engine {
             return;
         };
         if written {
-            // The map's check takes no motion time: the lift's track starts once its move is written.
-            if let Some(h) = carry.hoist.as_mut() {
+            // The map's check takes no motion time: a lift written after the tick it was prepared for starts once
+            // it is written, and is said again with its times.
+            if let Some(h) = carry.hoist.as_mut().filter(|h| h.t0 < now) {
                 let duration = h.t1 - h.t0;
                 h.t0 = now;
                 h.t1 = now + duration;
@@ -5785,8 +5810,8 @@ impl Engine {
                 ) {
                     eprintln!("worldd: a written lift's start was not said: {error}");
                 }
-                self.collect(by);
             }
+            self.collect(by);
             if let Some(last) = carry.track.last_mut() {
                 last.0 = now;
             }
@@ -5808,13 +5833,15 @@ impl Engine {
         if written {
             self.landing_waits.remove(&r.activity);
             self.landed.insert(r.activity);
-            self.unhold(r.activity);
         } else {
             if let Some(h) = carry.hoist.as_mut() {
                 h.by = None;
             }
             self.carries.insert(r.activity, carry);
         }
+        // The acts held meanwhile run again: against a landed load, or a carry still lowering (whose last member's
+        // leave waits again).
+        self.unhold(r.activity);
     }
 
     /// A take or a seating was committed (`written`) or refused at its commit: a committed take starts its crew's

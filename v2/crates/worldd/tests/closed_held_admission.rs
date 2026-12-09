@@ -267,6 +267,8 @@ struct Commands {
     town: Town,
     serial: u64,
     crew: Id,
+    /// The engine's takes and seatings, not yet written (the clock writes them with the walkers' maps).
+    parts: Vec<worldd::assembly::Ready>,
 }
 impl Commands {
     fn stored_held_box(&mut self, value: Value) {
@@ -396,6 +398,7 @@ impl Commands {
             town,
             serial: 100,
             crew: Id::new(Scope([0x53; 16]), 1).unwrap(),
+            parts: Vec::new(),
         };
         w.run(
             0,
@@ -475,9 +478,30 @@ impl Commands {
         self.flush();
         result
     }
+    /// The engine's entries written; then its crews' lifts and landings, as the clock writes them with the walkers'
+    /// maps (#7128). Its takes and seatings are kept for the test to write ([`Commands::assembled`]).
     fn flush(&mut self) {
         let out = self.engine.out();
         self.commit(out);
+        let (ready, refused) = self.engine.assembled();
+        assert!(refused.is_empty(), "{refused:?}");
+        for r in ready {
+            if matches!(
+                r.step,
+                worldd::assembly::Step::GenericLift | worldd::assembly::Step::GenericLanding
+            ) {
+                self.commit(r.effects.clone());
+                let at = self.serial as i64 * 1000;
+                self.engine.part_written(&r, true, at, &self.tree);
+                self.flush();
+            } else {
+                self.parts.push(r);
+            }
+        }
+    }
+    fn assembled(&mut self) -> Vec<worldd::assembly::Ready> {
+        self.flush();
+        std::mem::take(&mut self.parts)
     }
     fn commit(&mut self, out: Vec<Effect>) {
         if !out.is_empty() {
@@ -649,8 +673,7 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
         BTreeMap::from([(1, id(3).to_value())]),
     )
     .expect("a standing holder retains its existing escape, since Leave is refused");
-    let (ready, refused) = w.engine.assembled();
-    assert!(refused.is_empty());
+    let ready = w.assembled();
     assert_eq!(ready.len(), 1);
     for r in ready {
         w.commit(r.effects.clone());
@@ -733,7 +756,7 @@ fn public_standing_held_box_does_not_inherit_the_legacy_unseat_exception() {
         "Leave cannot release this support: {why:?}"
     );
     assert_eq!(w.tree.to_state(), before);
-    assert!(w.engine.assembled().0.is_empty());
+    assert!(w.assembled().is_empty());
 }
 
 #[test]
@@ -885,8 +908,7 @@ fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
         BTreeMap::from([(1, id(3).to_value())]),
     )
     .expect("the rejected creator edit leaves the ordinary release available");
-    let (ready, refused) = w.engine.assembled();
-    assert!(refused.is_empty());
+    let ready = w.assembled();
     assert_eq!(ready.len(), 1);
     for r in ready {
         w.commit(r.effects.clone());

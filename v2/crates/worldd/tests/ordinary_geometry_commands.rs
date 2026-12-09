@@ -1,6 +1,6 @@
 //! #5521: legacy tilt-changing loads through the real command and recovery boundaries.
 //! Each lifecycle trace is pinned whole, entry hash first. Take/Put separately pins the approved projection-derived
-//! advice. An ordinary lift commits at once; only an assembly's commits go through `Engine::assembled`.
+//! advice. An ordinary lift and landing are written through `Engine::assembled`, as an assembly's commits are (#7128).
 //! No geometry projections are included: all effects and the final stored state are retained unchanged.
 //! Lifecycle carriers are stationary; Take/Put steps carriers on the fixture surface.
 //! Controller trajectories and daemon/client behavior are not traced.
@@ -36,7 +36,11 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
 // trace's head differs (31 or 32 bytes from byte 4). This pins emitted command/recovery output, not ground
 // projections or served-client behavior.
-const MAIN_TRACE_SHA: &str = "912de397390b7a2a0107c75025fa512b28bdb4709ae2faa891ea28cd610525db";
+// #7128 moves every trace: a lift is prepared for the tick after its act and written then, with the walkers' maps, and
+// a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
+// above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
+// 61da40e4 (6m), c6825535 (timber_bent).
+const MAIN_TRACE_SHA: &str = "a9253aada0a0a1b7d5cd738b872d6b86214b746b5c2adff58495740f893c4cc9";
 
 struct Entry {
     label: &'static str,
@@ -57,21 +61,21 @@ const REMAINING: [Entry; 3] = [
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "e597205ecec61e2961e4fc31b0dd0f919492f06b3a20efb6f6fa96a8a769b004",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
-        expected_trace_sha: "9d0addecd05d4619e35d975027285d1536e1737a3fac99bc10e7d45dc9351a8a",
+        expected_trace_sha: "e1fb5271efd60c26cd6d9ec1125d850721bd7e8fd4a471c7a62a2229ec8b4035",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
-        // Its entry is unchanged since 29 Nov: the main trace recorded then.
-        expected_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
+        // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
+        expected_trace_sha: "1e8467e5477f9d954ed14153ab3b38990da59a6040d2a13f89405edc96768096",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
-        expected_trace_sha: "c682553551b4a37c3e2717dfdc70c3e1a137caa2119be43402bbfc8badbaaafa",
+        expected_trace_sha: "960a295775169012662e5f4faf8eea0d592b1dc04db424711c26889b442a40c6",
     },
 ];
 
@@ -516,14 +520,22 @@ impl World {
                 return;
             }
             for r in ready {
-                // Assembly keeps its existing support check. An ordinary lift is written at once, never here.
+                self.engine.ready_current(&r).unwrap();
+                // Assembly keeps its existing support check; an ordinary lift and landing are written with the
+                // walkers' maps as an assembly's commits are (#7128).
                 if self.assembly {
                     sim::structure::Structure::from_entries(&self.entries)
                         .check(&self.tree, &r.effects)
                         .unwrap();
                 } else {
-                    panic!(
-                        "an ordinary lift is written at once, not through the assembly callback"
+                    assert!(
+                        matches!(
+                            r.step,
+                            worldd::assembly::Step::GenericLift
+                                | worldd::assembly::Step::GenericLanding
+                        ),
+                        "{:?}",
+                        r.step
                     );
                 }
                 let part =
@@ -952,8 +964,9 @@ fn compare(spec: &Entry) {
                 places(&w.load)
             );
         }
+        // #7128: the lift is prepared for the tick after its act, when the world writes it with the walkers' maps.
         if spec.label == UPRIGHT.label {
-            assert_eq!((t0, t1), (105_000, 705_000));
+            assert_eq!((t0, t1), (155_000, 755_000));
         }
         for at in [t0 + (t1 - t0) / 4, t0 + (t1 - t0) / 2] {
             w.tick(at);
