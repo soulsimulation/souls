@@ -1598,8 +1598,13 @@ struct Clock {
     sky: Option<Heavens>,
     /// The kinds this start defines at its first tick ([`Config::define`]), and the minter of their nodes' ids.
     define: Option<(Definitions, Minter)>,
-    /// [`Config::served_activities`].
-    served_activities: Option<(PathBuf, Entries)>,
+    /// The writer of the served activities ([`Config::served_activities`], [`served_writer`]): off the clock thread,
+    /// so serving the list never holds a tick (an edit's job waits at most [`FRESH_WAIT`] for its tick's bodies).
+    served_activities:
+        Option<std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)>>,
+    /// What the served activities were last written from ([`Clock::define_activities`]): their kinds and the entries
+    /// of the definitions that make them. An edit that leaves it as it was serves nothing again.
+    served_from: String,
     /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
     defined_seen: Vec<String>,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
@@ -5076,24 +5081,32 @@ impl Clock {
                         .is_some_and(|base| defined.contains(&base))
             })
             .collect();
-        self.serve_again = Some((definitions, kinds));
+        // Served again only when what it is made from changed: a definition with no activity (a chair) serves nothing.
+        let from = kinds
+            .iter()
+            .map(|k| k.name.as_str().to_owned())
+            .chain(
+                definitions
+                    .iter()
+                    .filter(|(d, _)| {
+                        made.iter().any(|m| {
+                            replica::world_model::plain(m.name.as_str()) == format!("{d}_activity")
+                        })
+                    })
+                    .map(|(d, e)| format!("{d}={}", e.to_json())),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        if from != self.served_from {
+            self.served_from = from;
+            self.serve_again = Some((definitions, kinds));
+        }
     }
 
     /// [`Clock::define_activities`]' served activities, written once their pins are defined.
     fn serve_activities(&mut self) {
-        let (Some((definitions, kinds)), Some((path, entries))) =
-            (self.serve_again.take(), &self.served_activities)
-        else {
-            return;
-        };
-        let all = [entries.as_slice(), definitions.as_slice()].concat();
-        let moves = crate::moves::library().unwrap_or_default();
-        let served = crate::activity_kinds::served_activities(&all, &kinds, &moves);
-        let tmp = path.with_extension("json.tmp");
-        if let Err(e) =
-            std::fs::write(&tmp, served.to_json()).and_then(|()| std::fs::rename(&tmp, path))
-        {
-            eprintln!("worldd: the activities were not served again: {e}");
+        if let (Some(again), Some(tx)) = (self.serve_again.take(), &self.served_activities) {
+            let _ = tx.send(again);
         }
     }
 
@@ -7776,6 +7789,38 @@ fn timeline(
     Ok((line, last, publish))
 }
 
+/// #7309: the thread that writes the served activities (`activities.json` at `path`) from the start's `entries`, the
+/// creator's definitions and the activity kinds the clock sends; when several wait, only the newest is written.
+/// Reading the move library and the entries takes about a tenth of a second, which never runs on the clock thread.
+fn served_writer(
+    (path, entries): (PathBuf, Entries),
+) -> std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<(Entries, Vec<replica::activity::ActivityKind>)>();
+    let spawned = thread::Builder::new()
+        .name("served-activities".into())
+        .spawn(move || {
+            while let Ok(mut next) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    next = newer;
+                }
+                let (definitions, kinds) = next;
+                let all = [entries.as_slice(), definitions.as_slice()].concat();
+                let moves = crate::moves::library().unwrap_or_default();
+                let served = crate::activity_kinds::served_activities(&all, &kinds, &moves);
+                let tmp = path.with_extension("json.tmp");
+                if let Err(e) = std::fs::write(&tmp, served.to_json())
+                    .and_then(|()| std::fs::rename(&tmp, &path))
+                {
+                    eprintln!("worldd: the activities were not served again: {e}");
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("worldd: the activities' writer did not start: {e}");
+    }
+    tx
+}
+
 /// Opens the log in `storage`, replays it onto `world` (the world as built, before any record), and starts the
 /// clock, answers and checker threads. The bodies are made where the log last had them, standing or seated, and the
 /// ticker resumes after the last tick logged.
@@ -8383,7 +8428,7 @@ pub fn start<S: Storage + 'static>(
         .map_err(io)?;
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
-    let served_activities = cfg.served_activities.take();
+    let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
@@ -8483,6 +8528,7 @@ pub fn start<S: Storage + 'static>(
         sky,
         define,
         served_activities,
+        served_from: String::new(),
         defined_seen: Vec::new(),
         serve_again: None,
         family_put: false,
