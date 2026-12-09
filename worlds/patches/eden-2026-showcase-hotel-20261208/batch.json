@@ -1,0 +1,24 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 7204,
+  "note": "Eden purpose (#7204, tracker #7199): the first seafront hotel's lobby, its east half, which stood empty: two windows on the east wall (one curtained, one with a blind) and a chest of drawers, a reception bell, a beach parasol by the door, an exercise chair, a checkers table, and a writing table with a letter to seal and a hand of cards, and a field writing desk with a field journal and a page to write in it. The lobby's sofa, armchairs, counter and bookcase stay where they are. Adds things only.",
+  "ops": [
+    {"op": "place", "name": "showcase-hotel-curtained-window", "kind": "eden:curtained_window", "in": "seafront-hotel-1/Lobby", "at": [5.85, 0, -0.3], "yaw": 4.7124, "title": "Curtained window"},
+    {"op": "place", "name": "showcase-hotel-blind-window", "kind": "eden:blind_window", "in": "seafront-hotel-1/Lobby", "at": [5.85, 0, 2.3], "yaw": 4.7124, "title": "Window with a blind"},
+    {"op": "place", "name": "showcase-hotel-drawers", "kind": "eden:drawer_chest", "in": "seafront-hotel-1/Lobby", "at": [5.7, 0, -2.7], "yaw": 4.7124, "title": "Chest of drawers"},
+    {"op": "place", "name": "showcase-hotel-bell", "kind": "eden:damper_bell", "in": "seafront-hotel-1/Lobby", "at": [4, 0, -2.6], "yaw": 0, "title": "Reception bell"},
+    {"op": "place", "name": "showcase-hotel-parasol", "kind": "eden:parasol", "in": "seafront-hotel-1/Lobby", "at": [1.4, 0, 3.8], "yaw": 3.1416, "title": "Beach parasol"},
+    {"op": "place", "name": "showcase-hotel-exercise-chair", "kind": "eden:exercise_chair", "in": "seafront-hotel-1/Lobby", "at": [1, 0, -2.6], "yaw": 0, "title": "Exercise chair"},
+    {"op": "place", "name": "showcase-hotel-checkers", "kind": "eden:checkers_table", "in": "seafront-hotel-1/Lobby", "at": [3.4, 0, 1.6], "yaw": 0, "title": "Checkers table"},
+    {"op": "place", "name": "showcase-hotel-writing-table", "kind": "eden:table", "in": "seafront-hotel-1/Lobby", "at": [1.6, 0, 0.2], "yaw": 0, "title": "Writing table"},
+    {"op": "place", "name": "showcase-hotel-letter", "kind": "eden:sealed_letter", "in": "showcase-hotel-writing-table", "at": [-0.35, 0.75, 0.1], "title": "Letter to seal"},
+    {"op": "place", "name": "showcase-hotel-journal-desk", "kind": "eden:field_writing_desk", "in": "seafront-hotel-1/Lobby", "at": [3.4, 0, -0.6], "yaw": 0, "title": "Field writing desk"},
+    {"op": "place", "name": "showcase-hotel-field-journal", "kind": "eden:field_journal", "on": "showcase-hotel-journal-desk", "title": "Field journal"},
+    {"op": "place", "name": "showcase-hotel-journal-entry", "kind": "eden:journal_entry", "in": "showcase-hotel-field-journal", "at": [0, 0.06, 0], "title": "Journal page"},
+    {"op": "place", "name": "showcase-hotel-card-hand", "kind": "eden:card_hand", "in": "showcase-hotel-writing-table", "at": [0.3, 0.75, 0.1], "title": "Hand of cards"}
+  ],
+  "views": [
+    {"name": "lobby", "from": [117.5, 2.4, 124.5], "at": [124, 0.8, 119], "fov": 70}
+  ]
+}

@@ -53,7 +53,14 @@ asks, for every form of every kind in the family:
 A rule case is `{name, act: {this, form, args}, state: {actor, nodes, moves}, asker: {sees}, expect}`; an effect
 case is `{name, state, do: [{act, receipt, expect}], after}`, each act with its own `receipt`. `expect` holds only
 the keys you want compared (`verdict`, `reason`, `need`, `detail`, `fix`, `read`, `changes`, `events`, `timers`);
-copy the shape of `detail` for each reason from the examples' cases.
+copy the shape of `detail` for each reason from the examples' cases. An effect case's `changes` and `after` hold
+values as the world stores them (a bool is `1` or `0`); a `timer` effect is an event with `"changes": []` and one
+entry of `timers`. [Writing a case by hand](../../../docs/soul-actions/entry-format.md#writing-a-case-by-hand) has
+every encoding.
+
+**An activity as one short file** (`content/activities/<name>.json`, `souls-activity/1`): `node
+tools/entry/activity.mjs <file> --out content/kinds/<family>` writes the entry and all its cases, the forms the file
+adds included; write by hand only the cases its answer lists under `cases_not_written`. Then prove.
 
 Write the expectation from what the form should do, before you run it. **Never edit a case to make it pass**:
 cases are data the new engine will run unchanged. If a case is wrong, say why in the pull request.
@@ -94,7 +101,9 @@ free and holds what it held, and the thing, as it stands, can be used again.
 fresh Soul. It reports whether the form finished and the seat's reads, acts and refusals, with the card and without
 (`--arms`). It spends model time: run it only when the task is to measure finding, two repeats.
 
-**The look gate and shapes.** It draws the supported `looks.shape` section. Only a kind with no drawable shape
+**The look gate and shapes.** It draws the supported `looks.shape` section (its parts' keys: the entry format's
+`looks.shape` paragraph). It draws in Playwright's Chromium; on a fresh checkout the gate says to install it
+(`pnpm --filter ./apps/web exec playwright install chromium`). Only a kind with no drawable shape
 shows `"waits": "a shape: ..."` instead of a sheet; that wait is not a pass. State what was actually checked.
 `look --body` uses the authoring pose helper, not the served page's production rig. For visible behavior, also use
 the real new-engine playtest/client path and inspect one short, uncut, real-speed clip on the old page. A successful

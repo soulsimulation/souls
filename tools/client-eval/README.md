@@ -67,6 +67,39 @@ records `maxUsd` and `spentUsd`.
 keeps each episode's seat folder and transcript: it stays local. Check a results file with
 `node tools/proof/publication.mjs <file>` before it leaves the machine.
 
+## Every act a world offers (#7172)
+
+`every-act.mjs` tries each act every kind of thing in a world offers, once, through the pinned client
+(`v2/client/release.json`), as an agent would: `catalog` for the kinds and their offers, `find <kind words>` for the
+nearest one, `find <its name>` to check the name finds it again, a walk there, then `act <offer>:<id> --wait`. A
+refusal before the thing's last act is tried once more after the rest (`lie` before `get_up`). Each try is `done`,
+`refused` by a rule the world states (a code in `RULES`, with its reason) or a `defect` (no usable reason, a code not
+in `RULES`, an act offered to nobody, a hang, a walk that does not arrive, a thing `find` cannot name). Fake minds,
+loopback only, the engine from the shared build; eight Souls sweep Eden in about seventeen minutes. A running act is read to its end from its receipt (up to four minutes past the client's own wait).
+
+```sh
+node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 8 --out .local/every-act/eden.json --md .local/every-act/eden.md
+# another world: --template worlds/templates/<t>.json; a few kinds: --kinds eden:bed,eden:sofa
+# RULES changed: judge a finished run again from its seats' command logs
+node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
+```
+
+## A client release candidate, as production serves it (#7189)
+
+`cut-proof.mjs` proves a candidate built from soulsimulation/soul before it is pinned: a local Eden world
+(`v2/tools/dev/run.sh`, fake minds) serves it as its pinned client, the pin as the cut writes it (the candidate the
+only release, its floor too). A fresh home installs it from the world (hash checked), pairs a New Soul, looks, walks
+to the windmill, sits, walks back with `--wait` and answers an owner's message; a second home on the release pinned
+now upgrades to the candidate in place and answers again. One world, two clients, about two minutes once the engine
+is built.
+
+```sh
+# in a soul checkout, its kit fetched (node tools/kit.mjs fetch):
+node tools/release.mjs build --version 0.6.0 --commit "$(git rev-parse HEAD)" --out <dist>
+# here:
+node tools/client-eval/cut-proof.mjs --dir .local/cut-proof/<fresh> --release <dist>/release.json --md .local/cut-proof/table.md
+```
+
 ## The day soak (#7158)
 
 `day-soak.mjs` runs one Soul for a day on a local new-engine world (`v2/tools/dev/run.sh`, no mind), paired through
@@ -84,5 +117,40 @@ node tools/client-eval/day-soak.mjs run --out .local/day-soak/pilot --hours 1 --
 node tools/client-eval/day-soak.mjs count .local/day-soak/<name>   # counts.json and counts.md again from events.jsonl
 ```
 
+An owner's laptop is not steady (#7217). `--faults default` adds, each at its hour and counted apart: the machine
+asleep (every client process stopped) for 10 minutes and for 2 hours, the network dropped for 30 seconds and for 5
+minutes (`fault-proxy.mjs` `startDropGate`, between the client and its world), the world restarted once, and the
+listener ended as an agent app ends it (SIGTERM to its process group) every 30 minutes; `--faults` also takes a list
+(`sleep@2h/10m,drop@4h/30s,restart@12h,listener~30m`). `--routine 15m` keeps a routine of waves. Per fault,
+`counts.md`'s second table gives the seconds from its lift until the owner's next message is answered, what was said
+and lost or served twice, the routine's repeats due and how many ran, were missed and listed, or missed and not listed,
+and what a listener's end left running.
+
+```sh
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/<name> --hours 24 --remind 20m --faults default --routine 15m
+# a pilot of each fault, shortened
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/faults-pilot --hours 0.4 --min 2m --max 5m --remind 3m --sample 1m \
+  --routine 2m --faults 'sleep@3m/3m,drop@8m/30s,drop@11m/90s,restart@15m,listener~4m'
+```
+
 The run folder (`events.jsonl`, `counts.json`, `counts.md`, the world and the client's home) holds local addresses
 and stays local; `counts.md` is the table for the issue, checked with `node tools/proof/publication.mjs` first.
+
+## A crowd in Eden (#7205)
+
+`crowd.mjs` brings n scripted Souls (the served client, no model) into a local Eden 2026 with every showcase plan
+applied (`worlds/patches/eden-2026-showcase-*`, the crowd batch among them), all at once (`--arrive burst`, the uneven
+arm) or one every ten minutes / n (`--arrive spread`, the even arm). Each looks for somewhere to sit by use
+(`find somewhere to sit --state free`, nearest first; `find a free seat` ranks things named "seat" first, wherever they
+are) and sits, then joins the nearest open activity, or opens one (`find something to host`) when none is. A refused
+Soul looks again until five minutes after its arrival, skipping what refused it: no cap, no queue, no redirect.
+
+```sh
+node tools/client-eval/crowd.mjs run --out .local/crowd/<name> --souls 100 --arrive burst [--repeat 1]
+node tools/client-eval/crowd.mjs run --out .local/crowd/<name> --souls 100 --arrive spread --over 10m
+node tools/client-eval/crowd.mjs table .local/crowd/<a> .local/crowd/<b> ...   # the issue's table
+```
+
+Counted: refusals by step and code, seats by area against the Souls who wanted them, each Soul's wait from arrival to
+seated or joined (the last one's too), and its process's bytes a minute (over its stay and over a settled minute, from
+`ss`: Linux only). Waits and bytes are only reported from a quiet machine; refusal counts do not depend on load.

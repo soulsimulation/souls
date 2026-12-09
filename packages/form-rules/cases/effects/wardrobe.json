@@ -1,0 +1,89 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:wardrobe hang_coat (#7234): a Soul holding a garment hangs it on the rail of an open wardrobe, where it stays itself; shut doors, an empty hand or a full rail refuses. A held thing put in a slot, as a wheelbarrow is loaded (garden).",
+ "cases": [
+  {
+   "name": "hang_a_coat",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "w1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "hang_coat",
+      "args": {
+       "garment": "x1"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "x1",
+        "to": {
+         "node": "w1",
+         "slot": "rail"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:hung_up",
+        "node": "w1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:wardrobe",
+     "fields": {
+      "open": true
+     },
+     "slots": {
+      "rail": [
+       "x1"
+      ]
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}

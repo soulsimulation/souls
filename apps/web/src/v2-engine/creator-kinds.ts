@@ -15,11 +15,12 @@ import {entityId} from './entity-id.ts';
 // imported): `geometry.parts` (kit shapes in mm, millidegrees and permille, as `souls-god define-kit` writes them) and
 // `geometry.palette`. A model (K3, #3725's design: an allowed upload named by its hash, `1220` and the SHA-256 in hex)
 // is `looks.model: "upload:<hash>"`; the old page fetches it from where the world serves uploads (`/v2/uploads/<hash>`,
-// gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible.
+// gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
+// of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { drawnState, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
-import { layerDraws } from './layer-draws.ts';
+import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
@@ -30,7 +31,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null> };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; solids?: number[][] };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -207,6 +208,8 @@ export class CreatorKinds {
   private gone = new Set<string>();
   /** W2: content kinds' own shapes (take-parts.ts), by full and plain name: after the old and library defs. */
   private shapes = new Map<string, Drawn>();
+  /** #7242: the box each kind the page has no entry for is drawn as (`solidsBox`), by full name. */
+  private boxes = new Map<string, Drawn | null>();
   /** Parsed public source authority, rebuilt only when source declarations change, never on a draw lookup. */
   private sourceHashes = new Map<string, string | null>();
   /** Each definition node's entry bytes as last read (a later look for the same kind is read again). */
@@ -305,6 +308,21 @@ export class CreatorKinds {
     return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
   }
 
+  /** #7242: a thing of a kind the page holds no entry for (a content kind newer than the page's build): the box the world
+   *  gives it to walk round (its solids, from its entry's `bounds_mm`), as its bounds box, so it is never invisible. Its
+   *  own shape replaces it once the page has that entry (`shapes`, a new def). Null with no solids (a flat thing). */
+  private solidsBox(n: NodeLike): Drawn | null {
+    if (n.kind.startsWith('souls:') || isFrame(n.kind) || !n.solids?.length) return null;
+    let d = this.boxes.get(n.kind);
+    if (d === undefined) {
+      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite));
+      const bounds = [Math.max(0, ...s.map((r) => 2 * (Math.abs(r[0]) + r[2]))), Math.max(0, ...s.map((r) => r[6])), Math.max(0, ...s.map((r) => 2 * (Math.abs(r[1]) + r[3])))];
+      d = s.length && bounds.every((x) => x > 0) ? kindDef(n.kind, new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: plain(n.kind), geometry: { bounds_mm: bounds } }))) : null;
+      this.boxes.set(n.kind, d);
+    }
+    return d;
+  }
+
   /** Whether a node the stream still holds has this origin (a thing removed and placed again under it: the layer's still). */
   private holds(o: string): boolean { for (const n of this.nodes.values()) if (n.origin === o) return true; return false; }
 
@@ -352,7 +370,7 @@ export class CreatorKinds {
         continue;
       }
       const lib = own || old || isBody(n) ? undefined : placedDef(n.kind);
-      const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind));
+      const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind) ?? this.solidsBox(n));
       if (!d && !old) continue;
       if (d && 'plan' in d && !this.showPlans) continue; // never sent, or removed below; its parts are placed by its node, not its drawing
       const to = placedOf(this.nodes, id);

@@ -467,6 +467,7 @@ impl Pairing {
             params![grant, login.name, hash(&token)],
         ))
         .map_err(err)?;
+        sql(Pairing::forget_handed(&tx, &grant)).map_err(err)?;
         sql(tx.execute(
             "DELETE FROM paired_world_tokens_v1 WHERE grant_text=?1",
             params![grant],

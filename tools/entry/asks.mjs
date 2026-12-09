@@ -13,6 +13,8 @@
 // (`requests.md` beside the files) on every run, so a request cannot drift. The share is a measure, not a gate: the
 // command fails only on a malformed or drifted file. It also reads Engine v2's frozen list of requests (E25, #2794)
 // when that file exists. The format and how to add a request: content/asks/eden/README.md.
+// A request names a thing by the kind name Eden gives its copies (core/easel@2 is eden:easel); where that name is not
+// itself an entry, the thing is the entry Eden's map runs for those copies (content/worlds/eden/map.json, #7202).
 import { isMain } from '../lib/is-main.mjs';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
@@ -26,6 +28,7 @@ export const ASKS_DIR = join(ROOT, 'content/asks/eden');
 export const E25_LIST = join(ROOT, 'v2/tools/battery/requests.json');
 export const FORMAT = 'souls-ask/1';
 export const BODY = 'eden:humanoid';
+export const MAP = join(ROOT, 'content/worlds/eden/map.json');
 export const GROUPS = Object.freeze(['object', 'two-things', 'getting-around', 'with-others', 'over-time', 'open-ended', 'looking']);
 /** Why a request has no chain. One closed list: a new reason is added here, with the requests it names. */
 export const NONE = Object.freeze({
@@ -212,9 +215,24 @@ export function judge(ask, kinds, moves) {
 
 const pct = (a, b) => b ? `${Math.floor((a * 100) / b)} %` : '-';
 
+/** The kind name the import gives a library def's copies: core/<x>@n and eden/<x>@n are eden:<x>, `-` as `_`. */
+const kindNameOf = (def) => { const m = /^(?:core|eden)\/([a-z][a-z0-9-]*)@\d+$/.exec(def ?? ''); return m ? `eden:${m[1].replace(/-/g, '_')}` : null; };
+
+/** The kinds a request may name: every entry, and each copy's kind name in the world's map that is not an entry itself,
+ *  standing for the entry the world runs for those copies (Eden's easels run eden:mural_panel). */
+export function withMapNames(kinds, map = MAP) {
+  if (!existsSync(map)) return kinds;
+  const out = {...kinds};
+  for (const row of JSON.parse(readFileSync(map, 'utf8')).rows ?? []) {
+    const name = row.kind ?? kindNameOf(row.def);
+    if (name && row.entry && !out[name] && kinds[row.entry]) out[name] = kinds[row.entry];
+  }
+  return out;
+}
+
 /** Every ask in `dir`, judged, with the summary by group, by missing piece and by reason. */
 export function run(dir = ASKS_DIR) {
-  const list = frozen(dir), kinds = loadKinds([join(ROOT, 'content/kinds')]), moves = movesData();
+  const list = frozen(dir), kinds = withMapNames(loadKinds([join(ROOT, 'content/kinds')])), moves = movesData();
   const files = readdirSync(dir).filter(f => f.endsWith('.json')).sort();
   const problems = [], results = [], seen = new Set();
   for (const f of files) {

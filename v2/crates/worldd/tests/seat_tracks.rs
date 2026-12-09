@@ -160,7 +160,7 @@ fn world_of(
             })?;
         }
     }
-    let refused = b.seat_placed(placed, at);
+    let refused = b.seat_placed(placed, &Default::default(), at);
     assert!(refused.is_empty(), "seated again: {refused:?}");
     b.begin(at);
     Ok(b)
