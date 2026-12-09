@@ -5721,6 +5721,7 @@ impl Clock {
         }
         self.parts_out(assembled);
         for (id, how, why) in self.forms.ended() {
+            self.role_parts.2.ended(id, how == "done", now);
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
@@ -5839,16 +5840,23 @@ impl Clock {
         // A beat of the world's line fell in this tick: derived from the tick's own span, so a restart agrees.
         let beat = |t: Micros| line.beat_of(t).ok();
         let crossed = beat(now.saturating_sub(self.tick_us)) != beat(now);
-        // A run that is no longer the one the part started (done, or ended by the Soul's own act) is forgotten; one
-        // that ended within [`crate::parts::AGAIN`] of its start (its move refused as it began, its entries refused)
-        // waits as a refused start does. One still running whose part is no longer due is stopped.
+        // A run that is no longer the one the part started (done, or ended by the Soul's own act) is forgotten once
+        // its end is read (the forms name it at the latest as this tick's runs are written; until then it is kept).
+        // One that ended at once, or short of its end within [`crate::parts::AGAIN`] of its start, waits as a refused
+        // start does ([`crate::parts::waits`]); a short act done starts again at once. One still running whose part is
+        // no longer due is stopped.
         let held: BTreeSet<(Id, Id)> = due.iter().map(|d| (d.body, d.link)).collect();
         let forms = &self.forms.forms;
+        let tick_us = self.tick_us;
         let mut stop = Vec::new();
         let mut short = Vec::new();
+        let ended = &mut kept.ended;
         kept.started.retain(|body, (intent, link, at)| {
             if forms.run_intent(*body) != Some(*intent) {
-                if now.saturating_sub(*at) < crate::parts::AGAIN {
+                let Some((done, end)) = ended.remove(intent) else {
+                    return true;
+                };
+                if crate::parts::waits(*at, end, done, tick_us) {
                     short.push(*body);
                 }
                 return false;

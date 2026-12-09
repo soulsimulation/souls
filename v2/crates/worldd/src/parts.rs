@@ -8,8 +8,8 @@
 //! The clock's [`crate::answers`] starts each due act through the forms' own start, as the body's own Soul, under an
 //! intent minted from the role link's id and the tick ([`intent_id`]): its scope names the link ([`scope_of`]), its
 //! counter the tick, so a second start in one tick cannot double it and every entry the act writes names the link as
-//! its cause. What the clock keeps beside it ([`Kept`]) is a cache: the intent it started on each body and when a
-//! start was last refused, which a restart only loses.
+//! its cause. What the clock keeps beside it ([`Kept`]) is a cache: the intent it started on each body, how its run
+//! ended, and when a start was last refused, which a restart only loses.
 //!
 //! No kind, role or act is named here: every name comes from an entry.
 
@@ -301,6 +301,27 @@ pub struct Kept {
     pub started: BTreeMap<Id, (Id, Id, Micros)>,
     /// When a part's start was last refused on each body.
     pub refused: BTreeMap<Id, Micros>,
+    /// How each started act's run ended, by its intent, until the clock reads it: done or not, and when.
+    pub ended: BTreeMap<Id, (bool, Micros)>,
+}
+
+impl Kept {
+    /// A run of the forms ended at `at` (`done`, or not): kept when it is a part's act, for [`waits`].
+    pub fn ended(&mut self, intent: Id, done: bool, at: Micros) {
+        if self.started.values().any(|(i, _, _)| *i == intent) {
+            self.ended.insert(intent, (done, at));
+        }
+    }
+}
+
+/// Whether a part's act that started at `started` and ended at `ended` waits [`AGAIN`] before the part starts it
+/// again, as a refused start does: one that ended within [`AGAIN`] of its start without finishing (its move refused as
+/// it began, its entries refused, cut short), or that ended within the tick `tick` it started in, done or not (an act
+/// with no steps, which would otherwise run every tick). A short act that finishes (a nod, a cheer) starts again at
+/// once.
+pub fn waits(started: Micros, ended: Micros, done: bool, tick: Micros) -> bool {
+    let lasted = ended.saturating_sub(started);
+    lasted < AGAIN && (!done || lasted <= tick)
 }
 
 #[cfg(test)]
@@ -337,6 +358,29 @@ mod tests {
 
     fn parts() -> Parts {
         Parts::read(&parse(ENTRIES).unwrap())
+    }
+
+    /// #6482: a part's act waits 2 s before it runs again only when it ended at once, or short of its end.
+    #[test]
+    fn an_act_ended_at_once_or_cut_short_waits_and_a_finished_one_does_not() {
+        let tick = 50_000;
+        assert!(
+            waits(1_000_000, 1_000_000, true, tick),
+            "done as it started"
+        );
+        assert!(
+            waits(1_000_000, 1_050_000, true, tick),
+            "done within its tick"
+        );
+        assert!(waits(1_000_000, 1_500_000, false, tick), "cut short");
+        assert!(
+            !waits(1_000_000, 1_500_000, true, tick),
+            "a half-second act done"
+        );
+        assert!(
+            !waits(1_000_000, 3_000_000, false, tick),
+            "cut after a while"
+        );
     }
 
     #[test]

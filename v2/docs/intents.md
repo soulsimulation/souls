@@ -86,7 +86,8 @@ prove interrupted pending operations or crash replay.
    for the part, as a stop ends a run. The act runs as the body's own Soul through the forms' one start, so its
    claims, refusals and records are a Soul's; its intent is minted from the role link and the tick (scope: the
    link's id hashed, `worldd::parts::scope_of`; counter: the tick), so every entry it writes names the link as its
-   cause. Nothing is answered for it: a refused start is silent and asked again no sooner than 2 s later. Nothing
+   cause. Nothing is answered for it: a refused start is silent and asked again no sooner than 2 s later, as is an
+   act that ended at once or was cut short within 2 s; a short act that finishes starts again at once. Nothing
    about parts is stored: they are derived each tick from the links, the entries and the fields, and again after a
    restart.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:

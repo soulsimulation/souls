@@ -608,3 +608,31 @@ fn a_part_whose_act_ends_at_once_runs_again_no_sooner_than_two_seconds() {
     );
     world.stop();
 }
+
+/// A part whose act is short and finishes normally (half a second, as a nod or a cheer) starts again as soon as it is
+/// done: the 2 s wait is for an act refused, cut short or ended at once, never for one that finished.
+#[test]
+fn a_part_whose_short_act_finishes_runs_again_at_once() {
+    let (world, store, link) = one_member_part("nod");
+    let (_, t, _) = run_to(&world, 40 + 10 * SECOND, None);
+    let (runs, _) = part_runs(&store, &[link]);
+    let (starts, gaps) = starts_and_gaps(&runs);
+    println!(
+        "#6482 B2: by tick {t}, {} runs of `nod`, started at {starts:?}, gaps {gaps:?} µs, ended {:?}",
+        runs.len(),
+        runs.iter().map(|r| r.ended.clone()).collect::<Vec<_>>()
+    );
+    assert!(
+        runs.iter()
+            .rev()
+            .skip(1)
+            .all(|r| r.ended.as_ref().is_some_and(|e| e.1.ends_with("done"))),
+        "each nod finished"
+    );
+    assert!(runs.len() >= 12, "a nod after a nod: {}", runs.len());
+    assert!(
+        gaps.iter().all(|g| *g < 1_000_000),
+        "no 2 s wait between nods: {gaps:?}"
+    );
+    world.stop();
+}
