@@ -3157,6 +3157,12 @@ impl Bodies {
         r
     }
 
+    /// The place walks under way, by (activity, body) (0.135 G3): one whose member has left its activity ends where
+    /// it stands at the next [`Bodies::take_places`].
+    pub fn place_walks(&self) -> BTreeSet<(Id, Id)> {
+        self.place_moves.keys().copied().collect()
+    }
+
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
     /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 5 cm only turns. A seated
@@ -4495,23 +4501,24 @@ mod taken_tests {
     /// second in the grid's order, as #6481's scenes do; those that have not joined yet stand among them, of no
     /// activity. On each join every member is to take the place the shape has for the count now (its index among
     /// them, `sim::activity::places::in_shapes`), in a frame at the grid's middle. Then the last `leave` leave, one a
-    /// second, and stay where they stand. Every member is sent a place walk; no walk takes a member away from its
-    /// place; once all have joined every member stands on its own place, and once the leavers have left every member
-    /// does but one whose place a leaver still stands on, which is reported off its place.
+    /// second, and stay where they stand; on each leave the shape is laid clear of the bodies at rest that are not its
+    /// members, as `sim::activity::Activities::pending_places` lays it (#7111, `sim::activity::places::clear_of`).
+    /// Every member is sent a place walk; no walk takes a member away from its place; once all have joined, and once
+    /// the leavers have left, every member stands on its own place.
     fn joined_one_by_one(
         shape: replica::arrange::Shape,
         apart: i64,
         grid: &[(f64, f64)],
         leave: usize,
         sizes: &[Size],
-    ) {
+    ) -> usize {
         let arrange = replica::arrange::Arrange {
             shape,
             apart: Some(apart),
             row: None,
             facing: replica::arrange::Facing::Centre,
         };
-        let middle = Vec3::new(0, 0, 30 * M);
+        let mut middle = Vec3::new(0, 0, 30 * M);
         let at: Vec<(Id, Vec3)> = grid
             .iter()
             .enumerate()
@@ -4553,7 +4560,7 @@ mod taken_tests {
         let activity = id(100);
         let pos =
             |b: &Bodies, who: Id| b.runner.controller.body(who).expect("a body").pose.position;
-        let places = |count: usize| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
+        let places = |count: usize, middle: Vec3| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
             replica::arrange::around_sized(&arrange, count as u64, &sizes[..count.min(sizes.len())])
                 .into_iter()
                 .zip(&at)
@@ -4569,6 +4576,7 @@ mod taken_tests {
         let mut walks: BTreeMap<Id, (Id, Vec3, i128)> = BTreeMap::new();
         let (mut ends, mut on, mut away) = (0, 0, 0i128);
         let n = at.len();
+        let mut left_on_way = 0;
         let counts: Vec<usize> = (2..=n).chain((n - leave..n).rev()).collect();
         for (k, &count) in counts.iter().enumerate() {
             b.runner.activity_memberships(
@@ -4577,7 +4585,50 @@ mod taken_tests {
                     .map(|(who, _)| (*who, BTreeSet::from([activity])))
                     .collect(),
             );
-            let todo = places(count);
+            // #7111: a leave lays the shape clear of the bodies at rest that are not its members.
+            if k > 0 && count < counts[k - 1] {
+                let size = |i: usize| sizes.get(i).copied().unwrap_or(Size::Standard);
+                let laid: Vec<(Id, Vec3, Size)> = places(count, middle)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (t.1, t.4, size(i)))
+                    .collect();
+                let sized: Vec<(Vec3, Size)> = laid.iter().map(|l| (l.1, l.2)).collect();
+                // As worldd's engine has them: at rest, or on a place walk of this activity, which ends where it
+                // stands as the leaver has left (#7111: the last leaver leaves on its way).
+                let moving = b.runner.running_bodies();
+                let walks = b.place_walks();
+                let mut on_way = 0;
+                let still: Vec<(Vec3, Size)> = at[count..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (who, _))| {
+                        let walking = walks.contains(&(activity, *who));
+                        on_way += usize::from(walking);
+                        !moving.contains(who) || walking
+                    })
+                    .map(|(i, (who, _))| (pos(&b, *who), size(count + i)))
+                    .collect();
+                let from: Vec<Vec3> = laid.iter().map(|l| pos(&b, l.0)).collect();
+                let town = &mut b.town;
+                let stood = |(dx, dz): (i64, i64)| {
+                    laid.iter()
+                        .zip(&from)
+                        .filter(|((who, p, _), f)| {
+                            let p = Vec3::new(p.x + dx, p.y, p.z + dz);
+                            town.view_for(*who)
+                                .is_ok_and(|v| v.stand_reached(ground, p, (ground, **f)).is_some())
+                        })
+                        .count()
+                };
+                let (dx, dz) = sim::activity::places::clear_of(&sized, &still, middle, stood);
+                middle = Vec3::new(middle.x + dx, 0, middle.z + dz);
+                left_on_way += on_way;
+                println!(
+                    "{shape:?} of {count}: laid {dx} µm, {dz} µm off the bodies at rest ({on_way} left on its way)"
+                );
+            }
+            let todo = places(count, middle);
             let mut left = todo.clone();
             let mut offs: BTreeSet<Id> = BTreeSet::new();
             // A second to the next join or leave; all have joined, or all the leavers left: until every taking ends.
@@ -4633,22 +4684,12 @@ mod taken_tests {
                 sent.len()
             );
             assert!(left.is_empty(), "takings never ended: {left:?}");
-            // A member off its place is reported off, never counted placed; and only one that has left, standing at
-            // rest within two bodies' room of that place, keeps a member off it.
-            let room = 2 * i128::from(Size::Standard.radius_mm()) * 1000 + 2 * i128::from(ON_PLACE);
+            // Every member stands on its place, the leavers' too having left: none is reported off.
             for (t, d) in todo.iter().zip(&off) {
                 let on_place = *d <= i128::from(ON_PLACE);
-                assert_eq!(
-                    offs.contains(&t.1),
-                    !on_place,
-                    "{shape:?} of {count}: a member {d} µm off its place"
-                );
                 assert!(
-                    on_place
-                        || at[count..]
-                            .iter()
-                            .any(|(gone, _)| flat(pos(&b, *gone), t.4) < room),
-                    "{shape:?} of {count}: off their places {off:?} µm, with nobody at rest on them"
+                    on_place && !offs.contains(&t.1),
+                    "{shape:?} of {count}: off their places {off:?} µm"
                 );
             }
             assert!(
@@ -4662,6 +4703,7 @@ mod taken_tests {
             away <= 300_000,
             "a place walk left its member {away} µm farther from its place than it began"
         );
+        left_on_way
     }
 
     /// #7044, #6481's ring scene (A1): twelve on a 1.2 m grid join a ring 0.9 m apart one a second, then four leave.
@@ -4716,13 +4758,15 @@ mod taken_tests {
             }
         }
         let sizes: Vec<Size> = (0..grid.len()).map(size).collect();
-        joined_one_by_one(
+        // #7111: four leave the ring, one a second, some on their way to their places; each who stays ends on its own.
+        let on_way = joined_one_by_one(
             replica::arrange::Shape::Ring,
             900_000,
             &grid[4..16],
-            0,
+            4,
             &sizes[4..16],
         );
+        assert!(on_way > 0, "a leaver left on its way to its place");
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
     }
 }

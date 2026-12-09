@@ -237,7 +237,9 @@ standing reach above its feet. No carrier is exempt, at any step:
   the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
   One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
   the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
-  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612); when no
+  carrier's own line has such a point (a carrier beside the end of a long, thin part, whose line runs along the part's
+  side), the same along that line turned 15°, 30°, 45°, 60°, 75° and 90°, each way in turn (#7187). Its whole walk
   there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
   that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
   nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
@@ -613,7 +615,7 @@ space's middle), `line` (one behind another from the slot's point, its head) and
 `row_mm` apart, filled two by two as a row is, the two of a pair face to face). `apart_mm` spaces places
 along a row or line (else the slot's own `apart_mm`, else a body's clearance diameter); `row_mm` spaces rows and the
 two of a pair (else `apart_mm`); neither is ever under 560 mm. On open ground (a role's `places` shape, #6481) a ring or rows also grow to
-the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider. `facing` is `front` (the default but for pairs: each
+the room the world keeps between the bodies who joined (`Size::room_mm`, #7081), so a shape of larger bodies stands wider; one that closes up after a leave moves off the leavers, who stay where they stood, until each place keeps that room from them (#7111). `facing` is `front` (the default but for pairs: each
 faces the slot's way, its `yaw_mdeg`), `centre` (toward the middle of the slot's space), `partner` (pairs only, their
 default) or the name of one of the entry's points, which each place faces. Every shape is laid along the slot's front
 (`yaw_mdeg`), whatever its places face. The first place is always the slot's point (a slot whose point has no room holds one body). The places' order is the

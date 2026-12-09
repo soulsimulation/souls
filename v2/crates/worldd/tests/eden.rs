@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::RangeInclusive;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -2123,11 +2124,17 @@ fn c22_a2_the_desks_write_ends_done() {
 /// Soul rides the boat (a walk to that point, then the sit), rises, and is set down on that ground, the bank. The rise
 /// answers before its step off lands (P4d), and a step of metres is walked (#6823, `sim::slots::step_off_time`): the
 /// body is read once it stands still.
-fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank: f64) {
+fn boards_from_the_bank_and_rises_onto_it(
+    at: &str,
+    today: &str,
+    tag: &str,
+    bank: RangeInclusive<f64>,
+) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
-    let rode = soul.act("eden:ride", Some(im.nodes[today]), BTreeMap::new());
+    let today = facts_id_or(&facts, today);
+    let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
     let seated = track(&dir).last().map(|b| (b.2, b.3));
     let rose = soul.act("eden:rise", None, BTreeMap::new());
@@ -2150,23 +2157,51 @@ fn boards_from_the_bank_and_rises_onto_it(at: &str, today: &str, tag: &str, bank
     rose.expect("rose");
     let (x, _) = off.expect("the body's track");
     assert!(
-        x <= bank,
-        "set down on the bank (x <= {bank} m), at {off:?}"
+        bank.contains(&x),
+        "set down on the bank (x in {bank:?} m), at {off:?}"
     );
+}
+
+/// `today` as it is when it is today's id (`e_…`), else the facts' id of the thing so named.
+fn facts_id_or(facts: &str, today: &str) -> String {
+    match today.starts_with("e_") {
+        true => today.to_owned(),
+        false => facts_id(&std::fs::read_to_string(facts).unwrap(), today),
+    }
 }
 
 /// The canal's canoe (today's e_21e423f2, at (136.5, 42.0) m): its bank is 3.5 m west of its back seat.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
-    boards_from_the_bank_and_rises_onto_it("132.5,42.0", "e_21e423f2", "seatcanoe", 133.2);
+    boards_from_the_bank_and_rises_onto_it(
+        "132.5,42.0",
+        "e_21e423f2",
+        "seatcanoe",
+        f64::MIN..=133.2,
+    );
 }
 
 /// The harbour's first rowing boat (today's e_4b754b5c, at (16.0, 166.0) m): its quay is 3.6 m west of its oars.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
-    boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", 12.7);
+    boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", f64::MIN..=12.7);
+}
+
+/// #7260: the harbour's motorboat (at (4.0, 168.0) m) lies off the west pier's end platform, its seats 3.1 to 3.9 m
+/// west of the platform's edge (x 7.5 m), and its stand point on the water west of the hull: its seats' `board_mm`
+/// lets the world find the platform to board from. Born on the pier, a Soul takes the helm (`ride`), rises, and is set
+/// down on the platform, not on the water.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_motorboat_from_the_pier_and_gets_off_onto_it() {
+    boards_from_the_bank_and_rises_onto_it(
+        "10.0,165.0",
+        "harbour-motorboat",
+        "seatmotor",
+        7.4..=12.6,
+    );
 }
 
 /// The facts' id of the thing or the place named `name` (its `things`, then its `places`): today's ids change with
