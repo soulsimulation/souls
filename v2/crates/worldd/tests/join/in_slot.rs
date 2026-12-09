@@ -340,7 +340,11 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         orientation: Quat::IDENTITY,
         support: Support::Slot,
     };
-    let refused = b.seat_placed(&Placed::from([(soul(1), (pose, Some(Stance::Stand)))]), 0);
+    let refused = b.seat_placed(
+        &Placed::from([(soul(1), (pose, Some(Stance::Stand)))]),
+        &Default::default(),
+        0,
+    );
     assert!(
         refused.is_empty(),
         "the speaker at the lectern: {refused:?}"

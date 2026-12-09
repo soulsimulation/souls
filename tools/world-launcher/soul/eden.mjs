@@ -4003,6 +4003,27 @@ function chosenSlots(kinds                       , act              , state     
     if (picked === null) return { none: key, thing: true };
     args[key] = picked;
   }
+  // A thing's place the caller left out, which the form selects from this thing's free slots (a rack's stand), is the
+  // free one nearest the anchor as the engine picks it (worldd `thing_slot_pick`, #7196); none free is refused by name.
+  for (const key of sorted(form.takes)) {
+    const t = form.takes[key];
+    if (has(args, key) || t?.type !== 'slot' || t.select?.of !== 'free_slots' || t.select?.in !== 'this' || selectsBodySlot(form, key)) continue;
+    const of = t.of;
+    const free = Object.keys(entry.slots ?? {}).filter((name) => {
+      const d = entry.slots [name], list = self.slots?.[name];
+      return d.admits === 'thing' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
+    });
+    if (!free.length) return { none: key };
+    const origin = self.at_mm, from = t.select.anchor === 'this' ? origin : actor?.at_mm;
+    // by the slot's own point, where the thing goes (a rack's stands share one stand point)
+    const far = (name        )                => {
+      const p = entry.slots [name].at_mm;
+      return Array.isArray(origin) && Array.isArray(from) && Array.isArray(p) ? sq(from, [0, 1, 2].map((k) => (origin[k] ?? 0) + (p[k] ?? 0))) : null;
+    };
+    let best = free[0];
+    for (const name of free) { const a = far(name), b = far(best); if (a !== null && b !== null && a < b) best = name; }
+    args[key] = best;
+  }
   return { args };
 }
 
@@ -5115,7 +5136,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.9";
+const VERSION = "2.36.10";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

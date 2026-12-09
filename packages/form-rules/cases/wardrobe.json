@@ -1,0 +1,291 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:wardrobe hang_coat (#7234): a Soul holding a garment hangs it on the rail of an open wardrobe, where it stays itself; shut doors, an empty hand or a full rail refuses. A held thing put in a slot, as a wheelbarrow is loaded (garden).",
+ "cases": [
+  {
+   "name": "hang_coat_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "hang_coat",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "hang_coat_shut",
+   "act": {
+    "this": "w1",
+    "form": "hang_coat",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {}
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs"
+   }
+  },
+  {
+   "name": "hang_coat_not_held",
+   "act": {
+    "this": "w1",
+    "form": "hang_coat",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "not_held"
+   }
+  },
+  {
+   "name": "hang_coat_holds_no_garment",
+   "act": {
+    "this": "w1",
+    "form": "hang_coat",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 2,
+    "reason": "not_holding_kind"
+   }
+  },
+  {
+   "name": "hang_coat_rail_full",
+   "act": {
+    "this": "w1",
+    "form": "hang_coat",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      },
+      "slots": {
+       "rail": [
+        "g0",
+        "g1",
+        "g2",
+        "g3",
+        "g4",
+        "g5",
+        "g6",
+        "g7",
+        "g8",
+        "g9",
+        "g10",
+        "g11",
+        "g12",
+        "g13",
+        "g14",
+        "g15",
+        "g16",
+        "g17",
+        "g18",
+        "g19"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     },
+     "g0": {
+      "kind": "eden:garment"
+     },
+     "g1": {
+      "kind": "eden:garment"
+     },
+     "g2": {
+      "kind": "eden:garment"
+     },
+     "g3": {
+      "kind": "eden:garment"
+     },
+     "g4": {
+      "kind": "eden:garment"
+     },
+     "g5": {
+      "kind": "eden:garment"
+     },
+     "g6": {
+      "kind": "eden:garment"
+     },
+     "g7": {
+      "kind": "eden:garment"
+     },
+     "g8": {
+      "kind": "eden:garment"
+     },
+     "g9": {
+      "kind": "eden:garment"
+     },
+     "g10": {
+      "kind": "eden:garment"
+     },
+     "g11": {
+      "kind": "eden:garment"
+     },
+     "g12": {
+      "kind": "eden:garment"
+     },
+     "g13": {
+      "kind": "eden:garment"
+     },
+     "g14": {
+      "kind": "eden:garment"
+     },
+     "g15": {
+      "kind": "eden:garment"
+     },
+     "g16": {
+      "kind": "eden:garment"
+     },
+     "g17": {
+      "kind": "eden:garment"
+     },
+     "g18": {
+      "kind": "eden:garment"
+     },
+     "g19": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 3,
+    "reason": "slot_taken"
+   }
+  }
+ ]
+}

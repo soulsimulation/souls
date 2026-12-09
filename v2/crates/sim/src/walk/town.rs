@@ -2904,6 +2904,11 @@ fn wet_on(map: &Map, node: Id, at: Vec3) -> bool {
 }
 
 impl<'a> Shared<'a> {
+    /// A link taken in turns as the walk reads it ([`Town::read_link`]): a form's walk reads it so too (#7273).
+    pub fn read_link(&self, link: Id) -> Option<Seen> {
+        link_seen(self.turns, self.link_at, self.buildings, self.tree, link)
+    }
+
     /// The town as one thread's questions read it: its own scratch, the lines of the walkers it steps, and the costs
     /// it counts.
     pub fn view<'b>(
