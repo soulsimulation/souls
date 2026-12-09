@@ -1918,7 +1918,10 @@ enum Taken {
 /// go round (the same handoff an edit's commit takes: `buildsafe::PreparedMaps`, `Bodies::commit_map`).
 type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>);
 /// A crew's take or seating (0.135 A2) and the walkers' maps prepared from its part (none without walkers), or why not.
-type PartChecked = (crate::assembly::Ready, R<Option<PartMaps>>);
+type PartChecked = (
+    crate::assembly::Ready,
+    Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+);
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
@@ -3255,12 +3258,34 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             }
         }
-        for r in ready {
-            // A take changes no walker's map (`crate::assembly::Ready::town_part`): written at the next tick as it is.
-            if r.step == crate::assembly::Step::Taken {
-                self.seated.push((r, Ok(None)));
-                continue;
+        for mut r in ready {
+            // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
+            // resulting facts join the canonical part as well; neither reader invents a second geometry state.
+            let geometry = (|| {
+                let Some(engine) = self.engine.as_ref() else {
+                    return Ok(Vec::new());
+                };
+                let mut tree = self.replica.tree().frozen();
+                let mut effects = r.effects.clone();
+                for (k, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + k as u64;
+                }
+                tree.apply(
+                    self.replica.header(),
+                    &part_of(self.replica.header(), &effects)?,
+                )?;
+                let at = effects.last().map_or(0, |effect| effect.envelope.at);
+                engine.resting_solids(&tree, at)
+            })();
+            match geometry {
+                Ok(effects) => r.effects.extend(effects),
+                Err(reason) => {
+                    self.seated.push((r, Err(reason.into())));
+                    continue;
+                }
             }
+            // Taking also changes the load and crew frames. Prepare those same transfers before committing
+            // them, so a later lowering never starts from the walkers' former held frame.
             let job = CheckJob::Part(Box::new((r, self.replica.version())));
             match &self.edits {
                 Some(tx) => match tx.send(job) {
@@ -3271,7 +3296,7 @@ impl Clock {
                                 name: "edit.map-unchecked",
                                 detail: "no checker for the walkers' maps".into(),
                             };
-                            self.seated.push((j.0, Err(refused)));
+                            self.seated.push((j.0, Err(refused.into())));
                         }
                     }
                 },
@@ -3281,7 +3306,7 @@ impl Clock {
                             name: "edit.map-unchecked",
                             detail: "no checker for the walkers' maps".into(),
                         };
-                        self.seated.push((j.0, Err(refused)));
+                        self.seated.push((j.0, Err(refused.into())));
                     }
                 }
             }
@@ -3302,17 +3327,27 @@ impl Clock {
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
-                });
+                }
+                .into());
             }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-                if let Err(e) = crate::setdown::verdict(&pm.guard.judge(&bodies)) {
+                if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
                 }
             }
-            // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
+            // #7128: a member may leave while the checker prepares a lift; a cancelled lift is never written.
+            if let Some(engine) = self.engine.as_ref()
+                && let Err(reason) = engine.ready_current(&r)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                }
+                checked = Err(reason.into());
+            }
+            // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
                 .ok()
@@ -3362,6 +3397,7 @@ impl Clock {
                             detail: String::new(),
                         })
                     })
+                    .map_err(crate::setdown::PartRefusal::from)
             });
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
             // (0.135 A2: a retiring holder's set-down, its body leaving; #5067: a raise's or a seating's end, bodies
@@ -3377,10 +3413,29 @@ impl Clock {
                 continue;
             }
             let written = done.is_ok();
+            // #7128: a landing refused for the bodies in its way waits for them, said by the world.
+            if let Err(refused) = &done {
+                let said = self.engine.as_mut().map_or_else(
+                    || Ok(Vec::new()),
+                    |e| e.landing_wait(&r, now, self.replica.tree(), &refused.unsafe_bodies),
+                );
+                match said.and_then(|effects| {
+                    if effects.is_empty() {
+                        Ok(())
+                    } else {
+                        self.commit_forms(effects)
+                    }
+                }) {
+                    Ok(()) => {}
+                    Err(error) => eprintln!("worldd: a landing's wait was not said: {error}"),
+                }
+            }
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            let open = self.open.get(&r.intent).map(|o| (o.actor, o.sequence));
+            let open = r
+                .answer_intent()
+                .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
             match done {
                 Ok(part) => {
                     self.unsealed = true;
@@ -3390,8 +3445,7 @@ impl Clock {
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
-                    if let Some((actor, sequence)) = open {
-                        let id = r.intent;
+                    if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
                             sequence,
@@ -3403,8 +3457,8 @@ impl Clock {
                 }
                 Err(e) => {
                     eprintln!("worldd: a crew's part was not written: {e}");
-                    if let Some((actor, sequence)) = open {
-                        self.end(r.intent, |c| c.refused(actor, sequence, &e));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &e));
                     }
                 }
             }
@@ -8953,6 +9007,7 @@ fn edit_checker(
                             .map_or(edited, |m| edited.max(m.version))
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let mut unsafe_bodies = Vec::new();
                         let checked = match &snapshot.map {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
@@ -8988,7 +9043,11 @@ fn edit_checker(
                                         name: "part.unsafe-check",
                                         detail: e,
                                     })?;
-                                    crate::setdown::verdict(&v)?;
+                                    // The bodies in the way are kept by name: a landing waits for them (#7128).
+                                    if let Err(error) = crate::setdown::part_verdict(&v) {
+                                        unsafe_bodies = error.unsafe_bodies;
+                                        return Err(error.reason);
+                                    }
                                     let maps = buildsafe::PreparedMaps::prepare_part(
                                         &copy,
                                         Arc::new(p),
@@ -9008,6 +9067,10 @@ fn edit_checker(
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
                         };
+                        let checked = checked.map_err(|reason| crate::setdown::PartRefusal {
+                            reason,
+                            unsafe_bodies,
+                        });
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }

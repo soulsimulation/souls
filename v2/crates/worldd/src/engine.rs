@@ -468,6 +468,17 @@ pub struct Engine {
     answering: BTreeMap<Id, Id>,
     /// Set-downs whose load rests (or whose carry is gone), to be answered with their receipts.
     answered: Vec<Id>,
+    /// Each crew's lift prepared and waiting for its commit through the walkers' maps (#7128): the carry it starts
+    /// and the intent and Soul that asked. The lift is written, and the carry begins, only with its map.
+    carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
+    /// Each crew's final landing prepared and waiting for its commit through the walkers' maps (#7128): the carry,
+    /// its load at its track's last sample, kept until the landing is written or refused.
+    carry_landings: BTreeMap<Id, Carry>,
+    /// The lifts and landings to commit through the walkers' maps, as a crew's takes and seatings are.
+    carry_ready: Vec<crate::assembly::Ready>,
+    /// The bodies each waiting landing was last said to wait for (`souls:landing-waiting`), said again only when
+    /// they change.
+    landing_waits: BTreeMap<Id, Vec<replica::edit::Unsafe>>,
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
@@ -1266,6 +1277,10 @@ impl Engine {
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
             answered: Vec::new(),
+            carry_commits: BTreeMap::new(),
+            carry_landings: BTreeMap::new(),
+            carry_ready: Vec::new(),
+            landing_waits: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
             ready: BTreeSet::new(),
@@ -1277,6 +1292,10 @@ impl Engine {
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)
+            || self
+                .carry_commits
+                .values()
+                .any(|(_, by)| by.is_some_and(|by| by.0 == id))
             || self.held.values().flatten().any(|a| a.id == id)
             || self.answering.values().any(|i| *i == id)
     }
@@ -2402,6 +2421,14 @@ impl Engine {
                     self.hold(activity, a);
                     return Ok(());
                 }
+                // #7128: a lift or a landing waiting for its commit through the walkers' maps holds the crew's next
+                // lift or set-down until it is written or refused.
+                if self.carry_commits.contains_key(&activity)
+                    || self.carry_landings.contains_key(&activity)
+                {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
                 let transfer = self
                     .mint
                     .mint()
@@ -2502,6 +2529,7 @@ impl Engine {
                         self.rules.clone(),
                     );
                     carry.load = load;
+                    let out_start = self.out.len();
                     // #5067: the lift is a track from where the load lies up into its carriers' hands, said at once.
                     let times = carry.lift(&mut tree, now, f, k, lay, transfer)?;
                     carry.sides = sides
@@ -2531,7 +2559,19 @@ impl Engine {
                             .carry_way(&mut tree, activity, board, &way, by)?;
                         carry.way = way;
                     }
-                    self.carries.insert(activity, carry);
+                    // #7128: the lift takes the load off its ground, so it is written with the walkers' maps, as a
+                    // crew's take is: prepared off the clock, then committed in one transaction. Its carry begins
+                    // when it is written ([`Engine::lift_written`]); the intent is answered then.
+                    self.collect(Some((a.id, a.soul)));
+                    let effects = self.out.split_off(out_start);
+                    self.carry_ready.push(crate::assembly::Ready {
+                        by: Some((a.id, a.soul)),
+                        activity,
+                        step: crate::assembly::Step::GenericLift,
+                        effects,
+                    });
+                    self.carry_commits
+                        .insert(activity, (carry, Some((a.id, a.soul))));
                 } else {
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
@@ -3308,6 +3348,20 @@ impl Engine {
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
             for a in lower {
+                // #7128: at its track's end the load's landing is written with the walkers' maps, judged against
+                // the bodies as they stand then; until it is, the carry holds the load at its last sample.
+                if self
+                    .carries
+                    .get(&a)
+                    .and_then(|c| c.hoist)
+                    .is_some_and(|h| now >= h.t1)
+                {
+                    let carry = self.carries.remove(&a).expect("carry checked above");
+                    if let Err(error) = self.prepare_landing(tr, a, carry, now) {
+                        eprintln!("worldd: a landing was not prepared: {error}");
+                    }
+                    continue;
+                }
                 let Some(carry) = self.carries.get_mut(&a) else {
                     continue;
                 };
@@ -4233,8 +4287,7 @@ impl Engine {
         self.mark(tree, now, activity, crew_audience, holding)?;
         match (plan, self.asm.as_mut()) {
             (Some(effects), Some(asm)) => asm.ready.push(crate::assembly::Ready {
-                intent: by.0,
-                soul: by.1,
+                by: Some(by),
                 activity,
                 step: crate::assembly::Step::Retired,
                 effects,
@@ -5367,8 +5420,7 @@ impl Engine {
         let mut effects = effects;
         effects.extend(asm.waits_written(tree, now, bay));
         asm.ready.push(crate::assembly::Ready {
-            intent: by.0,
-            soul: by.1,
+            by: Some(by),
             activity,
             step: crate::assembly::Step::Laid,
             effects,
@@ -5398,6 +5450,16 @@ impl Engine {
                 self.retried.remove(&r.activity);
                 return false;
             }
+        }
+        if matches!(
+            r.step,
+            crate::assembly::Step::GenericLift | crate::assembly::Step::GenericLanding
+        ) {
+            if self.ready_current(&r).is_err() {
+                return false;
+            }
+            self.carry_ready.push(r);
+            return true;
         }
         match self.asm.as_mut() {
             Some(asm) => {
@@ -5523,9 +5585,235 @@ impl Engine {
     /// The takes and seatings to commit through the walkers' maps (0.135 A2, `crate::answers`), and the seatings
     /// refused when their track ended (the intent, its Soul and why).
     pub fn assembled(&mut self) -> (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>) {
-        match self.asm.as_mut() {
-            Some(s) => (std::mem::take(&mut s.ready), std::mem::take(&mut s.refused)),
-            None => (Vec::new(), Vec::new()),
+        let mut ready = std::mem::take(&mut self.carry_ready);
+        let refused = match self.asm.as_mut() {
+            Some(s) => {
+                ready.append(&mut s.ready);
+                std::mem::take(&mut s.refused)
+            }
+            None => Vec::new(),
+        };
+        (ready, refused)
+    }
+
+    /// A crew's load at its lowering track's last sample (#7128): its final move out of the crew's slot onto the
+    /// ground, the track said ended and the grips let go, made on a copy of `live` and sent to be committed with the
+    /// walkers' maps ([`crate::assembly::Step::GenericLanding`]). Nothing of it is written until then; the carry is
+    /// kept in [`Engine::carry_landings`] meanwhile, its load where its track left it.
+    fn prepare_landing(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        mut carry: Carry,
+        now: Micros,
+    ) -> R<()> {
+        let h = carry
+            .hoist
+            .ok_or_else(|| refusal("carry.landing-state", "no lowering track"))?;
+        let mut candidate = live.frozen();
+        let mint = &mut self.mint;
+        let result = carry.lower(&mut candidate, now.max(h.t1), || {
+            mint.mint()
+                .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
+        });
+        let mut effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
+        // The live carry still holds the load: its track is kept until the landing is written.
+        carry.hoist = Some(h);
+        if !matches!(result, Ok(true)) {
+            self.carries.insert(activity, carry);
+            return result.and_then(|_| {
+                Err(refusal(
+                    "carry.landing-state",
+                    "the lowering has not reached its last sample",
+                ))
+            });
+        }
+        let word = h.by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+            (now, Actor::Soul(s), Cause::Intent(i))
+        });
+        for e in &mut effects {
+            e.envelope.actor = word.1;
+            e.envelope.cause = word.2;
+        }
+        let start = self.activities.stream.len();
+        self.activities.next = candidate.next();
+        let said = self.activities.carry_track(
+            &mut candidate,
+            activity,
+            carry.board,
+            "souls:released",
+            (h.t0, now),
+            None,
+            word,
+        );
+        if let Err(error) = said {
+            self.activities.stream.truncate(start);
+            self.carries.insert(activity, carry);
+            return Err(error);
+        }
+        let_go(&mut self.activities, &mut candidate, activity, word);
+        effects.extend(self.activities.stream.drain(start..));
+        self.carry_ready.push(crate::assembly::Ready {
+            by: h.by,
+            activity,
+            step: crate::assembly::Step::GenericLanding,
+            effects,
+        });
+        self.carry_landings.insert(activity, carry);
+        Ok(())
+    }
+
+    /// The bodies a landing waits for (#7128), said by the world as `souls:landing-waiting` on the crew: field 1 the
+    /// crew, field 2 each finding as the checker named it (its rule's name, the Soul, the frame, the point, and the
+    /// thing it uses with how, or nothing). Said when the bodies it waits for change; nothing when none.
+    pub fn landing_wait(
+        &mut self,
+        ready: &crate::assembly::Ready,
+        now: Micros,
+        live: &Tree,
+        findings: &[replica::edit::Unsafe],
+    ) -> R<Vec<Effect>> {
+        if ready.step != crate::assembly::Step::GenericLanding
+            || findings.is_empty()
+            || self.landing_waits.get(&ready.activity).map(Vec::as_slice) == Some(findings)
+        {
+            return Ok(Vec::new());
+        }
+        let signed = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
+        let facts = findings
+            .iter()
+            .map(|f| {
+                Value::Array(vec![
+                    Value::Bytes(f.name.as_bytes().to_vec()),
+                    f.soul.to_value(),
+                    f.node.to_value(),
+                    Value::Array(vec![signed(f.at.x), signed(f.at.y), signed(f.at.z)]),
+                    Value::Array(
+                        f.thing
+                            .map(|(thing, usage)| {
+                                vec![
+                                    thing.to_value(),
+                                    Value::Uint(match usage {
+                                        replica::edit::Use::In => 0,
+                                        replica::edit::Use::On => 1,
+                                        replica::edit::Use::Holds => 2,
+                                    }),
+                                ]
+                            })
+                            .unwrap_or_default(),
+                    ),
+                ])
+            })
+            .collect();
+        let mut effect = crate::carrier::entry(
+            live,
+            ready.activity,
+            Vec::new(),
+            now,
+            Cause::World,
+            Actor::World,
+        )?;
+        effect.events = Some(vec![replica::effects::Event {
+            name: Name::new("souls:landing-waiting").expect("a fixed event name"),
+            fields: BTreeMap::from([(1, ready.activity.to_value()), (2, Value::Array(facts))]),
+            changes: Vec::new(),
+            rest: replica::effects::Rest::new(),
+        }]);
+        self.landing_waits.insert(ready.activity, findings.to_vec());
+        Ok(vec![effect])
+    }
+
+    /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling
+    /// it, while the walkers' maps were prepared. Other steps are always current.
+    pub fn ready_current(&self, ready: &crate::assembly::Ready) -> R<()> {
+        if ready.step == crate::assembly::Step::GenericLift
+            && self
+                .carry_commits
+                .get(&ready.activity)
+                .is_none_or(|(_, by)| *by != ready.by)
+        {
+            return Err(refusal(
+                "carry.lift-cancelled",
+                "a carrier left before the lift was written",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A crew's lift was written with the walkers' maps or refused (#7128): written, its carry begins now, its
+    /// track said from now for as long as it was to take; refused, nothing of it was written and the crew holds
+    /// nothing. Either way the acts held meanwhile run again.
+    fn lift_written(
+        &mut self,
+        r: &crate::assembly::Ready,
+        written: bool,
+        now: Micros,
+        live: &Tree,
+    ) {
+        self.retried.remove(&r.activity);
+        if self
+            .carry_commits
+            .get(&r.activity)
+            .is_none_or(|(_, by)| *by != r.by)
+        {
+            return;
+        }
+        let Some((mut carry, by)) = self.carry_commits.remove(&r.activity) else {
+            return;
+        };
+        if written {
+            // The map's check takes no motion time: the lift's track starts once its move is written.
+            if let Some(h) = carry.hoist.as_mut() {
+                let duration = h.t1 - h.t0;
+                h.t0 = now;
+                h.t1 = now + duration;
+                let mut tree = live.frozen();
+                self.activities.next = tree.next();
+                let word = by.map_or((now, Actor::World, Cause::World), |(i, s)| {
+                    (now, Actor::Soul(s), Cause::Intent(i))
+                });
+                if let Err(error) = self.activities.carry_track(
+                    &mut tree,
+                    r.activity,
+                    carry.board,
+                    "souls:lift",
+                    (h.t0, h.t1),
+                    None,
+                    word,
+                ) {
+                    eprintln!("worldd: a written lift's start was not said: {error}");
+                }
+                self.collect(by);
+            }
+            if let Some(last) = carry.track.last_mut() {
+                last.0 = now;
+            }
+            self.carries.insert(r.activity, carry);
+        }
+        self.unhold(r.activity);
+    }
+
+    /// A crew's landing was written with the walkers' maps or refused (#7128). Written, the load rests and the carry
+    /// is over. Refused, the carry keeps holding the load where its track left it and its landing is prepared
+    /// again each tick; the set-down that asked for it is answered by its refusal, so the wait is the world's.
+    fn landing_written(&mut self, r: &crate::assembly::Ready, written: bool, _now: Micros) {
+        self.retried.remove(&r.activity);
+        let Some(mut carry) = self.carry_landings.remove(&r.activity) else {
+            return;
+        };
+        // Its set-down is answered with this commit (`crate::answers`), not again when the carry ends.
+        self.answering.remove(&r.activity);
+        if written {
+            self.landing_waits.remove(&r.activity);
+            self.landed.insert(r.activity);
+            self.unhold(r.activity);
+        } else {
+            if let Some(h) = carry.hoist.as_mut() {
+                h.by = None;
+            }
+            self.carries.insert(r.activity, carry);
         }
     }
 
@@ -5538,6 +5826,17 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        if r.step == crate::assembly::Step::GenericLanding {
+            self.landing_written(r, written, now);
+            return;
+        }
+        if r.step == crate::assembly::Step::GenericLift {
+            self.lift_written(r, written, now, live);
+            return;
+        }
+        let Some((intent, soul)) = r.by else {
+            return;
+        };
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
@@ -5579,8 +5878,8 @@ impl Engine {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.parent());
             if let Some(part) = part {
-                match self.kept_word(&mut tree, r.activity, part, now, (r.intent, r.soul)) {
-                    Ok(()) => self.collect(Some((r.intent, r.soul))),
+                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                    Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
             }
@@ -5596,8 +5895,8 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.parent())
             {
-                match self.kept_word(&mut tree, r.activity, part, now, (r.intent, r.soul)) {
-                    Ok(()) => self.collect(Some((r.intent, r.soul))),
+                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                    Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
                 return;
@@ -5611,7 +5910,7 @@ impl Engine {
             if r.step == crate::assembly::Step::Seated && written {
                 self.set_sides.remove(&r.activity);
                 self.set_held.remove(&r.activity);
-                let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+                let word = (now, Actor::Soul(soul), Cause::Intent(intent));
                 if let Some((part, t0, t1)) = fit {
                     self.activities.next = tree.next();
                     if let Err(e) = self.activities.carry_track(
@@ -5653,7 +5952,7 @@ impl Engine {
                         show(r.activity)
                     );
                 }
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             self.stop_refused(&mut tree, now);
             return;
@@ -5673,12 +5972,12 @@ impl Engine {
         if written && let Some(p) = part {
             let mut tree = live.frozen();
             let ask = Ask {
-                soul: r.soul,
-                intent: r.intent,
+                soul,
+                intent,
                 at: now,
             };
             match self.unkeep(&mut tree, p, r.activity, ask) {
-                Ok(()) => self.collect(Some((r.intent, r.soul))),
+                Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!("worldd: a kept hold did not end at a take: {e}"),
             }
         }
@@ -5702,7 +6001,7 @@ impl Engine {
                 // of a slot or a stand, already unjoined, goes straight down from where it is.
                 carry.back = rested;
                 let mut tree = live.frozen();
-                let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+                let word = (now, Actor::Soul(soul), Cause::Intent(intent));
                 // #5067: the take is a track from where the part was into its carriers' hands, said as a lift's is; its
                 // carriers' span at the take is kept (a carry they let drift apart breaks off, 0.135 C3).
                 // Who holds which grip is said as it is true (#5067): `souls:lift` while the part is on its way into
@@ -5754,7 +6053,7 @@ impl Engine {
                 self.grip(&mut tree, r.activity, part, &sides, phase, word);
                 carry.sides = sides;
                 self.carries.insert(r.activity, carry);
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             _ => asm.written(r.activity, r.step, false),
         }
