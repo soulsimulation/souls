@@ -165,7 +165,7 @@
     {"def": "core/pie-pack@1", "placed": 2, "entry": "eden:pie", "forms": "own", "pr": 3048, "state": {"slices": "default"}},
     {"def": "core/pool-table@1", "placed": 2, "entry": "eden:pool_table", "forms": "own", "pr": 3042, "state": {"racked": "default"}},
     {"def": "core/reedbed@1", "placed": 2, "entry": "eden:reedbed", "forms": "base", "pr": 3060},
-    {"def": "core/round-carpet-pack@1", "placed": 2, "entry": "eden:round_carpet", "forms": "own", "pr": 7263},
+    {"def": "core/round-carpet-pack@2", "placed": 2, "entry": "eden:round_carpet", "forms": "own", "pr": 7263},
     {"def": "core/sandpit@1", "placed": 2, "entry": "eden:sandpit", "forms": "own", "pr": 3068, "state": {"castle": "default"}},
     {"def": "core/sheep@1", "placed": 2, "entry": "eden:sheep", "forms": "base", "base": "animal", "card": "description"},
     {"def": "core/shop-counter@1", "placed": 2, "entry": "eden:shop_counter", "forms": "own", "pr": 3038, "state": {"apples": "default", "open_times": "default"}},
