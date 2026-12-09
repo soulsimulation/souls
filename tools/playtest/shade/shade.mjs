@@ -65,7 +65,7 @@ export const RAIL_OUT = 1.0;
 /** How far from the cloth's middle its back and front carriers stand to take it off the rails, metres: a stand-in, as
  *  `RAIL_OUT` is. The cloth seated between the posts has its end places (1.74 m out) inside the posts' room, where no
  *  body stands; ends gripped there stand crooked, and the crew's walk out turns the cloth onto a post. Its build needs
- *  no such distance: the world takes the crew's ends beyond their places on the walk in (#7181). */
+ *  no such distance: the world takes the crew's ends beyond their places on the walk in (#7181). Goes with #7310. */
 export const CLOTH_OUT = 1.97;
 /** The fixed camera on the yard for the clip, from the south. */
 export const CAMERA = { position: [14, 5.5, 25], target: [14, 1.2, 15], fov: 50 };
