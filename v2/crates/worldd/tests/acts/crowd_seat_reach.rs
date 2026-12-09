@@ -1,12 +1,10 @@
 //! #7253: in a crowd, a walk to a free seat ends short of its stand point and the sit is refused `out-of-reach`.
 use super::*;
 
-thread_local! {
-    /// Bodies at rest round the seat, each where it stands, and whether it stays (never stepped aside).
-    static OTHERS: std::cell::RefCell<Vec<(Vec3, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Where the first Soul starts.
-    static START: std::cell::Cell<Option<Vec3>> = const { std::cell::Cell::new(None) };
-}
+/// Bodies at rest round the seat, each where it stands and whether it stays (never stepped aside), and where the first
+/// Soul starts: read by the world's own thread as it builds its bodies.
+static SET: std::sync::Mutex<(Vec<(Vec3, bool)>, Option<Vec3>)> =
+    std::sync::Mutex::new((Vec::new(), None));
 
 fn crowded() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
@@ -14,7 +12,7 @@ fn crowded() -> Result<Bodies, replica::effects::Refusal> {
         node: ground,
         slot: None,
     };
-    let others: Vec<(Vec3, bool)> = OTHERS.with(|o| o.borrow().clone());
+    let (others, start) = SET.lock().unwrap().clone();
     let mut placed = Vec::new();
     for (k, (at, stays)) in others.iter().enumerate() {
         let who = id(90 + k as u64);
@@ -27,10 +25,7 @@ fn crowded() -> Result<Bodies, replica::effects::Refusal> {
     let mut b = bodies_on(
         town,
         ground,
-        [
-            (ground, START.with(|s| s.get()).unwrap_or_else(at1)),
-            (ground, at2()),
-        ],
+        [(ground, start.unwrap_or_else(at1)), (ground, at2())],
     )?;
     for (who, p, stays) in placed {
         b.add_body(humanoid(), p)?;
@@ -148,8 +143,7 @@ fn i7253_probe() {
             vec![off(300_000, 150_000), off(-300_000, 150_000)],
         ),
     ] {
-        START.with(|s| s.set(Some(start)));
-        OTHERS.with(|o| *o.borrow_mut() = others.iter().map(|p| (*p, stays)).collect());
+        *SET.lock().unwrap() = (others.iter().map(|p| (*p, stays)).collect(), Some(start));
         let (sat, a, _, seated) = sit_by(far);
         println!(
             "#7253 crowd {name}: sit {sat:?}, first last stood at {a:?}, seated {:?}",
