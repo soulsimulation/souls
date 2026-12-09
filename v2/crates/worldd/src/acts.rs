@@ -138,6 +138,8 @@ pub(crate) struct Walk {
 
 /// #7352: how long ago a walk's moves still count for the pace near it.
 pub(crate) const PACE_WINDOW: Micros = 30_000_000;
+/// #7352: how often a walk's move is measured: [`PACE_WINDOW`] holds about 30 of each running walk's.
+pub(crate) const PACE_EVERY: Micros = 1_000_000;
 /// #7352: how near, µm, a walk's moves (or its goal) are to a new walk's start (or goal) to count for its pace.
 pub(crate) const PACE_NEAR: i64 = 15_000_000;
 /// #7352: the gait distance, µm, the walks near must have had in the window before their pace is read; below it the
@@ -180,7 +182,9 @@ impl Pace {
     }
 
     /// The pace, per mille of the gait, of the walks moving within [`PACE_NEAR`] of `from` (node, point) or going
-    /// within it of `goal`: 1000 when they have walked less than [`PACE_SEEN`], never under [`PACE_SLOWEST`].
+    /// within it of `goal`: 1000 when they have walked less than [`PACE_SEEN`], never under [`PACE_SLOWEST`]. Near is
+    /// across the node's floor, its height left out. Each walk counts by its own gait's distance, so a run counts more
+    /// than a walk. One look reads the window once: about 30 steps for each walk running.
     pub(crate) fn near(&self, from: (Id, Vec3), goal: Option<(Id, Vec3)>) -> u64 {
         let close = |a: (Id, Vec3), b: (Id, Vec3)| {
             a.0 == b.0 && {
@@ -307,6 +311,11 @@ impl Walk {
         }
         let m = b.runner.controller.body(self.body)?;
         let (node, p) = (m.pose.frame.node, m.pose.position);
+        // Once a second at most: the window holds about 30 steps a walk, so a new walk's look is bounded by the walks
+        // running, not by the tick rate.
+        if self.last.is_some_and(|(_, _, t0)| now < t0.saturating_add(PACE_EVERY)) {
+            return None;
+        }
         let last = self.last.replace((node, p, now));
         let (n0, p0, t0) = last?;
         if n0 != node || now <= t0 {
