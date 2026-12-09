@@ -31,6 +31,7 @@ use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Vec3};
+use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::show;
@@ -223,6 +224,48 @@ pub fn read(
         planned,
         at,
     })
+}
+
+/// A form's put that names a place, not a slot (#7246): `{"step": "put", "place": {"at": .., "anchor": ..}}`, as a
+/// body's `put thing=<id> at=<placement> [anchor=<id>]` is written (SA-F11, #2883). It is the set-down this module
+/// checks: the thing the step's `what` names (else the form's `reparent` effect's `what`, as the form runner reads a
+/// put with no `what`), the word its `at` gives (a word, or an argument holding one) and the thing its `anchor` names
+/// when the caller gave one. `None` for a form with no such step; refused `arg-missing` for a thing the caller left
+/// out and `setdown.unknown-word` for a word not in the placements list. Facing stays as it was.
+pub fn of_form(
+    form: &Json,
+    things: &BTreeMap<String, Id>,
+    values: &skills::form_runner::Args,
+) -> Option<Result<(Id, Word, Option<Id>), &'static str>> {
+    let step = form.get("steps").and_then(Json::arr)?.iter().find(|s| {
+        s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
+    })?;
+    let place = step.get("place")?;
+    let arg = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str);
+    let what = step.get("what").or_else(|| {
+        form.get("effects")
+            .and_then(Json::arr)?
+            .iter()
+            .find(|e| e.get("change").and_then(Json::str) == Some("reparent"))?
+            .get("what")
+    });
+    Some((|| {
+        let key = arg(what).ok_or("arg-missing")?;
+        let thing = *things.get(key).ok_or("arg-missing")?;
+        let word = match (place.get("at").and_then(Json::str), arg(place.get("at"))) {
+            (Some(w), _) => Some(w),
+            (None, Some(a)) => match values.get(a) {
+                Some(skills::form_runner::Arg::Name(n)) => Some(n.as_str()),
+                None => return Err("arg-missing"),
+                Some(_) => None,
+            },
+            (None, None) => Some(Word::Here.name()),
+        }
+        .and_then(|w| Word::from_name(w.strip_prefix(NS).unwrap_or(w)))
+        .ok_or("setdown.unknown-word")?;
+        let anchor = arg(place.get("anchor")).and_then(|a| things.get(a).copied());
+        Ok((thing, word, anchor))
+    })())
 }
 
 /// The copy's tree with `body` stood at `pose`, where the controller has it.
