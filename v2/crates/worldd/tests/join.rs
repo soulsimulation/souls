@@ -1390,10 +1390,11 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// a record of its own; no walk changes. Main at a580f45998 writes the previous pin (1fb606d7...) and this change on it
 /// writes this one, so the write is the whole difference. Re-pinned by #7253: a bare sit out of its place's reach
 /// walks to the place's stand point first, then sits, where it was refused `out-of-reach` as it started (this history's
-/// sit on the chair from afar): 982 records, 1,701 motion samples. Main at b52cb68619 writes the previous pin
+/// sit on the chair from afar), watched as a gateway walk (its deadline entry and progress answer): 981 records, 1,701
+/// motion samples. Main at b52cb68619 writes the previous pin
 /// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "732f7313461cc0f8a35aad95a0faebbeb896edede3b864c1a49f22db1005bf68";
+    "cc36ff073f65c1763868b4dacfbc34eb2f790290c5cec66482837f55896550f7";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
