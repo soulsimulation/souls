@@ -158,6 +158,9 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
         };
         for (role, v) in table {
             let p = format!("roles.{role}");
+            if !name(Some(&Json::s(role))) {
+                return at(p, "a name in lower_snake_case");
+            }
             match role.as_str() {
                 "lasts_s" => {
                     if !whole(Some(v), 1) {
@@ -423,6 +426,9 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
         let forms = entry.get("forms");
         for (n, h) in table {
             let p = format!("howtos.{n}");
+            if !name(Some(&Json::s(n))) {
+                return at(p, "a name in lower_snake_case");
+            }
             let Some(o) = h.obj() else {
                 return at(p, "a how-to is an object");
             };
@@ -1406,6 +1412,10 @@ mod tests {
             ),
             (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
             (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
+            (
+                r#"{"Host": {"need": "required", "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.Host",
+            ),
         ] {
             assert_eq!(refused(toast(roles, "")), why(path), "{roles}");
         }
@@ -1421,6 +1431,10 @@ mod tests {
             .is_ok()
         );
         for (howtos, path) in [
+            (
+                r#"{"Wave Now!": {"text": "how", "steps": [{"form": "wave"}]}}"#,
+                "howtos.Wave Now!",
+            ),
             (
                 r#"{"wave": {"text": "gone", "steps": [{"form": "wave"}]}}"#,
                 "howtos.wave.text",
