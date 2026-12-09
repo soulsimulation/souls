@@ -107,6 +107,7 @@ impl World {
         let todo = self.acts.pending_places(
             |b| at.get(&b).map(|p| (root, *p)),
             |_| replica::kinds::sizes::Size::Standard,
+            |_| Vec::new(),
         );
         let mut out = BTreeMap::new();
         for t in &todo {

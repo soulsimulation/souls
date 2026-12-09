@@ -5298,8 +5298,9 @@ impl Clock {
             // while a hug is accepted) is placed where it stands: the place walk, a walk of its own Soul, would end
             // that act (`claim-taken`, intents rule 10). Its moves, if any, begin from there or are left out, as for
             // a seated member.
+            let moving = b.runner.running_bodies();
             let (acting, todo): (Vec<_>, Vec<_>) = e
-                .pending_places(&b.runner.controller)
+                .pending_places(&b.runner.controller, &moving)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
             let mut taken = b.take_places(&todo);

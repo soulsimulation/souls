@@ -4417,9 +4417,10 @@ mod taken_tests {
     /// second in the grid's order, as #6481's scenes do; those that have not joined yet stand among them, of no
     /// activity. On each join every member is to take the place the shape has for the count now (its index among
     /// them, `sim::activity::places::in_shapes`), in a frame at the grid's middle. Then the last `leave` leave, one a
-    /// second, and stay where they stand. Every member is sent a place walk; no walk takes a member away from its
-    /// place; once all have joined every member stands on its own place, and once the leavers have left every member
-    /// does but one whose place a leaver still stands on, which is reported off its place.
+    /// second, and stay where they stand; on each leave the shape is laid clear of the bodies at rest that are not its
+    /// members, as `sim::activity::Activities::pending_places` lays it (#7111, `sim::activity::places::clear_of`).
+    /// Every member is sent a place walk; no walk takes a member away from its place; once all have joined, and once
+    /// the leavers have left, every member stands on its own place.
     fn joined_one_by_one(
         shape: replica::arrange::Shape,
         apart: i64,
@@ -4433,7 +4434,7 @@ mod taken_tests {
             row: None,
             facing: replica::arrange::Facing::Centre,
         };
-        let middle = Vec3::new(0, 0, 30 * M);
+        let mut middle = Vec3::new(0, 0, 30 * M);
         let at: Vec<(Id, Vec3)> = grid
             .iter()
             .enumerate()
@@ -4475,7 +4476,7 @@ mod taken_tests {
         let activity = id(100);
         let pos =
             |b: &Bodies, who: Id| b.runner.controller.body(who).expect("a body").pose.position;
-        let places = |count: usize| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
+        let places = |count: usize, middle: Vec3| -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
             replica::arrange::around_sized(&arrange, count as u64, &sizes[..count.min(sizes.len())])
                 .into_iter()
                 .zip(&at)
@@ -4499,7 +4500,26 @@ mod taken_tests {
                     .map(|(who, _)| (*who, BTreeSet::from([activity])))
                     .collect(),
             );
-            let todo = places(count);
+            // #7111: a leave lays the shape clear of the bodies at rest that are not its members.
+            if k > 0 && count < counts[k - 1] {
+                let size = |i: usize| sizes.get(i).copied().unwrap_or(Size::Standard);
+                let laid: Vec<(Vec3, Size)> = places(count, middle)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (t.4, size(i)))
+                    .collect();
+                let moving = b.runner.running_bodies();
+                let still: Vec<(Vec3, Size)> = at[count..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (who, _))| !moving.contains(who))
+                    .map(|(i, (who, _))| (pos(&b, *who), size(count + i)))
+                    .collect();
+                let (dx, dz) = sim::activity::places::clear_of(&laid, &still, middle);
+                middle = Vec3::new(middle.x + dx, 0, middle.z + dz);
+                println!("{shape:?} of {count}: laid {dx} µm, {dz} µm off the bodies at rest");
+            }
+            let todo = places(count, middle);
             let mut left = todo.clone();
             let mut offs: BTreeSet<Id> = BTreeSet::new();
             // A second to the next join or leave; all have joined, or all the leavers left: until every taking ends.
@@ -4555,22 +4575,12 @@ mod taken_tests {
                 sent.len()
             );
             assert!(left.is_empty(), "takings never ended: {left:?}");
-            // A member off its place is reported off, never counted placed; and only one that has left, standing at
-            // rest within two bodies' room of that place, keeps a member off it.
-            let room = 2 * i128::from(Size::Standard.radius_mm()) * 1000 + 2 * i128::from(ON_PLACE);
+            // Every member stands on its place, the leavers' too having left: none is reported off.
             for (t, d) in todo.iter().zip(&off) {
                 let on_place = *d <= i128::from(ON_PLACE);
-                assert_eq!(
-                    offs.contains(&t.1),
-                    !on_place,
-                    "{shape:?} of {count}: a member {d} µm off its place"
-                );
                 assert!(
-                    on_place
-                        || at[count..]
-                            .iter()
-                            .any(|(gone, _)| flat(pos(&b, *gone), t.4) < room),
-                    "{shape:?} of {count}: off their places {off:?} µm, with nobody at rest on them"
+                    on_place && !offs.contains(&t.1),
+                    "{shape:?} of {count}: off their places {off:?} µm"
                 );
             }
             assert!(
@@ -4642,7 +4652,7 @@ mod taken_tests {
             replica::arrange::Shape::Ring,
             900_000,
             &grid[4..16],
-            0,
+            4,
             &sizes[4..16],
         );
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);

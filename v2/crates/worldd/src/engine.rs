@@ -6088,19 +6088,34 @@ impl Engine {
     }
 
     /// The places still to take (0.135 G3, `sim::activity::places`), each activity's frame set from where its members
-    /// stand in `c`, on their node (`sim::index::place_of`): `(activity, body, Soul, node, point, facing)`.
+    /// stand in `c`, on their node (`sim::index::place_of`): `(activity, body, Soul, node, point, facing)`. `moving`
+    /// are the bodies a skill runs on: every other body, carried by none, is at rest where it stands, as the spot
+    /// tables have it, and a shape that closes up after a leave is laid clear of those that are not its members
+    /// (#7111).
     pub fn pending_places(
         &mut self,
         c: &Controller,
+        moving: &BTreeSet<Id>,
     ) -> Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)> {
+        let size = |b: Id| {
+            c.build(b)
+                .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+        };
         self.activities.pending_places(
             |b| {
                 c.body(b)
                     .map(|m| (sim::index::place_of(m).0, m.pose.position))
             },
-            |b| {
-                c.build(b)
-                    .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+            size,
+            |node| {
+                c.bodies()
+                    .filter(|m| {
+                        !moving.contains(&m.id)
+                            && !c.carried(m.id)
+                            && sim::index::place_of(m).0 == node
+                    })
+                    .map(|m| (m.id, m.pose.position, size(m.id)))
+                    .collect()
             },
         )
     }
