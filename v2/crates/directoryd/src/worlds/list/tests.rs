@@ -1762,7 +1762,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
         .unwrap()
         .insert("m2".into(), numbers(6));
     let t = 10 * DAY;
-    let row = |name: &str| {
+    let row = |w: &Worlds<Counted<'_>>, name: &str| {
         w.list().unwrap()["worlds"]
             .as_array()
             .unwrap()
@@ -1784,7 +1784,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
         w.create(&here, person(1), 0, t).unwrap_err().name,
         "world-starting"
     );
-    assert_eq!(row("here").get("machine"), None);
+    assert_eq!(row(&w, "here").get("machine"), None);
     // A1: this machine full, the next world goes to m2 (m0 does not accept), whose agent is asked to place it.
     w.slice = Some(slice(
         "next-full",
@@ -1798,7 +1798,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
         w.create(&there, person(2), 0, t).unwrap_err().name,
         "world-starting"
     );
-    let made = row("there");
+    let made = row(&w, "there");
     assert_eq!(made["machine"], "m2", "the next machine with room");
     let requests = stand_in.requests.lock().unwrap().clone();
     assert_eq!(
@@ -1827,7 +1827,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
             .name,
         "world-starting"
     );
-    assert_eq!(row("three")["machine"], "m2");
+    assert_eq!(row(&w, "three")["machine"], "m2");
     // A2: both full: refused, every machine full, and no row is left.
     machine_full(
         &w.create(&ask("k4", "four", "Di"), person(4), 0, t)
@@ -1860,7 +1860,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
             .name,
         "world-starting"
     );
-    assert_eq!(row("six")["machine"], "m2");
+    assert_eq!(row(&w, "six")["machine"], "m2");
     for tag in ["next-room", "next-full"] {
         let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
     }
