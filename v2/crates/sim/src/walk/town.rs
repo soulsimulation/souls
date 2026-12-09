@@ -485,10 +485,7 @@ fn step_owners(bs: &[&Building], i: usize, l: &crate::links::Link) -> Vec<Id> {
 /// whole build lists it `known` with.
 fn own_links(b: &Building) -> BTreeSet<Id> {
     let stepped = |l: &crate::links::Link| {
-        l.kind == Kind::Step
-            && b.loose
-                .iter()
-                .any(|s| s.link == l.id && s.stair.is_none())
+        l.kind == Kind::Step && b.loose.iter().any(|s| s.link == l.id && s.stair.is_none())
     };
     b.links
         .iter()

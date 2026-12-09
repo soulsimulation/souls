@@ -1697,7 +1697,10 @@ fn buildings_that_share_a_step_are_read_again_together_and_equal_the_whole() {
     );
     let mut w = whole_of(&t);
     let d = differences(&mut t, &mut w, 300);
-    assert!(d.is_empty(), "placed beside it, the town equals the whole: {d:?}");
+    assert!(
+        d.is_empty(),
+        "placed beside it, the town equals the whole: {d:?}"
+    );
     // The first's west room made narrower: a change under its floor alone.
     let room = new_id(&t, 3);
     let change = Change::Set {
@@ -1723,7 +1726,10 @@ fn buildings_that_share_a_step_are_read_again_together_and_equal_the_whole() {
         .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
     let mut w = whole_of(&t);
     let d = differences(&mut t, &mut w, 300);
-    assert!(d.is_empty(), "its floor changed, the town equals the whole: {d:?}");
+    assert!(
+        d.is_empty(),
+        "its floor changed, the town equals the whole: {d:?}"
+    );
     // The second moved half a metre along their shared edge.
     let p = nudged(&t, b, 1);
     let (whole, why, _) = apply(&mut t, &p);
@@ -1731,4 +1737,116 @@ fn buildings_that_share_a_step_are_read_again_together_and_equal_the_whole() {
     let mut w = whole_of(&t);
     let d = differences(&mut t, &mut w, 300);
     assert!(d.is_empty(), "moved, the town equals the whole: {d:?}");
+}
+
+/// #7076: a box set on a floor before its front door, its near face 0.8 m in: a larger body may no longer reach the
+/// doorway from the floor, and the doorway is then the open ground's own (a gate), or the other way about. The edit is
+/// under the floor alone: its building is read again, and the open ground's gates with it when a link joins or leaves
+/// it, never the whole ground, in each class; the town equals the whole after each. The test world's front doors are
+/// tried in turn, each from both sides, until one moves a link.
+#[test]
+fn a_box_set_before_a_front_door_reads_its_building_and_the_gates_again_and_equals_the_whole() {
+    use crate::ground::scene::Scene;
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let gh = t.tree.handle(t.ground).unwrap();
+    let kind = {
+        let tree = &t.tree;
+        tree.children(gh)
+            .unwrap()
+            .iter()
+            .filter_map(|&c| tree.node(c))
+            .find(|n| {
+                n.fields().contains_key(&F_SOLIDS)
+                    && tree
+                        .children(tree.handle(n.id()).unwrap())
+                        .is_some_and(|k| k.is_empty())
+            })
+            .expect("a thing with a box on the open ground")
+            .kind()
+            .clone()
+    };
+    let doors = Scene::ground_doorways(&t.tree, gh).expect("the ground's doorways");
+    let (mut tried, mut gates, mut n) = (0, 0, 40);
+    for d in doors {
+        let Some(floor) = find_link(&t.link_at, &t.buildings, d.link).and_then(|l| {
+            l.ends
+                .iter()
+                .flatten()
+                .map(|e| e.floor)
+                .find(|f| *f != t.ground)
+        }) else {
+            continue;
+        };
+        for side in [1, -1] {
+            let fh = t.tree.handle(floor).unwrap();
+            let xf = xform_to(&t.tree, fh, gh).unwrap();
+            let h = d.width / 2 + 400_000;
+            let depth = 800_000 + h;
+            let at = Vec3::new(
+                d.at[0] + d.across[0] * side * depth / 1_000_000,
+                d.y,
+                d.at[1] + d.across[1] * side * depth / 1_000_000,
+            );
+            let mut local = back(&xf, at).unwrap();
+            local.y = 0;
+            let hm = h / 1000;
+            let p = part_on(
+                &t,
+                floor,
+                vec![Change::Create {
+                    node: new_id(&t, n),
+                    kind: kind.clone(),
+                    pose: Pose {
+                        position: local,
+                        ..under(floor)
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(
+                        F_SOLIDS,
+                        Value::Array(vec![row(&[0, 0, hm, hm, 0, 0, 2000, 1, 0])]),
+                    )]),
+                }],
+            );
+            n += 1;
+            let (r, _) = rebuilt(&t, &p);
+            let read_gates = |f: &Fresh| match f {
+                Fresh::Buildings(bs) | Fresh::Squares(_, _, bs) => {
+                    bs.iter().any(|(b, _)| b.thing == t.ground)
+                }
+                Fresh::Whole(_) => false,
+            };
+            let moved = std::iter::once(&r.fresh)
+                .chain(CLASSES.iter().filter_map(|&s| r.class(s)))
+                .any(read_gates);
+            tried += 1;
+            assert!(
+                !r.whole() && r.whole_classes().is_empty(),
+                "a box before a front door is rebuilt locally in every class ({:?}, {:?})",
+                r.why,
+                r.whole_classes()
+            );
+            t.install(r, &p)
+                .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 300);
+            assert!(
+                d.is_empty(),
+                "after a box before a front door, the town equals the whole: {d:?}"
+            );
+            gates += usize::from(moved);
+            if moved {
+                break;
+            }
+        }
+        if gates > 0 {
+            break;
+        }
+    }
+    println!("{tried} boxes set before front doors; the gates read again after {gates}");
+    assert!(
+        gates > 0,
+        "a box before a front door moves a link between its building and the gates in some class"
+    );
 }
