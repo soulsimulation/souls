@@ -103,13 +103,34 @@ pub fn restore<S: Store>(
 /// `worlds/<world>/` lines ([`world_stores`]), `<world>` being `world`. The key comes from `SOULS_BACKUP_KEY_FILE`.
 pub fn restore_world<S: Store>(bucket: &S, world: &str, dir: &Path) -> R<Vec<Restored>> {
     let key = Key::from_env().transpose()?;
-    restore(bucket, key.as_ref(), &world_stores(world)?, dir, &format!("worlds/{world}/"))
+    restore(
+        bucket,
+        key.as_ref(),
+        &world_stores(world)?,
+        dir,
+        &format!("worlds/{world}/"),
+    )
 }
 
 /// One of the world's own stores (by its line's name) restored into `dir`, if the bucket holds a copy (#6752: the
 /// store generation label, read before the world's objects, which are under it).
-pub fn restore_world_store<S: Store>(bucket: &S, world: &str, dir: &Path, name: &str) -> R<Option<Restored>> {
+pub fn restore_world_store<S: Store>(
+    bucket: &S,
+    world: &str,
+    dir: &Path,
+    name: &str,
+) -> R<Option<Restored>> {
     let key = Key::from_env().transpose()?;
-    let stores: Vec<Entry> = world_stores(world)?.into_iter().filter(|e| e.name == name).collect();
-    Ok(restore(bucket, key.as_ref(), &stores, dir, &format!("worlds/{world}/"))?.pop())
+    let stores: Vec<Entry> = world_stores(world)?
+        .into_iter()
+        .filter(|e| e.name == name)
+        .collect();
+    Ok(restore(
+        bucket,
+        key.as_ref(),
+        &stores,
+        dir,
+        &format!("worlds/{world}/"),
+    )?
+    .pop())
 }

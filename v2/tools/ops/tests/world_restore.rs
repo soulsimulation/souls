@@ -416,7 +416,8 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     }
     // Still: the records on the disk all landed, twice over a second apart, and the world's stores shipped.
     let tokens = format!("store/worlds/{}/world-tokens", to_hex(&root.scope().0));
-    let shipped_too = ["uploads", "generation"].map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
+    let shipped_too =
+        ["uploads", "generation"].map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
     let mut last = (0, 0);
     let end = Instant::now() + Duration::from_secs(60);
     loop {
@@ -502,10 +503,21 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     );
     assert!(b.join("log.text").is_dir(), "the world's words came back");
     // #6752: no `--generation` and none in the support folder: the label the world's stores shipped; and its uploads.
-    assert!(said.contains(&format!("generation: {LABEL}, as the world's stores last shipped it")), "{said}");
+    assert!(
+        said.contains(&format!(
+            "generation: {LABEL}, as the world's stores last shipped it"
+        )),
+        "{said}"
+    );
     assert_eq!(supervisor::generation(&b).unwrap().as_deref(), Some(LABEL));
-    assert_eq!(std::fs::read(b.join("uploads").join(UPLOAD)).unwrap(), b"a creator's picture");
-    assert_eq!(std::fs::read(b.join("uploads/held").join(UPLOAD)).unwrap(), b"a held model");
+    assert_eq!(
+        std::fs::read(b.join("uploads").join(UPLOAD)).unwrap(),
+        b"a creator's picture"
+    );
+    assert_eq!(
+        std::fs::read(b.join("uploads/held").join(UPLOAD)).unwrap(),
+        b"a held model"
+    );
     let mut w = Served::start(&worldd, &b, &socket, &[], &[]);
     let started = w.line("worldd: started at tick");
     println!("A2: {started}");

@@ -206,7 +206,10 @@ fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
         .map(|e| e.name)
         .collect();
     for n in ["uploads", "generation", "text", "world-tokens"] {
-        assert!(names.contains(&n.to_owned()), "{n} is one of the world's stores: {names:?}");
+        assert!(
+            names.contains(&n.to_owned()),
+            "{n} is one of the world's stores: {names:?}"
+        );
     }
     assert!(!names.contains(&"log".to_owned()), "O3 ships the log");
     // The world's shipper, as `worldd serve` runs it: every one of the world's stores, from the world's folder.
@@ -221,17 +224,40 @@ fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
         root.join("staging"),
     );
     shipper.strip = "worlds/w1/".into();
-    let shipped: Vec<String> = shipper.due(1).expect("ships").into_iter().map(|s| s.name).collect();
-    assert!(shipped.contains(&"uploads".to_owned()) && shipped.contains(&"generation".to_owned()), "{shipped:?}");
+    let shipped: Vec<String> = shipper
+        .due(1)
+        .expect("ships")
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(
+        shipped.contains(&"uploads".to_owned()) && shipped.contains(&"generation".to_owned()),
+        "{shipped:?}"
+    );
     // A blank machine: the bucket and the passphrase alone.
     let back = root.join("back");
     let bucket = Folder::new(root.join("bucket"));
     let key = backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
-    let restored = backup::restore(&bucket, Some(&key), &backup::world_stores("w1").unwrap(), &back, "worlds/w1/")
-        .expect("restores");
-    assert!(restored.iter().any(|r| r.name == "uploads" && r.files == 2), "{restored:?}");
-    assert_eq!(std::fs::read(back.join("uploads").join(UPLOAD)).unwrap(), b"a creator's picture");
-    assert_eq!(std::fs::read(back.join("uploads/held").join(UPLOAD)).unwrap(), b"a held model");
+    let restored = backup::restore(
+        &bucket,
+        Some(&key),
+        &backup::world_stores("w1").unwrap(),
+        &back,
+        "worlds/w1/",
+    )
+    .expect("restores");
+    assert!(
+        restored.iter().any(|r| r.name == "uploads" && r.files == 2),
+        "{restored:?}"
+    );
+    assert_eq!(
+        std::fs::read(back.join("uploads").join(UPLOAD)).unwrap(),
+        b"a creator's picture"
+    );
+    assert_eq!(
+        std::fs::read(back.join("uploads/held").join(UPLOAD)).unwrap(),
+        b"a held model"
+    );
     assert_eq!(
         supervisor::generation(&back).expect("reads"),
         Some("20261209T120000Z".to_owned()),

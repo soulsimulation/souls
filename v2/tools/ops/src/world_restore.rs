@@ -195,7 +195,9 @@ fn restore(args: &[String]) -> R<()> {
                 .transpose()?
                 .flatten();
             if let Some(g) = &label {
-                say(&format!("generation: {g}, as the world's stores last shipped it"));
+                say(&format!(
+                    "generation: {g}, as the world's stores last shipped it"
+                ));
             }
             label
         }
