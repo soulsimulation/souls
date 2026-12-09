@@ -905,11 +905,11 @@ mcp_move() {
 }
 
 # The front door (#6558). frontdoor <proxy dir> <args...>: that folder's frontdoor-install.sh on its own file (SRC),
-# with this machine's Caddy folder and routes table (ETC there is Caddy's folder, not this file's $ETC).
+# with this machine's Caddy folder and routes table (ETC there is Caddy's folder; this file's $ETC is its SOULS_ETC, the gateways' files).
 frontdoor() {
   local d=$1
   shift
-  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE bash "$d/frontdoor-install.sh" "$@"
+  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE SOULS_ETC=$ETC bash "$d/frontdoor-install.sh" "$@"
 }
 # A front-door script's line with its addresses hidden: a run's log is public, the machine's names, addresses, ports and
 # proxy ranges are not. IPv4 and IPv6 addresses (with a port or a range); this machine's own names; a URL's host; a
