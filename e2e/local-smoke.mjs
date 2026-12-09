@@ -448,4 +448,3 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const summary = await run(a);
   process.exit(summary.status === 'pass' ? 0 : summary.status === 'abort' ? 2 : 1);
 }
-// #7312: a line that makes scope pick the smoke for this PR once; reverted.
