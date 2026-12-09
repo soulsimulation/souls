@@ -1730,3 +1730,56 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
     assert_eq!(row(&listed, "there-too")["souls"], Json::Null);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// #7105: a create's request carries what its machine places it from (the stored create, the name's record and the
+/// list row's four fields), so no machine reads the directory's store; near rule 10's end nothing is sent.
+#[test]
+fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
+    let (store, gets) = (Memory::default(), AtomicUsize::new(0));
+    let mut w = worlds(&store, &gets, Arc::new(AtomicUsize::new(0)));
+    let sent: Arc<std::sync::Mutex<Vec<Option<Json>>>> = Arc::default();
+    let seen = sent.clone();
+    w.starter = Box::new(move |s: &Start| {
+        assert!(!s.probe);
+        seen.lock().unwrap().push(s.records.cloned());
+        refuse("world-starting", "pending")
+    });
+    let t = 10 * DAY;
+    let click = ask("lab-click", "my-mars-lab", "Mars Lab");
+    for at in [t, t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR - 1] {
+        assert_eq!(
+            w.create(&click, person(1), 0, at).unwrap_err().name,
+            "world-starting"
+        );
+    }
+    assert_eq!(
+        w.create(&click, person(1), 0, t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR)
+            .unwrap_err()
+            .name,
+        "world-starting"
+    );
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 3);
+    let records = sent[0].clone().expect("records with the first click");
+    let intent: Json = serde_json::from_slice(
+        &store
+            .get(&format!("world-create/{}", records["intent"]["request"].as_str().unwrap()))
+            .unwrap()
+            .expect("the stored create")
+            .bytes,
+    )
+    .unwrap();
+    assert_eq!(records["intent"], intent, "the create as stored");
+    assert_eq!(
+        records["name"],
+        to_hex(&store.get(&NameRecord::key("my-mars-lab")).unwrap().unwrap().bytes),
+        "the name's record as stored"
+    );
+    let row = &intent["row"];
+    assert_eq!(
+        records["row"],
+        json!({"name": "my-mars-lab", "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]})
+    );
+    assert_eq!(sent[1].as_ref(), Some(&records), "the same click, still in time");
+    assert_eq!(sent[2], None, "too near rule 10's end: nothing to place from");
+}

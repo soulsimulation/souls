@@ -213,6 +213,10 @@ pub struct Start<'a> {
     pub probe: bool,
     /// The machine the world's row names (`None`: this one), whose host agent places it.
     pub machine: Option<&'a str>,
+    /// What its placement places it from, sent with the request (#7105): `intent` (the stored create), `name` (the
+    /// name's record, hex) and `row` (the list row's name, lineage, zone and creator). `None` on a probe, and on a
+    /// click too near rule 10's end for a placement to use them ([`crate::host::RECORDS_FOR`]): nothing is asked then.
+    pub records: Option<&'a Json>,
 }
 
 pub type Starter = Box<dyn Fn(&Start) -> R<()> + Send + Sync>;
@@ -501,6 +505,7 @@ impl<S: Store> Worlds<S> {
             request: "",
             probe: true,
             machine: text("machine"),
+            records: None,
         }) {
             Ok(()) => Some(true),
             Err(e) if e.name == "world-starting" => Some(false),
@@ -845,6 +850,21 @@ impl<S: Store> Worlds<S> {
             Ok(())
         })?;
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(rows);
+        // The world's machine places it from these alone (#7105), never from the directory's store. They are sent
+        // only while a placement may still use them before rule 10 could end this create: a placement re-reads them
+        // after writing its status, within RECORDS_FOR of receiving them, so that re-read comes before rule 10's first
+        // probe, as a re-read of the store itself would (the second RECORDS_FOR covers the call's own time).
+        let in_time = row.get("made").and_then(Json::as_u64).is_none_or(|made| {
+            now.saturating_add(2 * crate::host::RECORDS_FOR) < made.saturating_add(PLACE_WITHIN)
+        });
+        let records = match inner.dir.store.get(&NameRecord::key(&ask.name))? {
+            Some(named) if in_time => Some(json!({
+                "intent": intent,
+                "name": to_hex(&named.bytes),
+                "row": {"name": row["name"], "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]},
+            })),
+            _ => None,
+        };
         (self.starter)(&Start {
             name: &ask.name,
             template: &template.dir,
@@ -854,6 +874,7 @@ impl<S: Store> Worlds<S> {
             request: &request,
             probe: false,
             machine: row.get("machine").and_then(Json::as_str),
+            records: records.as_ref(),
         })?;
         row["ready"] = json!(true);
         let (etag, rows) = read_rows(&inner.dir.store)?;

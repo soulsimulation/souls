@@ -5,7 +5,8 @@
 # the world on each machine: an agent's socket signs in, a creator's call (`kinds`) answers, and a viewer reads the
 # stream's head (two-machines.mjs). The later tasks of the plan (placing, moving, install) reuse this.
 # Machine 2's world is placed and given its tokens only through machine 2's host agent (#6538, host-agent/stand-in.mjs):
-# its Soul's token is refused until the agent has written the world's tokens file, and signs in after.
+# its Soul's token is refused until the agent has written the world's tokens file, and signs in after. It is placed from
+# the records the directory's request carries, and machine 2 holds no copy of the directory's store (#7105).
 #
 # Machine 2's address is a second loopback address, 127.0.0.2, which Linux has (CI runs this there). A system without
 # one (macOS) prints `two-machines: skipped` and ends 0: a machines list names each address once, so the two cannot
@@ -81,13 +82,15 @@ placed() {
   "$B/testworld" --seed "$n" --things 0 --out "$D/seed" > "$D/seed.log"
   cp "$V2/../content/kinds/body/humanoid.json" "$D/seed/entries/"
   node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' > "$R/host.key"
-  read -r request lineage < <(node "$HOST/stand-in.mjs" create "$D" "$world")
+  mkdir -p "$R/directory"
+  read -r request lineage < <(node "$HOST/stand-in.mjs" create "$D" "$world" "$R/directory/create-$world.json")
   free "$at" > "$D/host.port"
   gp=$(free "$at")
   node "$HOST/stand-in.mjs" serve "$D" "$B" "$at" "$(cat "$D/host.port")" "$gp" "$D/seed/testworld-s$n-t0.facts.json" "$D/seed/entries" "$R/host.key" > "$D/host.log" 2>&1 &
   PIDS+=($!)
   until_ready "machine 2's host agent" "$D/host.log" grep -q "^host: listening $at:" "$D/host.log"
-  call request "{\"request\": \"$request\"}" > /dev/null || die "the host agent refused the placement request"
+  call request "{\"request\": \"$request\", \"create\": \"@json:$R/directory/create-$world.json\"}" > /dev/null \
+    || die "the host agent refused the placement request"
   for _ in $(seq 600); do
     answer=$(call status "{\"name\": \"$world\", \"lineage\": \"$lineage\"}") || die "status refused: $answer"
     instance=$(node -p 'const a = JSON.parse(process.argv[1]); a.state === "placed" ? a.instance : ""' "$answer")
@@ -95,6 +98,7 @@ placed() {
     sleep 0.1
   done
   [ -n "$instance" ] || die "machine 2's world was not placed in 60 s: $answer; $(tail -n 3 "$D/host.log")"
+  [ ! -e "$D/w/directory" ] || die "machine 2 holds a copy of the directory's store"
   folder=$D/w/worlds/$instance
   token=$(head -n 1 "$folder/souls.tokens")
   kinds() { node -e 'fetch(`http://${process.argv[1]}/v2/kinds`, { headers: { authorization: `Bearer ${process.argv[2]}` } }).then(r => console.log(r.status))' "$at:$gp" "$token"; }

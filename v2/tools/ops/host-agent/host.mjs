@@ -2,7 +2,9 @@
 // souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
 // It does, for one machine, the six things the directory does today on its own disk, and nothing else:
 //
-//   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn
+//   request   run one placement or archive request, in turn: a create's placement (placeRequest) from the records the
+//             call carries (`create`: the stored create, the name's record, the list's row; #7105), never from a store
+//             of its own; a call with none is an archive request (archiveRequest)
 //   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
 //   tokens    write one world's `tokens` and `tokens.souls`, whole, renamed into place, answered after the folder's sync
 //   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
@@ -28,7 +30,7 @@ import { lstat, open, readdir, readFile, rename, unlink } from 'node:fs/promises
 import { execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beneath, checkedConfig, data, placeRequest } from '../place-created-world.mjs';
+import { beneath, bucketNamed, checkedConfig, data, placeRequest, readStoreSettings } from '../place-created-world.mjs';
 import { archiveRequest } from '../archive-world.mjs';
 import { readMachines } from '../../origin/world-routes.mjs';
 
@@ -38,9 +40,40 @@ const KEY_FILE = '/etc/souls/host.key', CONFIG = '/etc/souls/placement.json', SL
 const BODY = 64 << 10, TOKENS_BODY = 1 << 20, SEND_MS = 10_000, AT_ONCE = 16;
 /** How recently a placement status written but not ready may still be a placement running (directoryd's PLACING_FOR). */
 const PLACING_FOR_MS = 600_000;
+/** How long a create's records may be placed from after the call that carried them (directoryd's RECORDS_FOR). The
+ * placement re-reads them after writing its status (rule 10 of the directory's list); the directory sends them only
+ * while that re-read still comes before rule 10 could end the create, as a re-read of the store itself would. */
+export const RECORDS_FOR_MS = 60_000;
 const REQUEST = /^[a-f0-9]{64}$/, WORLD = /^[a-f0-9]{32}-[a-f0-9]{32}-[0-9]{1,20}$/, LINEAGE = /^[a-f0-9]{32}$/;
 const SLUG = /^(?!-)[a-z0-9-]{1,40}(?<!-)$/, GRANT = /^soul-[a-f0-9]{32}-[0-9]{1,20}$/, KEY = /^[a-f0-9]{64}$/;
 const HERE = fileURLToPath(import.meta.url);
+
+/**
+ * The store placeRequest reads, over one create's records as the directory sent them (#7105): `world-create/<request>`,
+ * `world-name/<name>` and `world-list` (the one row). `current()` is the newest records with when they came
+ * (`{ create, at }`); records older than RECORDS_FOR_MS refuse `placement-records-stale`. `kind` is how the world
+ * ships its history: the machine's bucket, the directory's folder (its own machine only), or none.
+ */
+export function givenStore(request, current, { now = Date.now, kind = 'none' } = {}) {
+  const get = async key => {
+    const entry = current();
+    if (!entry || now() > entry.at + RECORDS_FOR_MS) throw Error('placement-records-stale');
+    const { intent, name, row } = entry.create;
+    if (key === `world-create/${request}`) return Buffer.from(JSON.stringify(intent));
+    if (key === `world-name/${intent.row?.name}`) return Buffer.from(name, 'hex');
+    if (key === 'world-list') return Buffer.from(JSON.stringify({ worlds: [row] }));
+    throw Object.assign(Error('placement-store-absent'), { code: 'ENOENT' });
+  };
+  return { kind, get };
+}
+const records = c => c && typeof c === 'object' && !Array.isArray(c) && c.intent && typeof c.intent === 'object'
+  && typeof c.name === 'string' && /^(?:[a-f0-9]{2}){1,4096}$/.test(c.name) && c.row && typeof c.row === 'object';
+/** How this machine's worlds ship their history: its bucket if the secrets file names one, else the directory's folder
+ * where the directory keeps it (its own machine), else none. Only the store's settings are read, never a record. */
+async function storeKind(config) {
+  if (bucketNamed(await readStoreSettings())) return 'bucket';
+  try { return (await lstat(join(config.worldsRoot, 'directory'))).isDirectory() ? 'folder' : 'none'; } catch { return 'none'; }
+}
 
 class Refused extends Error {
   constructor(name, status) { super(name); this.status = status; }
@@ -142,14 +175,14 @@ export async function sliceNumbers(slice) {
  * `place` and `archive` with their own options (`placeOptions`, `archiveOptions`), `ask` the gateway, `facts` the facts
  * line, `slice` the slice's folder. → `{ answer(verb, body), idle() }`; `answer` throws Refused for a refusal.
  */
-export function verbs(config, { now = Date.now, place = placeRequest, archive = archiveRequest, placeOptions, archiveOptions, ask = askGateway, write = writeTokens,
+export function verbs(config, { now = Date.now, kind = () => storeKind(config), place = placeRequest, archive = archiveRequest, placeOptions, archiveOptions, ask = askGateway, write = writeTokens,
   facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error } = {}) {
   checkedConfig(config);
   // One placement at a time, as systemd runs the inbox's: a repeated request while its own is waiting is the same one.
   // A request is held in memory only: the caller asks again until `status` says placed (the directory asks again at
   // each click today), and the placement finds its own receipt when asked twice.
   let chain = Promise.resolve();
-  const waiting = new Map();
+  const waiting = new Map(), given = new Map();
   const worldFolder = async world => {
     if (typeof world !== 'string' || !WORLD.test(world)) refuse('host-world-invalid');
     const folder = join(config.worldsRoot, 'worlds', world);
@@ -159,13 +192,20 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
   const text = value => value === undefined || (typeof value === 'string' && !value.includes('\0'));
 
   const answer = {
-    async request({ request }) {
+    async request({ request, create }) {
       if (typeof request !== 'string' || !REQUEST.test(request)) refuse('host-request-invalid');
+      if (create !== undefined && !records(create)) refuse('host-body-invalid');
+      // The newest records win: a click asked again while its placement waits sends them anew.
+      if (create) given.set(request, { create, at: now() });
       if (!waiting.has(request)) {
         const job = chain.then(async () => {
-          try { if (!await archive(config, request, archiveOptions)) await place(config, request, placeOptions); }
-          catch (error) { log(`host: request ${request} refused (${error?.message ?? error})`); }
-          finally { waiting.delete(request); }
+          try {
+            if (given.has(request)) {
+              const store = givenStore(request, () => given.get(request), { now, kind: await kind() });
+              await place(config, request, { ...placeOptions, store });
+            } else if (!await archive(config, request, archiveOptions)) throw Error('placement-records-missing');
+          } catch (error) { log(`host: request ${request} refused (${error?.message ?? error})`); }
+          finally { waiting.delete(request); given.delete(request); }
         });
         waiting.set(request, job); chain = job;
       }

@@ -37,7 +37,8 @@ pub(super) fn build_pin() -> R<Vec<u8>> {
 }
 
 /// The starter over the host agents (#6591): the placement of the world's machine is asked for (`request`) and asked
-/// whether it placed the world (`status`); the directory touches no placement folder. A world placed is recorded in the
+/// whether it placed the world (`status`); the directory touches no placement folder. The request carries the
+/// create's records ([`Start::records`], #7105), so no machine's placement reads the directory's store. A world placed is recorded in the
 /// directory's own copy of the map of placed worlds (`placed`, [`crate::pairing::PLACED_ENV`]), with its machine, so its
 /// Souls can pair. A machine that does not answer refuses a create `start-failed` and leaves a probe not known.
 pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
@@ -88,8 +89,18 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
             }
             return record(a);
         }
+        let Some(records) = s.records else {
+            return refuse(
+                "world-starting",
+                "too near the create's end for its machine to place it; no placement asked",
+            );
+        };
         hosts
-            .call(s.machine, "request", &json!({"request": s.request}))
+            .call(
+                s.machine,
+                "request",
+                &json!({"request": s.request, "create": records}),
+            )
             .or_else(|e| {
                 refuse(
                     "start-failed",
@@ -120,7 +131,8 @@ mod tests {
         let placed = root.join("placed.json");
         let start = starter(hosts, Some(placed.clone()));
         let creator = Id::new(Scope([1; 16]), 0).unwrap();
-        let ask = |name: &str, probe: bool| {
+        let records = json!({"intent": {"request": "a".repeat(64)}, "name": "a1", "row": {"name": "lab"}});
+        let ask_with = |name: &str, probe: bool, records: Option<&serde_json::Value>| {
             start(&Start {
                 name,
                 template: std::path::Path::new(""),
@@ -130,16 +142,26 @@ mod tests {
                 request: &"a".repeat(64),
                 probe,
                 machine: Some("m2"),
+                records,
             })
             .map_err(|e| e.name)
         };
+        let ask = |name: &str, probe: bool| ask_with(name, probe, (!probe).then_some(&records));
         let lineage = replica::encode::to_hex(&[0x11; 16]);
         assert_eq!(ask("lab", true), Err("world-starting"), "never placed");
+        assert_eq!(
+            ask_with("lab", false, None),
+            Err("world-starting"),
+            "no records (too near rule 10's end): nothing asked"
+        );
+        assert!(stand_in.requests.lock().unwrap().is_empty());
         assert_eq!(ask("lab", false), Err("world-starting"), "asked for");
         assert_eq!(
             *stand_in.requests.lock().unwrap(),
             [("m2".to_owned(), "a".repeat(64))]
         );
+        // #7105: the request carries what the machine places the world from; it reads no store of its own.
+        assert_eq!(*stand_in.records.lock().unwrap(), [records.clone()]);
         let instance = format!("{lineage}-{}-0", "01".repeat(16));
         let founder = crate::accounts::principal_text(creator);
         stand_in.place("m2", "lab", &lineage, &"a".repeat(64), &instance, &founder);
