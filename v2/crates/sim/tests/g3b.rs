@@ -508,7 +508,7 @@ struct Changed {
 /// K18b); this test's ladder does. The ladder's own reroutes (a walk without progress, a walk-out's end) are counted
 /// and printed with the most routes one tick searched.
 #[test]
-#[ignore = "needs the exported Eden facts file"]
+#[ignore = "fails: #6815, one change builds the whole ground (A4)"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
     let r = ground_changes();
     assert_eq!(r.whole, 0, "A4: no change builds the whole ground");

@@ -333,8 +333,8 @@ on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-
 and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
 `v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
 failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). Eight more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-5` (`ci.sh facts-<crate>-<k>`:
-each every second or sixth chosen test, so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+`nightly:` (#6397). Nine more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+each every second or seventh chosen test, so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
