@@ -64,7 +64,7 @@ impl axum::serve::Listener for Listed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn get(at: SocketAddr) -> String {
@@ -91,6 +91,8 @@ mod tests {
                 format!(r#"{{"schema": "souls/machines/1", "machines": {{"m1": {{"address": "{address}"}}}}}}"#),
             )
             .unwrap();
+            // The list must be its owner's alone, whatever the umask.
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
             f
         };
         let serve = |machines: PathBuf| async move {
