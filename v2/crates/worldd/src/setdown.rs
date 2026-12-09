@@ -237,9 +237,10 @@ pub fn of_form(
     things: &BTreeMap<String, Id>,
     values: &skills::form_runner::Args,
 ) -> Option<Result<(Id, Word, Option<Id>), &'static str>> {
-    let step = form.get("steps").and_then(Json::arr)?.iter().find(|s| {
-        s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
-    })?;
+    let step =
+        form.get("steps").and_then(Json::arr)?.iter().find(|s| {
+            s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
+        })?;
     let place = step.get("place")?;
     let arg = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str);
     let what = step.get("what").or_else(|| {
