@@ -444,6 +444,26 @@ fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
     }
 }
 
+/// #7297: a sealed copy opens only with the secret, code, grant and nonce it was sealed with and every byte of it,
+/// its tag included: a changed tag byte, another grant (the associated data), another code or secret (the key), or a
+/// copy cut short does not open.
+#[test]
+fn t7297_a_sealed_copy_opens_only_as_it_was_sealed() {
+    let (secret, code, grant) = ("ab".repeat(32), "WXYZ-2345", "soul-aa-0");
+    let nonce = random::<SEAL_NONCE>();
+    let bytes = random::<32>();
+    let sealed = seal(&secret, code, grant, &nonce, &bytes);
+    assert_eq!(sealed.len(), 32 + 16);
+    assert_eq!(open(&secret, code, grant, &nonce, &sealed), Some(bytes));
+    let mut tag = sealed.clone();
+    tag[40] ^= 1;
+    assert_eq!(open(&secret, code, grant, &nonce, &tag), None, "a tag byte");
+    assert_eq!(open(&secret, code, "soul-aa-1", &nonce, &sealed), None, "another grant");
+    assert_eq!(open(&secret, "WXYZ-2346", grant, &nonce, &sealed), None, "another code");
+    assert_eq!(open(&"cd".repeat(32), code, grant, &nonce, &sealed), None, "another secret");
+    assert_eq!(open(&secret, code, grant, &nonce, &sealed[..32]), None, "cut short");
+}
+
 /// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
 /// still brings the Soul in: the same token, the one the gateway's tokens file names. After the agent first uses it,
 /// a poll is refused `delivered`. Before #7283 the next poll was refused `delivered` and the Soul was lost.
