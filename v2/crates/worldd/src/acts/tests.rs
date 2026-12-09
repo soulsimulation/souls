@@ -265,6 +265,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([(id, body)])),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -701,6 +702,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     let makes = RefCell::new(Makes::default());
     let sight = |point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -813,6 +815,7 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -878,6 +881,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -1074,6 +1078,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
     let makes = RefCell::new(Makes::default());
     let sight = |thing: Id, point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -1341,6 +1346,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -1443,6 +1449,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
         let kinds = Json::Obj(vec![(plain(b.kind()).to_owned(), entry.clone())]);
         Sight {
             bodies: Arc::new(BTreeMap::new()),
+            near: Arc::new(BTreeMap::new()),
             carrying: Arc::new(BTreeSet::new()),
             tree,
             split: None,
@@ -1566,6 +1573,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -1715,6 +1723,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
+        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -2383,4 +2392,90 @@ fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down()
     // Written at last: the count is forgotten, and a later away passes the turn on again.
     acts.away_leave_answered(&mut away, s51, since, now, Ok(()));
     assert!(passes(&mut acts));
+}
+
+/// #6185: a walk in a form (a sit's approach) asks who is near as any walk does, and is told: each body on its node
+/// within the radius, a seated one at its place's point on the floor (where the near index holds it), not at its slot
+/// frame's origin; one on another node, one farther out and the walker itself are not told. Before, it was told of
+/// none, so it walked into a Soul standing at the seat it walked to.
+#[test]
+fn a_walk_in_a_form_is_told_who_is_near() {
+    use replica::pose::{Pose, Support};
+    let id = |n: u64| Id::new(Scope([0xd1; 16]), n).unwrap();
+    let (floor, other_floor, seat) = (id(100), id(101), id(102));
+    let standing = |n: u64, node: Id, x: i64, z: i64| Moved {
+        id: id(n),
+        pose: Pose {
+            frame: Frame { node, slot: None },
+            position: Vec3::new(x, 100_000, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        },
+        linear: Vec3::new(0, 0, 0),
+        piece: 0,
+        tri: 0,
+    };
+    let walker = standing(1, floor, 0, 0);
+    let near_one = standing(2, floor, 400_000, 0);
+    let far_one = standing(3, floor, 2_000_000, 0);
+    let upstairs = standing(4, other_floor, 100_000, 0);
+    // Seated: its pose is in the seat's frame (at that frame's origin), its point among the near is on the floor.
+    let seated = Moved {
+        pose: Pose {
+            frame: Frame {
+                node: seat,
+                slot: Some(0),
+            },
+            position: Vec3::new(0, 450_000, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        },
+        ..standing(5, seat, 0, 0)
+    };
+    let all = [walker, near_one, far_one, upstairs, seated];
+    let at = |b: &Moved| match b.pose.support {
+        Support::Slot => (floor, [0, 600_000]),
+        _ => (b.pose.frame.node, [b.pose.position.x, b.pose.position.z]),
+    };
+    let kinds = Json::Obj(Vec::new());
+    let tree = Tree::start(id(99), Name::new("souls:world").unwrap());
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(all.iter().map(|b| (b.id, *b)).collect()),
+        near: Arc::new(all.iter().map(|b| (b.id, at(b))).collect()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: &tree,
+        split: None,
+        builds: Arc::new(BTreeMap::new()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        approaches: Default::default(),
+        sit_walks: BTreeMap::new(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        map: Arc::new(Versions::default()),
+    };
+    let Some(Answer::Near(told)) = sight.ask(walker.id, &Ask::Near { radius: 1_200_000 }) else {
+        panic!("a walk in a form is answered who is near");
+    };
+    let told: Vec<(Id, i64, i64)> = told
+        .iter()
+        .map(|n| (n.id, n.position.x, n.position.z))
+        .collect();
+    assert_eq!(
+        told,
+        vec![(near_one.id, 400_000, 0), (seated.id, 0, 600_000)],
+        "the near one, and the seated one where it sits on the floor"
+    );
 }

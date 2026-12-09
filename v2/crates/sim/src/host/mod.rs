@@ -1152,19 +1152,6 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
     };
     let (node, p) = crate::index::place_of(me);
     let mut out = near_bodies(controller, body, node, p, radius);
-    // WIP probe (#6185, to be removed)
-    if std::env::var("NEAR_PROBE").is_ok_and(|v| v == body.counter().to_string()) {
-        let other = Id::new(body.scope(), body.counter() - 1);
-        let entry = other.and_then(|o| controller.near().body(o));
-        let pose = other.and_then(|o| controller.body(o)).map(|b| (b.pose.support, b.pose.frame, b.pose.position));
-        let seen = other.is_some_and(|o| out.iter().any(|n| n.id == o));
-        let close = other.and_then(|o| controller.body(o)).is_some_and(|b| {
-            crate::index::place_of(b).0 == node && (b.pose.position.x - p[0]).abs() < 500_000 && (b.pose.position.z - p[1]).abs() < 500_000
-        });
-        if close {
-        eprintln!("NEARPROBE me node {node:?} p {:?} support {:?} my y {} out {} seen {seen} other entry {entry:?} pose {pose:?}", [p[0] / 1000, p[1] / 1000], me.pose.support, me.pose.position.y, out.len());
-        }
-    }
     let r = i128::from(radius).pow(2);
     for c in carried {
         if c.node != node || c.carriers.contains(&body) {
