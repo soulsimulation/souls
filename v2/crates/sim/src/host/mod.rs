@@ -1213,9 +1213,11 @@ impl Across<'_> {
         let (mut on, mut origin, mut turn) = (node, Vec3::ZERO, Quat::IDENTITY);
         for _ in 0..64 {
             let n = self.tree.node(self.tree.handle(on)?)?;
-            let (Some(place), Some(parent)) = (n.place(), n.parent()) else {
+            let Some(parent) = n.parent() else {
                 return Some((origin, turn));
             };
+            // a node under a parent with no place (one moving) has no frame to carry a point by
+            let place = n.place()?;
             origin = place
                 .position
                 .plus(place.orientation.rotate(origin).ok()?)
@@ -1227,7 +1229,7 @@ impl Across<'_> {
     }
 
     /// The bodies on the walked surfaces other than `node` within `radius` (x and z) of `at` on `node`, each with its
-    /// position and velocity in `node`'s frame, in id order of their nodes, then of bodies. None when `node` is not
+    /// position and velocity in `node`'s frame (its velocity turned only: the surfaces are taken as still), in id order of their nodes, then of bodies. None when `node` is not
     /// a walked surface (a seat, a bed, a body being carried): only a walker on a surface looks across.
     fn bodies(
         &self,

@@ -2,9 +2,9 @@
 //! building's ground floor are on two nodes, each in its own frame (the ground's, and the floor's, which is its
 //! building's). The near question used to answer with the bodies on the asker's node only, so two walkers swapping
 //! sides through a doorway did not see each other until both stood on one node, by then a few centimetres apart: the
-//! crowd gate's bar 5 counted them. Here, on the served world's bodies, one walks in from the ground and the other out
-//! from the floor, through the same doorway, at once; measured in the ground's frame, they never come nearer than
-//! two bodies' room, and both arrive.
+//! crowd gate's bar 5 counted them. Here, on the served world's bodies, four walk in from the ground and four out from
+//! the floor, through the same doorway, at once; measured in the ground's frame, no two come nearer than two bodies'
+//! room, and every walk arrives. On main's engine two came 15 mm apart, on two nodes.
 use std::collections::BTreeMap;
 
 use import_eden::Import;
@@ -97,7 +97,7 @@ fn walk(body: Id, node: Id, to: Vec3) -> Asked {
 }
 
 #[test]
-fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
+fn i6719_walkers_on_two_nodes_pass_through_a_doorway_apart() {
     let (mut town, nodes) = town();
     let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
     let place = |t: &Town, who: Id, node: Id, at: Vec3| {
@@ -124,14 +124,9 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
         .expect("out through the same doorway")
         .to;
     let inner_up = up_to(&town.tree, ground, floor, inner);
-    // The first walker stands 3 m straight out from the doorway; the second on the floor, 3 m in.
+    // Straight out from the doorway, in the ground's frame.
     let (dx, dz) = (outer.x - inner_up.x, outer.z - inner_up.z);
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
-    let outside = Vec3::new(
-        outer.x + dx * 3_000_000 / len,
-        0,
-        outer.z + dz * 3_000_000 / len,
-    );
     // Four walkers in a file outside, 1 m apart from 3 m out, and four on the floor beside its point inside, 1 m
     // apart; each walks to its counterpart's place, all at once: in to the floor, out to the ground.
     let mut placed = Vec::new();
@@ -196,6 +191,10 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
         who.len()
     );
     assert_eq!(arrived, who.len(), "every walk arrives: {done:?}");
+    assert!(
+        apart_nodes.0 < 1_000_000,
+        "the walkers met at the doorway on two nodes, so the test sees across nodes: {apart_nodes:?}"
+    );
     assert!(
         nearest.0 >= APART,
         "the walkers kept two bodies' room through the doorway: {nearest:?} ({apart_nodes:?} on two nodes)"
