@@ -624,7 +624,7 @@ appearance_files() {
   local out=${1:?appearance <out>}
   rm -rf "$out"
   mkdir -p "$out"
-  APPEARANCE_BUILD="$HERE/../../client/served/build.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
+  APPEARANCE_BUILD="$HERE/vendored.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
     import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
     import { dirname, join, relative, resolve } from "node:path";
     const { APPEARANCE_BUILD: build, APPEARANCE_REPO: repo, APPEARANCE_OUT: out } = process.env;
@@ -675,7 +675,7 @@ bundle() {
   if [ -n "${4:-}" ]; then cp -R "$4" "$out/templates"; fi
   rm -rf "$out/client"
   if [ -n "${5:-}" ]; then
-    [ -f "$5/soul-client.json" ] || die "no served client at $5 (v2/client/served/build.mjs)"
+    [ -f "$5/soul-client.json" ] || die "no served client at $5 (node v2/client/pin.mjs served --out <dir>)"
     cp -R "$5" "$out/client"
   fi
   cp "$HERE"/units/* "$out/units/"
