@@ -186,9 +186,8 @@ impl Pairing {
     /// The creator grant a paired creator's `token` is for (`creator-<scope hex>-<n>`), or none.
     pub fn creator_by_token(&self, token: &str) -> Option<String> {
         let hash = to_hex(&sha256(token.as_bytes()));
-        self.db
-            .lock()
-            .expect("the store")
+        let db = self.db.lock().expect("the store");
+        let grant = db
             .query_row(
                 "SELECT grant_text FROM paired_souls_v1 WHERE token_hash = ?1
                  UNION SELECT grant_text FROM paired_world_tokens_v1 WHERE token_hash = ?1 LIMIT 1",
@@ -198,7 +197,11 @@ impl Pairing {
             .optional()
             .ok()
             .flatten()
-            .filter(|g| g.starts_with("creator-"))
+            .filter(|g: &String| g.starts_with("creator-"));
+        if grant.is_some() {
+            Pairing::token_used(&db, &hash);
+        }
+        grant
     }
 
     /// Notes the address a pending request (by its code) was asked from (first day, 25 Nov: the approval card comes
@@ -781,18 +784,18 @@ impl Pairing {
     /// The account and grant of the paired Soul whose agent holds `token` (#3707): `unknown-token` for none.
     pub fn token_owner(&self, token: &str) -> Result<(String, String), &'static str> {
         let hash = to_hex(&sha256(token.as_bytes()));
-        store(
-            self.db
-                .lock()
-                .expect("the store")
-                .query_row(
-                    "SELECT account, grant_text FROM paired_souls_v1 WHERE token_hash = ?1",
-                    params![hash],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional(),
+        let db = self.db.lock().expect("the store");
+        let owner = store(
+            db.query_row(
+                "SELECT account, grant_text FROM paired_souls_v1 WHERE token_hash = ?1",
+                params![hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional(),
         )?
-        .ok_or("unknown-token")
+        .ok_or("unknown-token")?;
+        Pairing::token_used(&db, &hash);
+        Ok(owner)
     }
 
     /// `account`'s Soul as its list shows it, by its grant (#3707).
@@ -851,6 +854,7 @@ impl Pairing {
             .optional(),
         )?
         .ok_or("unknown-token")?;
+        Pairing::token_used(&db, &hash);
         store(db.execute(
             "INSERT INTO soul_profiles_v1(grant_text, retire_asked) VALUES (?1, 1)
              ON CONFLICT(grant_text) DO UPDATE SET retire_asked = 1",

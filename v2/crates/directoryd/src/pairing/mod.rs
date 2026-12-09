@@ -1,8 +1,13 @@
 //! Pairing a Soul to an agent (Engine v2 W2, #2705), in the shape of the OAuth device grant (RFC 8628). The agent's
 //! daemon keeps a secret and sends only its hash; it is given a short code and a link; the signed-in owner approves
-//! once, with a POST from the card; the daemon polls with its secret and is handed the Soul's token once, minted at
-//! that poll. The directory keeps the token's SHA-256 alone, here and in the gateway's tokens file (I1's
+//! once, with a POST from the card; the daemon polls with its secret and is handed the Soul's token, minted at that
+//! poll. The directory keeps the token's SHA-256 alone, here and in the gateway's tokens file (I1's
 //! `<grant> <sha-256 hex>` lines), never the token.
+//! - #7283: an answer the daemon never read (its poll timed out while the directory was slow) does not lose the Soul.
+//!   The token is an HMAC of the request under its poll secret, which the directory never keeps, so a later poll with
+//!   the same secret is handed the same token again, for [`AGAIN_WITHIN`] seconds after the first hand-over, while it
+//!   is still the grant's token and until it is first used where the directory sees it (the agent's profile, retire
+//!   or creator calls). After that the poll is refused `delivered`, as before. No other secret is ever handed it.
 //!
 //! - A request names a Soul (its grant, `soul-<scope hex>-<counter>`) or asks for a new one; its `scope` is `soul`.
 //!   A creator's request (G7, #2796) has `scope` `creator` and names a world's creator grant,
@@ -63,6 +68,9 @@ pub const PENDING_FOR: u64 = 7 * 86_400;
 /// The most unanswered requests kept (#6584); past it the oldest are deleted first, so a flood pushes out its own rows
 /// and a person's fresh request, the newest, stays. New requests are never refused for it.
 pub const PENDING_MOST: usize = 20_000;
+/// #7283: the seconds after a token is handed over during which a poll with the same secret is handed it again, until
+/// its first use.
+pub const AGAIN_WITHIN: u64 = 600;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -94,7 +102,7 @@ pub enum Poll {
     SlowDown(u64),
     /// Refused by name, and for `soul-connected` the device the Soul is connected to.
     Refused(String, Option<String>),
-    /// Approved: the token, handed over this once, and the Soul's grant.
+    /// Approved: the token and the Soul's grant (handed again only as [`AGAIN_WITHIN`] says).
     Token {
         token: String,
         grant: String,
@@ -240,6 +248,18 @@ pub fn is_creator_grant(text: &str) -> bool {
     is_grant("creator-", text)
 }
 
+/// #7283: a request's token: its grant and an HMAC-SHA256, keyed by the daemon's poll secret, of the request's code and
+/// grant. Only the secret's holder can be handed it, and the same request's next poll is handed the same one.
+fn token_of(secret: &str, code: &str, grant: &str) -> String {
+    use ring::hmac;
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let mac = hmac::sign(
+        &key,
+        format!("soul-pair-poll/1\n{code}\n{grant}").as_bytes(),
+    );
+    format!("{grant}.{}", to_hex(mac.as_ref()))
+}
+
 fn is_grant(prefix: &str, text: &str) -> bool {
     let Some(rest) = text.strip_prefix(prefix) else {
         return false;
@@ -314,6 +334,9 @@ impl Pairing {
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
                device TEXT, token_hash TEXT);
              CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS pair_handed_v1(secret_hash TEXT PRIMARY KEY, token_hash TEXT NOT NULL,
+               at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+             CREATE INDEX IF NOT EXISTS pair_handed_v1_token ON pair_handed_v1(token_hash);
              CREATE INDEX IF NOT EXISTS pair_requests_v1_state ON pair_requests_v1(state, created_at);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
@@ -462,6 +485,12 @@ impl Pairing {
         );
         let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
         let logins = account::sweep_logins(&tx, pending_before).map_err(|_| "store")?;
+        // #7283: a hand-over past its window is never handed again; its row is no longer needed.
+        tx.execute(
+            "DELETE FROM pair_handed_v1 WHERE at < ?1",
+            params![now.saturating_sub(AGAIN_WITHIN) as i64],
+        )
+        .map_err(|_| "store")?;
         tx.commit().map_err(|_| "store")?;
         let swept = Swept {
             unanswered: unanswered.len(),
@@ -1008,6 +1037,12 @@ impl Pairing {
         match (state.as_str(), grant) {
             ("pending", _) => Poll::Pending,
             ("refused", _) => Poll::Refused(refusal.unwrap_or_default(), refusal_device),
+            ("delivered", Some(grant)) => {
+                match Self::again(&db, secret, &to_hex(&hash), &grant, now) {
+                    Some(token) => Poll::Token { token, grant },
+                    None => refused("delivered"),
+                }
+            }
             ("approved", Some(grant)) => {
                 let code: String = match db.query_row(
                     "SELECT code FROM pair_requests_v1 WHERE secret_hash=?1",
@@ -1035,7 +1070,7 @@ impl Pairing {
                 {
                     return refused("not-the-creator");
                 }
-                let token = format!("{grant}.{}", to_hex(&random::<32>()));
+                let token = token_of(secret, &code, &grant);
                 let token_hash = to_hex(&sha256(token.as_bytes()));
                 let stored = (|| -> Result<(), rusqlite::Error> {
                     let tx = db.transaction()?;
@@ -1064,6 +1099,12 @@ impl Pairing {
                     {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
+                    // #7283: when it was handed over, so a poll whose answer was lost is handed it again for a while.
+                    tx.execute(
+                        "INSERT INTO pair_handed_v1(secret_hash, token_hash, at, used) VALUES(?1, ?2, ?3, 0)
+                         ON CONFLICT(secret_hash) DO UPDATE SET token_hash = excluded.token_hash, at = excluded.at, used = 0",
+                        params![to_hex(&hash), token_hash, now as i64],
+                    )?;
                     // #6304 G2: an approval of the same grant given before this one and not yet collected is
                     // superseded, so a device that comes back days later never takes the seat from a newer one.
                     tx.execute(
@@ -1121,6 +1162,55 @@ impl Pairing {
                 Poll::Token { token, grant }
             }
             _ => refused("delivered"),
+        }
+    }
+
+    /// #7283: the token a delivered request's daemon is handed again: the same one, derived from its `secret`, while
+    /// it was handed over less than [`AGAIN_WITHIN`] seconds ago, has not been used, and is still its grant's token
+    /// (a later approval, a revoke or a retire ends that). None otherwise.
+    fn again(
+        db: &Connection,
+        secret: &str,
+        secret_hash: &str,
+        grant: &str,
+        now: u64,
+    ) -> Option<String> {
+        let (code, token_hash, at, used): (String, String, i64, bool) = db
+            .query_row(
+                "SELECT r.code, h.token_hash, h.at, h.used FROM pair_requests_v1 r
+                   JOIN pair_handed_v1 h ON h.secret_hash = r.secret_hash
+                  WHERE r.secret_hash = ?1 AND r.state = 'delivered' AND r.grant_text = ?2",
+                params![secret_hash, grant],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        if used || now >= (at.max(0) as u64).saturating_add(AGAIN_WITHIN) {
+            return None;
+        }
+        let token = token_of(secret, &code, grant);
+        if to_hex(&sha256(token.as_bytes())) != token_hash {
+            return None;
+        }
+        let current: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM paired_souls_v1 WHERE grant_text = ?1 AND token_hash = ?2)
+                     OR EXISTS(SELECT 1 FROM paired_world_tokens_v1 WHERE grant_text = ?1 AND token_hash = ?2)",
+                params![grant, token_hash],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        current.then_some(token)
+    }
+
+    /// #7283: a token was used where the directory sees it; a poll is never handed it again.
+    pub(crate) fn token_used(db: &Connection, token_hash: &str) {
+        if let Err(e) = db.execute(
+            "UPDATE pair_handed_v1 SET used = 1 WHERE token_hash = ?1 AND used = 0",
+            params![token_hash],
+        ) {
+            eprintln!("directoryd: degraded: pair-handed not marked used: {e}");
         }
     }
 

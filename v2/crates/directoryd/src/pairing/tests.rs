@@ -65,10 +65,13 @@ fn a3_the_card_shows_the_request_and_nothing_is_approved_without_the_owner() {
     // A code typed in lower case, without its dash, is the same code.
     let typed = code.replace('-', "").to_lowercase();
     assert!(p.approve("acct_owner", &typed, T0 + 60).is_ok());
-    assert!(matches!(p.poll(&secret, T0 + 70), Poll::Token { .. }));
-    // Handed over once.
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 70) else {
+        panic!("approved")
+    };
+    // #7283: the same secret is handed the same token again until its window ends, then refused.
+    assert!(matches!(p.poll(&secret, T0 + 80), Poll::Token { token: again, .. } if again == token));
     assert_eq!(
-        p.poll(&secret, T0 + 80),
+        p.poll(&secret, T0 + 70 + AGAIN_WITHIN),
         Poll::Refused("delivered".into(), None)
     );
     for page in ["Device", "Agent", "Soul", "Code", "Asked", "matches"] {
@@ -263,11 +266,147 @@ fn a_request_is_approved_once() {
         p.approve("acct_owner", &code, T0),
         Err(("already-approved", None))
     );
-    assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    // #7283: once used where the directory sees it, it is never handed again.
+    assert!(p.token_owner(&token).is_ok());
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #7283: a token is handed again only to the secret it was asked with, only while it is still the grant's token,
+/// only before its first use and only within [`AGAIN_WITHIN`]; a sweep then forgets the hand-over.
+#[test]
+fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
+    let (p, tokens) = store();
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let soul = p.approve("acct_owner", &code, T0).expect("approved");
+    let Poll::Token { token, grant } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    assert_eq!(grant, soul);
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // Another secret, even one a byte away, is handed nothing.
+    let mut other = secret.clone().into_bytes();
+    other[0] = if other[0] == b'0' { b'1' } else { b'0' };
+    let other = String::from_utf8(other).unwrap();
+    assert_eq!(
+        p.poll(&other, T0 + 2),
+        Poll::Refused("unknown-request".into(), None)
+    );
+    // Its own secret: the same token, as often as asked within the window; nothing new is minted or written.
+    for at in [T0 + 3, T0 + 10, T0 + AGAIN_WITHIN] {
+        assert_eq!(
+            p.poll(&secret, at),
+            Poll::Token {
+                token: token.clone(),
+                grant: soul.clone()
+            },
+            "{at}"
+        );
+    }
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(soul.clone(), to_hex(&sha256(token.as_bytes())))]
+    );
+    // A later approval moves the Soul to another device: the old request's token is no longer handed out.
+    let (moved, moved_code) = ask(&p, "garage mini", Some(&soul), false, T0 + 20);
+    assert!(p.approve("acct_owner", &moved_code, T0 + 20).is_ok());
+    let Poll::Token { token: newer, .. } = p.poll(&moved, T0 + 21) else {
+        panic!("the newer approval collects")
+    };
+    assert_ne!(newer, token);
+    assert_eq!(
+        p.poll(&secret, T0 + 30),
+        Poll::Refused("delivered".into(), None)
+    );
+    // A revoke ends it too.
+    assert!(matches!(p.poll(&moved, T0 + 40), Poll::Token { .. }));
+    p.revoke("acct_owner", &soul).expect("revoked");
+    assert_eq!(
+        p.poll(&moved, T0 + 50),
+        Poll::Refused("delivered".into(), None)
+    );
+    // Past the window the sweep forgets the hand-overs.
+    p.sweep(T0 + 22 + AGAIN_WITHIN).expect("swept");
+    let left: i64 =
+        p.db.lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM pair_handed_v1", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
+/// still brings the Soul in: the same token, the one the gateway's tokens file names. After the agent first uses it,
+/// a poll is refused `delivered`. Before #7283 the next poll was refused `delivered` and the Soul was lost.
+#[test]
+fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_in() {
+    use crate::accounts::serve::{App, now, run};
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+    let p = app.pairing.as_ref().unwrap();
+    let (secret, code) = ask(p, "studio laptop", None, false, now());
+    let soul = p.approve("acct_owner", &code, now()).expect("approved");
+    // The daemon polls and stops waiting before the answer comes: it never reads it.
+    let body = json!({ "secret": secret }).to_string();
+    let mut s = std::net::TcpStream::connect(&addr).unwrap();
+    write!(
+        s,
+        "POST /v1/pair/poll HTTP/1.1\r\nhost: {addr}\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    drop(s);
+    // The directory answered it all the same: the token is in the gateway's file.
+    let handed = || {
+        std::fs::read_to_string(&tokens)
+            .unwrap_or_default()
+            .contains(&format!("{soul} "))
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !handed() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(handed(), "the lost poll was answered");
+    // Its next poll, past the interval, is handed the token the gateway admits.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (status, got) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(status, 200, "{got}");
+    let token = got["token"]
+        .as_str()
+        .expect("a token, not a refusal")
+        .to_owned();
+    assert_eq!(got["grant"], soul.as_str());
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // The agent uses it (its profile, as the client does next); from then on a poll is refused.
+    let (status, used) = served(&addr, "/v1/pair/profile", None, &json!({ "token": token }));
+    assert_ne!(status, 401, "{used}");
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (_, after) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(after["refused"], "delivered", "{after}");
 }
 
 /// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
