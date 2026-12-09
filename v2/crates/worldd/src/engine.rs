@@ -398,6 +398,9 @@ pub struct Engine {
     /// #5378: (crew, Soul) pairs whose gone member still holds the crew's part up alone, already said
     /// (`souls:hold-kept`): since when its client has been away, and the crew's members then.
     kept_named: BTreeMap<(Id, Id), (Micros, usize)>,
+    /// #7320: the Souls of a withdrawn kind's activity kept holding a part alone (their leave would drop it), by
+    /// (activity, Soul), with how many members it had then: named once, and asked again when its crew changes.
+    withdraw_kept: BTreeMap<(Id, Id), usize>,
     /// Each crew's side carriers and their places while its part is on a seating's track (#5067): its carry, taken up
     /// again when the part comes back, keeps them.
     set_sides: BTreeMap<Id, Vec<(Id, [i64; 2])>>,
@@ -1407,6 +1410,7 @@ impl Engine {
             raise_specs: BTreeMap::new(),
             raising: BTreeMap::new(),
             kept_named: BTreeMap::new(),
+            withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
             take_lifting: BTreeSet::new(),
             joining: None,
@@ -1636,9 +1640,98 @@ impl Engine {
         }
         for k in &new {
             self.activities.add_kind(k.clone());
-            self.kinds.push(k.clone());
+            if !self.kinds.iter().any(|x| x.name == k.name) {
+                self.kinds.push(k.clone());
+            }
         }
         new
+    }
+
+    /// #7320: the activity kinds of definitions a creator undid, withdrawn at the commit that undid them: none is
+    /// proposed, offered or joined again (`activity-kind-unknown`, as after a restart), and each live one is let go at
+    /// the clock's next step ([`Engine::withdraw_members`]). A kind's revision still defined is not withdrawn.
+    pub fn withdraw(&mut self, kinds: &[Name]) {
+        for k in kinds {
+            self.activities.withdraw_kind(k);
+        }
+    }
+
+    /// Whether an activity of `kind` can be made: known, and not withdrawn (#7320).
+    pub fn knows(&self, kind: &Name) -> bool {
+        self.activities.has_kind(kind)
+    }
+
+    /// Whether a live activity of a withdrawn kind is still to be let go ([`Engine::withdraw_members`]).
+    /// One kept holding a part alone is not, until its crew changes.
+    pub fn withdrawing(&self) -> bool {
+        self.activities.withdrawing().iter().any(|(a, ms)| {
+            ms.is_empty()
+                || ms
+                    .iter()
+                    .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&ms.len()))
+        })
+    }
+
+    /// #7320: each live activity of a withdrawn kind ends. Each member leaves it as the world takes a Soul out of an
+    /// activity ([`Engine::leave_for_world`], as its own leave would: a carry breaks off, a crew's hold is let go or
+    /// its share kept), all on one copy of the tree, and is told at its body, `souls:activity-ended` why
+    /// `souls:kind-withdrawn`; once none is left, what is left of it goes. A membership change only: the world never
+    /// moves a body. One alone holding a part up keeps holding, named once (`souls:hold-kept`), and is asked again
+    /// when its crew changes; a leave refused for a passing reason writes nothing and is asked again at the next step.
+    /// The entries are the world's, in [`Engine::out`].
+    pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
+        let first = self.out.len();
+        let mut tree = live.frozen();
+        for (activity, members) in self.activities.withdrawing() {
+            let mut left = Vec::new();
+            for m in &members {
+                if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
+                    continue;
+                }
+                let saved = (
+                    tree.frozen(),
+                    self.activities.stream.len(),
+                    self.activities.next,
+                );
+                match self.leave_for_world(
+                    &mut tree,
+                    c,
+                    activity,
+                    m.soul,
+                    WorldLeave::Withdrawn,
+                    now,
+                ) {
+                    Left::Again => {
+                        (tree, self.activities.next) = (saved.0, saved.2);
+                        self.activities.stream.truncate(saved.1);
+                    }
+                    _ if self
+                        .activities
+                        .members(activity)
+                        .is_some_and(|ms| ms.iter().any(|x| x.soul == m.soul)) => {}
+                    _ => {
+                        self.withdraw_kept.remove(&(activity, m.soul));
+                        left.push(m.body);
+                    }
+                }
+            }
+            self.activities.next = tree.next();
+            self.activities
+                .end_withdrawn(&mut tree, c, activity, &left, now);
+            if self.activities.members(activity).is_none() {
+                self.carries.remove(&activity);
+                self.raising.remove(&activity);
+                self.withdraw_kept.retain(|(a, _), _| *a != activity);
+                if let Some(s) = self.asm.as_mut() {
+                    s.ended(activity);
+                }
+            }
+        }
+        self.collect(None);
+        for e in &mut self.out[first..] {
+            e.envelope.cause = Cause::World;
+            e.envelope.actor = Actor::World;
+        }
     }
 
     /// The activities `live` holds after a restart (their nodes and membership links are in the log), so a member can
@@ -4610,147 +4703,173 @@ impl Engine {
         since: Micros,
         now: Micros,
     ) -> bool {
-        let world = (now, Actor::World, Cause::World);
         let mut done = true;
         for activity in self.activities.ids() {
-            let Some(m) = self
-                .activities
-                .members(activity)
-                .and_then(|ms| ms.iter().find(|m| m.soul == soul))
-                .cloned()
-            else {
-                continue;
-            };
-            let Some((audience, part)) = tree
-                .handle(activity)
-                .and_then(|h| tree.node(h))
-                .map(|n| (n.audience(), n.parent()))
-            else {
-                continue;
-            };
-            let ask = Ask {
-                soul,
-                intent: m.intent,
-                at: now,
-            };
-            // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
-            // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
-            let carried = self.carries.contains_key(&activity)
-                || self.raising.contains_key(&activity)
-                || self.raise_parked(activity);
-            if carried
-                && let Err(r) =
-                    self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
-            {
-                eprintln!(
-                    "worldd: gone {} not let go of {}: {r}",
-                    show(soul),
-                    show(activity)
-                );
-                done = false;
-                continue;
-            }
-            self.activities.next = tree.next();
-            let mut left = self.activities.leave(
-                tree,
-                c,
-                &mut self.moves,
-                &mut self.due,
-                &mut self.mint,
-                ask,
-                m.body,
-                activity,
-            );
-            let mut kept = false;
-            if left.as_ref().is_err_and(|r| r.name == "support.holders") {
-                // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
-                let share = kept_of(tree, activity) + 1;
-                let saved = (
-                    tree.frozen(),
-                    self.activities.stream.len(),
-                    self.activities.next,
-                );
-                let again = self
-                    .mark(tree, now, activity, audience, share)
-                    .and_then(|()| {
-                        self.activities.next = tree.next();
-                        self.activities.leave(
-                            tree,
-                            c,
-                            &mut self.moves,
-                            &mut self.due,
-                            &mut self.mint,
-                            ask,
-                            m.body,
-                            activity,
-                        )
-                    });
-                left = match again {
-                    Ok(at) => {
-                        kept = true;
-                        Ok(at)
-                    }
-                    // Letting go would drop it even with its share kept (it was the last but the kept shares): its
-                    // share is not written, and it stays holding.
-                    Err(r) => {
-                        (*tree, self.activities.next) = (saved.0, saved.2);
-                        self.activities.stream.truncate(saved.1);
-                        Err(match r.name {
-                            "support.none" | "support.holders" => refusal("support.none", r.detail),
-                            _ => r,
-                        })
-                    }
-                };
-            }
-            let said = match left {
-                Ok(_) => {
-                    self.kept_named.remove(&(activity, soul));
-                    if !carried {
-                        self.drop_grip(tree, activity, m.body, now, world);
-                    }
-                    self.activities.next = tree.next();
-                    self.activities
-                        .member_gone(tree, activity, audience, m.body, soul, since, world)
-                }
-                // The part's only holder: it keeps holding (letting go would drop it), named once.
-                Err(r) if r.name == "support.none" => {
-                    let n = self.activities.members(activity).map_or(0, <[_]>::len);
-                    kept = self
-                        .kept_named
-                        .insert((activity, soul), (since, n))
-                        .is_none();
-                    Ok(())
-                }
-                Err(r) => {
-                    done = false;
-                    Err(r)
-                }
-            };
-            if let Err(r) = said {
-                eprintln!(
-                    "worldd: gone {} did not leave {}: {r}",
-                    show(soul),
-                    show(activity)
-                );
-            }
-            if let (true, Some(part)) = (kept, part) {
-                self.activities.next = tree.next();
-                if let Err(r) = self
-                    .activities
-                    .hold_kept_missing(tree, activity, part, soul, world)
-                {
-                    eprintln!("worldd: a kept hold was not named: {r}");
-                }
-            }
-            if self.activities.members(activity).is_none() {
-                self.raising.remove(&activity);
-                self.kept_named.retain(|(a, _), _| *a != activity);
-                if let Some(s) = self.asm.as_mut() {
-                    s.ended(activity);
-                }
-            }
+            done &= self.leave_for_world(tree, c, activity, soul, WorldLeave::Gone(since), now)
+                != Left::Again;
         }
         done
+    }
+
+    /// One Soul's leave of `activity` taken by the world ([`Engine::gone_one`], [`Engine::withdraw_members`]), as its
+    /// own leave would: a carry breaks off, a crew's hold is let go or its share kept, the one alone holding a part up
+    /// keeps holding and is named once (`souls:hold-kept`). `why` says what the rest are told: `souls:member-gone`
+    /// for a Soul gone, nothing here for a withdrawn kind (its end is told by [`Engine::withdraw_members`]).
+    fn leave_for_world(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        activity: Id,
+        soul: Id,
+        why: WorldLeave,
+        now: Micros,
+    ) -> Left {
+        let world = (now, Actor::World, Cause::World);
+        let mut again = false;
+        let Some(m) = self
+            .activities
+            .members(activity)
+            .and_then(|ms| ms.iter().find(|m| m.soul == soul))
+            .cloned()
+        else {
+            return Left::Not;
+        };
+        let Some((audience, part)) = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .map(|n| (n.audience(), n.parent()))
+        else {
+            return Left::Not;
+        };
+        let ask = Ask {
+            soul,
+            intent: m.intent,
+            at: now,
+        };
+        // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
+        // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
+        let carried = self.carries.contains_key(&activity)
+            || self.raising.contains_key(&activity)
+            || self.raise_parked(activity);
+        if carried
+            && let Err(r) = self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
+        {
+            eprintln!(
+                "worldd: gone {} not let go of {}: {r}",
+                show(soul),
+                show(activity)
+            );
+            return Left::Again;
+        }
+        self.activities.next = tree.next();
+        let mut left = self.activities.leave(
+            tree,
+            c,
+            &mut self.moves,
+            &mut self.due,
+            &mut self.mint,
+            ask,
+            m.body,
+            activity,
+        );
+        let mut kept = false;
+        if left.as_ref().is_err_and(|r| r.name == "support.holders") {
+            // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
+            let share = kept_of(tree, activity) + 1;
+            let saved = (
+                tree.frozen(),
+                self.activities.stream.len(),
+                self.activities.next,
+            );
+            let again = self
+                .mark(tree, now, activity, audience, share)
+                .and_then(|()| {
+                    self.activities.next = tree.next();
+                    self.activities.leave(
+                        tree,
+                        c,
+                        &mut self.moves,
+                        &mut self.due,
+                        &mut self.mint,
+                        ask,
+                        m.body,
+                        activity,
+                    )
+                });
+            left = match again {
+                Ok(at) => {
+                    kept = true;
+                    Ok(at)
+                }
+                // Letting go would drop it even with its share kept (it was the last but the kept shares): its
+                // share is not written, and it stays holding.
+                Err(r) => {
+                    (*tree, self.activities.next) = (saved.0, saved.2);
+                    self.activities.stream.truncate(saved.1);
+                    Err(match r.name {
+                        "support.none" | "support.holders" => refusal("support.none", r.detail),
+                        _ => r,
+                    })
+                }
+            };
+        }
+        let said = match left {
+            Ok(_) => {
+                self.kept_named.remove(&(activity, soul));
+                if !carried {
+                    self.drop_grip(tree, activity, m.body, now, world);
+                }
+                self.activities.next = tree.next();
+                match why {
+                    WorldLeave::Gone(since) => self
+                        .activities
+                        .member_gone(tree, activity, audience, m.body, soul, since, world),
+                    WorldLeave::Withdrawn => Ok(()),
+                }
+            }
+            // The part's only holder: it keeps holding (letting go would drop it), named once.
+            Err(r) if r.name == "support.none" => {
+                let n = self.activities.members(activity).map_or(0, <[_]>::len);
+                kept = match why {
+                    WorldLeave::Gone(since) => self
+                        .kept_named
+                        .insert((activity, soul), (since, n))
+                        .is_none(),
+                    WorldLeave::Withdrawn => {
+                        self.withdraw_kept.insert((activity, soul), n) != Some(n)
+                    }
+                };
+                Ok(())
+            }
+            Err(r) => {
+                again = true;
+                Err(r)
+            }
+        };
+        if let Err(r) = said {
+            eprintln!(
+                "worldd: gone {} did not leave {}: {r}",
+                show(soul),
+                show(activity)
+            );
+        }
+        if let (true, Some(part)) = (kept, part) {
+            self.activities.next = tree.next();
+            if let Err(r) = self
+                .activities
+                .hold_kept_missing(tree, activity, part, soul, world)
+            {
+                eprintln!("worldd: a kept hold was not named: {r}");
+            }
+        }
+        if self.activities.members(activity).is_none() {
+            self.raising.remove(&activity);
+            self.kept_named.retain(|(a, _), _| *a != activity);
+            if let Some(s) = self.asm.as_mut() {
+                s.ended(activity);
+            }
+        }
+        if again { Left::Again } else { Left::Done }
     }
 
     /// Holder `body` of crew `activity` leaves the world while the rest of the crew do not hold `part` up alone (N4,
@@ -8586,4 +8705,24 @@ mod bounds_box_tests {
             "two boxes"
         );
     }
+}
+
+/// Why the world takes a Soul out of an activity ([`Engine::leave_for_world`]).
+#[derive(Clone, Copy)]
+enum WorldLeave {
+    /// Its client has been away since then (#5378).
+    Gone(Micros),
+    /// The activity's kind was withdrawn (#7320).
+    Withdrawn,
+}
+
+/// What [`Engine::leave_for_world`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// The Soul is not a member of it, or it is gone.
+    Not,
+    /// Done with: left, or kept holding a part alone.
+    Done,
+    /// Refused for a passing reason: asked again later.
+    Again,
 }
