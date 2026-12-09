@@ -95,6 +95,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
+use replica::kinds::sizes::Size;
 use replica::moves::Move;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::{Micros, Timeline};
@@ -2100,10 +2101,12 @@ impl Activities {
     /// member
     /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
     /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; on the beat, they all wait
-    /// until every move among them has ended, then walk together.
+    /// until every move among them has ended, then walk together. `size` is a body's size: a shape is spaced by its
+    /// members' rooms (#7081).
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
+        size: impl Fn(Id) -> Size,
     ) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
         let live = &self.live;
         self.placing.retain(|a, _| live.contains_key(a));
@@ -2128,9 +2131,13 @@ impl Activities {
                 })
                 .collect();
             // #6491: in pairs, each member stands at its pair's place, which no join or leave of another moves.
+            // #7081: any other shape is spaced by its members' rooms.
             let in_shape = match kind.paired() {
                 Some(a) => places::in_pairs(&l.node, a),
-                None => places::in_shapes(&arranged),
+                None => {
+                    let sizes: Vec<Size> = l.node.members.iter().map(|m| size(m.body)).collect();
+                    places::in_shapes(&arranged, &sizes)
+                }
             };
             // How far the shape reaches from its middle at the count now: a member in it is walked from within its
             // role's `within` beyond that (a ring of thirty is wider than a small ring's `within`).

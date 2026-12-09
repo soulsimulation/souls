@@ -119,7 +119,7 @@ fn health(dir: &Path) -> String {
 }
 
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a release worldd (see the module doc)"]
+#[ignore = "a measure: needs the generated Eden 2026 facts file and a release worldd (see the module doc)"]
 fn record_phase_with_many_walking_souls() {
     let souls: u64 = std::env::var("SOULS").map_or(20, |s| s.parse().unwrap());
     let secs: u64 = std::env::var("SECS").map_or(60, |s| s.parse().unwrap());

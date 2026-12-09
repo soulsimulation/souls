@@ -908,3 +908,153 @@ fn row14_an_effect_with_two_kinds_of_change_names_each() {
     );
     assert_eq!(events_of(&[]), None);
 }
+
+// --- #6371: a place writes its kind's timed fields at the commit --------------------------------------------------
+
+/// #6371 (A1, A4, A5): a creator's place committed at world day 30 gives the placed thing each timed field of its kind,
+/// the default's value and rate set at the commit's tick, so it reads full at once and 3,910,000 a hundred minutes
+/// later, never as if made at world time zero. The check writes none (it is planned at 0, off the clock); a field the
+/// place sets itself keeps its value. An undo and a redo give back the same three numbers, and the log replayed on a
+/// fresh replica gives the same state hash.
+#[test]
+fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
+    use crate::edit::commit_guarded_classes;
+    use crate::structure::Structure;
+    use replica::timed::{Bounds, Timed};
+    const DAY: Micros = 24 * 3_600_000_000;
+    let mut w = W::new(KEPT_MOST);
+    let h = w.header.clone();
+    let (room_k, crate_k) = (kind(&h, "souls:room"), kind(&h, "souls:crate"));
+    let entries = replica::rules::json::parse(
+        r#"{ "souls:crate": { "state": {
+              "water": { "n": 28, "type": "timed", "default": { "value": 4000000, "per_s": -15, "set_us": 0 }, "min": 0, "max": 4000000 },
+              "ripening": { "n": 30, "type": "timed", "default": { "value": 0, "per_s": 1, "set_us": 0 }, "min": 0 } } } }"#,
+    )
+    .expect("JSON");
+    let timed = crate::timed::defaults_of(&entries);
+    let day30 = 30 * DAY;
+    let own = Timed {
+        value: 9,
+        per_s: 0,
+        set_us: 0,
+    };
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let commit_at = |w: &mut W, ops: Vec<Op>| {
+        let edit = Edit {
+            claim: None,
+            intent: w.intents.mint().expect("an id"),
+            actor: w.creator(),
+            planned: w.live.version(),
+            ops,
+        };
+        let copy = w.live.frozen();
+        let checked = check(edit, &copy, &w.world).expect("checked");
+        let planned = plan(checked, &copy, None).expect("planned");
+        let before = Before::of(
+            w.live.tree(),
+            planned.checked.reads.iter().map(|(_, id)| *id),
+        );
+        let c = commit_guarded_classes(
+            &mut w.live,
+            &mut w.minter,
+            &planned,
+            &[],
+            day30,
+            &Structure::default(),
+            &BTreeMap::new(),
+            &timed,
+        )
+        .expect("committed");
+        w.history.record(&before, &w.live, &c.part, None);
+        w.append(&c.part);
+        c
+    };
+    let mut ops = vec![
+        place(0, &room_k, Ref::Node(w.root), spot(0, None)),
+        place(1, &crate_k, Ref::New(0), spot(2, None)),
+        place(2, &crate_k, Ref::New(0), spot(4, None)),
+        place(3, &kind(&h, "souls:key"), Ref::New(0), spot(6, None)),
+    ];
+    if let Op::Place { fields, .. } = &mut ops[2] {
+        fields.insert(30, own.to_value());
+    }
+    // A thing that borrows the crate's entry (field 27, as a Mars thing names its map row) gets that entry's fields.
+    if let Op::Place { fields, .. } = &mut ops[3] {
+        fields.insert(
+            crate::forms::amounts::F_ENTRY,
+            Value::Text(Name::new("souls:crate").expect("a name")),
+        );
+    }
+    let c = commit_at(&mut w, ops);
+    parts.push(c.part.stored().to_vec());
+    let (room, plain, set, borrows) = (c.names[&0], c.names[&1], c.names[&2], c.names[&3]);
+    let fields = |w: &W, n: Id| {
+        w.live
+            .tree()
+            .node(w.live.tree().handle(n).expect("placed"))
+            .expect("a node")
+            .fields()
+            .clone()
+    };
+    let three = |w: &W, n: Id, f: u64| Timed::from_value(&fields(w, n)[&f]).expect("three numbers");
+    assert_eq!(
+        three(&w, plain, 28),
+        Timed {
+            value: 4_000_000,
+            per_s: -15,
+            set_us: day30
+        }
+    );
+    assert_eq!(
+        three(&w, plain, 30),
+        Timed {
+            value: 0,
+            per_s: 1,
+            set_us: day30
+        }
+    );
+    let water = Bounds {
+        min: Some(0),
+        max: Some(4_000_000),
+    };
+    assert_eq!(three(&w, plain, 28).at(water, day30), Ok(4_000_000));
+    assert_eq!(
+        three(&w, plain, 28).at(water, day30 + 6_000_000_000),
+        Ok(3_910_000),
+        "-15 a second for 6,000 s"
+    );
+    assert_eq!(three(&w, set, 30), own, "the place's own value wins");
+    assert_eq!(three(&w, set, 28).set_us, day30);
+    assert_eq!(
+        three(&w, borrows, 28),
+        three(&w, plain, 28),
+        "by its borrowed entry"
+    );
+    assert!(
+        !fields(&w, room).contains_key(&28),
+        "a kind with no timed field"
+    );
+
+    // Undone and redone: the same thing, with the same three numbers.
+    let placed = w.hashes(&[room, plain, set]);
+    let before = fields(&w, plain);
+    let r = w.undo(&mut ok()).expect("undone");
+    parts.push(r.part.stored().to_vec());
+    assert_eq!(w.hashes(&[plain]), vec![None]);
+    let r = w.redo().expect("redone");
+    parts.push(r.part.stored().to_vec());
+    assert_eq!(w.hashes(&[room, plain, set]), placed);
+    assert_eq!(
+        fields(&w, plain),
+        before,
+        "redo replays the create as written"
+    );
+
+    // The log replayed on a fresh replica: the same state.
+    let mut fresh =
+        Replica::start(&fixture_bytes(FIXTURE_HEADER).expect("bytes")).expect("a replica");
+    for p in &parts {
+        fresh.apply_bytes(p).expect("replayed");
+    }
+    assert_eq!(state_hash(fresh.tree()).expect("a hash"), w.state());
+}

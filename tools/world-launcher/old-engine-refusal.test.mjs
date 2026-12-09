@@ -1,8 +1,8 @@
 // node --test tools/world-launcher/old-engine-refusal.test.mjs
-// #6380: production runs no old world, so the launcher starts no old-engine child. With no injected command and no
-// `oldEngine` (the command line's --old-engine), a registry world is refused with 503 world.old-engine and no process
-// starts. An injected command, or oldEngine, still runs.
-// #6403: fork and shard are removed. A registry entry marked `fork` is refused the same way, even with oldEngine; the
+// #6380, #6563: production runs no old world, so the launcher starts no old-engine child. With no injected command (a
+// test's stand-in world), a registry world is refused with 503 world.old-engine and no process starts; there is no
+// default world program.
+// #6403: fork and shard are removed. A registry entry marked `fork` is refused the same way, even with a command; the
 // operator routes register-fork and remove-fork answer 410 world.old-engine; a New world with the directory unbound
 // answers 503 world.old-engine and makes nothing.
 import { test } from 'node:test';
@@ -16,17 +16,15 @@ import { testPort } from '../lib/test-port.ts';
 
 const P = await testPort(12);
 
-test('the pool: no command and no oldEngine refuses a world with code old-engine', () => {
+test('the pool: no command refuses a world with code old-engine', () => {
   const dir = mkdtempSync(join(tmpdir(), 'old-engine-pool-'));
   try {
     const pool = (o = {}) => new ChildPool({ root: dir, range: [P + 1, P + 2], logDir: join(dir, 'logs'), publicOrigin: 'http://sim.test', ...o });
     const world = { slug: 'old', dataDir: join(dir, 'old') };
     assert.equal(pool().refused(world)?.code, 'old-engine');
-    assert.equal(pool({ oldEngine: true }).refused(world), null, '--old-engine runs it');
     assert.equal(pool({ command: () => ({ cmd: 'true', args: [] }) }).refused(world), null, 'an injected command runs it');
     const fork = { ...world, fork: { of: 'eden' } };
     assert.equal(pool().refused(fork)?.code, 'old-engine', 'a fork (#6403)');
-    assert.equal(pool({ oldEngine: true }).refused(fork)?.code, 'old-engine', 'a fork, even with --old-engine');
     assert.equal(pool({ command: () => ({ cmd: 'true', args: [] }) }).refused(fork)?.code, 'old-engine', 'a fork, even with a command');
     assert.equal(pool({ refuse: () => 'moved' }).refused(world)?.code, 'new-engine', 'a moved world keeps its own refusal');
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -58,8 +56,8 @@ const openWith = async (at, worlds, o = {}) => {
   return { L, data, done: async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); } };
 };
 
-test('#6403: a registry entry marked fork answers 503 world.old-engine, even with --old-engine, and no child starts', async () => {
-  const { L, done } = await openWith(P + 3, [{ slug: 'mars', name: 'Mars', template: 'fork', fork: { of: 'mars', descriptor: '/nonexistent/mars.json', accounts: '/nonexistent/accounts.sqlite' }, createdAt: 1 }], { oldEngine: true });
+test('#6403: a registry entry marked fork answers 503 world.old-engine, even with a command, and no child starts', async () => {
+  const { L, done } = await openWith(P + 3, [{ slug: 'mars', name: 'Mars', template: 'fork', fork: { of: 'mars', descriptor: '/nonexistent/mars.json', accounts: '/nonexistent/accounts.sqlite' }, createdAt: 1 }], { command: () => ({ cmd: process.execPath, args: ['-e', ''] }) });
   try {
     for (const path of ['/w/mars/v1/config', '/w/mars/healthz']) {
       const r = await fetch(`${L.url}${path}`);

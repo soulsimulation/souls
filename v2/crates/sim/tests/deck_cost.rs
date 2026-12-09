@@ -71,7 +71,7 @@ fn set_solids(t: &Town, node: Id) -> Part {
 }
 
 #[test]
-#[ignore = "needs the Mars campus's exported facts file; a timing"]
+#[ignore = "a measure: needs the Mars campus's exported facts file; a timing"]
 fn the_raised_campus_whole_and_an_edit_beside_its_deck() {
     let mut whole = Vec::new();
     let mut town = None;

@@ -359,8 +359,8 @@ test('children get edge minds, no model keys, the public origin; the auth file s
   const envFile = join(dir, 'auth.env'); writeFileSync(envFile, 'FAKE_FROM_FILE=1\n');
   const s = productionSettings({ range: [1, 4], authEnvFile: envFile, publicOrigin: 'https://sim.eden.art', worldHeapMb: 768 }, 'http://127.0.0.1:1');
   assert.equal(s.devAuth, false);
-  const c = decorateCommand({ cmd: 'node', args: ['apps/server/src/main.ts'], env: { DEV_AUTH: '1', MIND_DRIVER: 'central', ANTHROPIC_API_KEY: 'x', BRAIN_MODE: 'live' } }, s);
-  assert.deepEqual(c.args, ['apps/server/src/main.ts'], 'defaultCommand (P1) adds --env-file; decorate leaves args alone');
+  const c = decorateCommand({ cmd: 'node', args: ['world.mjs'], env: { DEV_AUTH: '1', MIND_DRIVER: 'central', ANTHROPIC_API_KEY: 'x', BRAIN_MODE: 'live' } }, s);
+  assert.deepEqual(c.args, ['world.mjs'], 'decorate leaves args alone');
   assert.equal(c.env.MIND_DRIVER, 'edge'); assert.equal(c.env.DEV_AUTH, '0'); assert.equal(c.env.ANTHROPIC_API_KEY, ''); assert.equal(c.env.BRAIN_MODE, 'fake');
   assert.equal(c.env.PUBLIC_URL, 'https://sim.eden.art'); assert.equal(c.env.NODE_OPTIONS, '--max-old-space-size=768');
   assert.ok(!JSON.stringify(c).includes('FAKE_FROM_FILE'), 'the launcher never reads the file');

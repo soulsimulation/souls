@@ -340,7 +340,10 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     )]));
     assert_eq!(
         sight.plan_walk(id, 0, ground, goal, 0),
-        WalkPlan::Refused(Name::new(sim::planner::GROUND_CHANGED).unwrap())
+        WalkPlan::Refused(
+            Name::new(sim::planner::GROUND_CHANGED).unwrap(),
+            String::new()
+        )
     );
     planning.borrow_mut().keep(&BTreeMap::new());
     assert!(
@@ -2383,4 +2386,40 @@ fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down()
     // Written at last: the count is forgotten, and a later away passes the turn on again.
     acts.away_leave_answered(&mut away, s51, since, now, Ok(()));
     assert!(passes(&mut acts));
+}
+
+/// A slot argument that lists its choices (a role's own places, #7036) leaves the world only those to pick, by the
+/// entry's slot order; one that lists none leaves every slot.
+#[test]
+fn a_slot_argument_with_choices_picks_only_among_them() {
+    let entry = replica::rules::json::parse(
+        r#"{"slots": {"a_1": {}, "a_2": {}, "b_1": {}},
+            "forms": {"join": {"takes": {"place": {"type": "slot", "of": ["a_1", "a_2"]}}},
+                      "join_any": {"takes": {"place": {"type": "slot"}}}}}"#,
+    )
+    .unwrap();
+    let names = entry.get("slots").and_then(Json::obj).unwrap();
+    let take = |f: &str| {
+        entry
+            .get("forms")
+            .and_then(|x| x.get(f))
+            .and_then(|x| x.get("takes"))
+            .and_then(|x| x.get("place"))
+            .unwrap()
+    };
+    let picks = |f: &str| {
+        (1..=4)
+            .filter(|s| a_choice(take(f), names, *s))
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(
+        picks("join"),
+        vec![1, 2],
+        "its own two, never the other's, never a slot past the entry's"
+    );
+    assert_eq!(
+        picks("join_any"),
+        vec![1, 2, 3, 4],
+        "no choices listed: the world's pick is as before"
+    );
 }

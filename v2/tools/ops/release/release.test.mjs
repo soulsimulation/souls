@@ -716,8 +716,9 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
 test('placement: New world on the release\'s build, the templates republished and dry-run forked first, nothing changed by a check or a failure', () => {
   const m = join(dir, 'placement'), bins = join(m, 'bins'), page = join(m, 'page'), client = join(m, 'client'), pkg = join(m, 'pkg');
   const out = join(m, 'bundle'), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), shim = join(m, 'shim');
-  const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log');
-  for (const d of [page, pkg, etc]) mkdirSync(d, { recursive: true });
+  const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log'), units = join(m, 'units');
+  for (const d of [page, pkg, etc, units]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(units, 'souls-host.service'), '# the host agent unit an older install laid\n');
   standInClient(client);
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
   // The release's worldd: its seed pins `new` in the support's boot (entry.json from --at, truncated as worldd does), and
@@ -745,7 +746,7 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
-    RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', PATH: `${shim}:${process.env.PATH}` };
+    RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
   const pinOf = (f) => `1220${createHash('sha256').update(readFileSync(f)).digest('hex')}`;
   const built = pinOf(join(bins, 'worldd'));
@@ -778,12 +779,17 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
     library: lib, placement: join(etc, 'placement-data'), portFirst: 7500, portLast: 7999 };
   writeFileSync(join(etc, 'placement.json'), `${JSON.stringify(config)}\n`);
   chmodSync(join(etc, 'placement.json'), 0o640);
-  // systemctl: the path unit and the directory run, souls-place.service is placing a world only while BUSY is set; it
+  // No host key: the directory could reach no world here, so even a check stops by name.
+  const keyless = run(['placement', sha, 'check'], env);
+  assert.equal(keyless.status, 3, keyless.stdout + keyless.stderr);
+  assert.match(keyless.stdout, /refused: release\.host-agent-missing: no .*host\.key/);
+  writeFileSync(join(etc, 'host.key'), 'ab'.repeat(32));
+  // systemctl: the host agent and the directory run, souls-place.service is placing a world only while BUSY is set; it
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-place.path") [ -z "$PATH_FAILED" ] ;;
-  "is-failed --quiet souls-place.path") [ -n "$PATH_FAILED" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet "*) exit 0 ;;
   *) echo "$*" >> ${log} ;;
 esac`);
@@ -820,22 +826,33 @@ esac`);
   unchanged('a failed fork');
   assert.deepEqual(restarts(), []);
 
-  // A world still being placed: it is waited for, then nothing is renamed and the path unit runs again.
+  // A world still being placed: it is waited for, then nothing is renamed and the host agent runs again.
   const busy = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1' });
   assert.equal(busy.status, 3, busy.stdout + busy.stderr);
   assert.match(busy.stdout, /refused: release\.placement-busy: souls-place\.service was still placing a world after 1 s; nothing renamed/);
   unchanged('a placement in flight');
-  assert.deepEqual(restarts(), ['stop souls-place.path', 'start souls-place.path']);
+  // The release's host agent unit is laid before it is stopped, so the stop waits for a placement in flight.
+  assert.deepEqual(restarts(), ['daemon-reload', 'stop souls-host.service', 'start souls-host.service']);
+  assert.equal(readFileSync(join(units, 'souls-host.service'), 'utf8'), readFileSync(join(here, '../units/souls-host.service'), 'utf8'));
+  assert.match(readFileSync(join(units, 'souls-host.service'), 'utf8'), /^KillMode=mixed$/m);
   rmSync(log);
 
-  // A path unit systemd failed for its start limit is cleared and started again, even when nothing is renamed.
+  // A host agent systemd failed for its start limit is cleared and started again, even when nothing is renamed.
   const revived = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', PATH_FAILED: '1' });
   assert.equal(revived.status, 3, revived.stdout + revived.stderr);
-  unchanged('a revived path unit');
-  assert.match(revived.stdout, /^placement: souls-place\.path had failed \(New world was not placing\): reset/m);
+  unchanged('a revived host agent');
+  assert.match(revived.stdout, /^placement: souls-host\.service had failed \(New world was not placing\): reset/m);
   // The shim keeps it failed: the release names that it did not come back.
-  assert.match(revived.stdout, /^placement: warning: souls-place\.path is not active after its reset/m);
-  assert.deepEqual(restarts(), ['reset-failed souls-place.path souls-place.service', 'start souls-place.path']);
+  assert.match(revived.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
+  assert.deepEqual(restarts(), ['reset-failed souls-host.service', 'start souls-host.service']);
+  rmSync(log);
+
+  // A host agent never started (a machine installed before #6591) is started; one that does not come up stops it.
+  const down = run(['placement', sha, 'run'], { ...env, HOST_DOWN: '1' });
+  assert.equal(down.status, 3, down.stdout + down.stderr);
+  assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
+  unchanged('a host agent that does not start');
+  assert.deepEqual(restarts(), ['enable --now souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
@@ -843,8 +860,8 @@ esac`);
   assert.equal(unhealthy.status, 3, unhealthy.stdout + unhealthy.stderr);
   assert.match(unhealthy.stdout, /refused: release\.placement-directory-unhealthy: souls-directory\.service answered 500, not 401/);
   unchanged('an unhealthy directory');
-  assert.deepEqual(restarts(), ['stop souls-place.path', 'stop souls-directory.service', 'start souls-directory.service',
-    'start souls-place.path', 'restart souls-directory.service']);
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service',
+    'start souls-host.service', 'restart souls-directory.service']);
   rmSync(log);
 
   // A stray folder the directory would list as a template stops even a check, by name.
@@ -858,8 +875,8 @@ esac`);
   const ran = run(['placement', sha, 'run'], env);
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(ran.stdout, /souls-directory\.service reads the new catalogue and answers 401\nplacement: new worlds are made on 1220/);
-  assert.deepEqual(restarts(), ['stop souls-place.path', 'stop souls-directory.service', 'start souls-directory.service',
-    'start souls-place.path'], 'nothing creates during the renames; the directory starts on the new catalogue');
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service',
+    'start souls-host.service'], 'nothing creates during the renames; the directory starts on the new catalogue');
   assert.equal(pinOf(join(lib, 'worldd')), built, 'the library\'s worldd is the release\'s');
   assert.equal(readFileSync(join(lib, '.worldd.prev'), 'utf8'), '#!/bin/sh\n# the previous worldd\n');
   assert.equal(readFileSync(join(lib, 'ops/place-created-world.mjs'), 'utf8'), readFileSync(join(here, '../place-created-world.mjs'), 'utf8'));

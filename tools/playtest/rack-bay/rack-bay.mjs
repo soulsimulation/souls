@@ -3,7 +3,8 @@
 // own client commands (`src/cli/souls.mjs`: `carry …`, `part …`). Nothing reaches into the world any other way: every
 // step below is one Soul's own command line, logged with its answer. The client is soul's (soulsimulation/soul, at or
 // after its #136, `carry grip <frame> left|right --out`): `SOUL_CLIENT_SRC=<a soul checkout>/src`; without it the copy
-// in v2/client/src runs, which predates #136 and is refused at the take-down's first hold.
+// in v2/client/src would run, which predates #136 and is refused at the first frame's holders, so `local` and `run`
+// refuse to start without it (#7227).
 //
 // An unbraced frame stands only while two hold it (the frame's entry, `hold_crew` 2: `support.holders` refuses a
 // leave that would leave one), so a bay takes six: two hold each frame until both low beams brace it, two seat the
@@ -544,6 +545,9 @@ async function main() {
   const mode = argv[0];
   if (mode === 'stage') { for (const l of stageLines()) console.log(l); return; }
   if (mode === 'print') return printLines();
+  // #7227: the holders' `carry grip <frame> left|right --out` is soul's (#136 there); the copy carried in v2/client/src
+  // predates it and refuses it part way through the build, so a run without soul's client stops here instead
+  if (CLIENT_SRC === resolve(REPO_ROOT, 'v2/client/src')) { console.error('rack-bay: this needs soul\'s client (at or after its #136): SOUL_CLIENT_SRC=<a soul checkout>/src. The copy in v2/client/src refuses the holders\' carry grip left|right --out.'); process.exit(2); }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/rack-bay', stamp)));
   mkdirSync(dir, { recursive: true });

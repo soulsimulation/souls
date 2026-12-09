@@ -1807,6 +1807,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         reserved: &reserved,
         now: 0,
         stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1881,6 +1882,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         reserved: &reserved,
         now: 0,
         stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2046,6 +2048,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             reserved: &reserved,
             now: 0,
             stocks: &stocks,
+            timed: &Default::default(),
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2081,4 +2084,139 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
     );
     assert!(made(id(101), "t:book").is_empty(), "no stock there");
     assert!(made(id(100), "t:mug").is_empty(), "not the stock's kind");
+}
+
+/// #6371 (A2, A4): a thing a form's `create` makes at world day 30 has each timed field of its kind written at that
+/// tick, the default's value and rate set at the make, so it reads its default at once and counts from the make, not
+/// from world time zero. A field the make writes itself (here a stock's carried row, on the same number) keeps the
+/// make's value. A kind with no timed field is made with none.
+#[test]
+fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
+    use replica::timed::{Bounds, Timed};
+    use std::sync::Arc;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let world = "{1: [], 2: {}, 3: [{1: 1, 2: \"e5:ground\"}, {1: 100, 2: \"e5:linen\", 3: 1}, \
+                 {1: 101, 2: \"e5:linen\", 3: 1}], 4: []}";
+    let linen_k = {
+        let mut v = parse(E5_KINDS[0]).expect("JSON");
+        if let json::Value::Obj(o) = &mut v {
+            o.retain(|(k, _)| k != "forms");
+        }
+        entry_to_kind(&v.to_json()).expect("numbered")
+    };
+    let kinds_diag = format!(
+        "{{1: \"e5:ground\", 2: \"place\", 11: [\"thing\"]}}\n{}",
+        linen_k.trim()
+    );
+    let (tree, _) = Tree::load(
+        &parse_world(&parse_kinds(&kinds_diag).expect("kinds"), world).expect("a world"),
+    )
+    .expect("loads");
+    let entries = parse(
+        r#"{ "t:pot": { "state": {
+              "water": { "n": 28, "type": "timed", "default": { "value": 4000000, "per_s": -15, "set_us": 0 }, "min": 0, "max": 4000000 },
+              "ripening": { "n": 30, "type": "timed", "default": { "value": 0, "per_s": 1, "set_us": 0 }, "min": 0 },
+              "stage": { "n": 29, "type": "int", "default": 0 } } },
+             "t:mug": { "state": { "full": { "n": 1, "type": "int", "default": 0 } } } }"#,
+    )
+    .expect("JSON");
+    let timed = crate::timed::defaults_of(&entries);
+    // A stock of pots at thing 100 whose carried row writes field 30 itself.
+    let stocks = crate::forms::Stocks::from([(
+        id(100),
+        crate::forms::Stocked {
+            kind: "t:pot".into(),
+            count: 1,
+            start: 1,
+            offset: 0,
+            pool: Arc::new(vec![BTreeMap::from([(30, Value::Uint(7))])]),
+        },
+    )]);
+    let limits = super::amounts::Limits::default();
+    let now = 30 * DAY;
+    let made = |node: Id, kind: &str| {
+        let reserved: Vec<Id> = Vec::new();
+        let out = super::amounts::Cx {
+            view: View {
+                tree: &tree,
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: None,
+            body: id(2),
+            soul: id(2),
+            hands: &[1],
+            controller: &crate::controller::Controller::new(),
+            node,
+            reserved: &reserved,
+            now,
+            stocks: &stocks,
+            timed: &timed,
+        }
+        .entries(
+            &mut Minter::new(Scope([0x63; 16])),
+            &skills::form_runner::Effect::Make {
+                kind: replica::encode::Name::new(kind).expect("a name"),
+                into: skills::form_runner::Place::Hand,
+                set: Vec::new(),
+            },
+        )
+        .expect("made");
+        out.into_iter()
+            .flat_map(|(_, _, body)| match body {
+                Body::Changes(cs) => cs,
+                _ => Vec::new(),
+            })
+            .find_map(|c| match c.change {
+                Change::Create { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .expect("a create")
+    };
+    let water = Bounds {
+        min: Some(0),
+        max: Some(4_000_000),
+    };
+    // Made where no stock is, under its pinned name: both timed fields, set at day 30.
+    let fields = made(id(101), "t:pot@1220ab");
+    let three = |n: u64| Timed::from_value(&fields[&n]).expect("three numbers");
+    assert_eq!(
+        three(28),
+        Timed {
+            value: 4_000_000,
+            per_s: -15,
+            set_us: now
+        }
+    );
+    assert_eq!(
+        three(30),
+        Timed {
+            value: 0,
+            per_s: 1,
+            set_us: now
+        }
+    );
+    assert_eq!(three(28).at(water, now), Ok(4_000_000), "full at the make");
+    assert_eq!(
+        three(28).at(water, now + 6_000_000_000),
+        Ok(3_910_000),
+        "a hundred minutes later"
+    );
+    assert!(
+        !fields.contains_key(&29),
+        "a field not timed is not written"
+    );
+    // Made at the stock: the row's own field 30 keeps the make's value; field 28 is still set at the make.
+    let stocked = made(id(100), "t:pot");
+    assert_eq!(
+        stocked.get(&30),
+        Some(&Value::Uint(7)),
+        "the make's value wins"
+    );
+    assert_eq!(stocked.get(&28), fields.get(&28));
+    assert!(
+        made(id(101), "t:mug").is_empty(),
+        "no timed field, none written"
+    );
 }

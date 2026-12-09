@@ -47,13 +47,17 @@ export const TEST_PERSON = 'Newcomer';
  *  card on the page), `tVisible` (the owner's Soul in the page's state), `tMoving` (it is 1.5 m from where it first
  *  stood), `tActing` (an activity other than idle, walk or posture), with no owner message after the paste except
  *  answers to the agent's own questions. World: `tDrawn` (`+ New world`'s create to the world drawn), then from the
- *  paste of the God line `tConnected` (God mode says connected) and `tPlaced` (the first new thing in the page's state). */
-export const CLOCKS = { watch: ['tLanding', 'tLive'], soul: ['tCard', 'tVisible', 'tMoving', 'tActing'], world: ['tDrawn', 'tConnected', 'tPlaced'] };
+ *  paste of the God line `tConnected` (God mode says connected), `tAsked` (the person's first build, `WORLD_FIRST_BUILD`,
+ *  said in the agent's chat) and `tPlaced` (the first new thing in the page's state); `tBuilt` is `tPlaced` less `tAsked`. */
+export const CLOCKS = { watch: ['tLanding', 'tLive'], soul: ['tCard', 'tVisible', 'tMoving', 'tActing'], world: ['tDrawn', 'tConnected', 'tAsked', 'tPlaced', 'tBuilt'] };
 
 /** How long the walk watches for the Soul to move and act on its own before the scripted asks (A4). */
 export const ACTING_WAIT_SEC = 300;
-/** How long the World path watches for the first placed thing after the paste. */
+/** How long the World path watches for the first placed thing: after the paste, and again after the first build is asked. */
 export const PLACED_WAIT_SEC = 300;
+/** The World path's first build: the person's answer when the connected agent asks what to build first (W3). One small
+ *  thing any template has room and a kind for. */
+export const WORLD_FIRST_BUILD = 'Put a bench near the middle of the world, where I can see it.';
 
 /** The targets (.claude/skills/first-day/SKILL.md): reported as met or missed, never a failed release (yet). Each is
  *  [path, what, the measure's key, at most]. */
