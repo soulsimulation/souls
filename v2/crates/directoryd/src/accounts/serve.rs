@@ -49,7 +49,7 @@ use super::{correlate, principal_text};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -153,7 +153,9 @@ fn serve_from(
                 .peer_addr()
                 .is_ok_and(|p| crate::machines::listed(list, p.ip()))
         {
-            not_listed(stream, app);
+            // On its own thread: the brief read of what it sent never holds a listed machine's connection back.
+            let app = app.clone();
+            let _ = std::thread::Builder::new().spawn(move || not_listed(stream, &app));
             continue;
         }
         let stream = if serving.load(Ordering::Acquire) < most {
@@ -197,15 +199,28 @@ fn serve_from(
 /// The answer to a connection on the private listener from a source the machines list does not name (#6539), written
 /// at once and closed; nothing of it is read. Logged with its address, which is no person's.
 fn not_listed(mut stream: TcpStream, app: &App) {
-    let peer = stream
-        .peer_addr()
-        .map_or_else(|_| "unknown".to_string(), |p| p.ip().to_string());
-    let line = format!("directoryd: refused a connection from {peer}: not a listed machine\n");
-    let _ = app
-        .log
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .write_all(line.as_bytes());
+    // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log.
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    static REFUSED: AtomicU64 = AtomicU64::new(0);
+    let refused = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
+    let said = SAID.load(Ordering::Relaxed);
+    if now() >= said + 60
+        && SAID
+            .compare_exchange(said, now(), Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        let peer = stream
+            .peer_addr()
+            .map_or_else(|_| "unknown".to_string(), |p| p.ip().to_string());
+        let line = format!(
+            "directoryd: refused a connection from {peer}: not a listed machine ({refused} so far)\n"
+        );
+        let _ = app
+            .log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write_all(line.as_bytes());
+    }
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
     let _ = respond(
         &mut stream,
@@ -214,6 +229,10 @@ fn not_listed(mut stream: TcpStream, app: &App) {
         "no-store",
         app.origin.as_deref(),
     );
+    // What the sender sent is read away (briefly), so the close does not reset the answer away before it is read.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let _ = std::io::copy(&mut (&stream).take(1 << 16), &mut std::io::sink());
 }
 
 /// The answer to a connection over the limit, written at once and closed; nothing of it is read.

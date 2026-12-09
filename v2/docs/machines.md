@@ -189,8 +189,13 @@ another machine's worlds. Its worlds list no Souls, a pairing there is refused `
 refused `tokens-file` and owed to the copier, which writes it once the agent answers. The owner a tokens file was last
 written with is kept in memory only: after a restart the first owner comes from the store.
 
-Not yet covered, each a later task of the plan: the directory from
-another machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+The directory from another machine (#6539): with `--machines /etc/souls/machines.json --machine <its machine>` the
+directory listens on that machine's listed address too (the port of `--listen`) and answers there only a listed
+machine; any other source is answered `403 {"refused":"not-a-listed-machine"}`. A world placed on another machine is
+given that address (`place-world.sh --directory <address>:<port>`, which takes only a listed address) for its owner's
+messages and its creator's sign-in. Stand-in: `v2/tools/ops/tests/directory-remote.sh`.
+
+Not yet covered, a later task of the plan: install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.
 
