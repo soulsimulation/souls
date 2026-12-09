@@ -1899,3 +1899,46 @@ mod served_makes {
         run.stop();
     }
 }
+
+/// #7136: a test entry for a board two carry, its second grip point `second` as given.
+fn board_entry(second: &str) -> Json {
+    parse(&format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:board", "owner": "thing",
+      "geometry": {{ "bounds_mm": [2000, 40, 600] }},
+      "state": {{ "carry_crew": {{ "n": 29, "type": "int", "unit": "count", "default": 2,
+        "audience": {{ "rule": "everyone" }} }} }},
+      "points": {{ "back": {{ "role": "grip", "at_mm": [-900, 20, 0] }}, "front": {second} }} }}"#
+    ))
+    .expect("a board entry")
+}
+
+/// The world started with `extra` among its entries and the engine on, and stopped: whether it started.
+fn starts_with(extra: Json) -> Result<(), replica::effects::Refusal> {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    let Json::Obj(mut kinds) = entries() else {
+        panic!("the entries are an object")
+    };
+    kinds.push(("board".into(), extra));
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    answers::start(world(), rules, Mem::with(Vec::new()), cfg).map(|world| world.stop())
+}
+
+/// #7136: an entry that states a load whose grips or load do not read never stops a world's start (a world may hold
+/// entries an older release wrote): it starts, says the kind is unread by name, and refuses that kind's carries by
+/// name (`closed_held_admission.rs`). The same entry that reads starts too.
+#[test]
+fn a_load_entry_that_does_not_read_never_stops_the_start() {
+    for second in [
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#,
+        // The load reads; its grip's lying hand offsets are not centered.
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
+        // The load does not read: its two grips are at one place along its length.
+        r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
+    ] {
+        starts_with(board_entry(second)).expect("the world starts");
+    }
+}

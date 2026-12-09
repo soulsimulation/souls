@@ -8090,6 +8090,14 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
+    // #7136: the loads, grips and raises the entries state, read once. One that does not read never stops the world:
+    // it is said here by name, and its kind's carries are refused by that name.
+    let stated = engine_parts
+        .as_ref()
+        .map(|_| crate::engine::Stated::read(&engine_entries));
+    for why in stated.iter().flat_map(|s| s.unread().values()) {
+        eprintln!("worldd: {}: {}", why.name, why.detail);
+    }
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -8283,11 +8291,12 @@ pub fn start<S: Storage + 'static>(
         by_kind: BTreeMap::new(),
         sat_in: BTreeMap::new(),
         engine: engine_parts
+            .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
-            .map(|(rules, kinds)| {
+            .map(|((rules, kinds), stated)| {
                 Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
-                    .with_loads(&engine_entries)
+                    .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
             }),
