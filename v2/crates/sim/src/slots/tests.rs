@@ -1710,6 +1710,7 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
             b,
             (w.chair, Some(1)),
             Some(logged),
+            None,
             Stance::Sit,
             3_000_000,
         )
@@ -1728,6 +1729,7 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
             a,
             (w.chair, Some(1)),
             Some(other),
+            None,
             Stance::Sit,
             3_000_000,
         )
@@ -2111,7 +2113,15 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     second.point = Vec3::new(3_000_000, second.point.y, 0);
     w.slots.add(second).expect("a second place");
     w.slots
-        .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
+        .restore(
+            &mut w.c,
+            other,
+            (bench, None),
+            None,
+            None,
+            Stance::Sit,
+            1_000_000,
+        )
         .expect("restored into the second place");
     assert_eq!(
         w.c.near().body(other),
@@ -3487,6 +3497,12 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
         "mid-glide: {logged:?}"
     );
     let stance = w.slots.stance(b);
+    let from = w.slots.moving_over_from(b);
+    assert_eq!(
+        from,
+        Some(0),
+        "the place it moves from, as the log keeps it"
+    );
     // The restart: the bodies standing again, the places registered anew, the body restored as the log had it.
     let mut w = world(chair());
     with_second(&mut w);
@@ -3496,6 +3512,7 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
             b,
             (logged.frame.node, logged.frame.slot),
             Some(logged.position),
+            from,
             stance.unwrap_or(Stance::Sit),
             3_000_000,
         )
@@ -3539,13 +3556,14 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
     assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
 }
 
-/// #7265 review: a world restarted while a body moves over from one place of a slot of two comes back with the body in
-/// the place it held, even cut nearer the slot's other place, and glides back to it from where the log had it. With a
-/// body standing in that way back, it stays where the log had it, seated in that place, and the restart names why.
+/// #7265 review: a world restarted while a body moves over from the first of three places in a row comes back with the
+/// body in the place it held, cut past the middle one, and glides back to it from where the log had it: the place it
+/// moved from is a fact the log keeps, never guessed from where it was. With a body standing in that way back, it
+/// stays where the log had it, seated in that place, and the restart names why.
 #[test]
 fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
     let sit = mv("souls:sit");
-    // Slot 1: place 0 at its point and place 1 450 mm west and 200 mm south of it; slot 2, 600 mm west.
+    // Slot 1: places 0, 1 and 2 in a row, 200 mm apart going west; slot 2, 600 mm west.
     let places = |w: &World| {
         let mut second = chair();
         second.slot = 2;
@@ -3559,7 +3577,11 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
             turns: Vec::new(),
         };
         vec![
-            at(chair(), 0, vec![Vec3::new(-450_000, 0, 200_000)]),
+            at(
+                chair(),
+                0,
+                vec![Vec3::new(-200_000, 0, 0), Vec3::new(-400_000, 0, 0)],
+            ),
             at(second, -600_000, Vec::new()),
         ]
     };
@@ -3592,20 +3614,22 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
         .as_ref()
         .expect("moves over");
         let mut t = 2_000_000;
-        while w.c.body(b).expect("a body").pose.position.x > -300_000 {
+        while w.c.body(b).expect("a body").pose.position.x > -250_000 {
             t += 50_000;
             assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
         }
         let logged = w.c.body(b).expect("a body").pose;
-        let near = |k: Vec3| {
-            let d = logged.position.minus(k).expect("a gap");
-            i128::from(d.x).pow(2) + i128::from(d.z).pow(2)
-        };
         assert!(
-            near(Vec3::new(-450_000, 0, 200_000)) < near(Vec3::ZERO),
-            "cut nearer the other place: {logged:?}"
+            logged.position.x < -200_000 && logged.position.x > -400_000,
+            "cut past the middle place: {logged:?}"
         );
         let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
+        let from = w.slots.moving_over_from(b);
+        assert_eq!(
+            from,
+            Some(0),
+            "the place it moves from, as the log keeps it"
+        );
         // The restart.
         let mut w = world(chair());
         w.slots.replace(w.chair, places(&w)).expect("the places");
@@ -3627,6 +3651,7 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
                 b,
                 (logged.frame.node, logged.frame.slot),
                 Some(logged.position),
+                from,
                 stance,
                 3_000_000,
             )

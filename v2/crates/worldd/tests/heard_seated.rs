@@ -131,7 +131,7 @@ fn hall(listeners: &[(u64, Vec3, Stance, &str)]) -> Result<Bodies, Refusal> {
         };
         placed.insert(listener(*i), (pose, Some(*stance)));
     }
-    let refused = b.seat_placed(&placed, 0);
+    let refused = b.seat_placed(&placed, &Default::default(), 0);
     assert!(refused.is_empty(), "every listener is seated: {refused:?}");
     let c = &b.runner.controller;
     for (i, _, _, _) in listeners {

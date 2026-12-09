@@ -124,7 +124,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::acts::{self, Acts};
-use crate::bodies::{self, Ask, Asked, Bodies, Cut, Placed};
+use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
 use crate::checkers::{self, Act, Candidate, Rules, SpotAct};
 use crate::directory::Directory;
@@ -528,6 +528,8 @@ struct Carry {
     sequences: Vec<Kept>,
     next_intent: u64,
     placed: Placed,
+    /// #7265: the place each body moving over moves from, written as its row's fourth item.
+    held: HeldFrom,
     tick: i64,
     orders: Vec<Value>,
     /// The wind-down's state: what [`skills::wind_down::WindDown::resume`] reads before the log's records after it.
@@ -554,6 +556,7 @@ impl Carry {
                 .collect(),
             next_intent,
             placed,
+            held: HeldFrom::new(),
             tick,
             orders: orders.iter().map(Effect::to_value).collect(),
             wind: wind.iter().map(Effect::to_value).collect(),
@@ -588,7 +591,9 @@ impl Carry {
                 Value::Array(
                     self.placed
                         .iter()
-                        .map(|(id, (p, s))| bodies::row(*id, p, *s))
+                        .map(|(id, (p, s))| {
+                            bodies::row_from(*id, p, *s, self.held.get(id).copied())
+                        })
                         .collect(),
                 ),
             ),
@@ -676,10 +681,15 @@ impl Carry {
         }
         c.next_intent = uint(&m, 2)?.unwrap_or(0);
         for r in rows(&m, 3)? {
-            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows.
+            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows, or
+            // `bodies::row_from`'s `[body, pose, stance, from]`.
             let known = match r {
                 Value::Array(p) => {
-                    p.len() == 2 || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                    p.len() == 2
+                        || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                        || (p.len() == 4
+                            && matches!(p[2], Value::Uint(1..=3))
+                            && matches!(p[3], Value::Uint(_)))
                 }
                 _ => false,
             };
@@ -690,6 +700,9 @@ impl Carry {
             }
             if let Some((id, pose, stance)) = bodies::read_row(r) {
                 c.placed.insert(id, (pose, stance));
+                if let Some(k) = bodies::read_from(r) {
+                    c.held.insert(id, k);
+                }
             }
         }
         if let Some(t) = uint(&m, 4)? {
@@ -6825,9 +6838,9 @@ impl Clock {
                         Value::Array(
                             moved
                                 .iter()
-                                .map(|(id, p, s, on)| match on {
+                                .map(|(id, p, s, on, from)| match on {
                                     Some(on) => bodies::row_on(*id, p, *on),
-                                    None => bodies::row(*id, p, *s),
+                                    None => bodies::row_from(*id, p, *s, *from),
                                 })
                                 .collect(),
                         ),
@@ -7100,6 +7113,11 @@ impl Clock {
                 .unwrap_or_default(),
         );
         carry.away = Some(self.away.to_value());
+        carry.held = self
+            .bodies
+            .as_ref()
+            .map(Bodies::held_from)
+            .unwrap_or_default();
         let version = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -7553,7 +7571,7 @@ impl GiveBack {
 pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
-fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
+fn read_back(part: &Part, placed: &mut Placed, held: &mut HeldFrom, last: &mut Option<i64>) {
     if let Some(Value::Array(rows)) = part.rest.get(&BODIES) {
         // A row on a link (FOR-FABLE 8) is where a body was on a stair or a ladder: a restart stands it where its last
         // row off the link has it.
@@ -7563,6 +7581,13 @@ fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
             .filter_map(bodies::read_row)
         {
             placed.insert(id, (pose, stance));
+            held.remove(&id);
+        }
+        // #7265: the place a body moving over moves from, from its row's fourth item; a later row without it ends it.
+        for r in rows.iter().filter(|r| !bodies::on_link(r)) {
+            if let (Some((id, _, _)), Some(k)) = (bodies::read_row(r), bodies::read_from(r)) {
+                held.insert(id, k);
+            }
         }
     }
     if let Some(Value::Uint(n)) = part.rest.get(&TICK) {
@@ -7670,6 +7695,7 @@ pub fn start<S: Storage + 'static>(
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
     let mut placed = Placed::new();
+    let mut held = HeldFrom::new();
     let mut last = None;
     let mut restart = Restart::default();
     let mut blobs = Blobs::default();
@@ -7713,6 +7739,7 @@ pub fn start<S: Storage + 'static>(
                 }
                 next_intent = c.next_intent.max(1);
                 placed = c.placed;
+                held = c.held;
                 if !c.orders.is_empty() {
                     let v = Value::Map(BTreeMap::from([
                         (1, Value::Bytes(world.header().hash().to_bytes())),
@@ -7787,7 +7814,7 @@ pub fn start<S: Storage + 'static>(
                 }
             }
         }
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut held, &mut last);
         // Nodes an edit placed took their ids on the intents' counter (G1b): never give one out again.
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
@@ -7965,6 +7992,7 @@ pub fn start<S: Storage + 'static>(
             );
             carry.wind_since = Some(wind_since);
             carry.away = Some(away_state.to_value());
+            carry.held = held.clone();
             let version = Version {
                 lineage: cfg.lineage,
                 zone,
@@ -8399,7 +8427,7 @@ pub fn start<S: Storage + 'static>(
                         // Kept with any the bodies were made with (a test's late planner, W11 #4087); the log's win.
                         b.schedule.extend(planned_at);
                         // Those the log last had in a seat sit in it again, the seat held (K18c).
-                        for (body, why) in b.seat_placed(&placed, at) {
+                        for (body, why) in b.seat_placed(&placed, &held, at) {
                             eprintln!(
                                 "worldd: {} stands, not seated again: {why}",
                                 replica::world_model::show(body)
@@ -9533,7 +9561,7 @@ mod read_back_tests {
         ]));
         let part = Part::read(&replica::encode::encode(&v).unwrap()).unwrap();
         let (mut placed, mut last) = (Placed::new(), None);
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut HeldFrom::new(), &mut last);
         assert_eq!(
             placed.get(&body),
             Some(&(foot, None)),
@@ -12435,10 +12463,14 @@ mod standing_order_carry_tests {
         };
         let mut placed = Placed::new();
         placed.insert(body, (pose, None));
+        // #7265: a body moving over, seated, with the place it moves from.
+        let over = Id::new(Scope([0xd1; 16]), 2).unwrap();
+        placed.insert(over, (pose, Some(sim::controller::Stance::Sit)));
         let carry = Carry {
             sequences: vec![(b"actor".to_vec(), 4, vec![(4, b"frame".to_vec())])],
             next_intent: 9,
             placed,
+            held: HeldFrom::from([(over, 2)]),
             tick: 12,
             orders: Vec::new(),
             wind: Vec::new(),
@@ -12450,6 +12482,11 @@ mod standing_order_carry_tests {
             read_carry(&bytes).to_bytes(),
             bytes,
             "what this build writes it reads back whole, byte for byte"
+        );
+        assert_eq!(
+            read_carry(&bytes).held,
+            HeldFrom::from([(over, 2)]),
+            "the place a body moving over moves from (#7265)"
         );
         let with = |change: &dyn Fn(&mut BTreeMap<u64, Value>)| {
             let Value::Map(mut m) = decode(&bytes).unwrap().value else {
