@@ -122,11 +122,16 @@ A crew's set-down whose load would rest on a body outside the crew (its outline 
 own class's radius) is refused `edit.would-bury` before the load moves (#7129): the crew keeps holding, and the refusal
 names who stands there and the next step (ask them to stand clear, or carry it elsewhere, then `carry:set-down` again).
 A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
-where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding, and the
-world says why on the crew (`souls:leave-waiting`, `edit.would-bury`, the leaver and who stands there; said again only
-when that changes). The leave is asked again each tick and goes through once the place is clear. A side carrier the
-carry goes on without does not wait. The world's own break-offs (carriers apart, a blocked step, a body gone from the
-world, a restart) are not judged yet.
+where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
+leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
+not wait. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
+part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
+stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
+found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
+A carrier gone from the world (a retire, a Soul whose client is gone) is not kept: nobody holds its end, so its load
+comes down where it is, as before. Each time a carry is kept, the world says why on the
+crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
+leave), again only when who stands there changes.
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks

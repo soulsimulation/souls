@@ -464,8 +464,16 @@ pub struct Engine {
     /// Held acts whose track has ended, to be run again.
     rerun: Vec<Act>,
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
-    /// down (#7250), by intent: the crew, and the bodies the world last said were in the way.
-    leave_waits: BTreeMap<Id, (Id, BTreeSet<Id>)>,
+    /// down (#7250), by intent: the crew.
+    leave_waits: BTreeMap<Id, Id>,
+    /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
+    /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
+    /// carry goes on.
+    waiting_said: BTreeMap<Id, BTreeSet<Id>>,
+    /// The carries kept from the world's own break-off while a body outside the crew stands where its load would come
+    /// down (#7259, [`Engine::kept_over`]): the break-off's name, and [`Carry::release`]'s `here` for one found after a
+    /// restart. Each is judged again every tick and never steps.
+    kept: BTreeMap<Id, (&'static str, Option<Here>)>,
     /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
     /// tick's acts read. Cleared as each tick begins.
     landed: BTreeSet<Id>,
@@ -1128,6 +1136,9 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
     })
 }
 
+/// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
+type Here = ((Vec3, replica::pose::Quat), Option<i64>);
+
 /// Bodies standing in a load's way, for a refusal's detail (E16): two at most, and only those everyone may see, the
 /// rest counted, so it fits an answer.
 fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
@@ -1234,6 +1245,8 @@ impl Engine {
     ) -> R<()> {
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
         self.set_down_why.insert(carry.activity, (why, now));
+        self.waiting_said.remove(&carry.activity);
+        self.kept.remove(&carry.activity);
         Ok(())
     }
 
@@ -1390,6 +1403,8 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            waiting_said: BTreeMap::new(),
+            kept: BTreeMap::new(),
             rerun: Vec::new(),
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
@@ -1422,7 +1437,7 @@ impl Engine {
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
         let rerun = &mut self.rerun;
-        self.leave_waits.retain(|intent, (activity, _)| {
+        self.leave_waits.retain(|intent, activity| {
             let Some(acts) = held.get_mut(activity) else {
                 return false;
             };
@@ -1985,28 +2000,20 @@ impl Engine {
                 // carrier's leave would say without it are taken back with it (#5067).
                 // #7250: a leave that breaks a carry off never sets its load down on a body that does not hold it. It is
                 // taken and waits, as the last member's leave waits above: the crew keeps holding, the world says why on
-                // the crew (`souls:leave-waiting`, naming who stands there and the leaver) whenever that changes, and the
-                // leave is asked again each tick ([`Engine::reruns`]) until the place is clear. A landing that cannot be
-                // worked out is not judged.
-                let in_way = self.leave_lands_on(c, activity, a.body).unwrap_or_default();
+                // the crew ([`Engine::say_waiting`]), and the leave is asked again each tick ([`Engine::reruns`]) until
+                // the place is clear.
+                let in_way = self.leave_lands_on(c, activity, a.body);
                 if !in_way.is_empty() {
-                    let said = self.leave_waits.get(&a.id).map(|w| &w.1) == Some(&in_way);
-                    if !said && let Some(load) = self.carries.get(&activity).map(|c| c.board) {
-                        let e = &mut self.activities;
-                        e.next = tree.next();
-                        let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
-                        if let Err(r) =
-                            e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w)
-                        {
-                            eprintln!("worldd: why {} waits was not said: {r}", show(a.id));
-                        }
-                    }
-                    self.leave_waits.insert(a.id, (activity, in_way));
+                    let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
+                    let why = "souls:partner-left";
+                    self.say_waiting(&mut tree, activity, why, Some(a.body), in_way, w);
+                    self.leave_waits.insert(a.id, activity);
                     self.hold(activity, a);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
                 self.leave_waits.remove(&a.id);
+                self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 self.carrier_leaves(&mut tree, activity, a.body, now, (a.id, a.soul))?;
                 // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).
@@ -2796,21 +2803,119 @@ impl Engine {
     /// The bodies outside `activity`'s crew standing where its load would rest if member `body` left now (#7250): its
     /// carry broken off and lowered straight down ([`Engine::carrier_leaves`], [`Carry::release_landing`]). Empty when
     /// the leave breaks no carry off: no carry, one already on its way down, or a side carrier the carry goes on without.
-    fn leave_lands_on(&self, c: &Controller, activity: Id, body: Id) -> R<BTreeSet<Id>> {
+    fn leave_lands_on(&self, c: &Controller, activity: Id, body: Id) -> BTreeSet<Id> {
         let Some(carry) = self.carries.get(&activity) else {
-            return Ok(BTreeSet::new());
+            return BTreeSet::new();
         };
-        let Some(members) = self.activities.members(activity) else {
-            return Ok(BTreeSet::new());
-        };
-        if !members.iter().any(|m| m.body == body) || side_goes_on(carry, body).is_some() {
-            return Ok(BTreeSet::new());
+        let member = self
+            .activities
+            .members(activity)
+            .is_some_and(|m| m.iter().any(|m| m.body == body));
+        if !member || side_goes_on(carry, body).is_some() {
+            return BTreeSet::new();
         }
-        let holders: Vec<Id> = members.iter().map(|m| m.body).collect();
-        Ok(match carry.release_landing()? {
-            Some(outline) => under(c, carry.ground, &outline, &holders),
-            None => BTreeSet::new(),
-        })
+        self.release_onto(c, carry, None)
+    }
+
+    /// The bodies outside `carry`'s crew standing where breaking it off now would rest its load (#7250, #7259): lowered
+    /// straight down ([`Carry::release_landing`]), each body by its own class's radius ([`under`], as an asked set-down
+    /// is judged, #7129), from `here` when it has no sample ([`Carry::release_landing`]). Empty when it keeps a track
+    /// already, or when its landing cannot be worked out (not judged).
+    fn release_onto(
+        &self,
+        c: &Controller,
+        carry: &Carry,
+        here: Option<(Vec3, replica::pose::Quat)>,
+    ) -> BTreeSet<Id> {
+        let holders: Vec<Id> = self
+            .activities
+            .members(carry.activity)
+            .map(|m| m.iter().map(|m| m.body).collect())
+            .unwrap_or_default();
+        match carry.release_landing(here) {
+            Ok(Some(outline)) => under(c, carry.ground, &outline, &holders),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// #5665: crew `activity`'s node says the world set its `load` down (`why`, at a restart), so a walk that still names
+    /// the crew is refused with it, even after another restart.
+    fn set_down_by_world(
+        &mut self,
+        tr: &mut Tree,
+        now: Micros,
+        activity: Id,
+        load: Id,
+        why: &'static str,
+    ) {
+        let said = Value::Array(vec![
+            load.to_value(),
+            Value::Text(Name::new(why).expect("a name")),
+        ]);
+        let sets = vec![(sim::activity::carry::F_SET_DOWN, said)];
+        match self.set_goal(tr, now, activity, sets) {
+            Ok(()) => {
+                self.set_down.insert(activity);
+            }
+            Err(r) => {
+                eprintln!("worldd: {}'s set-down was not said: {r}", show(activity));
+            }
+        }
+    }
+
+    /// The world's own break-off of `carry` (`why`: its carriers apart, a blocked step, a part brought back to carriers
+    /// apart, a restart) never sets its load down on a body outside its crew (#7259): when [`Engine::release_onto`] finds
+    /// one, the carry is kept, put back among the carries with its crew holding its load where its last sample had it
+    /// (or `here`), the world says why ([`Engine::say_waiting`]), and None is returned. A kept carry never steps: each
+    /// tick judges it again ([`Engine::kept`]) and breaks it off as `why` once the place is clear. Otherwise the carry is
+    /// handed back, to be broken off as before. `here` is [`Carry::release`]'s: the node's pose for a carry with no
+    /// sample (after a restart), and its carriers' floor.
+    fn kept_over(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+    ) -> Option<Carry> {
+        let in_way = self.release_onto(c, &carry, here.map(|h| h.0));
+        if in_way.is_empty() {
+            return Some(carry);
+        }
+        let activity = carry.activity;
+        self.carries.insert(activity, carry);
+        self.kept.insert(activity, (why, here));
+        self.say_waiting(tree, activity, why, None, in_way, by);
+        None
+    }
+
+    /// Says on crew `activity` that its load is kept held, as breaking off its carry (`why`, by `leaver` when a member's
+    /// leave) would set it down on the bodies `in_way` (#7250, #7259: `souls:set-down-waiting`), unless the world last
+    /// said so of the same bodies. A word not said is logged and changes nothing else.
+    fn say_waiting(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        why: &'static str,
+        leaver: Option<Id>,
+        in_way: BTreeSet<Id>,
+        by: (Micros, Actor, Cause),
+    ) {
+        if self.waiting_said.get(&activity) == Some(&in_way) {
+            return;
+        }
+        if let Some(load) = self.carries.get(&activity).map(|c| c.board) {
+            let e = &mut self.activities;
+            e.next = tree.next();
+            if let Err(r) = e.set_down_waiting(tree, activity, load, why, leaver, &in_way, by) {
+                eprintln!(
+                    "worldd: why {} keeps holding was not said: {r}",
+                    show(activity)
+                );
+            }
+        }
+        self.waiting_said.insert(activity, in_way);
     }
 
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
@@ -3250,26 +3355,18 @@ impl Engine {
                 .find_map(|m| stands(c, m.body).ok())
                 .map(|(_, at)| at.y);
             let why = "souls:world-restarted";
+            // #7259: never onto a body outside the crew: kept held while one stands there.
+            let world = (now, Actor::World, Cause::World);
+            let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world)
+            else {
+                continue;
+            };
             match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
                 Ok(()) => {
                     if carry.lowering() {
                         self.carries.insert(activity, carry);
                     }
-                    // #5665: the crew's node says so, so a walk that still names the crew is refused with it, even
-                    // after another restart.
-                    let said = Value::Array(vec![
-                        load.to_value(),
-                        Value::Text(Name::new(why).expect("a name")),
-                    ]);
-                    let sets = vec![(sim::activity::carry::F_SET_DOWN, said)];
-                    match self.set_goal(tr, now, activity, sets) {
-                        Ok(()) => {
-                            self.set_down.insert(activity);
-                        }
-                        Err(r) => {
-                            eprintln!("worldd: {}'s set-down was not said: {r}", show(activity));
-                        }
-                    }
+                    self.set_down_by_world(tr, now, activity, load, why);
                 }
                 Err(r) => eprintln!(
                     "worldd: {} was not set down after the restart: {r}",
@@ -3284,6 +3381,11 @@ impl Engine {
             let mut offs = BTreeMap::new();
             let mut step = Vec::new();
             let mut lower = Vec::new();
+            let mut again = Vec::new();
+            // A carry that ended any other way (set down when asked, its crew gone) is no longer kept.
+            let carries = &self.carries;
+            self.kept.retain(|a, _| carries.contains_key(a));
+            self.waiting_said.retain(|a, _| carries.contains_key(a));
             for (activity, carry) in &self.carries {
                 // #5067: a load on its way down keeps to its track, whoever has gone.
                 if carry.lowering() {
@@ -3318,6 +3420,12 @@ impl Engine {
                     gone.push(*activity);
                     continue;
                 }
+                // #7259: a carry kept from a break-off never steps; it is judged again (a carrier gone, above, is not
+                // kept: nobody holds its end).
+                if self.kept.contains_key(activity) {
+                    again.push(*activity);
+                    continue;
+                }
                 // 0.135 C3: one stopped (or its connection is gone) while the other walked on; C5, a side carrier
                 // drifted from its place.
                 if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() {
@@ -3332,17 +3440,32 @@ impl Engine {
                     step.push((*activity, f, k));
                 }
             }
-            for (list, why) in [
-                (gone, "souls:partner-left"),
-                (apart, "souls:carriers-apart"),
+            for (list, why, keep) in [
+                (gone, "souls:partner-left", false),
+                (apart, "souls:carriers-apart", true),
             ] {
                 for a in list {
-                    let Some(mut carry) = self.carries.remove(&a) else {
+                    let Some(carry) = self.carries.remove(&a) else {
                         continue;
+                    };
+                    // #7259: never onto a body outside the crew: kept held while one stands there. A carrier gone from
+                    // the world leaves nobody holding its end: that carry is not kept.
+                    let world = (now, Actor::World, Cause::World);
+                    let mut carry = match keep {
+                        true => match self.kept_over(c, tr, carry, None, why, world) {
+                            Some(carry) => carry,
+                            None => continue,
+                        },
+                        false => carry,
                     };
                     let off = offs.remove(&a);
                     let more = off.map_or_else(BTreeMap::new, |(o, t)| off_fields(&o, t));
-                    match self.broke_off_with(&mut carry, tr, now, None, why, None, more) {
+                    // A carry kept since a restart has no sample: it comes down from where it was found, and the
+                    // crew's node says so (#5665).
+                    let found = self.kept.get(&a).copied().filter(|k| k.1.is_some());
+                    let here = found.and_then(|k| k.1);
+                    let load = carry.board;
+                    match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
                         // A crew's part set down is no longer its own (0.135 A2).
                         Ok(()) => {
                             if let Some((o, t)) = off {
@@ -3360,6 +3483,9 @@ impl Engine {
                             if carry.lowering() {
                                 self.carries.insert(a, carry);
                             }
+                            if let Some((was, _)) = found {
+                                self.set_down_by_world(tr, now, a, load, was);
+                            }
                             if self.led.contains_key(&a) {
                                 self.broke.insert(a, why);
                             }
@@ -3371,6 +3497,40 @@ impl Engine {
                             eprintln!("worldd: a carry was not set down: {r}");
                             self.unhold(a);
                         }
+                    }
+                }
+            }
+            // #7259: each carry kept from a break-off is judged again; once the place is clear it breaks off as it would
+            // have (a restart's, from where the node was found, and said on the crew's node, #5665).
+            for a in again {
+                let (Some(carry), Some((why, here))) =
+                    (self.carries.remove(&a), self.kept.get(&a).copied())
+                else {
+                    continue;
+                };
+                let world = (now, Actor::World, Cause::World);
+                let Some(mut carry) = self.kept_over(c, tr, carry, here, why, world) else {
+                    continue;
+                };
+                let load = carry.board;
+                match self.broke_off_with(&mut carry, tr, now, here, why, None, BTreeMap::new()) {
+                    Ok(()) => {
+                        if carry.lowering() {
+                            self.carries.insert(a, carry);
+                        }
+                        if here.is_some() {
+                            self.set_down_by_world(tr, now, a, load, why);
+                        }
+                        if self.led.contains_key(&a) {
+                            self.broke.insert(a, why);
+                        }
+                        if let Some(s) = self.asm.as_mut() {
+                            s.ended(a);
+                        }
+                    }
+                    Err(r) => {
+                        eprintln!("worldd: a kept carry was not set down: {r}");
+                        self.unhold(a);
                     }
                 }
             }
@@ -3466,7 +3626,13 @@ impl Engine {
                 }
             }
             for (a, said, way) in blocked {
-                let Some(mut carry) = self.carries.remove(&a) else {
+                let Some(carry) = self.carries.remove(&a) else {
+                    continue;
+                };
+                // #7259: never onto a body outside the crew: kept held while one stands there.
+                let world = (now, Actor::World, Cause::World);
+                let why = "souls:carry-blocked";
+                let Some(mut carry) = self.kept_over(c, tr, carry, None, why, world) else {
                     continue;
                 };
                 // #5533: what the load meets, and a way a metre or two aside that is clear, for its leader.
@@ -3979,14 +4145,13 @@ impl Engine {
                 }
                 continue;
             }
-            match self.broke_off(
-                &mut carry,
-                tree,
-                now,
-                None,
-                "souls:carriers-apart",
-                Some(s.by),
-            ) {
+            // #7259: never onto a body outside the crew: kept held while one stands there.
+            let w = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
+            let why = "souls:carriers-apart";
+            let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
+                continue;
+            };
+            match self.broke_off(&mut carry, tree, now, None, why, Some(s.by)) {
                 Ok(()) => {
                     if carry.lowering() {
                         self.carries.insert(activity, carry);
