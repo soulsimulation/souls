@@ -8188,6 +8188,59 @@ fn last_poses(dir: &Path) -> BTreeMap<Id, replica::pose::Pose> {
     out
 }
 
+/// DIAG #7122: for each record, the bodies on a shop floor and the walk marks set, printed once per change.
+fn diag_7122(dir: &Path, name_of: &dyn Fn(Id) -> String) {
+    use replica::effects::{Body, Change};
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut last: BTreeMap<Id, String> = BTreeMap::new();
+    for (k, r) in sim::log::recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .enumerate()
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let part = Part::read(&r).unwrap();
+        for e in &part.effects {
+            if let Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let Change::Set {
+                        node, field, to, ..
+                    } = &c.change
+                        && (*field == 41 || *field == 51)
+                    {
+                        println!(
+                            "DIAG7122 rec {k}: body {} field {field} = {to:?}",
+                            node.counter()
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                let n = name_of(pose.frame.node);
+                if !n.starts_with("e_47f02c93") {
+                    continue;
+                }
+                let at = format!(
+                    "{n} ({:.2}, {:.2}, {:.2})",
+                    pose.position.x as f64 / 1e6,
+                    pose.position.y as f64 / 1e6,
+                    pose.position.z as f64 / 1e6
+                );
+                let moved = last.get(&id).is_none_or(|l| *l != at);
+                if moved && k % 5 == 0 {
+                    println!("DIAG7122 rec {k}: body {} at {at}", id.counter());
+                }
+                last.insert(id, at);
+            }
+        }
+    }
+}
+
 /// The quad's fountain, at (-12, -97) m, in the middle of Eden's arrival (`place-region-campus-quad`).
 const QUAD_FOUNTAIN: &str = "e_ce79121a";
 
@@ -8309,13 +8362,16 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
         let gap = ((m(end_at.x) + 12.0).powi(2) + (m(end_at.z) + 97.0).powi(2)).sqrt();
         match back {
             Some((Ok(_), _)) if on == floor && end_on == ground && gap <= 10.0 => {}
-            _ => failed.push(format!(
+            _ => failed.push({
+                // DIAG #7122: every body's places and walk marks (41 waiting, 51 gives way) by record, deduplicated.
+                diag_7122(&dir, &name_of);
+                format!(
                 "{target}: there {:?} on {} (sent to {}), back {back:?}, ends on {} {gap:.1} m from the fountain",
                 there.0,
                 name_of(on),
                 name_of(floor),
                 name_of(end_on)
-            )),
+            )}),
         }
     }
     drop(served);
