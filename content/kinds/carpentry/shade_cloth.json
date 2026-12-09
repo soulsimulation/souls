@@ -50,7 +50,7 @@
   },
   "grip_back": {
    "role": "grip",
-   "at_mm": [0, 25, -1100]
+   "at_mm": [0, 25, -1350]
   },
   "grip_1": {
    "role": "grip",
@@ -70,11 +70,11 @@
   },
   "grip_front": {
    "role": "grip",
-   "at_mm": [0, 25, 1100]
+   "at_mm": [0, 25, 1350]
   }
  },
  "geometry": {
-  "bounds_mm": [1900, 50, 2400]
+  "bounds_mm": [1900, 50, 2800]
  },
  "looks": {
   "shape": {
@@ -82,9 +82,9 @@
    "palette": {"cloth": "#e2cfa6", "batten": "#8a5d36"},
    "tags": ["shade", "cloth", "roof", "panel"],
    "shapes": [
-    {"kind": "box", "at": [0, 40, 0], "size": [1900, 12, 2400], "tint": "cloth"},
-    {"kind": "box", "at": [-850, 25, 0], "size": [60, 50, 2400], "tint": "batten"},
-    {"kind": "box", "at": [850, 25, 0], "size": [60, 50, 2400], "tint": "batten"}
+    {"kind": "box", "at": [0, 40, 0], "size": [1900, 12, 2800], "tint": "cloth"},
+    {"kind": "box", "at": [-850, 25, 0], "size": [60, 50, 2800], "tint": "batten"},
+    {"kind": "box", "at": [850, 25, 0], "size": [60, 50, 2800], "tint": "batten"}
    ]
   }
  },

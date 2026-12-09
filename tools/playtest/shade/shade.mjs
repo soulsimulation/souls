@@ -53,19 +53,32 @@ const GRIP_REACH = 700_000;
 /** sim::ground: how near a walk box a standing body's middle comes (its radius and the ground's margin), µm. */
 const WALKER = 340_000;
 const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
-/** Where a rail's two carriers may stand from its middle along it, µm, from the carpentry entries (#7085): no further
- *  than the world's reach from its outermost grip, and no nearer than a body's room beyond the
- *  outer faces of the bents its ends sit on (the site's bent slots, a bent's posts). → [nearest, farthest] */
-export function railStance(rail = entry('timber_rail'), bent = entry('timber_bent'), site = entry('shade_site')) {
-  const grip = Math.max(...Object.values(rail.points).filter((p) => p.role === 'grip').map((p) => Math.abs(p.at_mm[2])));
-  const slot = Math.max(...Object.values(site.slots).filter((s) => s.kinds?.includes(bent.kind)).map((s) => Math.abs(s.at_mm[2])));
-  const face = slot + Math.max(...bent.geometry.solids_mm.map((b) => Math.abs(b[1]) + b[3]));
+/** Where the end carriers of a long part that goes between the bents (a rail, the cloth) may stand from its middle
+ *  along it, µm, from the carpentry entries (#7085, #7179): no further than the world's reach from its outermost
+ *  grip, and no nearer than a body's room beyond the outer faces of the bents (the site's bent slots, a bent's posts).
+ *  → [nearest, farthest] */
+export function stance(part, bent = entry('timber_bent'), site = entry('shade_site')) {
+  const grip = Math.max(...Object.values(part.points).filter((p) => p.role === 'grip').map((p) => Math.abs(p.at_mm[2])));
+  const face = bentSlot(bent, site) + postHalf(bent);
   return [face * 1000 + WALKER, grip * 1000 + GRIP_REACH];
 }
+/** How far the site's bents stand from its middle, and half a post's depth along the part between them, mm. */
+const bentSlot = (bent, site) => Math.max(...Object.values(site.slots).filter((s) => s.kinds?.includes(bent.kind)).map((s) => Math.abs(s.at_mm[2])));
+const postHalf = (bent) => Math.max(...bent.geometry.solids_mm.map((b) => Math.abs(b[1]) + b[3]));
+/** The room between the bents' posts along a part set in between them, mm: its inner faces less the part's half
+ *  length, which must stay above zero for the cloth to pass between the posts (#7179). */
+export function between(part, bent = entry('timber_bent'), site = entry('shade_site')) {
+  return bentSlot(bent, site) - postHalf(bent) - part.geometry.bounds_mm[2] / 2;
+}
+const middle = (part) => Math.round(stance(part).reduce((a, b) => a + b) / 2 / 10_000) / 100;
 /** How far from a rail's middle each of its carriers stands to take it, seat it and unseat it, metres: the middle of
- *  `railStance` (2.0 m for these entries; the window is 1.89 to 2.1 m). At 2.2 m a take was refused 795 mm from its
+ *  its `stance` (2.0 m for these entries; the window is 1.89 to 2.1 m). At 2.2 m a take was refused 795 mm from its
  *  grip (#7085); at the rail's own end place, 1.89 m, a put's walk beside it was refused as not ground by a post. */
-export const RAIL_FROM = Math.round(railStance().reduce((a, b) => a + b) / 2 / 10_000) / 100;
+export const RAIL_FROM = middle(entry('timber_rail'));
+/** How far from the cloth's middle its back and front carriers stand, metres: the middle of its `stance` (1.97 m;
+ *  the window is 1.89 to 2.05 m). With a 2.4 m cloth there was none: its end grips 1.1 m out put the reach at 1.8 m,
+ *  inside the posts' room (#7179). */
+export const CLOTH_FROM = middle(entry('shade_cloth'));
 /** How far outside its posts' line a rail's crew stands to unseat it, metres: as far as `AT.railIn` sets it in from. */
 export const RAIL_OUT = 0.9;
 /** The fixed camera on the yard for the clip, from the south. */
@@ -110,8 +123,8 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
 async function cloth(r, bodies, ids, who, how, to, into) {
   const [a, b, ...sides] = who;
   await Promise.all([
-    r.run(a, 'carry', 'grip', ids.cloth, 'back', '--from', '2.2'),
-    r.run(b, 'carry', 'grip', ids.cloth, 'front', '--from', '2.2'),
+    r.run(a, 'carry', 'grip', ids.cloth, 'back', '--from', String(CLOTH_FROM)),
+    r.run(b, 'carry', 'grip', ids.cloth, 'front', '--from', String(CLOTH_FROM)),
     ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right', '--from', '1.3')),
   ]);
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
