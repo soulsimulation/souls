@@ -363,7 +363,8 @@ export async function run(o) {
   const slept = () => sleptMs + (asleep ? Date.now() - sleepFrom : 0);
   const awake = async () => { while (asleep) await sleep(500); };
   /** One client command; every one is an event. A command past its limit is killed and counted a hang. */
-  const cli = async (words, opts) => { await awake(); return cli1(words, opts); };
+  // once the run is ending only `quit` goes out: a late answer's command would start the daemon `quit` just stopped
+  const cli = async (words, opts) => { await awake(); return stopping && words[0] !== 'quit' ? { ok: false, code: 'run-ended' } : cli1(words, opts); };
   const cli1 = (words, { limitMs = HANG_MS, why = null } = {}) => new Promise((ok) => {
     const at = Date.now(), s0 = slept();
     const child = spawn(process.execPath, [client, ...words.map(String)], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -639,7 +640,7 @@ export async function run(o) {
     await gate.close();
     ev({ ev: 'end' });
     const c = writeCounts(out, Date.now());
-    console.log(table(c));
+    console.log(table(c) + (c.faults.length ? `\n\n${faultTable(c.faults)}` : ''));
   }
 }
 
@@ -649,6 +650,6 @@ if (isMain(import.meta.url)) {
   const [verb, ...argv] = process.argv.slice(2);
   const opt = Object.fromEntries(argv.flatMap((a, i) => (a.startsWith('--') ? [[a.slice(2), argv[i + 1]]] : [])));
   if (verb === 'run' && opt.out) await run(opt).catch((e) => { console.error(e); process.exitCode = 1; });
-  else if (verb === 'count' && argv[0]) console.log(table(writeCounts(resolve(argv[0]))));
+  else if (verb === 'count' && argv[0]) { const c = writeCounts(resolve(argv[0])); console.log(table(c) + (c.faults.length ? `\n\n${faultTable(c.faults)}` : '')); }
   else { console.error('usage: day-soak.mjs run --out <dir> [--hours 24] [--min 5m] [--max 60m] [--think 5s] [--remind 10m] [--sample 5m] [--seed n] [--faults default|<list>] [--routine 15m] | count <dir>'); process.exitCode = 2; }
 }
