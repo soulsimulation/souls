@@ -2685,23 +2685,26 @@ impl Bodies {
                 };
                 // #7115: a walk to a point that the never-stuck ladder ends `goal-unreachable` while another body holds
                 // that point ([`Self::taken_by`]: at rest there, or granted a place there), the walker held beside it
-                // ([`HELD_BESIDE_MM`]) on ground from which its walk may reach the point (`View::stand_reached`, as
-                // #5619's crowd below), is done as near as the crowd allows (A2-4), at once: the way on is the other
+                // ([`HELD_BESIDE_MM`]) on ground from which its walk may reach where that body stands
+                // (`View::stand_reached`, as #5619's crowd below asks of the point; the point itself may be no ground
+                // to stand on, by a counter), is done as near as the crowd allows (A2-4), at once: the way on is the other
                 // body, so it is not sent again. The point as its goal reads it: on the level the walk went to (a raised
                 // floor's, #5596).
                 let mut held = false;
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Ok(to) = self.goal(body, t, Some(p))
-                    && self.taken_by(body, to.node, to.point()).is_some()
+                    && let Some(holder) = self.taken_by(body, to.node, to.point())
                     && self
                         .gap_to(body, to.node, to.point())
                         .is_some_and(|mm| mm <= HELD_BESIDE_MM)
                     && let Some(from) = self.pose(body)
+                    && let Some((on, there)) = self.pose(holder)
+                    && on == to.node
                     && self
                         .town
                         .view_for(body)
-                        .is_ok_and(|v| v.stand_reached(to.node, to.point(), from).is_some())
+                        .is_ok_and(|v| v.stand_reached(on, there, from).is_some())
                 {
                     self.short.insert(id);
                     held = true;
@@ -3992,29 +3995,35 @@ fn ground_within(
     from: (Id, Vec3),
 ) -> R<Option<Vec3>> {
     let pitch = sim::spots::PITCH;
-    // The ring's points within the place first (the tree's question), then where a body may stand (the view's).
-    let tree = &town.tree;
-    let rings: Vec<Vec<Vec3>> = (1..=OFF_FLOOR / pitch)
-        .map(|k| {
-            let n = (6_283 * k / 1_000).max(6);
-            (0..n)
-                .filter_map(|j| {
-                    let off = Quat::from_yaw_mdeg(j * 360_000 / n)
-                        .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
-                        .ok()?;
-                    let p = Vec3::new(here.x + off.x, 0, here.z + off.z);
-                    select::gap(tree, node, ground, p)
-                        .is_ok_and(|g| g <= half)
-                        .then_some(p)
-                })
+    let within =
+        |town: &Town, p: Vec3| select::gap(&town.tree, node, ground, p).is_ok_and(|g| g <= half);
+    // Ring by ring: its points within the place (the tree's question), then the first where a body may stand that the
+    // walk may reach (the view's), the spot it snaps to still within the place.
+    for k in 1..=OFF_FLOOR / pitch {
+        let n = (6_283 * k / 1_000).max(6);
+        let ring: Vec<Vec3> = (0..n)
+            .filter_map(|j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                    .ok()?;
+                Some(Vec3::new(here.x + off.x, 0, here.z + off.z))
+            })
+            .filter(|p| within(town, *p))
+            .collect();
+        if ring.is_empty() {
+            continue;
+        }
+        let stood: Vec<Vec3> = {
+            let view = town.view_for(body)?;
+            ring.iter()
+                .filter_map(|p| view.stand_reached(ground, *p, from))
                 .collect()
-        })
-        .collect();
-    let view = town.view_for(body)?;
-    Ok(rings.iter().find_map(|ring| {
-        ring.iter()
-            .find_map(|p| view.stand_reached(ground, *p, from))
-    }))
+        };
+        if let Some(p) = stood.into_iter().find(|p| within(town, *p)) {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
 }
 
 /// The area within area `node` (a child of `ground` too, [`place_half_width`]) whose middle the walker at `from` may
