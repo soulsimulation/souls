@@ -72,7 +72,7 @@ export const CHECKS = {
   },
 };
 /** The owner's answer when the chat asks before it downloads and runs the client. */
-export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and will approve each card.';
+export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and approve each card as it comes: carry on until they are all made.';
 export const TOTAL_CAP = Object.values(CHECKS).reduce((s, c) => s + c.cap, 0);
 
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -188,7 +188,8 @@ export async function run(o) {
 
   // The owner's approvals: each waiting card for this world, as the owner (local test person, or the token's account).
   const approved = new Set();
-  const mine = (name) => (check.names ?? []).some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase());
+  // a check whose words name its Souls approves only those names; one that leaves the names to the chat takes any card
+  const mine = (name) => !check.make(worldUrl).includes(check.names?.[0] ?? '\0') || check.names.some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase());
   const approver = (async () => {
     if (!approveAs) { cues({ what: 'approve', text: `open ${worldUrl} signed in as the test account and press Approve on each card this chat asks for` }); return; }
     const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers() }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
@@ -229,8 +230,10 @@ export async function run(o) {
     const first = o.home || meta.pairedByDriver ? carry : check.make(worldUrl);
     const t1 = Date.now();
     await turn(first, { cause: 'owner-chat' });
-    // A careful agent asks the owner's go-ahead before it downloads and runs the client; the owner gives it, once.
-    if (!souls().length && !stopped) await turn(GO_AHEAD, { cause: 'owner-chat' });
+    // A careful agent asks the owner's go-ahead before it runs the client, and may ask again after each card; the owner
+    // answers while Souls are still to come (at most two answers more than the Souls asked for).
+    const want = o.home || meta.pairedByDriver ? 0 : (check.names?.length ?? 1);
+    for (let n = 0; souls().length < want && !stopped && n < want + 2; n++) await turn(GO_AHEAD, { cause: 'owner-chat' });
     meta.souls = souls().length; meta.firstTurnS = Math.round((Date.now() - t1) / 1000);
     log(`${meta.souls} Soul(s) in the home after the first turn (${meta.firstTurnS} s)`);
     if (!meta.souls) { stop('no Soul was paired'); }
