@@ -1,6 +1,7 @@
 //! #7359: a walker waiting its turn at a link taken in turns (N8), within `QUEUE` of the link's near end, with no one
 //! to stand aside for, keeps from a body at rest that is not waiting the distance the world says the two keep apart
-//! at rest (`Host::apart`, from their sizes): it steps straight back from it to that distance, then stands. With no
+//! at rest (`Host::apart`, from their sizes): it steps back or aside from it toward that distance, never into the
+//! link's mouth, out of the queue or back the way it stepped, then stands. With no
 //! answer from the world it stands where it is, as before.
 //!
 //! The host is a fake: open ground, a link whose owner takes it in turns and lets no one in, and one body at rest.
@@ -133,10 +134,16 @@ fn wait_near(world_apart: Option<i64>, from: Vec3, rest: Vec3) -> (Vec3, bool, i
         TICK,
     );
     let (mut moved, mut least, mut most) = (false, i64::MAX, 0);
+    let mut was = Vec3::ZERO;
     for _ in 0..80 {
         g.input = None;
         assert_eq!(run.step(&mut g), Progress::Going, "it waits its turn");
         let v = g.input.map_or(Vec3::ZERO, |i| i.velocity);
+        assert!(
+            v.x * was.x + v.z * was.z >= 0,
+            "it never rocks back the way it stepped: {was:?} then {v:?}"
+        );
+        was = v;
         let next = Vec3::new(
             g.at.x + v.x * TICK / 1_000_000,
             0,
@@ -188,6 +195,21 @@ fn c7359_a_waiter_never_steps_out_of_the_queue_to_keep_apart() {
     );
     assert!(most <= QUEUE, "never out of the queue: {most}");
     assert!(apart(at, rest) > 500_000, "farther than it began");
+    assert!(!moved, "then it stands");
+}
+
+/// The body at rest ahead and to one side, the waiter at the queue's far end: straight back leaves the queue, so it
+/// steps aside, never back the way it stepped, and stands where it can go no further.
+#[test]
+fn c7359_a_waiter_never_rocks_aside() {
+    let rest = Vec3::new(250_000, 0, -780_000);
+    let (at, moved, _, most) = wait_near(Some(560_000), Vec3::new(0, 0, -1_180_000), rest);
+    println!(
+        "#7359 body ahead to one side: ends {} mm from it",
+        apart(at, rest) / 1000
+    );
+    assert!(most <= QUEUE, "never out of the queue: {most}");
+    assert!(apart(at, rest) > 471_000, "farther than it began");
     assert!(!moved, "then it stands");
 }
 

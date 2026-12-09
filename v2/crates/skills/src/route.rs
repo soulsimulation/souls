@@ -183,6 +183,8 @@ pub struct Route {
     yielding: Option<(Id, u32)>,
     /// Standing aside while waiting: where it stood last tick and the side it steps to.
     aside: Option<(Vec3, i64)>,
+    /// Keeping apart while waiting (#7359): last tick's step, which the next never reverses.
+    apart_step: Option<[i64; 2]>,
     /// Ticks in a row a body at rest ahead has held it.
     blocked: u32,
     /// A way round a body at rest ahead (A2-2): the point it walks to first, the leg it was found on, ticks left.
@@ -238,6 +240,7 @@ impl Route {
             window: None,
             yielding: None,
             aside: None,
+            apart_step: None,
             blocked: 0,
             detour: None,
             resting: Vec::new(),
@@ -687,7 +690,7 @@ impl Skill for Route {
                         });
                 // A body at rest that waits for nothing, nearer than the two bodies keep apart at rest (the world's
                 // distance for their sizes, [`Host::apart`], #7359): with no one to stand aside for, the waiter steps
-                // straight back from the nearest such body to that distance, so a queue never stands against one not
+                // back or aside from the nearest such body toward that distance, so a queue never stands against one not
                 // in it. With no answer from the world it stands, as before.
                 let still = by.is_none().then(|| {
                     near.iter()
@@ -708,8 +711,9 @@ impl Skill for Route {
                     let l = len(o).max(1);
                     let half = self.speed / 2;
                     // Straight back, else square to it either way: a step that keeps the waiter out of the mouth
-                    // (KEEP) and in the queue (QUEUE, or where it is when already past it) and brings it nearer to
-                    // no body it is already nearer than their distance apart, else it stands.
+                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), brings it nearer to no
+                    // body it is already nearer than their distance apart, and does not reverse last tick's step;
+                    // else it stands.
                     let side = if body < n.id { 1 } else { -1 };
                     let ways = [
                         [o[0], o[1]],
@@ -743,12 +747,18 @@ impl Skill for Route {
                                 );
                                 will < was && host.apart(m.id).is_some_and(|a| will < a)
                             });
-                            *s != [0, 0] && g >= KEEP && g <= most && !closes
+                            // Never back the way it stepped last tick: it stands rather than rock.
+                            let back = self
+                                .apart_step
+                                .is_some_and(|w| w[0] * s[0] + w[1] * s[1] < 0);
+                            *s != [0, 0] && g >= KEEP && g <= most && !closes && !back
                         })
                         .unwrap_or([0, 0]);
+                    self.apart_step = (step != [0, 0]).then_some(step);
                     walk(host, step);
                     return Progress::Going;
                 }
+                self.apart_step = None;
                 let Some(n) = by else {
                     self.aside = None;
                     walk(host, [0, 0]);
