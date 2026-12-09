@@ -118,7 +118,7 @@
     {"def": "core/lockers@1", "placed": 5, "entry": "eden:lockers", "forms": "own", "pr": 3043, "state": {"open": {"from": "open"}, "locked": {"from": "locked"}}},
     {"def": "core/office-desk@1", "placed": 5, "entry": "eden:office_desk", "forms": "own", "pr": 3038, "state": {"computer_on": {"from": "on"}}},
     {"def": "core/stair-flight@1", "placed": 5, "entry": "eden:stair_flight", "forms": "own", "note": "rise, run and width are each copy's own; the entry is the default 2.8 m flight", "pr": 3076},
-    {"def": "core/stove@1", "placed": 6, "entry": "eden:stove", "forms": "own", "pr": 3048, "state": {"lit": "default"}},
+    {"def": "core/stove@1", "placed": 6, "entry": "eden:stove", "forms": "own", "pr": 7264, "state": {"lit": "default", "cooking": "default"}},
     {"def": "eden-golf-flag@1", "placed": 5, "entry": "eden:golf_flag", "forms": "own", "pr": 3062, "state": {"out": "default"}},
     {"def": "core/bike-rack@1", "placed": 4, "entry": "eden:bike_rack", "forms": "own", "pr": 3049},
     {"def": "core/bridge@1", "placed": 4, "entry": "eden:bridge", "forms": "own", "note": "placed along a path; the entry is one 10 m span", "pr": 3076},
