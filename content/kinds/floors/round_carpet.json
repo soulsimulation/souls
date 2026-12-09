@@ -2,16 +2,45 @@
   "format": "souls-entry/1",
   "kind": "eden:round_carpet",
   "owner": "thing",
-  "geometry": {"bounds_mm":[3168,50,3217]},
-  "areas": {"top":{"allows":{"sit":"on","lie":"on"}}},
-  "motion": {"how":"two_hands"},
-  "loose": {"ever":true},
-  "looks": {"model":"look:round_carpet"},
+  "points": {
+    "west": {"role": "stand", "at_mm": [-1800, 0, 0], "yaw_mdeg": 90000},
+    "east": {"role": "stand", "at_mm": [1800, 0, 0], "yaw_mdeg": 270000},
+    "south": {"role": "stand", "at_mm": [0, 0, 1800], "yaw_mdeg": 180000}
+  },
+  "slots": {
+    "seat_1": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-800, 50, 0], "stand": "west"},
+    "seat_2": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [800, 50, 0], "stand": "east"},
+    "middle": {"admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 50, 300], "stand": "south"}
+  },
+  "geometry": {"bounds_mm": [3168, 50, 3217]},
+  "forms": {
+    "sit": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {"seat": {"type": "slot", "of": ["seat_1", "seat_2"]}},
+      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
+      "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
+      "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}]
+    },
+    "lie_down": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need": "slot_free", "slot": "middle"}],
+      "steps": [{"step": "walk_to", "point": "middle"}, {"step": "sit", "slot": "middle"}],
+      "effects": [{"change": "reparent", "what": "actor", "into": "middle", "event": "lay_down"}]
+    }
+  },
+  "motion": {"how": "two_hands"},
+  "loose": {"ever": true},
+  "looks": {
+    "model": "look:round_carpet",
+    "shape": {"round": 0, "shapes": [{"kind": "cyl", "at": [0, 6, 0], "r": 1590, "h": 12, "segments": 32, "tint": "border"}, {"kind": "cyl", "at": [0, 9, 0], "r": 1400, "h": 12, "segments": 32, "tint": "field"}, {"kind": "cyl", "at": [0, 12, 0], "r": 700, "h": 12, "segments": 24, "tint": "border"}], "palette": {"border": "#8c3f2e", "field": "#e4cfa3"}, "tags": ["floor", "rug", "carpet", "decor"]}
+  },
   "text": {
-    "card": "A round woven carpet: sit or lie on it, or carry it elsewhere.",
+    "card": "A round woven carpet: two can sit on it and one lie down; or carry it.",
     "floor": "floor",
     "rug": "rug",
     "carpet": "carpet"
   },
-  "card": {"text":"card","category":"floor","synonyms":["rug","carpet"]}
+  "card": {"text": "card", "category": "floor", "synonyms": ["rug", "carpet"]}
 }

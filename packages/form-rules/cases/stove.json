@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:stove (core/stove@1, 5 placed): its hotplates switched on and off at a knob. A kettle heating on a lit hotplate (a reaction, SA-F15) and cooking are handed back.",
+ "about": "eden:stove (core/stove@1, 5 placed): its hotplates switched on and off at a knob. A kettle heating on a lit hotplate (a reaction, SA-F15) and cooking are handed back. A Soul cooks at a lit stove (#7264): a pan on the left hotplate steams for 120 s, then the meal is ready.",
  "cases": [
   {
    "name": "stove_switch_on_every_need_met",
@@ -369,6 +369,12 @@
     "reason": "out_of_reach",
     "need": 1
    }
-  }
- ]
+  },
+    {"name": "cook_every_need_met", "act": {"this": "s1", "form": "cook"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove", "fields": {"lit": true}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "cook_on_a_cold_stove", "act": {"this": "s1", "form": "cook"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove"}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "lit", "found": false, "wanted": {"is": true}}, "fix": {"form": "switch_on"}, "says": "not_lit"}},
+    {"name": "cook_while_something_cooks", "act": {"this": "s1", "form": "cook"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove", "fields": {"lit": true, "cooking": true}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "cooking", "found": true, "wanted": {"is": false}}, "fix": null, "says": "already_cooking"}},
+    {"name": "cook_hands_full", "act": {"this": "s1", "form": "cook"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove", "fields": {"lit": true}}, "b1": {"hands": {"left": "x1", "right": "x2"}}, "x1": {"kind": "eden:cut_flower"}, "x2": {"kind": "eden:cut_flower"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_free_hand", "need": 2, "detail": {}, "fix": {"step": "put"}}},
+    {"name": "finish_cooking_when_its_time_comes", "act": {"this": "s1", "form": "finish_cooking"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove", "fields": {"lit": true, "cooking": true}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "finish_cooking_with_nothing_on", "act": {"this": "s1", "form": "finish_cooking"}, "state": {"actor": "b1", "nodes": {"s1": {"kind": "eden:stove", "fields": {"lit": true}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "cooking", "found": false, "wanted": {"is": true}}, "fix": {"form": "cook"}}}
+  ]
 }

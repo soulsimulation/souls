@@ -3982,6 +3982,7 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
                 other,
                 (chair, Some(slot)),
                 None,
+                None,
                 crate::controller::Stance::Sit,
                 0,
             )

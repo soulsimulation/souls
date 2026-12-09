@@ -39,6 +39,8 @@
     {"entry": "eden:crate", "stock": "apples", "where": {"room": ["reception"]}, "count": 0, "note": "the office's parcel crates hold parcels, not apples; the crate's one stock is apples"},
     {"entry": "eden:crate", "stock": "apples", "where": {}, "count": 6, "note": "street, market and barn crates: full"},
 
+    {"entry": "eden:counter", "stock": "cups", "where": {}, "count": 4, "note": "cafe and kitchen counters: four cups of coffee ready (#7264); each take arms its restock, 600 s after the last take"},
+
     {"entry": "eden:shop_counter", "stock": "apples", "where": {"room": ["reading"]}, "count": 0, "note": "the annex's two reading desks: no apples at a library desk; the counter's one stock is apples"},
     {"entry": "eden:shop_counter", "stock": "apples", "where": {}, "count": 12},
     {"entry": "eden:book", "where": {"name": ["commons-reading-book"]}, "count": 1, "draw": {"library": "books", "tags": ["story"]}, "note": "the one book placed on its own, on the commons kitchen table: its title and first page from the world's start"}
