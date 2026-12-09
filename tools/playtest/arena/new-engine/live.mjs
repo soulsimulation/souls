@@ -11,16 +11,23 @@
 //                 calendar write) and how it ended: done, sent, or refused with its cause.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { turn as claudeTurn } from '../adapters/claude-headless.mjs';
 import { turnReservation } from '../world-budget.mjs';
-import { pairSeat, CLI, REPLICA_PKG, lastJson } from './seat.mjs';
+import { pairSeat, CLI, CLIENT_SRC, REPLICA_PKG, lastJson } from './seat.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 
-export const SKILL = join(REPO_ROOT, 'v2/client/skill/SKILL.md');
+/** soul's own checkout when the seat runs its client (`SOUL_CLIENT_SRC=<soul>/src`, souls#7212): its skill, and its
+ *  command's name, `soul.mjs`; else the copy in v2/client, whose skill names `eden.mjs`. `SOUL_CLIENT_FILE` names a built
+ *  client (soul's `served/build.mjs` soul.mjs) for the seat's command instead of the source's thin command. */
+const SOUL_ROOT = process.env.SOUL_CLIENT_SRC ? dirname(CLIENT_SRC) : null;
+export const SKILL = SOUL_ROOT && existsSync(join(SOUL_ROOT, 'skill/SKILL.md')) ? join(SOUL_ROOT, 'skill/SKILL.md') : join(REPO_ROOT, 'v2/client/skill/SKILL.md');
+/** The seat's command: the file in its folder the skill names (`soul.mjs` for soul's skill, `eden.mjs` for the copy's). */
+export const COMMAND = SKILL.startsWith(join(REPO_ROOT, 'v2/client')) ? 'eden.mjs' : 'soul.mjs';
+const SEAT_CLI = process.env.SOUL_CLIENT_FILE ?? CLI;
 /** The agent's shell verbs: the client, `node` and `cd` (what an owner approves on the first prompt), and plain reads
  *  and writes in its own folder (claude-headless DEFAULT_ALLOWED, trimmed). */
-export const LIVE_ALLOWED = ['Bash(node eden.mjs:*)', 'Bash(node:*)', 'Bash(cd:*)', 'Bash(curl:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(pwd:*)', 'Bash(head:*)', 'Bash(tail:*)',
+export const LIVE_ALLOWED = [`Bash(node ${COMMAND}:*)`, 'Bash(node:*)', 'Bash(cd:*)', 'Bash(curl:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(pwd:*)', 'Bash(head:*)', 'Bash(tail:*)',
   'Bash(grep:*)', 'Bash(sleep:*)', 'Bash(echo:*)', 'Bash(mkdir:*)', 'Read(./**)', 'Write(./**)', 'Edit(./**)'];
 
 /** The live seats' Claude login: SEAT_CONFIG_DIR, else the existing one. */
@@ -31,7 +38,7 @@ export function useSeatLogin(env = process.env) {
 }
 
 /** `eden.mjs` for a seat folder: the new client's thin command for this home, each call logged as seat.mjs logs one. */
-export const wrapperSource = ({ cli = CLI, pkg = REPLICA_PKG, log }) => `#!/usr/bin/env node
+export const wrapperSource = ({ cli = SEAT_CLI, pkg = REPLICA_PKG, log }) => `#!/usr/bin/env node
 // The Soul client for this folder (a playtest seat): runs the new client's command and passes its answer through.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -46,9 +53,9 @@ process.exit(r.status ?? 1);
 `;
 
 /** The kickoff, as the old live eval gives it (eval/episode.mjs kickoffText), in the new client's words. */
-export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it.`;
+export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it.${COMMAND === 'soul.mjs' ? ' Your client is `node soul.mjs` in this folder: use that where the guide says `~/souls/soul.mjs`.' : ''}`;
 /** An owner's message as `listen --follow` prints it, handed over as a finished background task's output. */
-export const messageText = (m) => `[background task] node eden.mjs listen --follow printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
+export const messageText = (m) => `[background task] node ${COMMAND} ${COMMAND === 'soul.mjs' ? 'next' : 'listen --follow'} printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
 
 /** The commands that write: to the world (an act, words, a touch, a give, a calendar entry) or to the owner (`ack`). */
 const WRITES = new Set(['act', 'say', 'shout', 'whisper', 'converse', 'together', 'give', 'set-down', 'stop', 'pray', 'now', 'ack']);
@@ -80,7 +87,7 @@ export function commandsFromStream(toolCalls) {
   const out = [];
   for (const c of toolCalls) {
     if (c.name !== 'Bash') continue;
-    const m = /^\s*(?:cd [^&;]+&&\s*)?node\s+(?:\S*\/)?eden\.mjs\s+(.*)$/s.exec(String(c.cmd ?? ''));
+    const m = /^\s*(?:cd [^&;]+&&\s*)?node\s+(?:\S*\/)?(?:eden|soul)\.mjs\s+(.*)$/s.exec(String(c.cmd ?? ''));
     if (!m) continue;
     out.push({ at: null, words: splitWords(m[1]), answer: c.isError && !lastJson(c.result) ? { ok: false, code: 'shell-error', raw: String(c.result).slice(0, 300) } : lastJson(c.result) ?? { ok: false, raw: String(c.result ?? '').slice(0, 300) } });
   }
@@ -160,7 +167,7 @@ export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', mode
       v2 = await pairSeat({ world, dir: join(dir, 'seats'), label, owner: label, name });
       const j = await v2.join();
       const folder = v2.folder;
-      writeFileSync(join(folder, 'eden.mjs'), wrapperSource({ log: self.commands() }));
+      writeFileSync(join(folder, COMMAND), wrapperSource({ log: self.commands() }));
       copyFileSync(SKILL, join(folder, 'skill.md'));
       self.folder = folder;
       note({ onboard: true, soul: v2.soul, body: j.body });
