@@ -34,7 +34,7 @@ test('two lamps stacked on two storeys: each pool lights its own floor, on its o
  const w=world([ground,upper,below,above]);w.step();
  const pools=()=>w.pools().map(s=>({layer:s.layer??0,base:s.base}));
  assert.deepEqual(pools(),[{layer:0,base:0},{layer:1,base:3}],'the ground lamp on the ground layer; the upstairs lamp on a storey layer from its floor (3 m) up');
- assert.equal(w.halos()?.length,2,'both bulbs keep their halo');
+ assert.deepEqual((w.halos() as number[][]).map(h=>h[1]),[0,3],'both bulbs keep their halo, each on its own storey');
  below.state={on:false};w.step();
  assert.deepEqual(pools(),[{layer:1,base:3}],'switching the ground lamp off leaves only the upstairs pool, which lights nothing under 3 m');
  above.state={on:false};below.state={on:true};w.step();

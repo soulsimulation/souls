@@ -307,7 +307,7 @@ export class GodWorldLiving {
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
-          marks.push([x, at ? p.y + (at.length === 3 ? at[1] * scale : 0) : base, z, moving ? 'portable' : at ? (/torch/.test(e.def) ? 'torch' : 'festoon') : fire ? 'fire' : 'lamp', range / 8, pattern, phase, at || light.pattern || components?.lights ? light.color : undefined]);
+          marks.push([x, at ? p.y + (at.length === 3 ? at[1] * scale : 0) : upper ? floor : base, z, moving ? 'portable' : at ? (/torch/.test(e.def) ? 'torch' : 'festoon') : fire ? 'fire' : 'lamp', range / 8, pattern, phase, at || light.pattern || components?.lights ? light.color : undefined]);
           if(moving){const entries=portable.get(e.id)??[];entries.push({index:sources.length-1,halo:marks.length-1,at:[at?.[0]??0,at?.length===3?at[1]:0,at?.[at.length-1]??0]});portable.set(e.id,entries);}
         }
       }
