@@ -1533,15 +1533,16 @@ impl Town {
         }
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
-        // open ground new ones; otherwise the terrain stays the one shared.
-        let mut tops_moved = false;
+        // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
+        let mut tops_at = Vec::new();
         if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
+                tops_at = t.tops_moved(&now);
                 cut_open.tops = Some(Arc::new(now));
-                tops_moved = true;
             }
         }
+        let tops_moved = !tops_at.is_empty();
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
@@ -1595,18 +1596,12 @@ impl Town {
             }
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
-        // New tops move where a link's end on the open ground stands (#6817): each building that reaches a square cut
-        // again is read again on them, as a whole build reads it.
-        if tops_moved {
-            let side = crate::ground::SQUARE * 1000;
-            let meets = |r: &[i64; 4], &(i, j): &(i32, i32)| {
-                let (x, z) = (i64::from(i) * side, i64::from(j) * side);
-                r[0] <= x + side && x <= r[2] && r[1] <= z + side && z <= r[3]
-            };
-            for (t, r) in basis.reach.iter() {
-                if cut.iter().any(|sq| meets(r, sq)) {
-                    things.insert(*t);
-                }
+        // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
+        // differ is read again on them, as a whole build reads it. Elsewhere a link's end stands as it stood (#6815:
+        // not every building that reaches a square cut again, which read a joined one and built the whole ground).
+        for (t, r) in basis.reach.iter() {
+            if tops_at.iter().any(|b| overlap(*r, *b)) {
+                things.insert(*t);
             }
         }
         let mut buildings = if things.is_empty() {
