@@ -3497,7 +3497,9 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
         "mid-glide: {logged:?}"
     );
     let stance = w.slots.stance(b);
-    let from = w.slots.moving_over_from(b);
+    let from = w
+        .slots
+        .held_off_spot(b, w.c.body(b).expect("a body").pose.position);
     assert_eq!(
         from,
         Some(0),
@@ -3624,7 +3626,9 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
             "cut past the middle place: {logged:?}"
         );
         let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
-        let from = w.slots.moving_over_from(b);
+        let from = w
+            .slots
+            .held_off_spot(b, w.c.body(b).expect("a body").pose.position);
         assert_eq!(
             from,
             Some(0),
@@ -3688,5 +3692,130 @@ fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
         }
         assert_eq!(p.support, Support::Slot);
         assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+    }
+}
+
+/// #7265 review: a move over cut before its contact glides the body back to the place it left, seated there. A world
+/// restarted during that glide back comes back with the body in that place, never another, from where the log had it:
+/// the log keeps the place a seated body is held in while it is away from its spot. With no place kept (an older log),
+/// a slot of several places is refused by name, never guessed.
+#[test]
+fn i7265_a_restart_during_the_glide_back_returns_the_body_to_the_place_it_held() {
+    let sit = mv("souls:sit");
+    // Slot 1: places 0, 1 and 2 in a row, 200 mm apart going west; slot 2, 600 mm west.
+    let places = |w: &World| {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, more: Vec<Vec3>| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more,
+            turns: Vec::new(),
+        };
+        vec![
+            at(
+                chair(),
+                0,
+                vec![Vec3::new(-200_000, 0, 0), Vec3::new(-400_000, 0, 0)],
+            ),
+            at(second, -600_000, Vec::new()),
+        ]
+    };
+    let mut w = world(chair());
+    w.slots.replace(w.chair, places(&w)).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let mut t = 2_000_000;
+    while w.c.body(b).expect("a body").pose.position.x > -450_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    // Cut before contact: back to the place it left, seated there, gliding.
+    w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:cut").expect("a name"),
+    );
+    assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 0)), "back in place 0");
+    while w.c.body(b).expect("a body").pose.position.x < -300_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    let logged = w.c.body(b).expect("a body").pose;
+    assert!(
+        logged.position.x < -200_000 && logged.position.x > -400_000,
+        "gliding back, past the middle place: {logged:?}"
+    );
+    let from = w.slots.held_off_spot(b, logged.position);
+    assert_eq!(
+        from,
+        Some(0),
+        "the place it is held in, as the log keeps it"
+    );
+    let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
+    for kept in [from, None] {
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        let r = w.slots.restore(
+            &mut w.c,
+            b,
+            (logged.frame.node, logged.frame.slot),
+            Some(logged.position),
+            kept,
+            stance,
+            3_000_000,
+        );
+        if kept.is_none() {
+            assert_eq!(r.map_err(|e| e.name), Err("place-unkept"), "never a guess");
+            continue;
+        }
+        assert_eq!(r.expect("restored"), None);
+        assert_eq!(
+            w.slots.spot_of(b),
+            Some((w.chair, 1, 0)),
+            "in the place it held"
+        );
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            logged.position,
+            "where the log had it"
+        );
+        w.c.step(&w.floors, 3_000_000, 6_000_000);
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            Vec3::ZERO,
+            "back at its place"
+        );
+        assert_eq!(w.slots.held_off_spot(b, Vec3::ZERO), None, "at its spot");
     }
 }

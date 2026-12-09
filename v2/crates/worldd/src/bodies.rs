@@ -418,13 +418,14 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// K18c, #3176). What a restart builds its bodies at.
 pub type Placed = BTreeMap<Id, (Pose, Option<Stance>)>;
 
-/// Where the log last had each body moving over from one place of a thing to another (#7265): the place of the slot
-/// its pose's frame names that it moves from, which a restart hands it back to ([`Bodies::seat_placed`]).
+/// Where the log last had each body held in a seat's place away from that place's spot (#7265): moving over from it,
+/// or gliding back to it. A restart hands it back to that place ([`Bodies::seat_placed`]).
 pub type HeldFrom = BTreeMap<Id, u32>;
 
 /// The bodies whose pose changed since the tick's record last read them, a seated one with its stance, one on a link
 /// (a stair, a ladder) with the link and how far along it, in millionths (FOR-FABLE 8), one moving over to another
-/// place of its thing with the place it moves from (#7265) ([`Bodies::moved`]).
+/// place of its thing, or a seated one away from its place's spot, with the place it is held in (#7265)
+/// ([`Bodies::moved`]).
 pub type MovedRows = Vec<(Id, Pose, Option<Stance>, Option<(Id, u32)>, Option<u32>)>;
 
 /// About how often a moving body's motion is written while nothing else about it changes (#3799): 200 ms of world
@@ -1494,7 +1495,7 @@ impl Bodies {
     pub fn held_from(&self) -> HeldFrom {
         let c = &self.runner.controller;
         c.ids()
-            .filter_map(|id| Some((id, self.slots.moving_over_from(id)?)))
+            .filter_map(|id| Some((id, self.slots.held_off_spot(id, c.body(id)?.pose.position)?)))
             .collect()
     }
 
@@ -1529,7 +1530,13 @@ impl Bodies {
             self.crossed.remove(&id);
             if self.logged.get(&id) != Some(&pose) {
                 self.logged.insert(id, pose);
-                out.push((id, pose, stance, None, self.slots.moving_over_from(id)));
+                out.push((
+                    id,
+                    pose,
+                    stance,
+                    None,
+                    self.slots.held_off_spot(id, pose.position),
+                ));
             }
         }
         (out, poses)

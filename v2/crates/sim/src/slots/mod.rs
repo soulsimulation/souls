@@ -1756,11 +1756,11 @@ impl Slots {
     /// for a sit.
     ///
     /// A `was` that is no place's is a move over the restart cut (#7265): the body is held in `from`, the place it
-    /// moved from as the log kept it ([`Slots::moving_over_from`]), where the log had it, and glides back to that
+    /// was held in as the log kept it ([`Slots::held_off_spot`]), where the log had it, and glides back to that
     /// place's spot, as a move over given back does; never moved at once, never into a place it did not hold. With no
-    /// `from` kept, a slot's only place, else its lowest free one. When a body stands in that way back, it stays where
-    /// the log had it, seated in that place, and the reason is returned (`place-way-taken` or `place-way-crossing`, as
-    /// a move over is refused).
+    /// `from` kept, the slot's only place; in a slot of several, never a guess: refused `place-unkept`. When a body
+    /// stands in that way back, it stays where the log had it, seated in that place, and the reason is returned
+    /// (`place-way-taken` or `place-way-crossing`, as a move over is refused).
     #[allow(clippy::too_many_arguments)]
     pub fn restore(
         &mut self,
@@ -1783,17 +1783,30 @@ impl Slots {
         let free = |k: u32| !self.held.contains_key(&(thing, n, k));
         let mid = was.filter(|&p| (0..place.most()).all(|k| place.spot(k) != p));
         let own = match (mid, was) {
-            // The place it moved from, and only that one.
-            (Some(_), _) => from.filter(|&k| k < place.most()).filter(|&k| free(k)),
+            // The place it was held in, and only that one: kept, or the slot's only place.
+            (Some(_), _) => {
+                let kept = from.or((place.most() == 1).then_some(0));
+                let Some(k) = kept.filter(|&k| k < place.most()) else {
+                    return refuse(
+                        "place-unkept",
+                        format!(
+                            "{} slot {n}: which of its places {} was held in is not kept",
+                            show(thing),
+                            show(body)
+                        ),
+                    );
+                };
+                Some(k).filter(|&k| free(k))
+            }
             // Its own place, else the free one nearest where it was.
             (None, Some(p)) => (0..place.most())
                 .filter(|&k| free(k))
                 .min_by_key(|&k| far_between(place.spot(k), p)),
             (None, None) => None,
         };
-        let own = match (mid, from) {
-            (Some(_), Some(_)) => own,
-            _ => own.or_else(|| self.free_spot((thing, n))),
+        let own = match mid {
+            Some(_) => own,
+            None => own.or_else(|| self.free_spot((thing, n))),
         };
         let Some(spot) = own else {
             let by: Vec<String> = self.holders_in(thing, n).into_iter().map(show).collect();
@@ -1854,14 +1867,20 @@ impl Slots {
         Ok(blocked.map(|w| way_refusal(thing, w)))
     }
 
-    /// The place a body moving over to another place of its thing moves from (#7265), in the slot its pose's frame
-    /// names until the move's contact: the fact a restart needs to hand it back there.
-    pub fn moving_over_from(&self, body: Id) -> Option<u32> {
-        let key = self.by_body.get(&body)?;
-        match self.held.get(key)?.state {
+    /// The place of the slot its pose's frame names that `body`, at `position` in that frame, is held in while away
+    /// from that place's spot (#7265): the place a move over moves from until its contact, or the place a seated body
+    /// glides to (back from a move over cut, or after a restart). The fact a restart needs to hand it back there, as
+    /// its log row keeps it; `None` for a body at its place's spot or in no seat.
+    pub fn held_off_spot(&self, body: Id, position: Vec3) -> Option<u32> {
+        let key = *self.by_body.get(&body)?;
+        match self.held.get(&key)?.state {
             State::Lowering {
                 over: Some(left), ..
             } => Some(left.2),
+            State::Seated(_) => {
+                let at = self.places.get(&seat_of(key))?;
+                (at.spot(key.2) != position).then_some(key.2)
+            }
             _ => None,
         }
     }
