@@ -833,3 +833,107 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     );
     eprintln!("the stranger's walk out: {got:?}");
 }
+
+/// #7353: a landing that would cut a Soul off is never a stall. A pen east of where the crew sets its crate down, open
+/// only to the west, where the crate comes down across its mouth; a stranger stands inside. The landing waits, the
+/// world naming the Soul it would cut off (`souls:landing-waiting`, `edit.would-cut-off`), the crate held in its crew's
+/// slot; once the stranger walks out, the same landing is judged again and the crate comes down, clear of every body.
+#[test]
+fn a_landing_that_would_cut_a_soul_off_waits_and_lands_once_it_walks_out() {
+    let at = p(0, 8 * M);
+    let x = at.x + 4 * M;
+    let walls = [
+        (
+            "pen_north",
+            (
+                Vec3::new(x + 1_500_000, 0, at.z + 1_000_000),
+                [1_050, 50],
+                2000,
+            ),
+        ),
+        (
+            "pen_south",
+            (
+                Vec3::new(x + 1_500_000, 0, at.z - 1_000_000),
+                [1_050, 50],
+                2000,
+            ),
+        ),
+        (
+            "pen_east",
+            (Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050], 2000),
+        ),
+    ];
+    let mut c = Case::new_with("cut-off", |d, text| {
+        let boxes: Vec<_> = walls
+            .iter()
+            .map(|(n, (at, half, high))| (*n, *at, *half, *high))
+            .collect();
+        with_boxes(d, text, &boxes)
+    });
+    let inside = Vec3::new(x + 1_500_000, 0, at.z);
+    c.walk(2, inside);
+    let crew = c.crew("crate", at, &crate_entry());
+    let f = c.at(0);
+    c.walk(0, Vec3::new(f.x + 4 * M, 0, f.z));
+    c.settle();
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let first = logged(&c.w).len();
+    c.set_down(crew);
+    let end = Instant::now() + Duration::from_secs(20);
+    let named = loop {
+        let found = logged(&c.w)[first..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .find(|e| e.name.as_str() == "souls:landing-waiting")
+            .cloned();
+        if let Some(e) = found {
+            break e;
+        }
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the crate came down with the stranger inside"
+        );
+        assert!(Instant::now() < end, "the landing never waited");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let Some(Value::Array(findings)) = named.fields.get(&2) else {
+        panic!("findings: {named:?}")
+    };
+    let cut_off = findings.iter().any(|f| {
+        matches!(f, Value::Array(v) if v.first() == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))
+            && v.get(1) == Some(&stranger.to_value()))
+    });
+    assert!(
+        cut_off,
+        "the wait names the Soul it would cut off: {named:?}"
+    );
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "held while it waits");
+    // The stranger walks out of the pen by its mouth (the waiting crate is still in its crew's slot, not yet ground):
+    // the landing is judged again and the crate comes down.
+    c.walk(2, Vec3::new(x - 3 * M, 0, at.z));
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(
+            Instant::now() < end,
+            "the landing never came down once the stranger was out"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), rest),
+            "the crate came down on body {hand}: {:?}, crate {rest:?}",
+            c.at(hand)
+        );
+    }
+}

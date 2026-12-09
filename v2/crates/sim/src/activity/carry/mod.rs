@@ -2436,6 +2436,10 @@ impl Carry {
     /// C7; a box lower than that is one it then comes down onto, as any release does): searched outward from there in
     /// rings 100 mm apart, sixteen ways round each, out to the load's own length, the offset on the plan, µm. None
     /// when no such place is that near, or the landing has no outline.
+    ///
+    /// Not judged here: whether its landing would cut a body off (`edit.would-cut-off`), which only the landing's own
+    /// guard judges, off the clock (#7353). Such a landing waits, the world naming the Soul (`souls:landing-waiting`),
+    /// and is judged again until that Soul moves: it comes down once the Soul is out.
     pub fn clear_aside(
         &self,
         here: Option<((Vec3, Quat), Option<i64>)>,
