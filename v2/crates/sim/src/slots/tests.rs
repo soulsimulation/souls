@@ -3906,3 +3906,168 @@ fn i7265_a_restart_during_the_glide_back_returns_the_body_to_the_place_it_held()
         assert_eq!(w.slots.held_off_spot(b, Vec3::ZERO), None, "at its spot");
     }
 }
+
+/// #7292: while a body moves over between two places of its thing it holds both until contact, but it is one holder:
+/// a sit asked of the thing then, with no place free, is refused `place-taken` naming it once, and the seats count it
+/// once. The other body asks from the floor, gliding past nothing.
+#[test]
+fn i7292_a_body_moving_over_is_named_and_counted_once() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut place = chair();
+    place.slot = 2;
+    w.slots
+        .add(PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(-600_000, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let (b, other) = (w.bodies[0], w.bodies[1]);
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let x = w.c.body(b).expect("a body").pose.position.x;
+    assert!(x < 0 && x > -600_000, "gliding over: {x} µm");
+    assert_eq!(
+        (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+        (Some(b), Some(b)),
+        "both places its own until contact"
+    );
+    assert_eq!(w.slots.holders(w.chair), vec![b], "one holder");
+    assert_eq!(w.slots.len(), 1, "one body holds a place");
+    let geo = w.geo();
+    let ask = Request {
+        body: other,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[ask],
+        2_050_000,
+    );
+    let e = out[0].1.as_ref().expect_err("no place free");
+    println!("#7292 a sit during the glide: {e}");
+    assert_eq!(e.name, "place-taken");
+    assert_eq!(
+        e.detail,
+        format!("{}: held by {}", show(w.chair), show(b)),
+        "the mover named once"
+    );
+}
+
+/// #7292: a move over's way is measured from where another body moving over is, not from the place it goes to. A chair
+/// of four places: body b moves over from its place (the chair's point) to one 1 m west; just after it sets off, body c,
+/// seated 800 mm north of b's first place, asks to move over to the place 800 mm south, its way straight across where b
+/// still is. It is refused, naming b, and stays seated: never glided through b, which was measured at the place west.
+#[test]
+fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    for (slot, x, z) in [(2, -1_000_000, 0), (3, 0, 800_000), (4, 0, -800_000)] {
+        let mut place = chair();
+        place.slot = slot;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(x, place.height, z),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+    }
+    let (b, c) = (w.bodies[0], w.bodies[1]);
+    for (body, slot) in [(b, 1), (c, 3)] {
+        w.slots
+            .restore(
+                &mut w.c,
+                body,
+                (w.chair, Some(slot)),
+                Some(Vec3::ZERO),
+                None,
+                Stance::Sit,
+                1_000_000,
+            )
+            .expect("seated");
+    }
+    let geo = w.geo();
+    let over = |body: Id, slot: u64| Request {
+        body,
+        thing: w.chair,
+        slot: Some(slot),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let (b_over, c_over) = (over(b, 2), over(c, 4));
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[b_over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("b moves over");
+    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let x = w.c.body(b).expect("a body").pose.position.x;
+    assert!(x <= 0 && x > -300_000, "b has just set off: {x} µm");
+    let geo = w.geo();
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[c_over],
+        2_050_000,
+    );
+    let e = out[0].1.as_ref().expect_err("b is in the way");
+    println!("#7292 c's move over across b: {e}");
+    assert!(
+        matches!(e.name, "place-way-taken" | "place-way-crossing"),
+        "{e}"
+    );
+    assert!(e.detail.contains(&show(b)), "names b: {e}");
+    assert_eq!(w.slots.holder_in(w.chair, 3), Some(c), "c stays seated");
+}
