@@ -1804,6 +1804,107 @@ fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_sta
     }
 }
 
+/// #5729: a move done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) by a body a slot
+/// holds standing (a place on a dance floor, a spot on a stage, a lectern) is refused `move-needs-ground`, the move
+/// and the slot's thing in its words: the slot keeps the body on its feet, so it would lie down where it is held
+/// standing. Its other moves (a wave, a dance, a jump) are still made there (#5430). A body standing on open ground
+/// makes the ground moves; a seated or lying body is answered as before (refused `resource-held` by the seat's hold:
+/// a ground move is not made from a seat).
+#[test]
+fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
+    use skills::form_runner::Step;
+    const GROUND: [&str; 4] = ["push_ups", "sit_ups", "stargaze", "yoga"];
+    const OTHER: [&str; 3] = ["wave", "dance", "jump"];
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
+    let (content, _) = crate::moves::library(&dir).expect("content/moves");
+    // Each content move, reaching anywhere the test's reach says (5 m), so only the slot decides.
+    let moves: Vec<Move> = content
+        .current()
+        .into_iter()
+        .filter(|m| {
+            let bare = m.name.as_str().trim_start_matches("souls:");
+            GROUND.contains(&bare) || OTHER.contains(&bare)
+        })
+        .map(|m| Move {
+            reach: 20_000_000,
+            ..m.clone()
+        })
+        .collect();
+    assert_eq!(moves.len(), GROUND.len() + OTHER.len(), "the moves load");
+    for m in &moves {
+        let bare = m.name.as_str().trim_start_matches("souls:");
+        assert_eq!(m.ground, GROUND.contains(&bare), "{bare}: ground");
+    }
+    // Each move asked once by the body; its run's end (how, and its words).
+    let ask = |b: &mut Bench, body: Id, n: &str, k: u64| {
+        let mv = Step::Move {
+            name: Name::new(&format!("souls:{n}")).expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        b.steps(body, body, vec![mv], intent(body, k), Limits::default())
+            .expect("started");
+        b.run(30_000_000);
+        let e = b.forms.ended.pop().expect("ended");
+        (e.how.as_str().to_owned(), e.why.unwrap_or_default())
+    };
+    // `stance`: `None` on open ground, else how the slot is taken (lie, stand).
+    for stance in [
+        None,
+        Some((false, false)),
+        Some((true, false)),
+        Some((false, true)),
+    ] {
+        let (mut b, body, chair, slot, _) = seat_bench();
+        b.library.extend(moves.iter().cloned());
+        b.snap.far = true;
+        if let Some((lie, stand)) = stance {
+            let sit = Step::Sit {
+                slot,
+                lie,
+                stand,
+                on: None,
+            };
+            b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+                .expect("started");
+            b.run(30_000_000);
+            assert_eq!(
+                b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+                Some("done".into())
+            );
+        }
+        let before = b.slots.as_ref().and_then(|s| s.held_by(body));
+        for (k, n) in GROUND.iter().chain(OTHER.iter()).enumerate() {
+            let (how, why) = ask(&mut b, body, n, 1 + k as u64);
+            println!("#5729: {stance:?}, {n} ended {how} ({why})");
+            let ground = GROUND.contains(n);
+            let want = match stance {
+                None => "done",
+                Some((_, true)) if ground => "move-needs-ground",
+                Some((_, true)) => "done",
+                // As on main: the seat's hold keeps the legs a move claims and is not made from a seat.
+                Some(_) if n == &"wave" => "done",
+                Some(_) => "resource-held",
+            };
+            assert_eq!(how, want, "{stance:?}: {n}");
+            if how == "move-needs-ground" {
+                assert!(
+                    why.contains(&format!("souls:{n}"))
+                        && why.contains(&replica::world_model::show(chair)),
+                    "{n}: the move and the slot's thing in its words: {why}"
+                );
+            }
+            assert_eq!(
+                b.slots.as_ref().and_then(|s| s.held_by(body)),
+                before,
+                "{n}: held as before"
+            );
+        }
+        assert_eq!(before, stance.map(|_| chair));
+    }
+}
+
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
 /// phone box's `open` from inside: no rise, no sit) is done from inside: its own walk is dropped and the run ends
 /// `done` with the body still in the slot, never refused `resource-held`. A form that moves the actor starts with the
