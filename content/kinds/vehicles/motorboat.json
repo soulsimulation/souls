@@ -9,10 +9,10 @@
     "wheel": {"role":"contact","at_mm":[450,900,400]}
   },
   "slots": {
-    "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[350,680,100],"stand":"jetty"},
-    "front": {"admits":"body","posture":"sit","most":1,"at_mm":[-350,680,100],"stand":"jetty"},
-    "back_left": {"admits":"body","posture":"sit","most":1,"at_mm":[400,680,-1200],"stand":"jetty"},
-    "back_right": {"admits":"body","posture":"sit","most":1,"at_mm":[-400,680,-1200],"stand":"jetty"}
+    "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[350,680,100],"stand":"jetty","board_mm":4000},
+    "front": {"admits":"body","posture":"sit","most":1,"at_mm":[-350,680,100],"stand":"jetty","board_mm":4000},
+    "back_left": {"admits":"body","posture":"sit","most":1,"at_mm":[400,680,-1200],"stand":"jetty","board_mm":4000},
+    "back_right": {"admits":"body","posture":"sit","most":1,"at_mm":[-400,680,-1200],"stand":"jetty","board_mm":4000}
   },
   "geometry": {"bounds_mm":[1940,1220,5190]},
   "forms": {
