@@ -14,6 +14,7 @@ const HALL_LECTURE: &str = "eden:hall_lecture";
 const LECTURE: &str = "eden:lecture";
 const BENCH: &str = "eden:bench";
 const TENT: &str = "eden:tent";
+const BED: &str = "eden:bed";
 const CARD_GAME: &str = "eden:card_game";
 const POOL: &str = "eden:pool_table";
 const PETANQUE: &str = "eden:petanque_piste";
@@ -24,11 +25,12 @@ const QUEUE: &str = "test:queue";
 /// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
 const CIRCLE_OF_TURNS: &str = "test:story_circle";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 13] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
     TENT,
+    BED,
     CARD_GAME,
     POOL,
     PETANQUE,
@@ -164,6 +166,16 @@ fn tent() -> Id {
 fn tent_at() -> Vec3 {
     Vec3::new(at2().x - 3_000_000, 0, at2().z)
 }
+/// #7193: a double bed 4 m west of the tent, its two sides (slots 1 and 2, `left` and `right`) each lain in from its
+/// own side.
+fn bed() -> Id {
+    id(57)
+}
+fn bed_at() -> Vec3 {
+    Vec3::new(tent_at().x - 4_000_000, 0, tent_at().z)
+}
+/// The bed's `covers` field (its entry's state).
+const COVERS: u64 = 28;
 
 fn hall_lecture() -> Id {
     id(40)
@@ -216,6 +228,7 @@ fn pinned(kind: &str) -> String {
         AUDIENCE => 0x49,
         QUEUE => 0x4a,
         CIRCLE_OF_TURNS => 0x4b,
+        BED => 0x4c,
         _ => 0x42,
     };
     full(kind, n)
@@ -233,6 +246,7 @@ fn entry(kind: &str) -> Json {
         HALL_LECTURE => include_str!("../../../../../content/kinds/hall/lecture.json"),
         LECTURE => include_str!("../../../../../content/kinds/gathering/lecture.json"),
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
+        BED => include_str!("../../../../../content/kinds/rest/bed.json"),
         CARD_GAME => include_str!("../../../../../content/kinds/games/card_game.json"),
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
         // #6490: a thing of one standing slot of six bodies, the piste's entry before it had two sides (its live entry
@@ -316,6 +330,7 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             BTreeMap::from([(OPEN, Value::Uint(1))]),
         ),
         (card_game(), CARD_GAME, card_game_at(), BTreeMap::new()),
+        (bed(), BED, bed_at(), BTreeMap::new()),
         (pool(), POOL, pool_at(), BTreeMap::new()),
         (piste(), PETANQUE, piste_at(), BTreeMap::new()),
         (
@@ -480,6 +495,27 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
         more: Vec::new(),
         turns: Vec::new(),
     })?;
+    // #7193: the bed's two sides, each a place to lie, its stand point 675 mm out to its own side.
+    let at = bed_at();
+    for (slot, dx) in [(1, -360_000), (2, 360_000)] {
+        let stand = if dx < 0 { -675 } else { 675 };
+        let place = replica::moves::Place::from_value(
+            &decode(&replica::effects::fixture_bytes(&format!(
+                "{{1: {slot}, 2: 500, 3: [{stand}, 0]}}"
+            ))?)
+            .unwrap()
+            .value,
+        )?;
+        b.add_place(sim::slots::PlaceAt {
+            thing: bed(),
+            place,
+            point: Vec3::new(at.x + dx, 500_000, at.z - 100_000),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })?;
+    }
     // #6608: the piano's `bench`, slot 1, a seat as a bench's.
     let place = replica::moves::Place::from_value(
         &decode(&replica::effects::fixture_bytes(
@@ -631,7 +667,12 @@ fn hall_world(
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
-        let slots = if kind == BENCH || kind == POOL || kind == DANCE_FLOOR || kind == AUDIENCE {
+        let slots = if kind == BENCH
+            || kind == POOL
+            || kind == DANCE_FLOOR
+            || kind == AUDIENCE
+            || kind == BED
+        {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
                 (2, BTreeSet::from(["body".to_owned()])),
@@ -1257,6 +1298,120 @@ fn a5759_a_tent_sleeper_away_too_long_stays_asleep() {
         "still asleep after the restart"
     );
     assert_eq!(sleepers(&r), 1);
+    world.stop();
+}
+
+/// #7193: a Soul lying in its tent goes to sleep there. Its `sleep` (a form that lays the actor in a slot of the thing
+/// and links it as a sleeper) is given the slot it already lies in, and is done where it is: no rise, no second
+/// sleeper link. It was refused `already_linked` for its own link, the sit made again after a rise.
+#[test]
+fn i7193_a_soul_lying_in_a_tent_sleeps_where_it_lies() {
+    let (world, store, initial, _) =
+        hall_gone("lie-sleep", true, Mem::default(), 600_000_000, None);
+    let lie = intent_bytes(w2(), 1, "eden:lie", Some(tent()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 300, Some((1, lie)));
+    println!("#7193 tent lie {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "lying: {done:?}");
+    assert_eq!(seated, vec![(w2(), tent())]);
+    let sleep = intent_bytes(w2(), 2, "eden:sleep", Some(tent()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, sleep)));
+    let r = replay(&initial, &store);
+    println!(
+        "#7193 tent sleep from lying {done:?} by tick {t}, seated {seated:?}, sleepers {}",
+        sleepers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "asleep where it lay: {done:?}");
+    assert_eq!(seated, vec![(w2(), tent())], "still in the tent");
+    assert_eq!(sleepers(&r), 1, "one sleeper link, not two");
+    world.stop();
+}
+
+/// #7193: two Souls lie in the double bed, one on each side; each then goes to sleep or gets under the covers where it
+/// lies: done, still in its own side, the covers pulled up, two sleeper links (one each, never a second). Before, the
+/// sleep was refused `already_linked` for the Soul's own link, its sit made again on the other side after a rise.
+/// A Soul's sit-ups style form that rises and sits again is not this: the rules keep refusing its taken seat (cases).
+#[test]
+fn i7193_two_souls_lying_in_a_bed_sleep_where_they_lie() {
+    let (world, store, initial, _) =
+        hall_gone("bed-sleep", true, Mem::default(), 600_000_000, None);
+    let lie2 = intent_bytes(w2(), 1, "eden:lie", Some(bed()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 400, Some((1, lie2)));
+    println!("#7193 w2 lies {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "w2 lying: {done:?}");
+    let lie1 = intent_bytes(w1(), 1, "eden:lie", Some(bed()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, lie1)));
+    println!("#7193 w1 lies {done:?} by tick {t}, seated {seated:?}");
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "w1 lying on the other side: {done:?}"
+    );
+    let sides = |r: &Replica| [parent(r, w1()), parent(r, w2())];
+    let before = sides(&replay(&initial, &store));
+    println!("#7193 the sides: {before:?}, seated {seated:?}");
+    assert_eq!(seated.len(), 2, "both lying");
+    assert!(
+        before.iter().all(|(p, _)| *p == Some(bed())) && before[0].1 != before[1].1,
+        "one on each side: {before:?}"
+    );
+    let sleep = intent_bytes(w1(), 2, "eden:sleep", Some(bed()), BTreeMap::new());
+    let (slept, t, _) = run_to(&world, t + 300, Some((t + 1, sleep)));
+    let covers = intent_bytes(
+        w2(),
+        2,
+        "eden:get_under_covers",
+        Some(bed()),
+        BTreeMap::new(),
+    );
+    let (under, t, _) = run_to(&world, t + 300, Some((t + 1, covers)));
+    let r = replay(&initial, &store);
+    let n = r.tree().node(r.tree().handle(bed()).unwrap()).unwrap();
+    println!(
+        "#7193 w1 sleeps {slept:?}, w2 under the covers {under:?} by tick {t}, sides {:?}, sleepers {}, covers {:?}",
+        sides(&r),
+        linked(&r, bed(), "sleeper"),
+        n.fields().get(&COVERS)
+    );
+    assert!(
+        matches!(slept, Some(Ok(_))),
+        "asleep where it lay: {slept:?}"
+    );
+    assert!(
+        matches!(under, Some(Ok(_))),
+        "under the covers where it lay: {under:?}"
+    );
+    assert_eq!(sides(&r), before, "each still on its own side");
+    assert_eq!(linked(&r, bed(), "sleeper"), 2, "one sleeper link each");
+    assert_eq!(
+        n.fields().get(&COVERS),
+        Some(&Value::Text(name("eden:pulled_up"))),
+        "the covers pulled up"
+    );
+    // Asked to sleep while its get-up is still rising: the sleep waits for the rise and lies down again with its
+    // sleeper link (#7193 review: it once kept the link-less effects worked out mid-rise).
+    let (up, _) = std::sync::mpsc::channel();
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: t + 1,
+            bytes: intent_bytes(w1(), 3, "eden:get_up", Some(bed()), BTreeMap::new()),
+            reply: up,
+        })
+        .unwrap();
+    let sleep = intent_bytes(w1(), 4, "eden:sleep", Some(bed()), BTreeMap::new());
+    let (again, t, seated) = run_to(&world, t + 600, Some((t + 3, sleep)));
+    let r = replay(&initial, &store);
+    println!(
+        "#7193 w1 sleeps again asked mid-rise {again:?} by tick {t}, seated {seated:?}, w1 in {:?}, sleepers {}",
+        parent(&r, w1()),
+        linked(&r, bed(), "sleeper")
+    );
+    assert!(matches!(again, Some(Ok(_))), "asleep again: {again:?}");
+    assert_eq!(parent(&r, w1()).0, Some(bed()), "back in the bed");
+    assert_eq!(
+        linked(&r, bed(), "sleeper"),
+        2,
+        "its sleeper link made again"
+    );
     world.stop();
 }
 

@@ -108,9 +108,12 @@ pub enum WalkPlan {
     Pending,
     Unplanned,
     Legs(Vec<(Vec3, Option<Id>)>),
-    /// The planner refused the walk by this name (the ground changed under it, its answer failed): the form ends with
-    /// it, not with no way (S13d).
-    Refused(Name),
+    /// No way there, and the planner's words for why and what would work (#7192): a form's walk ends `souls:no-way`
+    /// with them; its approach tries the move from where the body stands.
+    NoWay(String),
+    /// The planner refused the walk by this name, with its words (the ground changed under it, its answer failed):
+    /// the form ends with it, not with no way (S13d).
+    Refused(Name, String),
 }
 
 /// One thing a form makes `here` (#6520), as the world planned it: its id (minted off the clock: the one committed),
@@ -125,12 +128,13 @@ pub struct Made {
 }
 
 /// The world's answer to a form's things made `here` (#6520), shaped as [`WalkPlan`]: still being planned, a place for
-/// every one in the order asked, or refused by name (`setdown.no-room`, a body the pieces would bury). All or none.
+/// every one in the order asked, or refused by name (`setdown.no-room`, a body the pieces would bury), with its words
+/// (#7192: who would be buried, and where). All or none.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MakePlan {
     Pending,
     Places(Vec<Made>),
-    Refused(Name),
+    Refused(Name, String),
 }
 
 /// The one interface a skill touches the world through (rule 7). The world implements it; a test implements a fake.
@@ -171,7 +175,10 @@ pub trait Host {
     /// Places for the things of `kinds` form step `step` makes where the body stands (#6520), asked once the steps
     /// are done; a deferred world answers Pending until it has them. A world that does not plan them refuses.
     fn plan_makes(&self, _step: usize, _kinds: &[Name]) -> MakePlan {
-        MakePlan::Refused(Name::new("effect-not-built").expect("a name"))
+        MakePlan::Refused(
+            Name::new("effect-not-built").expect("a name"),
+            String::new(),
+        )
     }
     /// How much further than a standard body this body reaches, µm (#6521): its class's radius less the standard
     /// radius, so a reach counts from the body's edge. 0 when the world does not say.

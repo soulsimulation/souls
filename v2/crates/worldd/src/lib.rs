@@ -17,6 +17,7 @@ pub mod directory;
 mod edit_joins;
 mod edit_places;
 pub mod engine;
+pub mod follow_walks;
 pub mod handover;
 pub mod loose;
 pub mod measures;
