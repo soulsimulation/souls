@@ -32,6 +32,10 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
   "geometry": {"bounds_mm": [200, 1000, 1000], "solids_mm": [[0, 0, 100, 500, 0, 0, 1000]]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
+/// How far a small body's walkers' ground is cut beyond a box, µm: its class's radius and the ground's margin, and 1.
+const SMALL_CUT: i64 =
+    (replica::kinds::sizes::Size::Small.radius_mm() + sim::ground::MARGIN + 1) * 1000;
+
 /// A line that names its test: tests run side by side and their lines are mixed together.
 macro_rules! say {
     ($($t:tt)*) => {{
@@ -969,11 +973,13 @@ fn step_out_into_a_place_in_its_holders_middle() {
 /// A record, not proof of a way out: the front's way out is blocked (a block's own cut starts 5 mm beyond its place).
 /// The put is refused `site.occupied` naming a carrier of the crew, three times, and moves nobody. Then what
 /// `carry set-down` does is written down. It is not proven safe (#5612, condition 2), so nothing here says it is.
-/// #7221: the crew is small; the block's cut is a standard body's, so the step may pass the step rule and be refused at
-/// the walkers' map instead (`edit.would-bury`, the carrier named). Either refusal moves nobody.
+/// #7221: the crew is small, so the block stands where a small body's cut of it starts 5 mm beyond the front's place
+/// (a block a standard body's cut away lets the step rule pass a step the walkers' map then refuses, #7230).
 #[test]
 fn step_out_blocked_is_refused_and_moves_nobody() {
-    let face = GOAL.0 + 935_000 + 5_000 + 341_000;
+    // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
+    // beyond the front's place.
+    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
     let (mut c, span) = short_crew(
         "p5612w",
         2,
@@ -993,11 +999,7 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
         let got = c.hands[0].act("part:put", crew, goes.params());
         say!("round {round}: the front puts it: {got:?}");
         place_as_the_engine_has_it(&c, &got, &places);
-        assert_eq!(got.kind, 2, "refused: {got:?}");
-        assert!(
-            ["site.occupied", "edit.would-bury"].contains(&got.reason.as_str()),
-            "refused for a carrier's way out: {got:?}"
-        );
+        assert_eq!((got.kind, got.reason.as_str()), (2, "site.occupied"));
         assert!(
             got.detail.starts_with(&show(c.fb)) || got.detail.starts_with(&show(c.bb)),
             "names the carrier: {}",
@@ -1523,7 +1525,9 @@ const GRIPS: usize = 64;
 #[test]
 #[ignore = "nightly: 64 takes by the client's own grips, about 15 min; nightly runs it"]
 fn step_out_real_grips_short_spans_go_in() {
-    let face = GOAL.0 + 935_000 + 5_000 + 341_000;
+    // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
+    // beyond the front's place.
+    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
     let (mut c, span) = short_crew(
         "p5612v",
         2,
