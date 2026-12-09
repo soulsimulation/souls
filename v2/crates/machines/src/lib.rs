@@ -1,17 +1,18 @@
-//! The machines list (#6537, `tools/world-launcher/world-machines.mjs`) as the directory reads it (#6539): each world
-//! machine's private address. The directory listens on its own machine's listed address as well as on loopback, and
-//! there answers only a connection from a listed machine: a world machine's gateway reaching it for the owner's
-//! messages and a creator's sign-in. The list is read at each connection there, so a machine added to it is answered
+//! The machines list (#6537, `tools/world-launcher/world-machines.mjs`) as the directory (#6539) and each world's
+//! gateway (#7348) read it: each world machine's private address. Each listens on its own machine's listed address as
+//! well as on loopback, and there answers only a connection from a listed machine: a world machine's gateway reaching
+//! the directory for the owner's messages and a creator's sign-in; machine 1's front and relay reaching a world's
+//! gateway on another machine. The list is read at each connection there, so a machine added to it is answered
 //! at once. As every reader of it does, it takes the list only when root owns it (or `SOULS_MACHINES_OWNER`'s user, for
 //! a stand-in) and neither its group nor others can write it, since whoever writes it names the addresses let in.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// The user the list must belong to: root, or `SOULS_MACHINES_OWNER` (a stand-in's own user).
-fn owner() -> u32 {
+pub fn owner() -> u32 {
     std::env::var("SOULS_MACHINES_OWNER")
         .ok()
         .and_then(|o| o.parse().ok())
@@ -57,12 +58,40 @@ fn read_as(file: &Path, owner: u32) -> Result<BTreeMap<String, Ipv4Addr>, String
     Ok(out)
 }
 
+/// Whether a service may listen for the machines at `a` (#6539): a private network's address (RFC 1918), the shared
+/// range a private network of machines uses (100.64/10), or loopback (a stand-in on one machine). Never a public one:
+/// the machines list is the gate, and the network must not put the world in front of it.
+pub fn private_network(a: &Ipv4Addr) -> bool {
+    let [x, y, ..] = a.octets();
+    a.is_private() || a.is_loopback() || (x == 100 && (64..128).contains(&y))
+}
+
+/// Where a service listens for the machines (#6539, #7348): machine `name`'s listed address in the list `file`, at
+/// `port`; refused, by why, when the list is not taken, does not name it, or names a public address for it.
+pub fn private_listen(file: &Path, name: &str, port: u16) -> Result<SocketAddr, String> {
+    private_listen_as(file, name, port, owner())
+}
+
+fn private_listen_as(file: &Path, name: &str, port: u16, owner: u32) -> Result<SocketAddr, String> {
+    let listed = read_as(file, owner)?;
+    let address = listed
+        .get(name)
+        .ok_or("--machine is not in the machines list")?;
+    if !private_network(address) {
+        return Err(
+            "--machine's listed address is not a private one (10/8, 172.16/12, 192.168/16, 100.64/10)".into(),
+        );
+    }
+    Ok(SocketAddr::new(IpAddr::V4(*address), port))
+}
+
 /// Whether `peer` is a listed machine's address, by the list as it is now; never when the list is not taken.
 pub fn listed(file: &Path, peer: IpAddr) -> bool {
     listed_as(file, peer, owner())
 }
 
-fn listed_as(file: &Path, peer: IpAddr, owner: u32) -> bool {
+/// [`listed`], the list belonging to user `owner`.
+pub fn listed_as(file: &Path, peer: IpAddr, owner: u32) -> bool {
     let peer = match peer {
         IpAddr::V4(a) => a,
         IpAddr::V6(a) => match a.to_ipv4_mapped() {
@@ -115,6 +144,31 @@ mod tests {
         assert!(
             !listed(&open, "10.0.0.2"),
             "a list others can write lets nobody in"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #7348: a service listens for the machines only at its own machine's private listed address.
+    #[test]
+    fn only_a_listed_private_address_is_listened_on() {
+        let dir = std::env::temp_dir().join(format!("machines-listen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let text = r#"{"schema": "souls/machines/1", "machines": {
+            "m1": {"address": "10.0.0.1"}, "m2": {"address": "100.64.0.2"}, "m3": {"address": "8.8.8.8"}}}"#;
+        let f = list(&dir, "machines.json", text, 0o644);
+        assert_eq!(
+            private_listen_as(&f, "m2", 7431, me).unwrap(),
+            "100.64.0.2:7431".parse().unwrap()
+        );
+        assert!(private_listen_as(&f, "m1", 7431, me).is_ok());
+        assert_eq!(
+            private_listen_as(&f, "m3", 7431, me).unwrap_err(),
+            "--machine's listed address is not a private one (10/8, 172.16/12, 192.168/16, 100.64/10)"
+        );
+        assert_eq!(
+            private_listen_as(&f, "m9", 7431, me).unwrap_err(),
+            "--machine is not in the machines list"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

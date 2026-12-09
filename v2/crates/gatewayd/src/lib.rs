@@ -78,6 +78,7 @@ pub mod entries;
 pub mod floor;
 pub mod gate;
 pub mod inbox;
+pub mod listed;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;

@@ -43,13 +43,8 @@ pub struct Config {
     pub private: Option<Private>,
 }
 
-/// Whether the directory may listen for the machines at `a` (#6539): a private network's address (RFC 1918), the
-/// shared range a private network of machines uses (100.64/10), or loopback (a stand-in on one machine). Never a
-/// public one: the machines list is the gate, and the network must not put the world in front of it.
-pub fn private_network(a: &std::net::Ipv4Addr) -> bool {
-    let [x, y, ..] = a.octets();
-    a.is_private() || a.is_loopback() || (x == 100 && (64..128).contains(&y))
-}
+/// Whether the directory may listen for the machines at an address (#6539): [`machines::private_network`].
+pub use machines::private_network;
 
 /// The directory's private listener: its address, from the machines list, and the list its sources are checked by.
 #[derive(Clone, Debug, PartialEq, Eq)]
