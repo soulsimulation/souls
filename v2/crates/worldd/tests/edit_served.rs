@@ -7126,23 +7126,10 @@ impl StandCrew {
         (socket_end(&mut self.hands[0].s), mark)
     }
 
-    /// The crew's `souls:carry-set-down` words: each one's fields.
-    /// The crew's set-downs, once they have stopped coming: a break-off's load goes down once its landing is judged
-    /// (#7408), a few ticks after the walk it stopped is answered.
+    /// The crew's `souls:carry-set-down` words, each one's fields, a second of world time on: a break-off's load goes
+    /// down once its landing is judged (#7408), a few ticks after the walk it stopped is answered.
     fn set_downs(&self) -> Vec<BTreeMap<u64, Value>> {
-        let start = Instant::now();
-        let mut last = self.set_downs_now();
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            let now = self.set_downs_now();
-            if now.len() == last.len() && start.elapsed() >= Duration::from_millis(750) {
-                return now;
-            }
-            last = now;
-        }
-    }
-
-    fn set_downs_now(&self) -> Vec<BTreeMap<u64, Value>> {
+        pass(&self.w, Duration::from_secs(1));
         logged(&self.w)
             .iter()
             .flat_map(|p| p.effects.iter())

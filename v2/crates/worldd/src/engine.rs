@@ -3209,10 +3209,6 @@ impl Engine {
             self.carries.insert(activity, carry);
             self.kept.insert(activity, (why, here));
             self.kept_judged.insert(activity);
-            // #7408: a walk leading it stops now with the break-off's reason; the load goes down once judged clear.
-            if self.led.contains_key(&activity) {
-                self.broke.insert(activity, why);
-            }
             return None;
         }
         self.carries.insert(activity, carry);
@@ -3983,9 +3979,11 @@ impl Engine {
                     let Some(mut carry) = kept else {
                         // #7408: a led carry kept while its landing is judged stops its walk now, said as it would be.
                         if keep
-                            && self.stopping(a)
+                            && self.led.contains_key(&a)
+                            && self.kept_judged.contains(&a)
                             && let (Some((o, t)), Some(k)) = (offs.remove(&a), self.carries.get(&a))
                         {
+                            self.broke.insert(a, why);
                             let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
                             let next = format!(
                                 "set down at {},{} m; next: part take {} {}",
@@ -4207,9 +4205,11 @@ impl Engine {
                 };
                 let Some(mut carry) = self.kept_over(c, tr, carry, None, why, world) else {
                     // #7408: a led carry kept while its landing is judged stops its walk now, said as it would be.
-                    if self.stopping(a)
+                    if self.led.contains_key(&a)
+                        && self.kept_judged.contains(&a)
                         && let Some(k) = self.carries.get(&a)
                     {
+                        self.broke.insert(a, why);
                         let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
                         let words = blocked_words(k, thing, &said, rest, &aside);
                         self.broke_said.insert(a, words);
