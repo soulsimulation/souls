@@ -68,6 +68,31 @@ function watchArrival() {
   } catch { /* no User Timing: no sample */ }
 }
 
+/** #7118: the canvases whose context the page released itself (`WEBGL_lose_context.loseContext()`, which three's
+ *  forceContextLoss also calls), noted by wrapping each context's extension as it is handed out; restored, a canvas
+ *  counts again. A loss the page did not ask for (a GPU reset, a driver crash) is the only one worth a report. */
+function ownReleases(): WeakSet<object> {
+  const released = new WeakSet<object>(), wrapped = new WeakSet<object>();
+  try {
+    type Lose = { loseContext(): void };
+    for (const C of [globalThis.WebGLRenderingContext, globalThis.WebGL2RenderingContext] as ({ prototype: { getExtension(n: string): unknown } } | undefined)[]) {
+      const get = C?.prototype.getExtension;
+      if (!C || typeof get !== 'function') continue;
+      C.prototype.getExtension = function (this: { canvas: object }, name: string) {
+        const ext = get.call(this, name) as Lose | null;
+        if (ext && String(name).toLowerCase() === 'webgl_lose_context' && !wrapped.has(ext)) {
+          wrapped.add(ext);
+          const canvas = this.canvas, lose = ext.loseContext;
+          ext.loseContext = function (this: Lose) { released.add(canvas); return lose.call(this); };
+        }
+        return ext;
+      };
+    }
+    addEventListener('webglcontextrestored', (e) => { if (e.target) released.delete(e.target); }, true);
+  } catch { /* never throws */ }
+  return released;
+}
+
 export function installClientErrors() {
   if (on || typeof window === 'undefined' || typeof navigator?.sendBeacon !== 'function') return;
   build = typeof __BUILD__ === 'string' ? __BUILD__ : 'dev';
@@ -82,8 +107,10 @@ export function installClientErrors() {
     const r = e.reason;
     report('rej', r instanceof Error ? `${r.name}: ${r.message}` : typeof r, r instanceof Error ? scriptName(String(r.stack ?? '').split('\n').slice(1).join(' ')) : '');
   });
-  // capture: the canvas' own event; a canvas being torn down (forceContextLoss, then removed) is no failure
-  addEventListener('webglcontextlost', (e) => { if ((e.target as Element | null)?.isConnected) report('gl', 'context lost'); }, true);
+  // capture: the canvas' own event; a canvas being torn down (forceContextLoss, then removed) is no failure, nor is one
+  // whose context the page released itself (#7118: the arrival light's end, three's forceContextLoss)
+  const released = ownReleases();
+  addEventListener('webglcontextlost', (e) => { const t = e.target as Element | null; if (t?.isConnected && !released.has(t)) report('gl', 'context lost'); }, true);
   addEventListener('pagehide', bye);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { hidden = true; bye(); } });
   if (document.visibilityState === 'hidden') hidden = true;
