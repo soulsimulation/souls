@@ -1,12 +1,16 @@
 # The merge train: lands ready PRs on main one at a time, until the `main` ruleset requires GitHub's merge queue.
 #
 # Queue mode (the `merge_queue` rule on main, read on every pick, so adding or removing the rule is the whole switch)
-#   merge:ready          enqueues through auto-merge instead of merging. The PR enters once its required checks are
-#                        green at its head; proof-ok is one of them, so T3-T4 still wait for the maintainer. The queue
-#                        then re-tests the combination in parallel (merge_group runs) and lands it, and the push to
-#                        main runs full-scope CI. Non-strict landing and main-red fallback do not apply: nothing lands
-#                        untested against what is ahead of it
-#   conflict             a PR that conflicts takes the rebase and Claude resolution below, then enqueues
+#   merge:ready          every pickable PR is enqueued by the pick itself, in one pass (#7400), through auto-merge at
+#                        its head: no rebase and no re-test here, behind main or not. The PR enters once its required
+#                        checks are green at its head; proof-ok is one of them, so T3-T4 still wait for the maintainer.
+#                        The queue then tests the combination (merge_group runs: group-check) and lands it; the
+#                        nightly run is the net after merging. Non-strict landing, main-red fallback and the label
+#                        flow's rebase and re-test steps below do not apply
+#   conflict             only a real conflict with main (GitHub reports the PR unmergeable) stays out: the pick hands
+#                        it to the workflow, which names the conflicted files (a trial merge, nothing pushed), and the
+#                        PR leaves the train with needs:rebase and one comment. A needs:rebase PR that GitHub later
+#                        reports free of conflict has the label taken off by the pick and is enqueued
 #   unlabeled            removing merge:ready takes the PR out of the queue, or disables its auto-merge
 #   dequeued             a PR the queue drops without merging loses merge:ready, gets the queue:dropped label (removed
 #                        when it is enqueued again) and one comment with the reason and the failed merge-group run
@@ -62,7 +66,8 @@
 #                        Until then the PR stays labelled and queued, with one comment saying so. The gate is
 #                        enforced by the required proof-ok check (tools/proof/gate.mjs), so a merge outside the train
 #                        cannot skip it either; the train only applies the same rule to choose what to queue
-#   needs:rebase         rebase by hand, push, remove needs:rebase and relabel merge:ready
+#   needs:rebase         rebase by hand, push, remove needs:rebase and relabel merge:ready (queue mode: only for a real
+#                        conflict, and the pick takes it off once GitHub reports none)
 #
 # One PR per run, serialized by the `merge-train` concurrency group. Each run re-reads the whole queue, then
 # dispatches itself again while ready PRs remain, so a queued run that GitHub replaces loses nothing. A maintainer's
@@ -224,9 +229,25 @@ jobs:
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
         run: node .github/scripts/merge-train.mjs next --repo "$REPO" --maintainer "$MAINTAINER" --notify-issue "$NOTIFY_ISSUE" --output "$GITHUB_OUTPUT"
 
+      # Queue mode: a PR GitHub reports in conflict with main. A trial merge names the files; nothing is pushed.
+      - name: Name the conflicted files
+        id: conflict
+        if: steps.pick.outputs.mode == 'conflict'
+        env:
+          PR: ${{ steps.pick.outputs.pr }}
+          BASE_REF: ${{ steps.pick.outputs.base_ref }}
+        run: |
+          set -uo pipefail
+          git fetch -q --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
+          git checkout -q --detach pr/head
+          git -c user.name=merge-train -c user.email=merge-train@invalid merge -q --no-commit --no-ff "origin/$BASE_REF" >/dev/null 2>&1
+          git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+          git merge --abort 2>/dev/null || true
+          if [ -s "$RUNNER_TEMP/conflicts.txt" ]; then echo "status=conflict" >> "$GITHUB_OUTPUT"; else echo "status=clean" >> "$GITHUB_OUTPUT"; fi
+
       - name: Rebase onto main
         id: rebase
-        if: steps.pick.outputs.pr != '' && steps.pick.outputs.mode != 'nonstrict' && steps.pick.outputs.mode != 'queue'
+        if: steps.pick.outputs.pr != '' && steps.pick.outputs.mode != 'nonstrict' && steps.pick.outputs.mode != 'conflict'
         env:
           HEAD_REF: ${{ steps.pick.outputs.head_ref }}
           HEAD_SHA: ${{ steps.pick.outputs.head_sha }}
@@ -312,14 +333,16 @@ jobs:
         id: needs_rebase
         if: >-
           steps.rebase.outputs.status == 'behind-no-token' || steps.rebase.outputs.status == 'behind-fork' ||
-          (steps.rebase.outputs.status == 'conflict' && steps.verify.outputs.ok != 'true')
+          (steps.rebase.outputs.status == 'conflict' && steps.verify.outputs.ok != 'true') ||
+          steps.conflict.outputs.status == 'conflict'
         env:
           PR: ${{ steps.pick.outputs.pr }}
-          STATUS: ${{ steps.rebase.outputs.status }}
+          STATUS: ${{ steps.conflict.outputs.status || steps.rebase.outputs.status }}
           BASE_REF: ${{ steps.pick.outputs.base_ref }}
         run: |
           {
-            echo "Merge train: this PR is behind \`$BASE_REF\` and could not be rebased automatically, so it left the train."
+            if [ "$STATUS" = conflict ]; then echo "Merge train: this PR conflicts with \`$BASE_REF\`, so it left the train."
+            else echo "Merge train: this PR is behind \`$BASE_REF\` and could not be rebased automatically, so it left the train."; fi
             echo
             case "$STATUS" in
               behind-no-token) echo "The train has no \`MERGE_TRAIN_TOKEN\`, and a push with the default token would not re-run CI." ;;
@@ -329,7 +352,7 @@ jobs:
                 if [ -s "$RUNNER_TEMP/conflict-note.md" ]; then echo; echo "Resolution attempt:"; cat "$RUNNER_TEMP/conflict-note.md"; fi ;;
             esac
             echo
-            echo "Rebase onto \`$BASE_REF\`, push, remove \`needs:rebase\` and add \`merge:ready\` again."
+            echo "Rebase onto \`$BASE_REF\` (or merge it), push and add \`merge:ready\` again. Once GitHub sees no conflict, the train takes \`needs:rebase\` off by itself."
           } > "$RUNNER_TEMP/eject.md"
           node .github/scripts/merge-train.mjs eject --repo "$REPO" --pr "$PR" --label needs:rebase --message-file "$RUNNER_TEMP/eject.md"
 
@@ -342,9 +365,11 @@ jobs:
           SHA: ${{ steps.push.outputs.sha || steps.pick.outputs.head_sha }}
         run: node .github/scripts/merge-train.mjs wait --repo "$REPO" --sha "$SHA" --timeout-min 60 --output "$GITHUB_OUTPUT"
 
+      # Landing mode merges here; queue mode only for a PR GitHub called conflicting that merges cleanly after all (the
+      # pick enqueues every other PR itself). The queue refuses what does conflict.
       - name: Merge
         id: merge
-        if: steps.wait.outputs.result == 'pass' || steps.pick.outputs.mode == 'queue'
+        if: steps.wait.outputs.result == 'pass' || steps.conflict.outputs.status == 'clean'
         env:
           PR: ${{ steps.pick.outputs.pr }}
           SHA: ${{ steps.push.outputs.sha || steps.pick.outputs.head_sha }}
