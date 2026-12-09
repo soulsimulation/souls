@@ -1,0 +1,23 @@
+# The cost meter's one sample (Engine v2 O11 #2721, #6588): each world's processor, memory and folder bytes, one line
+# per world in $WORLDS_ROOT/health/cost/<UTC day>.jsonl. souls-cost.timer starts it each minute. A sleeping world has
+# no process and uses none: that is right, not an error. Runbook: v2/docs/runbook/read-the-cost.md.
+[Unit]
+Description=Souls cost meter, one sample (O11, #6588)
+
+[Service]
+Type=oneshot
+User=souls
+Group=souls
+Slice=souls.slice
+Environment=WORLDS_ROOT=/var/lib/souls/worlds
+ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/cost/cost.mjs sample /var/lib/souls/worlds
+# Well under the minute: a slow folder measure is carried and taken every tenth minute (cost.mjs folderBytes).
+TimeoutStartSec=50s
+MemoryMax=256M
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# It writes only health/cost under the worlds root (its day files and disk.json); the root exists from the install.
+ReadWritePaths=/var/lib/souls/worlds

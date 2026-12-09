@@ -48,7 +48,9 @@
     "lamp": "lamp",
     "table_lamp": "table lamp",
     "reading_lamp": "reading lamp",
-    "anglepoise": "anglepoise"
+    "anglepoise": "anglepoise",
+    "switch": "switch",
+    "button": "button"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["lamp", "table_lamp", "reading_lamp", "anglepoise"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["lamp", "table_lamp", "reading_lamp", "anglepoise"], "parts": [{ "name": "switch", "aka": ["button"], "at": "switch" }] }
 }

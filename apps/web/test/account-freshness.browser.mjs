@@ -7,7 +7,7 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const root=process.cwd(),run=root+'/.e2e/runs/account-freshness-'+new Date().toISOString().replaceAll(':','-'),web=run+'/web';
 mkdirSync(web+'/assets',{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const baseline=process.argv.includes('--baseline');
 const entry=`import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {Shell} from './Shell.tsx';
 const cfg=await (await fetch('/w/toy/v1/config')).json();

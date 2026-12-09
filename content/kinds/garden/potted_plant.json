@@ -657,10 +657,9 @@
     "text": "card",
     "category": "plant",
     "synonyms": [
-      "flower_pot",
-      "pot_plant",
       "houseplant",
-      "water"
+      "pot_plant",
+      "flower_pot"
     ]
   }
 }

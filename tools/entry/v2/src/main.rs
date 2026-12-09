@@ -501,6 +501,9 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 mv: None,
                 stands: Vec::new(),
                 within: None,
+                // The kind's defaults when its entry gives none (`replica::activity`'s 7 and 8): one member, turned
+                least: 1,
+                turns: true,
                 link: matches!(from, Some("body" | "soul")).then(|| RoleLink {
                     ty: name(&replica::audience::link_type(kind, role)),
                     soul: from == Some("soul"),
@@ -1203,6 +1206,7 @@ impl Stage {
                         facing: x.rot,
                         floor: ground_id(),
                         more: s.more,
+                        turns: s.turns,
                     })
                 })
                 .collect()
@@ -2436,6 +2440,7 @@ impl Stage {
                 &entry,
                 &form,
                 &args,
+                thing,
                 intent,
                 Limits::default(),
                 now,
@@ -2821,6 +2826,7 @@ impl Stage {
                 &entry,
                 "rise",
                 &Args::default(),
+                None,
                 intent,
                 Limits::default(),
                 now,
@@ -2921,6 +2927,7 @@ impl Stage {
                 &entry,
                 &sit,
                 &Args::default(),
+                None,
                 intent,
                 Limits::default(),
                 now,

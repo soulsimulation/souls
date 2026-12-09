@@ -1,0 +1,78 @@
+// #6486: the page draws a move from its drawing file (content/draws/<move>.json, `draws.generated.ts`): a pose the page
+// has by id, or keys played by interpolation. No page code names a move; these run over every move and drawing file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
+import { DRAWS } from './draws.generated.ts';
+import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf, juggleFrom } from './take-gestures.ts';
+import { chunkOf, TICK_US, type Body } from './takes.ts';
+
+const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
+const dir = (p: string) => new URL(`../../../../${p}`, import.meta.url);
+const files = (p: string) => readdirSync(dir(p)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+const moves = files('content/moves'), drawings = files('content/draws');
+
+test('every drawing file is a move\'s, validates, and the generated module is what the files give', async () => {
+  const { draws, refused } = await drawsOf();
+  assert.deepEqual(refused, []);
+  for (const name of drawings) assert.ok(moves.includes(name), `${name} is a move`);
+  assert.deepEqual(Object.keys(DRAWS).sort(), drawings, 'one row a drawing file');
+  assert.equal(readFileSync(dir('apps/web/src/v2-engine/draws.generated.ts'), 'utf8'), moduleOf(draws), 'run node tools/entry/draws.mjs');
+});
+
+test('every move draws its drawing, and a move with none draws nothing: the page names no move', () => {
+  const known = new Set([...ACTIVITY_OVERLAYS, ...CYCLES, ...LYING, ...FACE_DOWN]);
+  for (const move of moves) {
+    const d = DRAWS[move], activity = gestureOf(`eden:${move}@1`);
+    // a hold is drawn with the member it reaches; a toss (#5064) from the held thing and the clock: neither is a pose
+    if (!d || d.hold || d.toss) { assert.equal(activity, null, `${move} plays no pose`); if (d?.toss) assert.ok(juggleFrom({ name: `eden:${move}@1`, start: 1, ends: [2, 3], target: 'set' })?.juggle, `${move} tosses the held thing`); continue; }
+    assert.equal(activity, d.activity, move);
+    assert.equal(d.activity, d.pose ?? `keys:${move}`, `${move}: a keyed move has its own id space`);
+    assert.ok(known.has(activity!), `${move}'s ${activity} is drawn`);
+    if (d.pose) assert.ok(POSE_IDS.has(d.pose), `${move}'s pose ${d.pose} is the page's`);
+    assert.ok(activityFrame(activity!, 'idle', 1, 'a', { since: 0.5 }), `${move} gives a frame`);
+    assert.equal(SEATED_GESTURES.has(activity!), d.seated_ok, `${move} over a seat`);
+    assert.equal(LOOPS.has(activity!), d.loop, `${move} loops`);
+  }
+  assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
+});
+
+// A drawing made of keys that loops: one hand from rest up to the head and back, over a 2 s move.
+const UP: KeyedDrawing = { us: 2_000_000, loop: true, keys: [
+  { at_permille: 0, hands: [null, [60, 20, -600]] },
+  { at_permille: 500, hands: [null, [300, -40, 220]], look_mrad: -100 },
+  { at_permille: 1000, hands: [null, [60, 20, -600]] },
+] };
+
+test('keys are played by interpolation, in metres and radians, and a looped drawing repeats over its move\'s length', () => {
+  const at = (since: number, d = UP) => activityFrame('anything', 'idle', 0, 'a', { since, keys: d })!;
+  assert.deepEqual(at(0).hands, [null, [0.06, 0.02, -0.6]]);
+  assert.deepEqual(at(1).hands, [null, [0.3, -0.04, 0.22]]);
+  assert.equal(at(1).look, -0.1);
+  const mid = at(0.5).hands![1]!;
+  assert.ok(mid[2] > -0.6 && mid[2] < 0.22, `on the way up: ${mid}`);
+  const near = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+  for (const s of [0.3, 1, 1.7]) assert.ok(near(at(s + 2 * 7).hands![1]!, at(s).hands![1]!), `the loop at ${s} s and seven cycles on`);
+  const once = { ...UP, loop: false };
+  assert.deepEqual(at(9, once).hands, at(2, once).hands, 'a drawing that does not loop holds its last key');
+});
+
+test('a move whose drawing loops is drawn for as long as its record runs, and on to the next cycle; one that does not, to its end', () => {
+  const drawnFor = (move: string) => {
+    const g = gestureFrom({ name: `eden:${move}@1`, start: t0, ends: [t0 + 400_000, t0 + 30_000_000] })!;
+    const body: Body = { entity: 'v2_l', soul: 's-l', name: 'Lo', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g] };
+    // a take chunk is a second of world time: each time is read from the chunk that holds it
+    return (s: number) => sampleTake(chunkOf([body], FROM + Math.floor(s * 20), frame).take as unknown as Take, s % 0.05).entities.v2_l.activity;
+  };
+  const looped = Object.entries(DRAWS).filter(([, d]) => d.loop && !d.hold), once = Object.entries(DRAWS).filter(([, d]) => !d.loop && !d.hold && !d.toss && !RETURNS.has(d.activity!));
+  assert.ok(looped.length && once.length);
+  for (const [move, d] of [...looped, ...once]) {
+    const at = drawnFor(move);
+    for (const s of [0.5, 10, 29]) assert.equal(at(s), d.activity, `${move} at ${s} s`);
+    assert.equal(at(30 + LOOP_HOLD / 2e6), d.loop ? d.activity : 'idle', `${move} just past its record's end`);
+  }
+});

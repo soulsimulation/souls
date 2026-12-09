@@ -144,7 +144,8 @@
     "card": "A tied grain sack: carry it in both hands, untie its neck, tie it again.",
     "storage": "storage",
     "bag": "bag",
-    "grain": "grain"
+    "grain": "grain",
+    "neck": "neck"
   },
   "card": {
     "text": "card",
@@ -152,6 +153,12 @@
     "synonyms": [
       "bag",
       "grain"
+    ],
+    "parts": [
+      {
+        "name": "neck",
+        "at": "neck"
+      }
     ]
   }
 }

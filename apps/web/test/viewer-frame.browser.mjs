@@ -15,7 +15,7 @@ assert.match(new URL(base).hostname, /^(127\.0\.0\.1|localhost)$/);
 assert.ok(Number(new URL(base).port) >= 4960 && Number(new URL(base).port) <= 4969);
 assert.equal((await (await fetch(base + '/w/eden/v1/config')).json()).devAuth, true);
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= root + '.e2e/browsers';
-const { chromium } = createRequire(new URL('../../../mars/viewer/package.json', import.meta.url))('@playwright/test');
+const { chromium } = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('@playwright/test');
 const output = root + '.e2e/runs/viewer-frame-' + new Date().toISOString().replaceAll(':', '-');
 mkdirSync(output, { recursive: true });
 writeFileSync(output+'/source.txt', execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'})+execFileSync('git',['status','--short'],{cwd:root,encoding:'utf8'}));

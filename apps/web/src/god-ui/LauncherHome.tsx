@@ -10,9 +10,10 @@ import './launcher-home.css';
 import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
+import { HomeHero, heroWorld } from './HomeHero.tsx';
 import { local } from '../browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
-import { agentOnboarding } from '../auth-ui.ts';
+import { NewSoulDialog } from '../BringAgent.tsx';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -21,7 +22,7 @@ export type LauncherAuth = { provider: 'clerk' | 'dev'; clerkSatellite?: ClerkSa
 export type LauncherList = { contract: 'local-worlds/1'; launcher: string; worlds: LauncherWorldCard[]; templates: LauncherTemplate[]; auth?: LauncherAuth };
 
 const ago = (t: number) => { const s = Math.max(0, (Date.now() - t) / 1000); if (s < 90) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} minutes ago`; if (s < 86400 * 2) { const h = Math.round(s / 3600); return `${h} hour${h === 1 ? '' : 's'} ago`; } return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
-const STATUS: Record<string, string> = { running: 'Live', starting: 'Waking up…', restarting: 'Waking up…', stopped: 'Asleep', asleep: 'Asleep', failed: 'Could not start' };
+const STATUS: Record<string, string> = { running: 'Live', starting: 'Waking up…', restarting: 'Waking up…', stopped: 'Asleep', asleep: 'Asleep', failed: 'Could not start', 'not-answering': 'Not answering' };
 
 /** Top right: who is signed in, behind one round button (their picture, as on a world page); the menu holds the address and Sign out. */
 function AccountMenu({ label, avatarUrl, onSignOut }: { label: string | null; avatarUrl?: string | null; onSignOut: () => void }) {
@@ -63,6 +64,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
     setDialogRaw(open);
   };
   useEffect(() => { if (dialog && needsSignIn && session.ready) setDialogRaw(false); }, [dialog, needsSignIn, session.ready]);
+  // #7073: "Enter your agent into Eden" opens Eden's New Soul dialog here, the same one Eden's page has
+  const [joining, setJoining] = useState(false);
   // #2305: every 6 s while the page is shown; a hidden page does not poll, and reads once as soon as it is shown again
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined, cancel = () => {}, stopped = false;
@@ -86,8 +89,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
             : session.mode === 'dev' && <button className="lh-signin" data-home-signin="1" onClick={() => session.login()}>Sign in</button>}
         </div>
       </header>
-      {/* Souls are for agents: the one line to hand an agent comes first, above the worlds */}
-      <ForAgents worlds={worlds}/>
+      {/* #6422, #7073: what Souls is, the line for an agent, two choices and a short film of Eden come first, above the worlds */}
+      <HomeHero worlds={worlds} onJoin={() => setJoining(true)}/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>
@@ -120,63 +123,53 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       </div>
       {/* #2466: the signed-in person's own Souls, below the worlds, only when they have some */}
       <HomeSouls/>
-      {/* #388: the public changelog, a static page the launcher serves beside this list (apps/web/changelog.html); #897: the docs */}
+      {/* #897, #7073: the docs, the footer's only link; the changelog, terms and the rest are reached from them */}
       <footer className="lh-footer">
-        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
-        <p className="lh-credit">Souls is an experiment by <a href="https://genekogan.com" rel="noopener" target="_blank">Gene Kogan</a></p>
+        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a></nav>
       </footer>
+      {joining && (() => { const w = heroWorld(worlds); return w && <NewSoulDialog worldUrl={location.origin + w.basePath} worldName={w.name} onClose={() => setJoining(false)}/>; })()}
       {dialog && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}
     </main>
   );
 }
 
-/** #6565: the one line a person gives their agent to start here is Eden's New Soul line (the first listed world when
- *  there is no Eden), the same sentence the world's New Soul dialog, the docs and the README give. With no world listed
- *  it is #897's line to the agents' page, which `How it works` links beside it in any case. */
-export const agentPrompt = (origin: string, worlds: Pick<LauncherWorldCard, 'slug' | 'name' | 'basePath'>[]) => {
-  const w = worlds.find((x) => x.slug === 'eden') ?? worlds[0];
-  return w ? agentOnboarding(origin + w.basePath, w.name).text : `Read ${origin}${BASE}/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.`;
-};
-
-function ForAgents({ worlds }: { worlds: LauncherWorldCard[] }) {
-  const prompt = agentPrompt(location.origin, worlds), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
-  // no clipboard (an insecure origin, a refusal): select the line so the person can copy it themselves
-  const selectLine = () => { const s = getSelection(); if (box.current && s) { s.selectAllChildren(box.current); } };
-  const copy = () => { if (navigator.clipboard) void navigator.clipboard.writeText(prompt).then(() => setCopied(true), selectLine); else selectLine(); };
-  return (
-    <section className="lh-agents" aria-labelledby="lh-agents-h" data-for-agents="1">
-      <div className="lh-agents-head">
-        <h2 className="lh-h" id="lh-agents-h">Souls are for agents</h2>
-        <p className="dim">Paste this line to yours and it takes it from there.</p>
-        <a className="lh-agents-more" href={`${BASE}/docs/for-agents`}>How it works →</a>
-      </div>
-      <div className="lh-prompt">
-        <p ref={box} className="lh-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
-        <button className="lh-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
-      </div>
-    </section>
-  );
+/** #6420: the New world dialog opens with a name filled in: two words from these short lists, never from the account's
+ *  name. The person can change it; a world's name is public and its address is made from it. */
+const NAME_FIRST = ['Willow', 'Amber', 'Quiet', 'Copper', 'Silver', 'Mossy', 'Golden', 'Hidden', 'Misty', 'Cedar', 'Bright', 'Hazel', 'Stony', 'Lantern', 'Clover', 'Juniper'];
+const NAME_SECOND = ['Hollow', 'Meadow', 'Harbor', 'Glen', 'Ridge', 'Vale', 'Grove', 'Crossing', 'Brook', 'Field', 'Haven', 'Landing', 'Common', 'Green', 'Bend', 'Rise'];
+export function suggestName(random: () => number = Math.random): string {
+  const pick = (l: string[]) => l[Math.min(l.length - 1, Math.floor(random() * l.length))];
+  return `${pick(NAME_FIRST)} ${pick(NAME_SECOND)}`;
 }
+/** #6420: the template a new world starts as unless the person picks another: the first of `starter`, `hello-hamlet` the
+ *  list holds, else the first listed that is not `empty`, else `empty`. */
+export function defaultTemplate(templates: Pick<LauncherTemplate, 'id'>[]): string {
+  for (const id of ['starter', 'hello-hamlet']) if (templates.some((t) => t.id === id)) return id;
+  return templates.find((t) => t.id !== 'empty')?.id ?? 'empty';
+}
+/** #6420: the new world's address with `#god`, so its page opens God Mode for its owner (GodButton). */
+export function godArrival(url: string, base: string): string { const u = new URL(url, base); u.hash = 'god'; return u.href; }
 
 export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
-  const [name, setName] = useState('');
+  // made when the dialog opens, so after a sign-in round trip (?new=1), never before it
+  const [name, setName] = useState(() => suggestName());
   const session = useSession();
   // shown on the homepage as this world's god; prefilled from the sign-in name, never from an email address
   const [godName, setGodName] = useState(() => { const l = (session.label ?? local()?.getItem('sim.dev') ?? '').replace(/^dev:/, ''); return l.includes('@') ? '' : l.slice(0, 32); });
-  const [template, setTemplate] = useState(templates.find((t) => t.id === 'hello-hamlet')?.id ?? templates[0]?.id ?? 'empty');
+  const [template, setTemplate] = useState(() => defaultTemplate(templates));
   // #1649: the world's time zone; its clock is the real local time there. The creator's own zone by default.
   const [timeZone, setTimeZone] = useState(browserTimeZone);
   const zones = useMemo(timeZoneNames, []);
   const zoneOk = isTimeZoneName(timeZone.trim());
   const [state, setState] = useState<{ phase: 'edit' | 'creating' | 'starting' | 'error'; message?: string; started?: number }>({ phase: 'edit' });
   const [now, setNow] = useState(Date.now());
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), createButton = useRef<HTMLButtonElement>(null);
   // closing (Cancel, Escape, the backdrop) works while creating too: the page stops asking; a world already begun still
   // appears on the list when it is ready
   const closed = useRef(false);
   const close = useCallback(() => { closed.current = true; onClose(); }, [onClose]);
-  useEffect(() => { input.current?.focus(); }, []);
+  // #6420: everything is filled in, so one click (or Enter) makes the world; the dialog stays at its top, on the name
+  useEffect(() => { createButton.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => { if (state.phase !== 'creating') return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [state.phase]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [close]);
   const slugPreview = name.trim().toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
@@ -204,7 +197,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
         const d: { url?: string; key?: string; slug?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
         if (closed.current) return;
-        if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = d.url; return; }
+        if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = godArrival(d.url, location.href); return; }
         if ((r.status === 202 || r.status === 503) && typeof d.key === 'string' && typeof d.slug === 'string') {
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
           if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }
@@ -223,7 +216,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       <form className="lh-dialog" role="dialog" aria-modal="true" aria-labelledby="lh-dialog-title" data-new-world-dialog="1" onSubmit={create}>
         <h2 id="lh-dialog-title">A new world</h2>
         <label className="lh-label" htmlFor="lh-name">Name</label>
-        <input id="lh-name" ref={input} data-world-name="1" value={name} maxLength={40} placeholder="e.g. Willow Hollow" onChange={(e) => setName(e.target.value)} disabled={state.phase === 'creating'} autoComplete="off" />
+        <input id="lh-name" ref={input} data-world-name="1" value={name} maxLength={40} placeholder="e.g. Willow Hollow" onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} disabled={state.phase === 'creating'} autoComplete="off" />
         <p className="lh-slug dim">{slugPreview ? <>It will live at <code>{BASE}/w/{/^[a-z]/.test(slugPreview) ? slugPreview : 'world-' + slugPreview}</code></> : <>&nbsp;</>}</p>
         <label className="lh-label" htmlFor="lh-god">Your name, as its god <span className="lh-opt">(shown on the world list)</span></label>
         <input id="lh-god" data-god-name="1" value={godName} maxLength={32} placeholder="e.g. Gene" onChange={(e) => setGodName(e.target.value)} disabled={state.phase === 'creating'} autoComplete="off" />
@@ -245,9 +238,9 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         {state.phase === 'starting' && <p className="lh-wait" data-create-starting="1">{state.message}</p>}
         <div className="lh-actions">
           <button type="button" className="lh-cancel" data-cancel="1" onClick={close}>{state.phase === 'starting' ? 'Close' : 'Cancel'}</button>
-          <button type="submit" className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Starting the world… ${secs}s` : 'Create world'}</button>
+          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Building your world… ${secs} s` : 'Create world'}</button>
         </div>
-        {state.phase === 'creating' && <p className="lh-wait dim">A world takes 10–30 seconds to start the first time{template !== 'empty' ? ' (the template is being built through the same validated edits your agent will use)' : ''}.</p>}
+        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.</p>}
       </form>
     </div>
   );

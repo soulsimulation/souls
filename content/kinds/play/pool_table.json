@@ -74,9 +74,11 @@
     "billiards": "billiards",
     "snooker": "snooker",
     "play": "play",
-    "howto_game": "Two join, one racks the balls, then each shoots in turn."
+    "howto_game": "Two join, one racks the balls, then each shoots in turn.",
+    "cue_ball": "cue ball",
+    "break_end": "break end"
   },
-  "card": { "text": "card", "category": "game", "synonyms": ["billiards", "snooker", "play"] },
+  "card": { "text": "card", "category": "game", "synonyms": ["billiards", "snooker"], "parts": [{ "name": "cue_ball", "at": "cue_ball" }, { "name": "break_end", "at": "break_end" }] },
   "howtos": {
     "game": {
       "text": "howto_game",

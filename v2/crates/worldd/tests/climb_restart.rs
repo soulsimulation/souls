@@ -176,6 +176,7 @@ fn restart(own: bool) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .expect("its seat");
         let (x0, x1, z0, z1) = (off.x - 300_000, near.x, off.z - 300_000, off.z + 300_000);
@@ -346,6 +347,7 @@ fn a_restart_with_no_clean_way_on_seats_the_body_again_and_it_rises_by_name() {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })
     .expect("its seat");
     let (x0, x1, z0, z1) = (
@@ -481,6 +483,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
             facing: Quat::IDENTITY,
             floor: ground,
             more: vec![second],
+            turns: Vec::new(),
         })
         .expect("the bench");
         let (x0, x1, z0, z1) = (
@@ -583,6 +586,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     };
     b.add_place(seat.clone()).expect("its seat");
     // Its cabin runs there and back between its own stop and one 3 m on, 10 s at each, at 1 m/s: 11 s in, it is
@@ -605,6 +609,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         within: 30 * S,
     };
     let there = PlaceAt {
+        turns: Vec::new(),
         point: far,
         ..seat.clone()
     };
@@ -1484,6 +1489,7 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .expect("its seat");
     }

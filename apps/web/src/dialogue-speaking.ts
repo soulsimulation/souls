@@ -25,6 +25,9 @@ export const POPUP_MAX=4,POPUP_MAX_PHONE=2;
 /** How long a line stays up: at least 9 s, longer for long lines (75 ms a character, slow reading, read twice over a
  *  moving picture), never more than 16 s (trial of 0.137: a line began to fade at about 7 s, before it was read). */
 export const popupMs=(text:string)=>Math.min(16_000,Math.max(9_000,2_500+text.length*75));
+/** #7010: a line is being spoken while its pop-up would be up (`now` on the performance.now() clock): `speakingNow` keeps
+ *  each Soul's last line for good, so "has a line" is not "speaks now". */
+export const speaksNow=(s:Speaking,now:number)=>now-s.since<popupMs(s.text??'');
 const POPUP_FADE_MS=600;
 
 /** How high over a person's body point (the floor under it, seated too) its speech bubble's tail sits (m): just over the head it is drawn with. Seated or

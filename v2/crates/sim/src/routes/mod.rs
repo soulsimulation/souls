@@ -11,7 +11,8 @@
 //! - **Coarse.** A search (A*, the heuristic the straight distance in the ground's frame) over portals: within a
 //!   piece, from each portal to each other; across a link, from one end to the other, never straight back across
 //!   the link just crossed. The distance between two portals of one piece is its line inside the piece (below),
-//!   computed on first use and cached with the piece.
+//!   computed on first use and cached with the piece; the start's leg to a portal of its piece, and a portal's leg to
+//!   the goal on the goal's piece, are lines inside the piece too (#6717), never straight through what stands on it.
 //! - **Fine.** Inside one piece, done as a walker enters it, the shortest line on the piece (#5595): straight where
 //!   the two ends walk straight to each other (a walk across the triangles the segment passes, exact integer side
 //!   tests). Else a search over its triangles by the distance between their middles and string pulling (the funnel)
@@ -78,7 +79,9 @@ use crate::ground::scene::Xform;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
-use crate::links::{Building, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id};
+use crate::links::{
+    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id,
+};
 use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::ids::Id;
@@ -457,11 +460,13 @@ fn mm(um: i64) -> i64 {
 /// the square beyond it, but the square before it reaches that line too (its pieces include their edges): so on the
 /// line, the square before it, and at a corner the other two round it, follow (#5594). Elsewhere only its own.
 fn squares_at(p: [i64; 2]) -> impl Iterator<Item = (i32, i32)> {
-    let sq = (
-        p[0].div_euclid(SQUARE) as i32,
-        p[1].div_euclid(SQUARE) as i32,
-    );
-    let (on_x, on_z) = (p[0].rem_euclid(SQUARE) == 0, p[1].rem_euclid(SQUARE) == 0);
+    squares_by(p, SQUARE)
+}
+
+/// [`squares_at`] for a point in units of which a square's side is `side`: `SQUARE * 1000` for a point in µm.
+fn squares_by(p: [i64; 2], side: i64) -> impl Iterator<Item = (i32, i32)> {
+    let sq = (p[0].div_euclid(side) as i32, p[1].div_euclid(side) as i32);
+    let (on_x, on_z) = (p[0].rem_euclid(side) == 0, p[1].rem_euclid(side) == 0);
     [
         (0, 0, true),
         (-1, 0, on_x),
@@ -685,20 +690,30 @@ impl Map {
         size: Size,
         version: &dyn Fn(Id) -> u64,
     ) -> Result<Map, String> {
-        let open = OpenGround::of(tree, ground, size.radius_mm())?;
+        let scene = crate::ground::Scene::of(tree, ground)?;
+        let tops = (scene.terrain.as_ref())
+            .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
+        let mut open = OpenGround::prepare(&scene, size.radius_mm())?;
+        if let Some(t) = scene.terrain {
+            open = open.on(t);
+        }
         let cuts = open.cut_all(1);
-        Ok(Map::build_cut(tree, ground, size, version, &open, &cuts, 1)?.0)
+        Ok(Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0)
     }
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
-    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins).
+    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
+    /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
+    /// height a body stands at there: a link's end on the open ground stands on it (#6817).
+    #[allow(clippy::too_many_arguments)]
     pub fn build_cut(
         tree: &Tree,
         ground: Id,
         size: Size,
         version: &dyn Fn(Id) -> u64,
         open_ground: &OpenGround,
+        tops: Option<&crate::ground::scene::Terrain>,
         cuts: &[((i32, i32), crate::ground::Patch)],
         threads: usize,
     ) -> Result<Cut, String> {
@@ -719,7 +734,6 @@ impl Map {
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
-        let open = open_ground;
         let gv = version(ground);
         // Edge stretches by line: (true for x = c, c) → (lo, hi, square, piece).
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
@@ -773,6 +787,10 @@ impl Map {
             stack.extend(kids.iter().rev().copied());
         }
         let gdoors = ground_doors(tree, ground)?;
+        // The squares' pieces as cut, where a link's end on the open ground is stood ([`nearest_dry`]).
+        let by_square: HashMap<(i32, i32), &[Piece]> =
+            cuts.iter().map(|(sq, p)| (*sq, &p.pieces[..])).collect();
+        let square = |sq: (i32, i32)| by_square.get(&sq).copied();
         let mut known = BTreeSet::new();
         let mut buildings = Vec::new();
         // Each building read on its own, on at most `threads` threads (S5; one but at a world's start): a read sees only the tree and
@@ -787,13 +805,15 @@ impl Map {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
+                let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
                     ground,
                     place,
                     meets: &ground_meets,
                     on: &on,
+                    near: &near,
                     doors: &gdoors,
-                    terrain: open.terrain(),
+                    terrain: tops,
                 };
                 Building::read_sized(tree, id, Some(open), radius)
             };
@@ -824,13 +844,15 @@ impl Map {
         }
         // The open ground's own links (gates in walls and fences), then every link's ends as portals.
         let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
+        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let open = Open {
             ground,
             place: Xform::IDENTITY,
             meets: &ground_meets,
             on: &on,
+            near: &near,
             doors: &gdoors,
-            terrain: open.terrain(),
+            terrain: tops,
         };
         let gates = Building::of_ground(tree, open, &known)?;
         buildings.push((gates, HashMap::new()));
@@ -1738,6 +1760,62 @@ impl Map {
             })
     }
 
+    /// As [`Map::spot`], by the mover's rule (#6708): the dry piece of the patch of `node` holding `at` (µm, the node's
+    /// frame) itself, not `at` rounded to the millimetre, its corners × 1000 and its edges included, on the floor's
+    /// patch or the open ground's squares that hold the exact point (a square left out skipped), at any height: whether
+    /// `crate::mover::Surface::place` holds a body there. Of several, the nearest `at.y` in height, then the square
+    /// first in [`squares_at`]' order, then the piece's number (the mover may take another of them). The spot is `at`
+    /// rounded to the millimetre, at the piece's height: for which piece, not a point to route from.
+    pub fn spot_exact(&self, node: Id, at: Vec3) -> Option<Spot> {
+        let u = [at.x, at.z];
+        let pu = [i128::from(u[0]), i128::from(u[1])];
+        let lists: Vec<(usize, &Vec<u32>)> = match self.by_patch.get(&(node, None)) {
+            Some(l) => vec![(0, l)],
+            None => squares_by(u, SQUARE * 1000)
+                .enumerate()
+                .filter_map(|(k, sq)| Some((k, self.by_patch.get(&(node, Some(sq)))?)))
+                .collect(),
+        };
+        let holds = |q: u32| {
+            let rec = &self.pieces[q as usize];
+            (0..rec.piece.triangles.len() as u32).any(|t| {
+                if let Some(bx) = rec.bounds.get(t as usize)
+                    && (u[0] < bx[0] * 1000
+                        || u[1] < bx[1] * 1000
+                        || u[0] > bx[2] * 1000
+                        || u[1] > bx[3] * 1000)
+                {
+                    return false;
+                }
+                let c = self
+                    .tri(q, t)
+                    .map(|v| [i128::from(v[0]) * 1000, i128::from(v[1]) * 1000]);
+                (0..3).all(|k| {
+                    let (a, b) = (c[k], c[(k + 1) % 3]);
+                    (b[0] - a[0]) * (pu[1] - a[1]) - (b[1] - a[1]) * (pu[0] - a[0]) >= 0
+                })
+            })
+        };
+        let y = mm(at.y);
+        lists
+            .into_iter()
+            .flat_map(|(k, l)| l.iter().map(move |&q| (k, q)))
+            .filter(|&(_, q)| self.dry(q) && holds(q))
+            .filter_map(|(k, q)| {
+                let h = self.pieces[q as usize]
+                    .piece
+                    .vertices
+                    .first()
+                    .map(|v| i64::from(v[1]))?;
+                Some(((h - y).abs(), k, q, h))
+            })
+            .min()
+            .map(|(.., q, h)| Spot {
+                piece: q,
+                at: [mm(at.x), h, mm(at.z)],
+            })
+    }
+
     fn vert(&self, q: u32, k: u32) -> [i64; 2] {
         vert(&self.pieces[q as usize].piece, k)
     }
@@ -2361,7 +2439,10 @@ impl Map {
 
     /// A* over portals from `from` to `to` for a body with `has`: whether the goal was reached (the way back is left in
     /// `seen`), how many portals were taken from the queue, and the links it came to and could not use, each with
-    /// why and how near its far end is to the goal.
+    /// why and how near its far end is to the goal. The start's leg to each portal of its piece, and each portal's leg
+    /// to the goal on the goal's piece, is the line inside that piece, as between two portals (#6717): a straight
+    /// leg cuts through what stands on the piece, so the way to a portal behind a building beside the walker looked
+    /// as short as the way through the portal at its side, and walkers walked to one edge and back round to another.
     fn search(
         &self,
         sc: &mut Scratch,
@@ -2376,8 +2457,8 @@ impl Map {
         let goal_w = self.world(to.piece, to.at);
         let goal_xz = [to.at[0], to.at[2]];
         let start_xz = [from.at[0], from.at[2]];
-        // From a piece back to it (a shore left and come back to): the start's and the goal's legs are lines inside
-        // it, not straight, or the way round a pond would look as short as the way across.
+        // From a piece back to it (a shore left and come back to): the direct line inside it is weighed by
+        // [`Map::route`], not here, so the goal is reached from the start's piece only after leaving it.
         let same = from.piece == to.piece;
         // Ties between ways of one cost are broken by where things are, never by their numbers (#5963): a local
         // rebuild numbers the portals of the squares it cuts again otherwise than a whole build, and both must choose
@@ -2418,11 +2499,7 @@ impl Map {
                 continue;
             }
             let mid = self.portals[p as usize].mid();
-            let g = if same {
-                self.run(sc, from.piece, start_xz, mid)
-            } else {
-                len2(start_xz, mid) as u32
-            };
+            let g = self.run(sc, from.piece, start_xz, mid);
             let h = h_of(self, p);
             relax(
                 &mut sc.seen,
@@ -2458,11 +2535,7 @@ impl Map {
                 // direct route, which [`Map::route`] weighs against this search.
                 if q == to.piece && !(same && sc.seen[u as usize].3 == q) {
                     let mid = self.portals[u as usize].mid();
-                    let d = if same {
-                        self.run(sc, q, mid, goal_xz)
-                    } else {
-                        len2(mid, goal_xz) as u32
-                    };
+                    let d = self.run(sc, q, mid, goal_xz);
                     relax(&mut sc.seen, &sc.closed, &mut heap, goal, g + d, 0, u, q);
                 }
                 for k in 0..self.pieces[q as usize].portals.len() {
@@ -2970,6 +3043,46 @@ fn gap_in(pc: &Piece, bounds: &[[i64; 4]], p: [i64; 2]) -> (u32, i64, [i64; 2]) 
         best = Some(best.map_or(one, |b| b.min(one)));
     }
     best.map_or((0, i64::MAX, p), |(d, t, at)| (t, d, at))
+}
+
+/// The point of the open ground's dry ground nearest `p` (mm, the ground's frame) within `tol` mm, its pieces by square
+/// from `square`, as [`Map::spot_near`] finds it there: `p` itself on a piece; else the nearest point of the nearest
+/// piece (in [`squares_at`]'s order), taken a millimetre at a time towards its triangle's middle until it lies on it.
+/// Where a link's end on the open ground stands (#6817), for a reader with the map or without it.
+pub fn nearest_dry<'a>(
+    square: &dyn Fn((i32, i32)) -> Option<&'a [Piece]>,
+    p: [i64; 2],
+    tol: i64,
+) -> Option<[i64; 2]> {
+    let on = |pc: &Piece, t: u32, q: [i64; 2]| {
+        let [a, b, c] = tri(pc, t);
+        cross(a, b, q) >= 0 && cross(b, c, q) >= 0 && cross(c, a, q) >= 0
+    };
+    let (d2, _, pc, t, mut near) = squares_at(p)
+        .enumerate()
+        .filter_map(|(k, sq)| Some((k, square(sq)?)))
+        .flat_map(|(k, ps)| ps.iter().enumerate().map(move |(i, pc)| (k, i, pc)))
+        .filter(|(.., pc)| pc.ground == Ground::Dry)
+        .map(|(k, i, pc)| {
+            let (t, d2, near) = gap(pc, p);
+            (d2, (k, i), pc, t, near)
+        })
+        .min_by_key(|&(d2, ki, .., near)| (d2, ki, near))?;
+    if d2 > sq(tol) {
+        return None;
+    }
+    for _ in 0..3 {
+        if d2 == 0 || on(pc, t, near) {
+            break;
+        }
+        let [a, b, c] = tri(pc, t);
+        let m = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
+        near = [
+            near[0] + (m[0] - near[0]).signum(),
+            near[1] + (m[1] - near[1]).signum(),
+        ];
+    }
+    Some(near)
 }
 
 /// Whether `p` (mm, the ground's frame) lies on one of `pieces` (a square's), within the grid's rounding: as

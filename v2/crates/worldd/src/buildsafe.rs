@@ -46,7 +46,9 @@ use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
+use sim::ground::scene::{
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+};
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -93,6 +95,11 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
 /// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
 /// `part.geometry`, naming the place.
+///
+/// A path or area thing (one placed along a line or over an outline, carrying it in fields 16 and 11) gets no
+/// box from its bounds (#6732): its shape is that line or outline in the world's frame, as the scene reads it, and its
+/// node stands at the frame's origin. A bounds box there stood at the world's origin and buried whoever stood there,
+/// however far away the path ran.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
@@ -113,9 +120,21 @@ pub fn stand_as_kinds(
         let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
             continue;
         };
+        // #6480: a thing placed with an outline has its slots laid on it, each holding the places that fit there; an
+        // outline whose box does not fit in whole µm is refused by name, never laid out.
+        if import_eden::outline_out_of_range(fields) {
+            return Err(replica::edit::Refused {
+                op: Some(i),
+                name: "edit.outline-out-of-range",
+                detail:
+                    "the outline's points, or the box they span, do not fit in whole micrometres"
+                        .into(),
+            });
+        }
         let (mut solids, slots) = (
             replica::kinds::defined::solids_of(entry),
-            replica::kinds::defined::slots_of(entry),
+            import_eden::slot_rows_on_outline(kind.as_str(), entry, fields)
+                .or_else(|| replica::kinds::defined::slots_of(entry)),
         );
         if solids.is_none()
             && !fields.contains_key(&F_SOLIDS)
@@ -144,9 +163,11 @@ pub fn stand_as_kinds(
         if let Some(w) = &ways {
             solids = solids.and_then(|s| off_floors(&s, &w.floors));
         }
+        let shaped = fields.contains_key(&F_LINE) || fields.contains_key(&F_OUTLINE);
         if let Some(s) = solids
             && !holds_parts(entry, structure)
             && !walked
+            && !shaped
         {
             fields.entry(F_SOLIDS).or_insert(s);
         }
@@ -319,23 +340,53 @@ pub fn rest_as_kinds(
 /// building's place, saying so. A plan the mapping cannot read refuses the edit
 /// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
 /// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
+///
+/// A creator's own kind (#6859) is read as a boot kind is: its record and its rules from its definition in `tree`
+/// (`souls:kind` at the root) or in this batch, so a god's model defined with its measured tops (`geometry.floors`)
+/// gets its floors as a boot kind with ways does.
 pub fn with_buildings(
     edit: &mut replica::edit::Edit,
     entries: &Json,
     kinds: &BTreeMap<String, Kind>,
+    tree: &replica::tree::Tree,
 ) -> Result<BTreeSet<u64>, replica::edit::Refused> {
     use import_eden::placed::{Parts, ops};
     use replica::edit::{Op, Ref};
+    use replica::kinds::defined;
     use sim::ground::scene::{FLOOR, ROOM, WINDOW};
     const DOOR: &str = "eden:door";
     let pinned = |p: &str| kinds.keys().find(|k| plain(k) == p).map(String::as_str);
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    let admits = |parent: &str, child: &str, category: Option<&str>| {
-        kinds.get(parent).is_some_and(|k| {
-            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+    // The creator's kinds this batch defines, by full name, before any of its places is read.
+    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
+                let full = defined::named(fields)?;
+                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+                    return None;
+                };
+                Some((full.to_owned(), defined::stored(full, b)?))
+            }
+            _ => None,
         })
+        .collect();
+    let creators = |k: &str| {
+        batch
+            .get(k)
+            .cloned()
+            .or_else(|| defined::defined_named(tree, k))
+    };
+    let admits = |parent: &str, child: &str, category: Option<&str>| {
+        let takes = |k: &Kind| {
+            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+        };
+        kinds
+            .get(parent)
+            .map_or_else(|| creators(parent).is_some_and(|d| takes(&d.kind)), takes)
     };
     // A helper's edit under a build claim keeps its places as they are: an outside doorway's far end, the open ground,
     // is judged at the world's origin, outside every claim, so its building would be refused whole.
@@ -382,12 +433,15 @@ pub fn with_buildings(
         else {
             continue;
         };
-        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+        let boot = entries.get(import_eden::entry_name(kind.as_str(), fields));
+        let own = boot.is_none().then(|| creators(kind.as_str())).flatten();
+        let Some(entry) = boot.or(own.as_ref().map(|d| &d.entry)) else {
             continue;
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
-        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it.
-        if entry.get("building").is_none() {
+        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
+        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
+        if own.is_some() || entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)
@@ -480,6 +534,9 @@ pub fn with_buildings(
 /// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
 /// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
 /// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
+///
+/// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -592,6 +649,34 @@ pub fn bounds_clear(
         {
             continue;
         }
+        // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
+        // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
+        // Soul standing there, however far away it runs. A Soul whose feet are over its shape, from the open ground
+        // up to its kind's height, is refused: standing, seated or lying (a hedge drawn through a bench a Soul sits
+        // on), not one on a floor above it.
+        let shape = tree
+            .node(th)
+            .filter(|n| n.parent() == ground)
+            .and_then(|n| Shape::of(n.fields()));
+        if let Some(shape) = shape {
+            for (who, at) in &feet {
+                if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
+                    let u = Unsafe {
+                        name: replica::edit::BURIES,
+                        soul: who.soul,
+                        node: who.pose.frame.node,
+                        at: who.pose.position,
+                        thing: None,
+                    };
+                    return Err(replica::edit::Refused {
+                        op: Some(i),
+                        name: replica::edit::BURIES,
+                        detail: u.text(),
+                    });
+                }
+            }
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
@@ -628,6 +713,54 @@ pub fn bounds_clear(
     Ok(())
 }
 
+/// The shape of a path or area thing (#6732): its outline (field 11) or its line (field 16) as wide as field 17 says,
+/// in the world's frame, µm.
+struct Shape {
+    outline: Vec<[i64; 2]>,
+    line: Vec<[i64; 2]>,
+    half_width: i64,
+}
+
+impl Shape {
+    /// The shape `fields` carry, if they carry a line or an outline.
+    fn of(fields: &BTreeMap<u64, replica::encode::Value>) -> Option<Shape> {
+        use replica::encode::Value;
+        let um = |v: &Value| match v {
+            Value::Uint(u) => i64::try_from(*u).ok()?.checked_mul(1000),
+            Value::Nint(n) => (-1 - i64::try_from(*n).ok()?).checked_mul(1000),
+            _ => None,
+        };
+        let ring = |f: u64| -> Option<Vec<[i64; 2]>> {
+            let Some(Value::Array(pts)) = fields.get(&f) else {
+                return Some(Vec::new());
+            };
+            pts.iter()
+                .map(|p| match p {
+                    Value::Array(xz) if xz.len() >= 2 => Some([um(&xz[0])?, um(&xz[1])?]),
+                    _ => None,
+                })
+                .collect()
+        };
+        let s = Shape {
+            outline: ring(F_OUTLINE)?,
+            line: ring(F_LINE)?,
+            half_width: fields.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0) / 2,
+        };
+        (!s.outline.is_empty() || !s.line.is_empty()).then_some(s)
+    }
+
+    /// Whether the point `p` (µm) lies on the shape: inside its outline, or within half its width of its line.
+    fn holds(&self, p: [i64; 2]) -> bool {
+        use sim::ground::scene::within;
+        (self.outline.len() >= 3 && within(&self.outline, p, 0))
+            || self
+                .line
+                .windows(2)
+                .any(|ab| within(ab, p, self.half_width))
+            || (self.line.len() == 1 && within(&self.line, p, self.half_width))
+    }
+}
+
 /// The most new ids each building kind's place can mint with its parts, by entry name
 /// (`import_eden::placed::ids_most`): what the world reserves for each such place when it takes an edit in. A kind
 /// that declares a link (a part that joins: a beam, a joist, a sheet) may be placed into a bay's slot, where the
@@ -661,14 +794,38 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted.
-pub fn parts_ids(edit: &replica::edit::Edit, most: &BTreeMap<String, u64>) -> u64 {
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
+/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+pub fn parts_ids(
+    edit: &replica::edit::Edit,
+    most: &BTreeMap<String, u64>,
+    tree: &replica::tree::Tree,
+) -> u64 {
+    use replica::kinds::defined;
+    let own = |kind: &str| {
+        edit.ops
+            .iter()
+            .find_map(|op| match op {
+                replica::edit::Op::Place {
+                    kind: k, fields, ..
+                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
+                    match fields.get(&defined::ENTRY) {
+                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .or_else(|| defined::defined_named(tree, kind))
+            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+    };
     edit.ops
         .iter()
         .filter_map(|op| match op {
             replica::edit::Op::Place { kind, fields, .. } => most
                 .get(import_eden::entry_name(kind.as_str(), fields))
-                .copied(),
+                .copied()
+                .or_else(|| own(kind.as_str())),
             _ => None,
         })
         .fold(0, u64::saturating_add)

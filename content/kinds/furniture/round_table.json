@@ -28,7 +28,8 @@
     "card": "A round café table for two or three; wipe it clean.",
     "table": "table",
     "cafe_table": "cafe table",
-    "wipe": "wipe"
+    "wipe": "wipe",
+    "bistro_table": "bistro table"
   },
-  "card": { "text": "card", "category": "table", "synonyms": ["cafe_table"] }
+  "card": { "text": "card", "category": "table", "synonyms": ["cafe_table", "bistro_table"] }
 }

@@ -138,3 +138,62 @@ test('another Soul standing in the line from the camera to the followed Soul is 
   assert.equal(withOther(-3, 1), 0, 'a metre beside the line');
   assert.equal(withOther(3, 0), 0, 'behind the followed Soul');
 });
+
+// #6505: the Broadcast rundown's yardstick, on a made-up take with a known answer for each row of the table.
+test('scoreRundown: each number of the yardstick on a made-up Broadcast take', async () => {
+  const { scoreRundown, printRundown } = await import('./score.mjs');
+  const id = (n) => `${HEX.slice(0, 31)}${n}-1`, page = (n) => `v2_${HEX.slice(0, 31)}${n}_1_a`;
+  const scene = { id: 'made-up', length_s: 100, souls: ['a', 'b', 'c', 'd'],
+    steps: [{ t: 10, who: 'a', cmd: ['act', 'wave'], event: 'chat' }, { t: 20, who: 'c', cmd: ['act', 'walk:1,1'], event: 'run' }, { t: 60, who: 'd', cmd: ['act', 'dance'], event: 'game' }],
+    events: [{ name: 'chat', tier: 1, souls: ['a', 'b'], from: 10, to: 50 }, { name: 'run', tier: 2, souls: ['c'], from: 20, to: 60 }, { name: 'game', tier: 1, souls: ['d'], from: 60, to: 90 }] };
+  const record = { startMs: 1_000_000, bodies_by_seat: { a: id(1), b: id(2), c: id(3), d: id(4) },
+    commands: [{ step: 0, who: 'a', words: [], answer: { ok: true } }, { step: 1, who: 'c', words: [], answer: { ok: true } }, { step: 2, who: 'd', words: [], answer: { ok: false, code: 'act.not-here' } }] };
+  // the same side of the subject for every shot of `k1`; the view and `k2` from elsewhere
+  const shot = (t0, t1, key, souls, scale, move, cut, eye = [10, 2, 0]) => ({ t0: 1000 + t0, t1: 1000 + t1, cut, key, tier: null, why: '', souls: souls.map(page), things: [], scale, move, eye0: eye, look0: [0, 1, 0], eye1: eye, look1: [0, 1, 0] });
+  const rundown = { cost: [1, 2, 3, 4], rundown: [
+    shot(-5, 0, 'view:homes', [], 'A', 'orbit', true, [0, 40, 30]),
+    shot(0, 12, 'view:commons', [], 'A', 'flyover', false, [0, 40, 30]),
+    shot(12, 20, 'k1', [1, 2], 'M', 'still', true),
+    shot(20, 22, 'k2', [3], 'W', 'still', true, [0, 2, 10]),
+    shot(22, 40, 'k1', [1], 'M', 'still', true),
+    shot(40, 75, 'k2', [3], 'C', 'track', true, [0, 2, 10]),
+    shot(75, 100, 'k1', [1], 'M', 'still', false)] };
+  const c = scoreRundown(rundown, scene, record);
+  assert.equal(c.shots, 6);
+  assert.deepEqual(c.notStaged, [{ name: 'game', why: 'refused: act.not-here' }]);
+  assert.equal(c.socialShare, 26 / 40, 'a or b on screen 26 s of the 40 s the chat is live (the refused game is not live)');
+  assert.deepEqual(c.cover, [{ name: 'chat', s: 2 }, { name: 'run', s: 20 }], 'the 2 s shot of c does not cover the run');
+  assert.equal(c.coverMedian, 2); assert.equal(c.coverWithin15, 0.5);
+  assert.equal(c.repeats, 2, 'k1 at M from the same side twice more');
+  assert.equal(c.earlyReturns, 2, 'c back after 18 s, a back after 35 s, nothing of theirs beginning between');
+  assert.deepEqual(c.scaleMix, { AW: 2 / 6, M: 3 / 6, C: 1 / 6, threes: 0 });
+  assert.deepEqual([c.moving.shots, c.moving.air, c.moving.stillThrees], [2 / 6, 0.47, 1]);
+  assert.deepEqual(c.cast, { shown: 0.75, air: { a: 0.51, b: 0.08, c: 0.37, d: 0 } });
+  assert.deepEqual([c.cutsUnder6, c.over30], [1, 1]);
+  assert.deepEqual(c.cost, { mean: 2.5, p95: 4, frames: 4 });
+  assert.deepEqual(c.rundown, { records: 7, gaps: 0, overlaps: 0, unscaled: 0, unmoved: 0 });
+  assert.match(printRundown({ new: c }), /Social share\s+65\.0% of 40 s/);
+
+  // #6977: a record that opens with no cut on the same key, at the scale and side of the one before it (a move out of
+  // it, measured before it lands), is that shot going on: neither a repeat nor a shot of the index. A cut back to the
+  // same framing still is one.
+  const going = { cost: [], rundown: [
+    shot(0, 10, 'k1', [1], 'C', 'push-in', true),
+    shot(10, 20, 'k1', [1], 'C', 'pull-out', false),
+    shot(20, 30, 'k2', [3], 'M', 'still', true, [0, 2, 10]),
+    shot(30, 40, 'k1', [1], 'C', 'still', true)] };
+  const g = scoreRundown(going, scene, record);
+  assert.deepEqual([g.shots, g.goingOn, g.repeats, g.repeatIndex], [4, 1, 1, 1 / 3]);
+});
+
+test('the live yardstick scene: every event begun by one step of its first Soul, inside the scene, tier 1 or 2', async () => {
+  const { loadCatalogue } = await import('./score.mjs');
+  const scene = loadCatalogue().scenes.find((s) => s.id === 'broadcast-live-eden');
+  assert.equal(scene.events.length, 7);
+  for (const e of scene.events) {
+    const steps = scene.steps.filter((s) => s.event === e.name);
+    assert.equal(steps.length, 1, e.name);
+    assert.ok(e.souls.includes(steps[0].who) && e.souls.every((s) => scene.souls.includes(s)), e.name);
+    assert.ok([1, 2].includes(e.tier) && e.from === steps[0].t && e.from < e.to && e.to <= scene.length_s, e.name);
+  }
+});

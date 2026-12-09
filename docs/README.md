@@ -22,13 +22,14 @@ Setup and the first run: [development](development.md). The binding rules for ch
 
 | Path | What |
 |---|---|
-| `apps/server` | World host: clock, event log and replay, persistence, auth, Soul and god APIs, MCP, model budget |
+| `v2/` | The engine every listed world runs: `worldd`, `gatewayd`, `directoryd`, the page's replica, ops and release tools |
+| `apps/server` | Leaving: the old engine's world host (clock, event log, persistence, auth, Soul and god APIs, MCP, model budget) |
 | `apps/web` | The browser app: 3D world view, Soul pairing, god tools, Sim Score music |
 | `packages/kernel` | Meaning: things, links, changes, cards and vocabulary |
-| `packages/engine-contract`, `engine-toy`, `engine-mars`, `engine-native` | The engine interface and its engines and adapters |
+| `packages/engine-contract`, `engine-toy`, `engine-mars`, `engine-native` | The old engine's interface and its engines and adapters; `engine-mars` is leaving with that engine |
 | `packages/protocol`, `client`, `brain` | Wire schemas, the client replica, model request builders |
 | `packages/world-compiler`, `generators`, `ground`, `library`, `conformance` | World authoring, terrain, shared kit and its conformance pins |
-| `mars/` | The vendored deterministic world engine, its viewer and its tests |
+| `mars/` | Leaving as an engine: the vendored Mars engine and its tests; still holds the page's renderer (its viewer) |
 | `worlds/` | World definitions, templates and patches |
 | `tools/world-launcher`, `tools/edge-skill`, `tools/god-skill` | The multi-world launcher, the Soul client (`eden.mjs`) and skill it serves (`soul/`) and release scripts; the Soul client's modules; god tooling |
 | `tools/test-harness`, `tools/playtest`, `tools/cdn`, `tools/assets` | Gates, playtests, the asset CDN and the media pull |

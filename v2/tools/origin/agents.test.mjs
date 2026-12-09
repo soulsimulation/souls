@@ -50,7 +50,15 @@ before(async () => {
   dir = mkdtempSync(join(scratch, 'v2-agents-'));
   // A gateway stand-in: answers its socket path with 101 and echoes what follows.
   // K3: an allowed upload answers its bytes, immutable; any other path 404
-  gateway = createServer((req, res) => (req.url === `/v2/uploads/1220${'cd'.repeat(32)}` ? res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=31536000, immutable' }).end('glb') : res.writeHead(404).end()));
+  // #6342: a helper's token answers 200 and the path and query it was asked with
+  gateway = createServer((req, res) => {
+    asked = req.url;
+    // #6471: the creator's list and removal answer what they were asked, with a cache header the relay replaces
+    if ((req.method === 'GET' && req.url === '/v2/uploads') || req.method === 'DELETE') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify({ method: req.method, url: req.url, auth: req.headers.authorization ?? null }));
+    if (req.url === `/v2/uploads/1220${'cd'.repeat(32)}`) return res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=31536000, immutable' }).end('glb');
+    if (req.method === 'POST' && req.url.startsWith('/v2/creator-helper')) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, asked: req.url }));
+    res.writeHead(404).end();
+  });
   gateway.on('upgrade', (req, socket) => {
     asked = req.url;
     if (req.url !== '/v2/ws' && req.url !== '/v2/ws?free=1') return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -107,6 +115,24 @@ test('a replaced agent\'s sign-in that asks only if its Soul is free keeps its `
   }
 });
 
+test('#6342: a god\'s helper asked for minutes keeps its `?minutes=<n>` to the gateway; any other query on a creator post is refused', async () => {
+  const post = (path) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  for (const [path, want] of [['/w/eden/v2/creator-helper?minutes=30', '/v2/creator-helper?minutes=30'], ['/preview/w/eden/v2/creator-helper?minutes=9999', '/v2/creator-helper?minutes=9999'], ['/w/eden/v2/creator-helper', '/v2/creator-helper']]) {
+    asked = null;
+    const r = await post(path);
+    assert.equal(r.status, 200, path);
+    assert.equal((await r.json()).asked, want, path);
+    assert.equal(asked, want, path);
+  }
+  for (const path of ['/w/eden/v2/creator-helper?minutes=30&x=1', '/w/eden/v2/creator-helper?minutes=abc', '/w/eden/v2/creator-helper?minutes=12345', '/w/eden/v2/creator-helper?minutes=', '/w/eden/v2/creator-helper?x=1&minutes=30', '/w/eden/v2/creator-edit?minutes=30', '/w/eden/v2/creator-token?minutes=30']) {
+    asked = null;
+    const r = await post(path);
+    assert.equal(r.status, 400, path);
+    assert.equal((await r.json()).refused, 'world-route-query', path);
+    assert.equal(asked, null, `${path} never reaches the gateway`);
+  }
+});
+
 test('the relay refuses as the origin does: unrouted, archived, foreign Origin, not a world path', async () => {
   for (const [path, extra, status, word] of [
     ['/w/nowhere/v2/ws', '', 404, 'world-not-routed'],
@@ -132,4 +158,23 @@ test('K3: a switched world\'s allowed upload passes through the relay as the gat
   assert.equal((await fetch(`${at}${'ef'.repeat(32)}`)).status, 404, 'not an allowed upload');
   assert.equal((await fetch(`${at}${'cd'.repeat(32)}`, { method: 'POST' })).status, 405);
   assert.equal((await fetch(`http://127.0.0.1:${port}/w/old/v2/uploads/1220${'cd'.repeat(32)}`)).status, 410, 'an archived world serves none');
+});
+
+test('#6471 A4: a creator lists its world\'s uploads and removes one through the /w/<slug> prefix, by its bearer, never cached', async () => {
+  const hash = `1220${'ab'.repeat(32)}`, auth = { authorization: 'Bearer creator-x' };
+  for (const base of ['/w/eden', '/preview/w/eden']) {
+    const listed = await fetch(`http://127.0.0.1:${port}${base}/v2/uploads`, { headers: auth });
+    assert.equal(listed.status, 200, base);
+    assert.deepEqual(await listed.json(), { method: 'GET', url: '/v2/uploads', auth: 'Bearer creator-x' });
+    assert.equal(listed.headers.get('cache-control'), 'no-store', 'the list is never cached');
+    const removed = await fetch(`http://127.0.0.1:${port}${base}/v2/uploads/${hash}`, { method: 'DELETE', headers: auth });
+    assert.equal(removed.status, 200, base);
+    assert.deepEqual(await removed.json(), { method: 'DELETE', url: `/v2/uploads/${hash}`, auth: 'Bearer creator-x' });
+    assert.equal(removed.headers.get('cache-control'), 'no-store');
+  }
+  // Other methods, a name that is no hash and an archived world are refused by the relay, as today
+  assert.equal((await fetch(`http://127.0.0.1:${port}/w/eden/v2/uploads`, { method: 'POST', headers: auth })).status, 405);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/w/eden/v2/uploads/${hash}`, { method: 'PUT', headers: auth })).status, 405);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/w/eden/v2/uploads/abc`, { method: 'DELETE', headers: auth })).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/w/old/v2/uploads`, { headers: auth })).status, 410);
 });

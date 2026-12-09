@@ -578,9 +578,9 @@ mod tests {
         parse(&std::fs::read_to_string(p).expect("read")).expect("JSON")
     }
 
-    /// The pinned Soul Actions snapshot's kinds and who-may cases (R2's `cases/form-rules-snapshot`).
-    fn snapshot() -> (Value, Vec<Value>) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("cases/form-rules-snapshot");
+    /// This checkout's Soul Actions kinds and who-may cases (`content/kinds`, `packages/form-rules/cases`).
+    fn soul_actions() -> (Value, Vec<Value>) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let mut files = Vec::new();
         json_files(&root.join("content/kinds"), &mut files);
         json_files(&root.join("packages/form-rules/cases/kinds"), &mut files);
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn every_soul_actions_who_case_gives_its_expected_answer() {
-        let (kinds, cases) = snapshot();
+        let (kinds, cases) = soul_actions();
         assert!(cases.len() >= 20, "{} who cases", cases.len());
         for c in &cases {
             let got = who_may_parts(Some(&kinds), c.get("act"), c.get("state"), c.get("asker"));

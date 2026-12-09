@@ -43,6 +43,6 @@
       "tags": ["log", "wood", "forest", "seat", "prop"]
     }
   },
-  "text": { "card": "A fallen log with a mossy top where two can sit; two Souls move it.", "seat": "seat", "log": "log" },
-  "card": { "text": "card", "category": "seat", "synonyms": ["log"] }
+  "text": { "card": "A fallen log with a mossy top where two can sit; two Souls move it.", "seat": "seat", "log": "log", "fallen_tree": "fallen tree", "tree_trunk": "tree trunk" },
+  "card": { "text": "card", "category": "seat", "synonyms": ["fallen_tree", "tree_trunk"] }
 }

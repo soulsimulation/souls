@@ -46,7 +46,8 @@
     "light": "light",
     "path_light": "path light",
     "garden_light": "garden light",
-    "bollard_lamp": "bollard lamp"
+    "bollard_lamp": "bollard lamp",
+    "switch": "switch"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["path_light", "garden_light", "bollard_lamp"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["path_light", "garden_light", "bollard_lamp"], "parts": [{ "name": "switch", "at": "switch" }] }
 }

@@ -291,3 +291,44 @@ test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a 
   assert.equal(disposed, 1, 'a removed board lets go of its slide\'s picture');
   assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'and of its words');
 });
+
+test('#7092: a live-placed apple and carry weight in the hand are drawn from the entries the world\'s appearance binds to their revisions', async () => {
+  const { readFileSync } = await import('node:fs'), { createHash } = await import('node:crypto');
+  const { loadCanonicalAppearance } = await import('./canonical-appearance.ts'), { CarriedParts } = await import('./take-parts.ts');
+  const { entryLooks } = await import('./source/stream-scene.ts'), { heldKindOf } = await import('./held-kind.ts'), { setHeldKinds } = await import('./creator-kinds.ts');
+  const sha = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex');
+  const entry = (f: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${f}.json`, import.meta.url), 'utf8'));
+  const apple = entry('food/apple'), weight = entry('exercise/carry_weight');
+  // the revisions worldd pins for kinds no template thing uses (its made kinds), as a local Eden names them
+  const APPLE = 'eden:apple@1220719d3cb2cac5d634863941cd4a248f3e3d448a33ca336c3cd4aad399467dad6a';
+  const WEIGHT = 'eden:carry_weight@1220bc4d04e1c706fb94bf9ae83b3c9c81caaf232e4206ba35a490ed965722f6a829';
+  // each row as the launcher projects it (tools/world-launcher/canonical-appearance.mjs): no def, no origins
+  const row = (kind: string, e: Record<string, any>) => {
+    const projected = { format: 'souls-entry/1', kind: e.kind, owner: 'thing', state: e.state ?? {}, points: e.points, geometry: e.geometry ?? {}, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+    return { kind, sourceEntry: { kind: e.kind, sha256: 'a'.repeat(64) }, entry: projected, entrySHA256: sha(JSON.stringify(projected)) };
+  };
+  const file = JSON.stringify({ format: 'souls-canonical-appearance/1', world: 'eden', stream: '/s/eden/', sources: { facts: 'b'.repeat(64), kinds: 'c'.repeat(64) }, rows: [row(APPLE, apple), row(WEIGHT, weight)] }), digest = sha(file);
+  const get = (async () => new Response(file)) as typeof fetch;
+  const appearance = await loadCanonicalAppearance({ url: `/w/eden/v2/appearance/${digest}.json`, sha256: digest, world: 'eden', stream: '/s/eden/' }, { world: 'eden', stream: '/s/eden/', origin: 'http://page.test', get });
+  const kinds = new CreatorKinds(), release = setHeldKinds(kinds);
+  try {
+    kinds.appearances(appearance!.rows);
+    // the page's own build looks of those names come after: the bounds, then the looks file (no points)
+    const parts = new CarriedParts(kinds, entryLooks({ 'eden:apple': apple.geometry.bounds_mm, 'eden:carry_weight': weight.geometry.bounds_mm }));
+    const held = (id: string, kind: string) => ({ id, kind, parent: 'b.1', slot: 7, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number] });
+    parts.receive({ t: 'snapshot', s: { nodes: [{ id: 'b.1', kind: 'souls:humanoid@1', parent: null, soul: 's' }, held('a.1', APPLE), held('w.1', WEIGHT)], removed: [] } });
+    const look = (e: Record<string, any>) => bytes({ format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape } });
+    parts.addLooks(new Map([['eden:apple', look(apple)], ['eden:carry_weight', look(weight)]]));
+    const a = heldKindOf({ ...held('a.1', APPLE), fields: { 28: 0 } }), w = heldKindOf(held('w.1', WEIGHT));
+    assert.ok(a && w, 'both resolve, with no template thing of either kind');
+    assert.deepEqual(a.grip, [0, 0.04, 0]); assert.deepEqual(w.grip, [0, 0.13, 0]);
+    for (const [d, e] of [[a, apple], [w, weight]] as const) {
+      assert.equal(d.def.make.kind, 'gen'); assert.doesNotMatch(d.def.ref, /-box@/);
+      assert.equal((d.def.make.kind === 'gen' ? (d.def.make.args?.shapes as unknown[]) : []).length, e.looks.shape.shapes.length, `${e.kind}: its own entry's shape`);
+    }
+    assert.equal(a.state.bites, 0);
+    // a revision the world's appearance does not bind keeps the stand-in: no alias to another revision of the name
+    assert.equal(heldKindOf(held('a.2', APPLE.replace(/.$/, '0'))), null);
+    assert.equal(heldKindOf(held('a.3', 'eden:apple')), null);
+  } finally { release(); }
+});

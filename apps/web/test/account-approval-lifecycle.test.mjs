@@ -12,7 +12,10 @@ process.once('exit',()=>rmSync(temp,{recursive:true,force:true}));
 function mounted(props,Component){const values=[],effects=[];let index=0,element;
  const internal=React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
  const dispatcher={useRef(value){const i=index++;return values[i]??=( {current:value});},useState(value){const i=index++;if(!values[i])values[i]={value:typeof value==='function'?value():value};return [values[i].value,next=>{values[i].value=typeof next==='function'?next(values[i].value):next;}];},useCallback(fn,deps){const i=index++;const o=values[i];if(!o||deps.some((v,n)=>v!==o.deps[n]))values[i]={fn,deps};return values[i].fn;},useEffect(create,deps){const i=index++;const old=effects[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))effects[i]={create,deps,dirty:true,cleanup:old?.cleanup};}};
- const render=()=>{index=0;const old=internal.H;internal.H=dispatcher;try{element=Component(props);}finally{internal.H=old;}return element;};
+ // a component it renders (the New Soul dialog, #7073) is drawn in the same pass, its hooks after its parent's, under
+ // its element (which keeps its props)
+ const expand=t=>{if(Array.isArray(t))return t.map(expand);if(!t||typeof t!=='object')return t;if(t.$$typeof===Symbol.for('react.portal'))return {...t,children:expand(t.children)};if(typeof t.type==='function')return {...t,props:{...t.props,children:expand(t.type(t.props))}};if(t.props&&'children'in t.props)return {...t,props:{...t.props,children:expand(t.props.children)}};return t;};
+ const render=()=>{index=0;const old=internal.H;internal.H=dispatcher;try{element=expand(Component(props));}finally{internal.H=old;}return element;};
  const setup=()=>{for(const e of effects)if(e?.dirty){e.cleanup?.();e.cleanup=e.create();e.dirty=false;}};
  const replay=()=>{for(const e of effects)e?.cleanup?.();for(const e of effects)if(e)e.cleanup=e.create();};
  const close=()=>{for(const e of effects)e?.cleanup?.();};render();setup();return {render,setup,replay,close};

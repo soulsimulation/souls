@@ -148,7 +148,6 @@ Skipped, TODO and FIXME checks count as unproved.
 ## Tests
 
 From the repo root: `pnpm test:mars` (engine suite). Other scripts run with `pnpm --filter mars-campus-viewer <script>`:
-`test` (deploy tests), `typecheck`, `lint`, `e2e` ([`mars/viewer/e2e/README.md`](../../mars/viewer/e2e/README.md)),
-`gate` (the full release gate). Every feature ships with regression tests, including deliberately invalid cases.
+`typecheck`, `lint`. Every feature ships with regression tests, including deliberately invalid cases.
 Changes to shared files (`runtime/runtime.ts`, `world/types.ts`, `actions/types.ts`, `spatial/*`) are minimal and
 additive.

@@ -134,14 +134,15 @@
     "storage": "storage",
     "box": "box",
     "apples": "apples",
-    "howto_apple": "With a hand free, take an apple from the crate."
+    "howto_apple": "With a hand free, take an apple from the crate.",
+    "apple_crate": "apple crate"
   },
   "card": {
     "text": "card",
     "category": "storage",
     "synonyms": [
       "box",
-      "apples"
+      "apple_crate"
     ]
   },
   "howtos": {

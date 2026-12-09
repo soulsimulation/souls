@@ -4,7 +4,7 @@
 //
 //   node tools/launch-video/capture.mjs --url <local world url> --out <file.mp4> [--seconds 10] [--size 1080x1350]
 //        [--fps 60] [--mbps 30] [--hour HH:MM] [--settle 6] [--music on|off] [--headed]
-//        [--shot <shot.json> [--speed 1|2|4|8]] [--follow <soul id>]
+//        [--shot <shot.json> [--speed 1|2|4|8] [--step]] [--follow <soul id>]
 //
 // --shot:   a planned camera (`souls-shot/1`, apps/web/src/WorldShotTrack.ts). A range over the world's history
 //           (fromTick..toTick, take ticks as `#t=` names them) is cued paused on its first frame and played at the
@@ -13,6 +13,10 @@
 // --follow: the camera follows that Soul (its id as the page's Souls have it, the new client's `s_…-n`), as a
 //           person's Follow does.
 // --hour:   the picture's light (`?hour=`); a world on the new engine keeps its own clock.
+// --step:   (#6992) a range is played on the page's own clock stepped one output frame at a time (Playwright's clock:
+//           the page's requestAnimationFrame, timers and performance.now), and each frame is read from the canvas
+//           once it is drawn: every frame of the file is its own moment however slowly the page draws. No sound. The
+//           proof default (scene.mjs); a live take (a live track, a cast) records on the wall clock as below.
 //
 // Unlike the proof recorder (a screencast of the whole page, no sound), this records the WebGL canvas alone
 // (canvas.captureStream), so no interface is on screen, with the soundscape's own tap (`__edenSound.tap()`) as the
@@ -31,7 +35,7 @@
 // lit: the test reads the frame back, about 5 ms a frame at 1920x1080, which cost a page with seven walking Souls about
 // 10 fps (measured on the farm's GPU); a black frame then still refuses the clip. The sidecar's `slowBySecond` says
 // where in the take frames were slow; LV_CPU_PROFILE=<from>,<to> keeps the page's CPU profile for those seconds.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -46,6 +50,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** In the take's page before its own scripts: every WebGL context keeps its drawing buffer (#5798). */
 const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), preserveDrawingBuffer: true }; return orig.call(this, type, attrs); }; };
+
+/** #6992: a stepped take's page draws its random numbers from one fixed seed (mulberry32), so the same range gives the
+ *  same frames twice; the world's own randomness is the world's, already in its history. */
+const SEEDED = () => { let a = 0x6992; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 /** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture),
  *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
@@ -104,14 +112,15 @@ export function holdFrames(out, at, fps = 60, preset = 'slow') {
 
 /** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
-export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
+export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, step = false, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
+  if (step && (!shot || shot.live)) throw Error('--step: a range of history (a shot with fromTick and toTick)');
   if (!url || !(/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) || (remote && /^https:\/\//.test(url)))) throw Error('--url must be a local world URL');
   out = resolve(out);
   seconds = takeSeconds(shot, seconds) / speed;
   const [width, height] = size.split('x').map(Number);
   mkdirSync(dirname(out), { recursive: true });
-  const chromium = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test').chromium;
   const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('launch-video');
   const raw = out.replace(/\.mp4$/, '') + '.webm';
@@ -124,6 +133,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block' })).newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
       await page.addInitScript(PRESERVE);
+      // #6992: the page's clock is Playwright's from the first script on; it runs as the wall clock until the take pauses it
+      if (step) { await page.clock.install(); await page.addInitScript(SEEDED); }
       const probe = process.env.LV_PROBE === '1';
       if (probe) {
         page.on('pageerror', (e) => log(`page error: ${String(e).slice(0, 300)}`));
@@ -181,7 +192,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         await sleep(profileAt[0] * 1000); await c.send('Profiler.start'); await sleep((profileAt[1] - profileAt[0]) * 1000);
         writeFileSync(`${out}.cpuprofile`, JSON.stringify((await c.send('Profiler.stop')).profile));
       })().catch((e) => log(`cpu profile: ${e.message}`)) : null;
-      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want, litEvery }) => {
+      if (step) pacing = await stepFrames(page, { seconds, fps, out, preset, log });
+      else try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want, litEvery }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
         // the recorded picture is a 2D copy of the world's canvas, made after each frame it draws (#5798); a frame the
@@ -227,7 +239,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
     } finally { await browser.close(); }
   } finally { release(); }
 
-  const ff = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-r', String(fps), '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-max_muxing_queue_size', '4096', '-movflags', '+faststart', out], { encoding: 'utf8' });
+  const ff = step ? { status: 0, stderr: '' } : spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-r', String(fps), '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-max_muxing_queue_size', '4096', '-movflags', '+faststart', out], { encoding: 'utf8' });
   const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,nb_frames,avg_frame_rate,duration', '-of', 'json', out], { encoding: 'utf8' });
   const vol = spawnSync('ffmpeg', ['-i', out, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.match(/(mean|max)_volume: [-\d.]+ dB/g) ?? [];
   let black = ff.status === 0 ? blackFrames(out) : null;
@@ -239,7 +251,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
     pacing = { ...pacing, heldBlack: (pacing?.heldBlack ?? 0) + black.black, blackAt: [...(pacing?.blackAt ?? []), ...black.at.map((i) => `clip ${i}`)] };
     black = blackFrames(out);
   }
-  const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
+  const sidecar = { size: [width, height], seconds, speed, step, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
   writeFileSync(`${out}.json`, JSON.stringify(sidecar, null, 1));
   if (ff.status !== 0) throw Error(`ffmpeg: ${ff.stderr.slice(0, 300)}`);
   if (black.black) throw Error(`${black.black} of ${black.frames} frames are all black (at ${black.at.join(', ')}): the clip is refused (#5798)`);
@@ -247,11 +259,45 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   return sidecar;
 }
 
+/** #6992: the take frame by frame. The page's clock is paused, the range played, and for each output frame the clock is
+ *  run on by one frame's time (whole milliseconds, so frames land 16 or 17 ms apart and n frames are n/fps seconds), the
+ *  frame the page drew read from its canvas (its drawing buffer is kept: PRESERVE) and piped to ffmpeg. → pacing */
+export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log = () => {} }) {
+  const n = Math.round(seconds * fps), wall = [];
+  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'ignore', 'pipe'] });
+  let err = ''; ff.stderr.on('data', (d) => { err += d; });
+  const closed = new Promise((r) => ff.on('close', r));
+  // ahead of the page's clock, which runs on while the call travels (a busy page answers late): further each time it was
+  // already past. The range stays cued until play()
+  for (let k = 1; ; k++) {
+    try { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000 * k); break; } catch (e) { if (k >= 5 || !/past/.test(e.message)) throw e; }
+  }
+  await page.evaluate(() => window.__soulsShot.play());
+  const ticks = new Set(); let firstTick = null, lastTick = null, ran = 0, nudged = 0;
+  for (let i = 0; i < n; i++) {
+    const t0 = Date.now(), to = Math.round(((i + 1) * 1000) / fps);
+    await page.clock.runFor(Math.max(1, to - ran)); ran = Math.max(to, ran + 1);
+    const read = () => page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), tick: window.__soulsShot?.tick() ?? null }; });
+    let f = await read();
+    // a step whose frame the page had not drawn yet (its animation frame fell just past the step) shows the moment
+    // before again: run on a millisecond at a time until it draws the next one (counted: `nudged`)
+    for (let k = 0; k < 3 && f.tick !== null && f.tick === lastTick; k++) { await page.clock.runFor(1); ran += 1; nudged++; f = await read(); }
+    if (!ff.stdin.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'))) await new Promise((r) => ff.stdin.once('drain', r));
+    ticks.add(f.tick); firstTick ??= f.tick; lastTick = f.tick;
+    wall.push(Date.now() - t0);
+    if (i % (fps * 10) === 0) log(`step: frame ${i} of ${n}, tick ${f.tick}`);
+  }
+  ff.stdin.end();
+  if ((await closed) !== 0) throw Error(`ffmpeg (stepped frames): ${err.slice(0, 300)}`);
+  wall.sort((a, b) => a - b); const q = (p) => wall[Math.min(wall.length - 1, Math.floor(wall.length * p))];
+  return { mode: 'step', frames: n, fps, audio: false, firstTick, lastTick, ticksShown: ticks.size, nudged, wallMsPerFrame: { p50: q(0.5), p95: q(0.95), max: q(1) } };
+}
+
 if (isMain(import.meta.url)) {
   const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : d; };
   const flag = (k) => process.argv.includes(`--${k}`);
   const sidecar = await capture({ url: arg('url'), out: arg('out', '.local/launch-video/take.mp4'), seconds: Number(arg('seconds', 10)), size: arg('size', '1080x1350'),
     fps: Number(arg('fps', 60)), mbps: Number(arg('mbps', 30)), hour: arg('hour', null), settle: Number(arg('settle', 6)), music: arg('music', 'off') === 'on', headed: flag('headed'),
-    shot: arg('shot') ? JSON.parse(readFileSync(resolve(arg('shot')), 'utf8')) : null, follow: arg('follow', null), speed: Number(arg('speed', 1)) });
+    shot: arg('shot') ? JSON.parse(readFileSync(resolve(arg('shot')), 'utf8')) : null, follow: arg('follow', null), speed: Number(arg('speed', 1)), step: flag('step') });
   console.log(JSON.stringify(sidecar, null, 1));
 }

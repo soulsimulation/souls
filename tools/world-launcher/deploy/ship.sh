@@ -157,7 +157,7 @@ elif ! node "$VERDICT" receipts "$RECEIPTS/receipt.json" "$RECEIPTS/ship-receipt
 [ "$NOEYES" = 1 ] || { [ -n "$PROBE_CLI" ] && [ -d "$PROBE_CLI" ]; } || pf "SHIP_PROBE_CLI is not the release-probe god folder"
 [ -n "$BROWSERS" ] && [ -n "$(find "$BROWSERS" -maxdepth 6 -path '*/chromium*' -type f \( -name chrome -o -name Chromium -o -name 'Google Chrome for Testing' -o -name headless_shell -o -name chrome-headless-shell \) -perm -u+x 2>/dev/null | head -1)" ] \
   || pf "PLAYWRIGHT_BROWSERS_PATH holds no Chromium (the probe and the walks need one)"
-[ -d "$TOOLS/mars/viewer" ] || pf "no mars/viewer for Playwright"
+[ -d "$TOOLS/apps/web" ] || pf "no apps/web for Playwright"
 for f in "$RELEASE" "$HERE/release-manifest.mjs" "$HERE/release-probe.mjs" "$TOOLS/tools/cdn/cdn-walk.mjs" "$SHIPD/host-rehearse.sh" "$SHIPD/compact-backup.sh" "$SHIPD/compact-copy.py" "$SHIPD/quick-check.mjs" "$SHIPD/host-snapshot.py" "$SHIPD/host-activate.sh" "$SHIPD/walk.mjs" "$SHIPD/poster.mjs" "$SHIPD/poster-count.py" "$SHIPD/stall.mjs" "$SHIPD/checks.mjs"; do
   [ -e "$f" ] || pf "missing $f"; done
 MODE=ship; [ "$NOSWITCH" = 0 ] || MODE=no-switch; [ "$NOEYES" = 0 ] || MODE="$MODE-no-eyes"
@@ -167,7 +167,7 @@ if [ -e "$OUT/STEPS.txt" ] && [ -n "$FROM" ] && ! head -1 "$OUT/STEPS.txt" | gre
 if [ "$DRY" = 0 ]; then mkdir -p "$OUT" || exit 1; exec > >(tee -a "$OUT/ship.log") 2>&1; [ -e "$OUT/STEPS.txt" ] || echo "$BUILD label $LABEL mode $MODE started $(date -u +%FT%TZ)" >> "$OUT/STEPS.txt"; rsh true || die "ssh to the host failed"; fi
 # Each browser tool takes its own Chrome lease; none of these may be inherited from another run.
 unset SIM_HEAVY_SLOT EDEN_GOD_NO_LEASE PHONE WIN CPU DESK
-export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" SHIP_PLAYWRIGHT_FROM="$TOOLS/mars/viewer" EDEN_GOD_PLAYWRIGHT_FROM="$TOOLS/mars/viewer" EDEN_GOD_NO_NPX=1 SIM_CHROME_LEASE="$TOOLS/tools/god-skill/lib/chrome-lease.mjs" CHROME_LEASE_SLOTS="${CHROME_LEASE_SLOTS:-3}"
+export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" SHIP_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_NO_NPX=1 SIM_CHROME_LEASE="$TOOLS/tools/god-skill/lib/chrome-lease.mjs" CHROME_LEASE_SLOTS="${CHROME_LEASE_SLOTS:-3}"
 
 # ---- 2 snapshot -----------------------------------------------------------------------------------------------------
 if step snapshot "read-only host metadata (every database by name, body-collections.sqlite too), ROLLBACK.txt"; then

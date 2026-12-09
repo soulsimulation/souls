@@ -133,7 +133,8 @@
   "text": {
     "card": "A three-seat sofa to sit or lie on, pushed by one Soul and never carried.",
     "furniture": "furniture",
-    "couch": "couch"
+    "couch": "couch",
+    "settee": "settee"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["couch"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["couch", "settee"] }
 }

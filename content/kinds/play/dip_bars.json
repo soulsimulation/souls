@@ -32,7 +32,9 @@
     "gym": "gym",
     "parallel_bars": "parallel bars",
     "exercise": "exercise",
-    "workout": "workout"
+    "workout": "workout",
+    "left_bar": "left bar",
+    "right_bar": "right bar"
   },
-  "card": { "text": "card", "category": "gym", "synonyms": ["parallel_bars", "exercise", "workout"] }
+  "card": { "text": "card", "category": "gym", "synonyms": ["parallel_bars", "exercise", "workout"], "parts": [{ "name": "left_bar", "at": "left_bar" }, { "name": "right_bar", "at": "right_bar" }] }
 }

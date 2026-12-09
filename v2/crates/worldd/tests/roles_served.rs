@@ -8,6 +8,9 @@
 //! Each Soul makes only its own side's move: the other side's is refused by name (`not_linked`, `not-permitted`).
 //! When Soul 2 leaves, its link goes in its leave's part, and Soul 1's move is refused again (`not_linked`: the other
 //! side is missing); when Soul 1 leaves, the activity ends and no role link is left on the board.
+//!
+//! #6808: the world's `health.json` says `activities: 1` once the game has started with its two members, and
+//! `activities: 0` once Soul 2 has left it with one (the public stream counts every 10 s of world time).
 //! `cargo test -p worldd --test roles_served -- --nocapture`.
 
 // A real process and a real gateway on the real clock: the waits are real time.
@@ -360,6 +363,28 @@ fn role_links(dir: &Path, board: Id) -> (Vec<(String, Id, Actor, Cause)>, usize)
     (live.into_iter().map(|(_, r)| r).collect(), gone)
 }
 
+/// #6808: the started joint activities the world's `health.json` says, once it says `want` (the public stream counts
+/// them every 10 s of world time; the file is written every 2 s), or the last it said when 30 s have passed.
+async fn activities_become(dir: &Path, want: u64) -> Option<u64> {
+    let read = || {
+        let text = std::fs::read_to_string(dir.join("health.json")).ok()?;
+        let at = text.find("\"activities\":")? + "\"activities\":".len();
+        let digits: String = text[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().ok()
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let n = read();
+        if n == Some(want) || Instant::now() > until {
+            return n;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 fn int(v: i64) -> Value {
     u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
 }
@@ -600,6 +625,16 @@ async fn b10_two_souls_accept_the_sides_of_a_turn_game_and_each_makes_only_its_o
         links.iter().all(|l| matches!(l.3, Cause::Intent(_))),
         "each caused by its Soul's intent"
     );
+    let started = Instant::now();
+    assert_eq!(
+        activities_become(&dir, 1).await,
+        Some(1),
+        "#6808: one started joint activity with two members"
+    );
+    println!(
+        "#6808: health.json says activities 1 after {:?}",
+        started.elapsed()
+    );
 
     // Each makes only its own side's move; the other side's is refused by name.
     assert_eq!(
@@ -640,6 +675,16 @@ async fn b10_two_souls_accept_the_sides_of_a_turn_game_and_each_makes_only_its_o
         a.form("take_first", board).await,
         Err("not_linked".to_owned()),
         "the second side is missing"
+    );
+    let left = Instant::now();
+    assert_eq!(
+        activities_become(&dir, 0).await,
+        Some(0),
+        "#6808: a started activity left with one member is not counted"
+    );
+    println!(
+        "#6808: health.json says activities 0 after {:?}",
+        left.elapsed()
     );
     // Soul 1 leaves: the game ends, and no role link is left.
     a.act("activity:leave", game, BTreeMap::new())

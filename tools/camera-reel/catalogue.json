@@ -65,7 +65,7 @@
  },
  "worlds_note": "`map` names each thing's Soul Actions entry when the template is exported to facts (v2/tools/import-eden/export/export.ts `--map`); without it rides, seats and loads may offer no acts. tools/playtest/arena/new-engine/world.mjs `mapFor` passes a map only for eden-2026, so the runner exports the facts itself (`exportFacts(template, out, map)`) and starts the world with `facts`.",
  "held_out": {
-  "share": "every third by number (15 of 47)",
+  "share": "every third by number (16 of 49)",
   "rule": "Scenes are numbered from 1 in the order of this file. A scene whose number divides by 3 is held out; every other scene is in the tuning set.",
   "arranged": "The order was fixed on 28 November 2026, before any camera had been run on any scene, so that the held-out set has scenes from all six worlds and all six kind groups, each named failure keeps at least two tuning scenes, and no kind the plan asks for is only in the held-out set.",
   "frozen": "`set` is never changed afterwards. A scene added later goes at the end and takes the next number under the same rule. Held-out scenes run only at gates and are never looked at while tuning."
@@ -131,7 +131,8 @@
    ["indoors", "1 when a room is among the body's parents in the world's tree, else 0"]
   ],
   "optional": [
-   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"]
+   ["blocked", "frame field: 1 when the straight line from the previous frame's eye to this one meets something drawn (one ray, only when the eye moved more than 0.05 m), else 0. Used only by the wall-pass detector"],
+   ["past", "frame field: 1 when the new camera filmed the past (a rewind, a moment's link, a track), the Soul alone without the present's facts (#5365), else 0"]
   ]
  },
  "derived": {
@@ -1376,6 +1377,164 @@
    "steps": [
     {"t": 0, "who": "a", "cmd": ["act", "@room"]},
     {"after": "prev", "delay_s": 6, "who": "a", "cmd": ["act", "walk:32.2,21"]}
+   ]
+  },
+  {
+   "n": 48,
+   "id": "broadcast-still-eden",
+   "set": "held-out",
+   "kind": "broadcast.still",
+   "world": "eden-2026",
+   "souls": ["a", "b", "c", "d", "e", "f"],
+   "camera": {"mode": "broadcast"},
+   "shape": "landscape",
+   "light": "day",
+   "length_s": 180,
+   "space": "outdoors",
+   "provokes": [],
+   "why": "Three minutes of Broadcast in the dense town with six Souls who sit or stand and never move: four on the benches round the fire, two standing by the bandstand. Nothing begins, so the live director's rules for events have nothing to answer; it measures what Broadcast does with a still world. Held out by its number: it runs once, at the live-director tranche's close (#6513).",
+   "things": {
+    "bench0": {"name": "social-eden-fire-bench-0"},
+    "bench1": {"name": "social-eden-fire-bench-1"},
+    "bench2": {"name": "social-eden-fire-bench-2"},
+    "bench3": {"name": "social-eden-fire-bench-3"}
+   },
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:24,-11.5", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:24,-2.5", "gait=run", "--wait"]},
+    {"who": "c", "cmd": ["act", "walk:19,-7", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["act", "walk:29,-7", "gait=run", "--wait"]},
+    {"who": "e", "cmd": ["act", "walk:35,-21", "gait=run", "--wait"]},
+    {"who": "f", "cmd": ["act", "walk:37,-21", "gait=run", "--wait"]},
+    {"who": "a", "cmd": ["act", "sit:@bench0", "--wait"]},
+    {"who": "b", "cmd": ["act", "sit:@bench1", "--wait"]},
+    {"who": "c", "cmd": ["act", "sit:@bench2", "--wait"]},
+    {"who": "d", "cmd": ["act", "sit:@bench3", "--wait"]}
+   ],
+   "steps": []
+  },
+  {
+   "n": 49,
+   "id": "broadcast-live-eden",
+   "set": "tuning",
+   "kind": "broadcast.live",
+   "world": "eden-2026",
+   "souls": ["a", "b", "c", "d", "e", "f"],
+   "camera": {"mode": "broadcast"},
+   "shape": "landscape",
+   "light": "day",
+   "length_s": 300,
+   "space": "outdoors",
+   "provokes": [],
+   "why": "The live director's yardstick (#6505): five minutes of Broadcast in the dense town with six Souls and seven scripted events, overlapping and handing over: a balloon ride from the start; a chess game; two talking, then dancing with a third; a jogger who ends on a bench; three round the fire for a story circle; a solo dance; then nothing new for the last 40 s. Each step that begins an event names it, and `events` gives each its Souls, its time and its tier (1 social, 2 eventful), for score.mjs `scoreRundown`.",
+   "gap": "Two events can fail to stage, and are then listed as not staged, never faked. The chess game: on 7 December 2026 `play_white` on commons-chess-table was refused `souls:no-way` from three starts (12,12; 12,16; 13.5,12.2), so its white seat could not be reached while `play_black` was accepted; `begin` is then refused `not_linked`. The ride: `ride:@balloon` at 0 s is refused `boarding-frame-away` whenever the balloon is away on its six-and-a-half-minute lap.",
+   "things": {
+    "balloon": {"name": "eden-balloon"},
+    "table": {"name": "commons-chess-table"},
+    "bench": {"name": "street-bench-1"}
+   },
+   "events": [
+    {"name": "ride", "tier": 2, "souls": ["a"], "from": 0, "to": 300},
+    {"name": "chess", "tier": 1, "souls": ["b", "c"], "from": 15, "to": 130},
+    {"name": "talk", "tier": 1, "souls": ["d", "e"], "from": 20, "to": 75},
+    {"name": "dance", "tier": 1, "souls": ["d", "e", "f"], "from": 85, "to": 115},
+    {"name": "jog", "tier": 2, "souls": ["d"], "from": 120, "to": 210},
+    {"name": "circle", "tier": 1, "souls": ["b", "c", "f"], "from": 165, "to": 200},
+    {"name": "solo", "tier": 2, "souls": ["e"], "from": 205, "to": 225}
+   ],
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:-17,-6", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:13.5,12.2", "gait=run", "--wait"]},
+    {"who": "c", "cmd": ["act", "walk:16,16", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["act", "walk:34,-21", "gait=run", "--wait"]},
+    {"who": "e", "cmd": ["act", "walk:36,-22", "gait=run", "--wait"]},
+    {"who": "f", "cmd": ["act", "walk:38,-23", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["converse", "start", "$e", "Hello."]},
+    {"who": "e", "cmd": ["wait", "15"], "capture": {"conv": "conversation"}},
+    {"who": "e", "cmd": ["converse", "accept", "{conv}"]}
+   ],
+   "steps": [
+    {"t": 0, "who": "a", "cmd": ["act", "ride:@balloon"], "event": "ride"},
+    {"t": 0, "who": "b", "cmd": ["act", "play_white:@table"]},
+    {"t": 3, "who": "c", "cmd": ["act", "play_black:@table"]},
+    {"t": 15, "who": "b", "cmd": ["act", "begin:@table"], "event": "chess"},
+    {"t": 20, "who": "d", "cmd": ["converse", "say", "{conv}", "The bandstand is quiet today."], "event": "talk"},
+    {"t": 27, "who": "e", "cmd": ["converse", "say", "{conv}", "Quiet until someone plays."]},
+    {"t": 34, "who": "d", "cmd": ["converse", "say", "{conv}", "Did you see the balloon go up?"]},
+    {"t": 41, "who": "e", "cmd": ["converse", "say", "{conv}", "Yes. It goes round the lake first."]},
+    {"t": 48, "who": "d", "cmd": ["converse", "say", "{conv}", "Shall we dance while it is up?"]},
+    {"t": 55, "who": "e", "cmd": ["converse", "say", "{conv}", "Ask the third one to join us."]},
+    {"t": 62, "who": "d", "cmd": ["converse", "say", "{conv}", "Three is better than two."]},
+    {"t": 69, "who": "e", "cmd": ["converse", "say", "{conv}", "Then let us start."]},
+    {"t": 80, "who": "d", "cmd": ["together", "offer", "dance-together", "$e", "$f"]},
+    {"t": 84, "who": "e", "cmd": ["together", "accept", "dance-together"]},
+    {"t": 85, "who": "f", "cmd": ["together", "accept", "dance-together"], "event": "dance"},
+    {"t": 115, "who": "d", "cmd": ["together", "leave", "dance-together"]},
+    {"t": 115, "who": "e", "cmd": ["together", "leave", "dance-together"]},
+    {"t": 115, "who": "f", "cmd": ["together", "leave", "dance-together"]},
+    {"t": 120, "who": "d", "cmd": ["act", "walk:62,22", "gait=jog"], "event": "jog"},
+    {"t": 130, "who": "b", "cmd": ["act", "rise"]},
+    {"t": 130, "who": "c", "cmd": ["act", "rise"]},
+    {"t": 132, "who": "b", "cmd": ["act", "walk:21.9,-9.15"]},
+    {"t": 132, "who": "c", "cmd": ["act", "walk:25,-9.5"]},
+    {"t": 132, "who": "f", "cmd": ["act", "walk:21.5,-6"]},
+    {"t": 150, "who": "d", "cmd": ["act", "walk:42,9", "gait=jog"]},
+    {"t": 160, "who": "b", "cmd": ["together", "offer", "oral-story-circle", "$c", "$f"]},
+    {"t": 164, "who": "c", "cmd": ["together", "accept", "oral-story-circle"]},
+    {"t": 165, "who": "f", "cmd": ["together", "accept", "oral-story-circle"], "event": "circle"},
+    {"t": 200, "who": "b", "cmd": ["together", "leave", "oral-story-circle"]},
+    {"t": 200, "who": "c", "cmd": ["together", "leave", "oral-story-circle"]},
+    {"t": 200, "who": "f", "cmd": ["together", "leave", "oral-story-circle"]},
+    {"t": 205, "who": "e", "cmd": ["act", "dance", "for=20s"], "event": "solo"},
+    {"t": 210, "who": "d", "cmd": ["act", "sit:@bench"]}
+   ]
+  },
+  {
+   "n": 50,
+   "id": "broadcast-events-hamlet",
+   "set": "tuning",
+   "kind": "broadcast.events",
+   "world": "hello-hamlet",
+   "souls": ["a", "b", "c", "d"],
+   "camera": {"mode": "broadcast"},
+   "shape": "landscape",
+   "light": "day",
+   "length_s": 180,
+   "space": "outdoors",
+   "provokes": [],
+   "why": "Eventful Souls (#6510): three minutes of Broadcast in the quiet hamlet with four Souls. Two talk on the lane for most of it (tier 1) while things change near the other two: the creator places a thing beside them, a Soul switches on a light the creator set beside it, the creator places a second thing beside the two talking (the camera waits for their close), and the light is switched off. Each change is a published fact (a thing added, a state field changed); `events` gives each its Souls, its time and its tier, for score.mjs `scoreRundown`.",
+   "gap": "The creator is not a Soul: its steps (`who: \"creator\"`) are the creator client's `batch` (v2/client/src/creator/souls-god.mjs), paired once per world by run.mjs; `{ground}` is the world's open ground, and a `capture` key of a batch is the name of one of its places (its `names`).",
+   "events": [
+    {"name": "talk", "tier": 1, "souls": ["c", "d"], "from": 5, "to": 160},
+    {"name": "placed", "tier": 2, "souls": ["a", "b"], "from": 25, "to": 37},
+    {"name": "lamp-on", "tier": 2, "souls": ["b"], "from": 60, "to": 70},
+    {"name": "placed-by-talk", "tier": 2, "souls": ["c", "d"], "from": 100, "to": 112},
+    {"name": "lamp-off", "tier": 2, "souls": ["b"], "from": 135, "to": 145}
+   ],
+   "setup": [
+    {"who": "a", "cmd": ["act", "walk:0,0", "gait=run", "--wait"]},
+    {"who": "b", "cmd": ["act", "walk:2,1", "gait=run", "--wait"]},
+    {"who": "c", "cmd": ["act", "walk:14,-2", "gait=run", "--wait"]},
+    {"who": "d", "cmd": ["act", "walk:15.5,-3", "gait=run", "--wait"]},
+    {"who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:bollard_light\",\"in\": \"{ground}\",\"at\": [3.6, 0, 1],\"title\": \"reel light\"}]"], "capture": {"lamp": "1"}},
+    {"who": "d", "cmd": ["converse", "start", "$c", "Hello."]},
+    {"who": "c", "cmd": ["wait", "15"], "capture": {"conv": "conversation"}},
+    {"who": "c", "cmd": ["converse", "accept", "{conv}"]}
+   ],
+   "steps": [
+    {"t": 5, "who": "d", "cmd": ["converse", "say", "{conv}", "The lane is quiet today."], "event": "talk"},
+    {"t": 14, "who": "c", "cmd": ["converse", "say", "{conv}", "Quiet until someone builds."]},
+    {"t": 25, "who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:pruning_shrub\",\"in\": \"{ground}\",\"at\": [-1.5, 0, 2.5],\"title\": \"reel shrub\"}]"], "event": "placed"},
+    {"t": 32, "who": "d", "cmd": ["converse", "say", "{conv}", "Something new by the cottage."]},
+    {"t": 45, "who": "c", "cmd": ["converse", "say", "{conv}", "I saw it go up."]},
+    {"t": 60, "who": "b", "cmd": ["act", "switch_on:{lamp}"], "event": "lamp-on"},
+    {"t": 72, "who": "d", "cmd": ["converse", "say", "{conv}", "The light is on now."]},
+    {"t": 86, "who": "c", "cmd": ["converse", "say", "{conv}", "It makes the lane warmer."]},
+    {"t": 100, "who": "creator", "cmd": ["batch", "[{\"op\": \"place\",\"name\": 1,\"kind\": \"eden:pruning_shrub\",\"in\": \"{ground}\",\"at\": [16, 0, -0.5],\"title\": \"reel shrub by the lane\"}]"], "event": "placed-by-talk"},
+    {"t": 115, "who": "d", "cmd": ["converse", "say", "{conv}", "And one more beside us."]},
+    {"t": 125, "who": "c", "cmd": ["converse", "say", "{conv}", "The creator is busy."]},
+    {"t": 135, "who": "b", "cmd": ["act", "switch_off:{lamp}"], "event": "lamp-off"},
+    {"t": 148, "who": "d", "cmd": ["converse", "say", "{conv}", "Good night, light."]}
    ]
   }
  ]

@@ -12,7 +12,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
-const require=createRequire(join(root,'mars/viewer/package.json'));
+const require=createRequire(join(root,'apps/web/package.json'));
 const T=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/build/three.module.js')).href);
 
 export const CENTAUR_MANIFEST={type:'humanoid',license:'owned',rightsConfirmed:true,rig:'quaternius/1',actionProfile:'quadruped-torso/1',name:'Juniper the centaur foal',

@@ -32,8 +32,9 @@
     "chin_up_bar": "chin up bar",
     "exercise": "exercise",
     "workout": "workout",
-    "howto_workout": "Do pull ups at the bar, then lift at the weight bench."
+    "howto_workout": "Do pull ups at the bar, then lift at the weight bench.",
+    "bar": "bar"
   },
-  "card": { "text": "card", "category": "gym", "synonyms": ["chin_up_bar", "exercise", "workout"] },
+  "card": { "text": "card", "category": "gym", "synonyms": ["chin_up_bar", "exercise", "workout"], "parts": [{ "name": "bar", "at": "bar" }] },
   "howtos": { "workout": { "text": "howto_workout", "steps": [{ "form": "pull_up" }] } }
 }

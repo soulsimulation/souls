@@ -90,12 +90,30 @@ fn c1_the_child_measures_what_this_process_measures() {
 
 #[test]
 fn c2_a_model_past_the_child_s_bounds_is_refused_tops_limit_and_this_process_is_untouched() {
+    // The deck drawn by 60,000 nodes under one root: a valid model, measured here, whose measuring alone runs far
+    // past 1 ms. The bound covers the child's whole life however late this process looks (#7078), so the answer
+    // is cut off on any runner, loaded or not; the bare deck could finish inside 1 ms.
+    let nodes = 60_000;
+    let children: Vec<String> = (1..=nodes).map(|k| k.to_string()).collect();
+    let long = glb(
+        &[
+            (0.3, [-1.5, -1.5, 1.5, 1.5]),
+            (1.2, [3.0, -0.75, 4.5, 0.75]),
+        ],
+        &format!(
+            r#""nodes":[{{"children":[{}]}},{}],"scenes":[{{"nodes":[0]}}]"#,
+            children.join(","),
+            vec![r#"{"mesh":0}"#; nodes].join(",")
+        ),
+    );
+    assert!(nodes <= MAX_MESH_NODES);
+    assert!(measure(&long, None).is_ok(), "measured here");
     let slow = Checker {
         time: Duration::from_millis(1),
         ..checker()
     };
     assert_eq!(
-        slow.tops(&deck(), None).expect_err("cut off").code,
+        slow.tops(&long, None).expect_err("cut off").code,
         TOPS_LIMIT
     );
     let small = Checker {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, followSoul, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -11,9 +11,21 @@ test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.equal(badResponse({ method: 'GET', path: '/x', status: 500 }, [{ method: 'GET', path: /^\/x$/, status: 404, why: 'test' }]), true);
 });
 
-test('site probes: view-token 401, manifest 200, each world /v1/me 401', () => {
+test('site probes: view-token 401, both asset manifests 200 with a body check, each world /v1/me 401', () => {
   const p = siteProbes(['eden', 'rna-studio']);
-  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.map((x) => `${x.method} ${x.path} ${x.want}`), ['POST /v1/account/view-token 401', 'GET /mars-assets/static-manifest.json 200', 'GET /mars-assets/campus-manifest.json 200', 'GET /w/eden/v1/me 401', 'GET /w/rna-studio/v1/me 401']);
+  assert.deepEqual(p.filter((x) => x.body).map((x) => x.path), ['/mars-assets/static-manifest.json', '/mars-assets/campus-manifest.json']);
+});
+
+test('#6555: a served manifest fails on a sourcePath or localPath key or a string that starts with / or ~', () => {
+  const committed = (n) => JSON.parse(readFileSync(new URL(`../../assets/mars-web/${n}`, import.meta.url), 'utf8'));
+  assert.deepEqual(manifestPathFindings(committed('static-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings(committed('campus-manifest.json')), []);
+  assert.deepEqual(manifestPathFindings({ sha256: 'ab', sourcePath: 'x' }), ['key sourcePath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', localPath: 'a' }] }), ['key localPath']);
+  assert.deepEqual(manifestPathFindings({ files: [{ name: 'a', from: '/srv/a' }] }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ note: '~/example' }), ['a string value that is a folder path']);
+  assert.deepEqual(manifestPathFindings({ source: 'existing published campus derivative', renderAt: [40, 0.16, -30] }), []);
 });
 
 test('a world fails on any failed step and names it', () => {
@@ -41,6 +53,32 @@ test('a lost WebGL context fails the world with one line naming the runner fault
   assert.equal(GL_LOST, 'the GPU runner lost the WebGL context');
   // no loss: the steps decide, as before
   assert.deepEqual(verdict('eden', steps.slice(0, 2)).failures, ['Search (Explore): locator.waitFor: Timeout 5000ms exceeded']);
+});
+
+test('#7106: a context the page releases itself is no GPU loss; one it did not ask for still is', () => {
+  // a stand-in page: two GL context kinds whose getExtension hands out one WEBGL_lose_context per context
+  const listeners = {}, lost = [];
+  const g = { addEventListener: (t, f) => { (listeners[t] ??= []).push(f); }, __controlsGlLost: () => lost.push(1) };
+  const fire = (t, target) => listeners[t].forEach((f) => f({ target }));
+  for (const k of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+    g[k] = class { constructor(canvas) { this.canvas = canvas; this.ext = { loseContext: () => fire('webglcontextlost', canvas) }; } getExtension(n) { return n === 'WEBGL_lose_context' ? this.ext : null; } };
+  }
+  glLossWatch(g);
+  const light = { isConnected: true }, world = { isConnected: true }, gone = { isConnected: false };
+  // the arrival light's end: loseContext on a canvas still in the page (fetched twice: wrapped once)
+  const gl = new g.WebGL2RenderingContext(light);
+  gl.getExtension('WEBGL_lose_context'); gl.getExtension('WEBGL_lose_context').loseContext();
+  assert.equal(lost.length, 0);
+  // three's forceContextLoss on a WebGL1 context: also the page's own
+  new g.WebGLRenderingContext(world).getExtension('WEBGL_lose_context').loseContext();
+  assert.equal(lost.length, 0);
+  // restored, then lost without the page asking: a GPU loss
+  fire('webglcontextrestored', light); fire('webglcontextlost', light);
+  assert.equal(lost.length, 1);
+  // a GPU loss on a canvas the page never released, and none on a canvas no longer in the page
+  fire('webglcontextlost', { isConnected: true }); fire('webglcontextlost', gone);
+  assert.equal(lost.length, 2);
+  assert.equal(gl.getExtension('OES_texture_float'), null);
 });
 
 test('release.yml: the controls job runs on the GPU runner with a hardware SHIP_GPU', () => {
@@ -146,4 +184,20 @@ test('a tick is 50 ms of world time', () => {
   assert.equal(dayOfTick(0), 0);
   assert.equal(dayOfTick(86_400 * 20 - 1), 0);
   assert.equal(dayOfTick(86_400 * 20), 1);
+});
+
+test('#6353: the feed check names each release item whose changelog link has no entry, following `next`', async () => {
+  const rel = (id, v) => ({ id, kind: 'release', title: `Soul ${v}`, url: `https://soul.test/changelog#v${v}` });
+  const html = '<h2 id="v0.157">0.157</h2><h3 id="v0.157-h">x</h3><h2 id="v0.156">0.156</h2>';
+  const pages = { '': { items: [rel('f1', '0.131'), { id: 'f2', kind: 'service', title: 'Hello', url: 'https://soul.test/changelog#v0.1' }], next: 'f2' },
+    f2: { items: [rel('f3', '0.156'), rel('f4', '0.157')], next: 'f4' }, f4: { items: [], next: 'f4' } };
+  const get = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/changelog') return { ok: true, text: async () => html };
+    return { ok: true, json: async () => pages[u.searchParams.get('after') ?? ''] };
+  };
+  const gaps = await readFeedGaps('https://soul.test', get);
+  assert.deepEqual(gaps, { releases: 3, missing: ['f1 Soul 0.131'] });
+  assert.equal(feedLine(gaps), 'feed: 3 release items, 1 without a changelog entry: f1 Soul 0.131');
+  assert.equal(feedLine(feedGaps([rel('f4', '0.157')], html)), 'feed: 1 release items, 0 without a changelog entry');
 });

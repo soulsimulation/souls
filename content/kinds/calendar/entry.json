@@ -10,7 +10,8 @@
   "links": {
     "place": { "n": 1, "from": "thing", "most": 1, "audience": { "rule": "everyone" } },
     "poster": { "n": 2, "from": "soul", "most": 1, "audience": { "rule": "everyone" } },
-    "interested": { "n": 3, "from": "soul", "most": 500, "audience": { "rule": "everyone" } }
+    "interested": { "n": 3, "from": "soul", "most": 500, "audience": { "rule": "everyone" } },
+    "part_of": { "n": 4, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
   },
   "forms": {
     "post": {
@@ -57,7 +58,7 @@
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "text": {
-    "card": "A notice of something that happens: where, when, and who is interested.",
+    "card": "A notice of something that happens: where, when, what it is part of, who comes.",
     "calendar": "calendar",
     "event": "event",
     "notice": "notice",

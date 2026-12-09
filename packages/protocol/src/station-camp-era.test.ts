@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {hashOf} from '@souls/engine-contract';
-import {marsCampExpansionFactory} from '../../engine-mars/src/camp-expansion-engine.ts';
-import type {MarsWorldConfig} from '../../engine-mars/src/engine.ts';
+import {readFileSync} from 'node:fs';
 import {STATION_PINS_V1,stationEpochId,stationEpochV1Schema} from './station-v1.ts';
 import {stationCampSourceV1Schema,stationCommonsSourceV1Schema,stationSourceFromRulesV1,stationPhysicalTransitionV1,
   foldStationRulesEraV1,stationPhysicalHeadV1Schema} from './station-era-v1.ts';
 import {stationEraPageV1Schema} from './station-era-page-v1.ts';
-const cfg:MarsWorldConfig={scene:'eden-camp',safeArrivalV1:true,safeCrewRemoval:true,arrival:[-3,18],arrivalPlace:'arrival',reference:[-1,17],grounds:{id:'grounds',name:'Camp grounds'}};
-const factory=await marsCampExpansionFactory(cfg),engine=factory.create(factory.genesis('camp-era-codec'));for(let i=0;i<37;i++)engine.step();
-const preview=engine.previewCampExpansionV1!();assert.ok(preview.ok);const transition=preview.transition,genesisId=hashOf('explicit codec fixture');
+// The camp ground expansion the old engine previewed at tick 37 of world 'camp-era-codec' (eden-camp, safe arrival and
+// crew removal on), recorded once (#6405): its rules version and the transition, as the strict codec reads them.
+const recorded=JSON.parse(readFileSync(new URL('./fixtures/camp-expansion.v1.json',import.meta.url),'utf8'));
+const engine={rulesVersion:recorded.rulesVersion as string},transition=recorded.transition,genesisId=hashOf('explicit codec fixture');
 const station=stationEpochV1Schema.parse({contract:'station-epoch/1',worldId:'camp-era-codec',genesisId,epoch:stationEpochId('camp-era-codec',genesisId),rulesVersion:engine.rulesVersion,dtSeconds:.05,pins:STATION_PINS_V1,createdTick:1});
 const source=stationSourceFromRulesV1(station.worldId,{seq:10,tick:37,payload:{campExpansion:transition}});
 const fact={seq:11,tick:37,payload:{contract:'station-rules-era/1',worldId:station.worldId,epoch:station.epoch,revision:1,previousRevision:0,fromRulesVersion:transition.fromRulesVersion,toRulesVersion:transition.toRulesVersion,dtSeconds:.05,effectiveTick:37,source:{seq:10,tick:37,transitionHash:hashOf(transition)}}};

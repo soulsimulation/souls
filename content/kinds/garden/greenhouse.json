@@ -291,7 +291,9 @@
     "garden": "garden",
     "glasshouse": "glasshouse",
     "hothouse": "hothouse",
-    "vent_open": "vent open"
+    "vent_open": "vent open",
+    "vent_pole": "vent pole",
+    "roof_vent": "roof vent"
   },
   "card": {
     "text": "card",
@@ -299,6 +301,15 @@
     "synonyms": [
       "glasshouse",
       "hothouse"
+    ],
+    "parts": [
+      {
+        "name": "vent_pole",
+        "aka": [
+          "roof_vent"
+        ],
+        "at": "vent_pole"
+      }
     ]
   }
 }

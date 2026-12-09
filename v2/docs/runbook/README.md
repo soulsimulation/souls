@@ -13,7 +13,7 @@ Never run a drill (each page's last section) on a machine that serves worlds.
 
 | # | Situation | What you see | The command | Page |
 |---|---|---|---|---|
-| 1 | You are told a world is in trouble | a message naming the world and `down`, `stalled`, `lag` or `restart-loop` | none: the message is the watcher's; go to 2 | [alerts.md](alerts.md) |
+| 1 | You are told a world or the machine is in trouble | a message naming the world and `down`, `stalled`, `lag` or `restart-loop`, or a unit and `service down` or `service restarting`, or `disk` or `full` | none: the message is the watcher's; go to 2 | [alerts.md](alerts.md) |
 | 2 | Read a world's health | its state: `running`, `starting`, `restarting`, `stopped` or `restart-loop` | `bash v2/tools/ops/world-health.sh <world>` | [world-restarting.md](world-restarting.md#the-health-record) |
 | 3 | A world restarting in a loop | `state: restart-loop`, and `last_exit` names why | the fix in the page's table for that `last_exit`; then 2 again | [world-restarting.md](world-restarting.md#the-health-record) |
 | 4 | Stop and start a world | 2 says `running`, or `stopped` | `bash v2/tools/ops/world-stop.sh <world>`, then `bash v2/tools/ops/world-start.sh <world>` (a planned stop is no failure and no alert) | [world-restarting.md](world-restarting.md#never-held) |

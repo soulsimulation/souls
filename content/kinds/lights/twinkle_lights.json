@@ -45,7 +45,8 @@
     "light": "light",
     "twinkle": "twinkle",
     "fairy_lights": "fairy lights",
-    "night_market_lights": "night market lights"
+    "night_market_lights": "night market lights",
+    "switch": "switch"
   },
-  "card": { "text": "card", "category": "light", "synonyms": ["twinkle", "fairy_lights", "night_market_lights"] }
+  "card": { "text": "card", "category": "light", "synonyms": ["fairy_lights", "night_market_lights"], "parts": [{ "name": "switch", "at": "switch" }] }
 }

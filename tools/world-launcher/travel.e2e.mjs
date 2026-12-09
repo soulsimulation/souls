@@ -40,7 +40,7 @@ async function step(name, fn, expect) {
 const until = async (what, fn, ms = 60_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await fn(); if (last) return last; } catch (e) { last = e.message; } await sleep(300); } throw new Error(`timed out: ${what} (${JSON.stringify(last)?.slice(0, 200)})`); };
 
 // ---------- the launcher: our own process, own data dir, our ports only
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--eager', '0', '--idle-ms', '600000'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--eager', '0', '--idle-ms', '600000'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let launcherLog = ''; launcher.stdout.on('data', (d) => { launcherLog += d; }); launcher.stderr.on('data', (d) => { launcherLog += d; });
 const stop = () => { try { launcher.kill('SIGTERM'); } catch { /* gone */ } };
 process.on('exit', () => { writeFileSync(join(out, 'launcher.log'), launcherLog); if (!args.keep) stop(); });

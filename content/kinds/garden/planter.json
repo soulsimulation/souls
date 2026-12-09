@@ -214,9 +214,11 @@
     "plant": "plant",
     "grow": "grow",
     "water": "water",
-    "harvest": "harvest",
     "weed": "weed",
-    "compost": "compost"
+    "compost": "compost",
+    "garden_bed": "garden bed",
+    "raised_bed": "raised bed",
+    "vegetable_patch": "vegetable patch"
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["plant", "grow", "water", "harvest", "weed", "compost"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["garden_bed", "raised_bed", "vegetable_patch", "grow"] }
 }

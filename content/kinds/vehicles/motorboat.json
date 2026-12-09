@@ -88,8 +88,12 @@
     "boat": "boat",
     "speedboat": "speedboat",
     "launch": "launch",
-    "howto_drive": "Take the helm, start the engine, then steer."
+    "howto_drive": "Take the helm, start the engine, then steer.",
+    "ignition_key": "ignition key",
+    "key": "key",
+    "wheel": "wheel",
+    "steering_wheel": "steering wheel"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["boat","speedboat","launch"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["boat", "speedboat", "launch"], "parts": [{ "name": "ignition_key", "aka": ["key"], "at": "key" }, { "name": "wheel", "aka": ["steering_wheel"], "at": "wheel" }] },
   "howtos": {"drive":{"text":"howto_drive","steps":[{"form":"ride"},{"form":"start_motor"},{"form":"steer"}]}}
 }
