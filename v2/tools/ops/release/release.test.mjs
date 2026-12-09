@@ -240,7 +240,7 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /souls-mcp\.service answers 200/);
   assert.equal(read(join(ok.units, 'souls-mcp.service')), read(join(unitsDir, 'souls-mcp.service')));
   assert.equal(read(join(ok.lib, 'mcp/app/src/mcp/server.mjs')), STAND_IN_SERVER, 'the pinned client\'s own connector (#7361)');
-  // root unpacks mcp.tar and souls-mcp.service runs as souls (#7410): the client's private folders are readable by others
+  // root unpacks mcp.tar and souls-mcp.service runs as souls (0.159): the client's private folders are readable by others
   for (const d of ['mcp/app', 'mcp/app/src', 'mcp/app/src/mcp']) assert.equal(statSync(join(ok.lib, d)).mode & 0o055, 0o055, d);
   assert.equal(read(join(ok.lib, 'mcp/pkg/replica.js')), read(join(pkg, 'replica.js')));
   assert.equal(read(join(ok.lib, 'mcp/version.env')), 'MCP_VERSION=0.135.1\n');

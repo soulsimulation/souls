@@ -1,4 +1,4 @@
-// The chat-app connector a release moves (#7361, #7410): mcp.tar built from the real pinned client, the way
+// The chat-app connector a release moves (#7361): mcp.tar built from the real pinned client, the way
 // `release.sh bundle` builds it (pin.mjs served, then install.sh mcp), unpacked the way the move unpacks it, then
 // started exactly as souls-mcp.service starts it (its ExecStartPre and ExecStart, its environment) and probed the way the
 // move probes it (its card, 200 within RELEASE_HEALTH_S's default 30 s). On the machine root unpacks the tar and the
