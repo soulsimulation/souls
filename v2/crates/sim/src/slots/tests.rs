@@ -880,6 +880,16 @@ fn rises_from_clearance_chair(footprint: bool) {
         footprint,
         "steps off along a way out, else stands at once"
     );
+    if !footprint {
+        // #6185: stood at once, it takes no step, and is among the near where it stands, not where #6995 marked it
+        // held: a rise beside it keeps its landing room from it there (Eden's cafe: 145 mm from a body so stood).
+        let p = w.c.body(b).unwrap().pose;
+        assert_eq!(
+            w.c.near().body(b),
+            Some((p.frame.node, [p.position.x, p.position.z])),
+            "a body stood at once is among the near where it stands"
+        );
+    }
     let p = stepped_off(&mut w, b, contact);
     assert!(
         matches!(p.support, Support::Surface { .. }),
@@ -2121,6 +2131,43 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
     assert!(w.slots.climbs().is_empty(), "rose at its stand point");
+}
+
+/// #6185: a walker near a seated body sees it where it sits, its place's point on the floor, not at the origin of
+/// the walker's frame (the seated body's position is in its slot's frame). Before, walkers in Eden's rooms were held
+/// at two radii from every seated body there, all read at the room's origin.
+#[test]
+fn a_seated_body_is_near_where_it_sits() {
+    let sit = mv("souls:sit");
+    let place = chair();
+    let point = Vec3::new(0, place.height, 2_000_000);
+    let mut w = world_with(place, point, -5_000, 2_300_000);
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let floor = w.slots.place(w.chair).unwrap().floor;
+    let held = w.slots.place(w.chair).unwrap().point;
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let at = Vec3::new(held.x + 1_000_000, 0, held.z);
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed)
+        .expect("added standing beside the chair");
+    let seen = crate::host::near_bodies(&w.c, other, floor, [at.x, at.z], 1_200_000);
+    let it = seen
+        .iter()
+        .find(|n| n.id == b)
+        .expect("the seated body is near");
+    assert_eq!(
+        (it.position.x, it.position.z),
+        (held.x, held.z),
+        "seen where it sits"
+    );
 }
 
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on

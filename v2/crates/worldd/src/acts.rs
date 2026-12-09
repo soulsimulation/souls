@@ -476,6 +476,9 @@ pub fn judge_made(
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
+    /// Where each body not carried across a link stands among the near: its node and point, x and z µm (a seated one
+    /// at its place's point on the floor, #6995).
+    near: Arc<BTreeMap<Id, (Id, [i64; 2])>>,
     /// The bodies carried across a link now.
     carrying: Arc<BTreeSet<Id>>,
     split: Option<RefCell<Split<'a>>>,
@@ -1173,7 +1176,37 @@ impl Geometry for Sight<'_> {
                 }
                 Some(Answer::Point(Vec3::new(x, y, z)))
             }
-            Ask::Near { .. } => Some(Answer::Near(Vec::new())),
+            // A walk in a form (a sit's approach, a walk before a move) keeps its own space as any walk does: it sees
+            // the bodies near it on its node, as the world's own walks do (#6185; before, it saw none and walked into
+            // one standing at the seat it walked to).
+            Ask::Near { radius } => {
+                let (node, at) = *self.near.get(&body)?;
+                let r = i128::from(*radius).pow(2);
+                let near = self
+                    .near
+                    .iter()
+                    .filter(|(id, (n, q))| {
+                        **id != body
+                            && *n == node
+                            && i128::from(q[0] - at[0]).pow(2) + i128::from(q[1] - at[1]).pow(2) < r
+                    })
+                    .filter_map(|(id, (_, q))| {
+                        let b = self.bodies.get(id)?;
+                        let position = match b.pose.support {
+                            replica::pose::Support::Slot => {
+                                Vec3::new(q[0], b.pose.position.y, q[1])
+                            }
+                            _ => b.pose.position,
+                        };
+                        Some(replica::host::Near {
+                            id: *id,
+                            position,
+                            velocity: b.linear,
+                        })
+                    })
+                    .collect();
+                Some(Answer::Near(near))
+            }
             Ask::Distance { .. } => None,
         }
     }
@@ -1756,6 +1789,7 @@ type Held = (
     Arc<BTreeMap<Id, Moved>>,
     Arc<BTreeSet<Id>>,
     Arc<BTreeMap<Id, Build>>,
+    Arc<BTreeMap<Id, (Id, [i64; 2])>>,
 );
 
 trait HeldOf {
@@ -1782,6 +1816,12 @@ impl HeldOf for Held {
                 controller
                     .ids()
                     .filter_map(|id| controller.build(id).map(|build| (id, build)))
+                    .collect(),
+            ),
+            Arc::new(
+                controller
+                    .ids()
+                    .filter_map(|id| controller.near().body(id).map(|at| (id, at)))
                     .collect(),
             ),
         )
@@ -3278,7 +3318,7 @@ impl Acts {
             _ => None,
         };
         // Held for a batch of starts: built at the first of them and read by the rest, none of which moves a body.
-        let (bodies, carrying, builds) = match &mut self.held {
+        let (bodies, carrying, builds, near) = match &mut self.held {
             Some(Some(h)) => {
                 debug_assert!(
                     *h == Held::of(controller),
@@ -3291,6 +3331,7 @@ impl Acts {
         };
         let sight = Sight {
             bodies,
+            near,
             carrying,
             builds,
             split: split.map(RefCell::new),

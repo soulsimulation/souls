@@ -1050,6 +1050,9 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it stands now, not where it was held in the slot (#6995's mark): a body stood still
+        // takes no step that would enter it, and who is near (a walk's guard, a rise's landing) must see it here.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
