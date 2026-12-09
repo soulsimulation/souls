@@ -221,7 +221,8 @@ fn i7292_a_restart_with_no_kept_place_stands_the_body_at_its_seats_stand_point()
         .place(body(), frame, stand, Quat::IDENTITY)
         .unwrap();
     let mut b = Bodies::new(town, TICK).expect("the bodies");
-    b.add_body_at(humanoid(), first, &placed).expect("it starts");
+    b.add_body_at(humanoid(), first, &placed)
+        .expect("it starts");
     b.add_place(seat).expect("the seat");
     let refused = b.seat_placed(&placed, &Default::default(), 0);
     println!("#7292 restart with no kept place: {refused:?}");
