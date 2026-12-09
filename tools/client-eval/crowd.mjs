@@ -46,8 +46,8 @@ export function arrivals(n, mode, overMs = 600_000) {
 export const took = (a) => !!a && a.ok !== false && !['refused', 'failed', 'expired', 'stopped'].includes(a.phase) && !a.refused;
 /** The refusal's code, as the world or the client named it. */
 export const codeOf = (a) => a?.code ?? a?.refused?.code ?? a?.reason ?? a?.phase ?? (a?.ok === false ? 'refused-unnamed' : 'unknown');
-/** The area a found thing is in: its place path's first two names (`Eden / Commons`), else its `in`. */
-export const areaOf = (row) => String(row?.path ?? row?.in ?? '?').split(' / ').slice(0, 2).join(' / ') || '?';
+/** The area a found thing is in: the outermost named place of its `in` (`Hall, floor 1909, region-x` → `region-x`). */
+export const areaOf = (row) => String(row?.in ?? '?').split(', ').at(-1) || '?';
 
 /** Per-process TCP bytes so far, from one `ss -tinpH` (Linux): Map(pid → bytes in + out over its open sockets). */
 export function parseSs(text) {
@@ -142,25 +142,45 @@ async function visit(soul, client, t0) {
     if (st.connected && !st.syncing && st.body) { rec.arrivedMs = since(); rec.body = st.body; break; }
   }
   if (rec.arrivedMs == null) { rec.refusals.push({ step: 'arrive', code: 'never-arrived' }); return; }
+  // an act's end: its receipt (the newest) until it is no longer going; → {ok, code, held}
+  const settle = async (a) => {
+    if (!took(a)) return { ok: false, code: codeOf(a) };
+    for (; Date.now() < deadline; await sleep(1000)) {
+      const r = (await cli(['receipt'], 30_000)).receipt;
+      if (!r) continue;
+      const last = r.answers?.at(-1) ?? {};
+      if (r.going) continue;
+      return last.answer === 'receipt' || r.held ? { ok: true, held: r.held ?? null } : { ok: false, code: last.code ?? last.reason ?? last.answer ?? 'ended' };
+    }
+    return { ok: false, code: 'past-deadline' };
+  };
   // a seat: the nearest free ones, three as fallbacks, looked for again after each refusal
   while (rec.seatedMs == null && Date.now() < deadline) {
     const found = ((await cli(['find', 'a free seat'])).found ?? []).filter((r) => r.id && !String(r.kind ?? '').includes('body'));
     if (!found.length) { rec.refusals.push({ step: 'seat', code: 'none-found' }); await sleep(2000); continue; }
     const pick = found.slice(0, 3);
     rec.wanted.push(areaOf(pick[0]));
-    const a = await cli(['act', ...pick.map((r) => `sit:${r.id}`), '--wait'], 240_000);
-    if (took(a)) { rec.seatedMs = since(); rec.seatArea = areaOf(pick.find((r) => JSON.stringify(a).includes(r.id)) ?? pick[0]); rec.sat = a.phase ?? 'ok'; }
-    else rec.refusals.push({ step: 'seat', code: codeOf(a) });
+    const end = await settle(await cli(['act', ...pick.map((r) => `sit:${r.id}`), '--wait'], 240_000));
+    if (end.ok) { rec.seatedMs = since(); rec.seatArea = areaOf(pick.find((r) => r.id === end.held?.id) ?? pick[0]); rec.seat = end.held?.name ?? null; }
+    else rec.refusals.push({ step: 'seat', code: end.code });
   }
-  // an open activity: the nearest with a free place, its own `join` command
+  // an open activity: the nearest with a free place, by its own `join` command; nothing open, the Soul opens one
+  // (`find something to host`, its leading act), as the client's `help together` teaches
   while (rec.joinedMs == null && Date.now() < deadline) {
-    const found = ((await cli(['find', 'something to join'])).found ?? []).filter((r) => r.join || r.id);
-    if (!found.length) { rec.refusals.push({ step: 'join', code: 'none-open' }); await sleep(3000); continue; }
-    const row = found.find((r) => (r.free ?? 1) > 0) ?? found[0];
-    const words = String(row.join ?? `join ${row.id} any`).replace(/^(node \S+|soul(\.mjs)?|souls)\s+/, '').split(/\s+/).filter(Boolean);
-    const a = await cli([...words, ...(words.includes('--wait') ? [] : ['--wait'])], 240_000);
-    if (took(a)) { rec.joinedMs = since(); rec.joinArea = areaOf(row); rec.joined = row.name ?? row.kind ?? null; }
-    else rec.refusals.push({ step: 'join', code: codeOf(a) });
+    const open = ((await cli(['find', 'something to join'])).found ?? []).filter((r) => r.join && (r.free ?? 1) > 0);
+    let words, row;
+    if (open.length) {
+      row = open[0];
+      words = String(row.join).replace(/^(node \S+|soul(\.mjs)?|souls)\s+/, '').split(/\s+/).filter(Boolean);
+    } else {
+      rec.refusals.push({ step: 'join', code: 'none-open' });
+      row = ((await cli(['find', 'something to host'])).found ?? []).find((r) => r.id && /^does: /.test(r.why?.[0] ?? ''));
+      if (!row) { await sleep(3000); continue; }
+      words = ['act', `${row.why[0].slice(6)}:${row.id}`];
+    }
+    const end = await settle(await cli([...words, ...(words.includes('--wait') ? [] : ['--wait'])], 240_000));
+    if (end.ok) { rec.joinedMs = since(); rec.joinArea = areaOf(row); rec.joined = row.name ?? row.kind ?? null; rec.opened = !open.length; }
+    else { rec.refusals.push({ step: 'join', code: end.code }); await sleep(1000); }
   }
 }
 
