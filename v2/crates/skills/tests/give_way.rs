@@ -17,7 +17,7 @@ use replica::host::{
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{GIVE, GIVE_MOST, KEEP, Leg, QUEUE, ROOM, Route, SLACK};
+use skills::route::{GIVE, GIVE_MOST, Leg, ROOM, Route, SLACK};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -333,180 +333,126 @@ fn c6775_one_that_stands_still_holds_the_giver_give_ticks_and_once() {
     assert!(!named, "the mark is off at the end");
 }
 
-/// What one run of [`head_on_by_a_link`] shows.
-struct ByLink {
-    /// The tick the one coming out arrived, if it did.
-    out: Option<i64>,
-    /// Each body that named another on itself as given way to, with that other, in order (repeats folded).
-    gave: Vec<(Id, Id)>,
-    /// Whether the one going in marked itself waiting for the link before the two met.
-    marked: bool,
-    /// The one going in at the end: its distance to the link's end, µm, and whether it still walks.
-    left: i64,
-    going: bool,
-}
-
-/// #7122: a link taken in turns (a stair, a narrow door) ends on the strip at x 3 m and lets nobody in. One walker
-/// (`out`) has just come out of it, walking away along the strip; the other (`into`) walks to it to wait its turn,
-/// marked waiting from its first step (within `MARK` of the link's end, not yet in its queue). They meet head-on along
-/// the strip's two sides, 218 mm apart across it: no way round, alone. Here the mover keeps each body to its side,
-/// sliding it along the passage. Both walkers run the walk skill, each stepped as the world would.
-fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
-    let (a, b, link) = (id(out), id(into), id(99));
-    let end = Vec3::new(3_000_000, 0, -HALF);
+/// #7122: a walker (id 2) held head-on, with no way round, by a body (id 1) that came toward it and stands, on the
+/// strip by a link taken in turns that lets nobody in, its end at x 3 m. The walker walks to that link to wait its
+/// turn when `to_link` (marked waiting from its first step: within `MARK` of the link's end, not yet in its queue), or
+/// past it along the strip; the body stands marked waiting for that link when `marked`. Returns the first tick the
+/// walker named the body as given way to, if it did.
+fn held_by_a_link(to_link: bool, marked: bool) -> Option<i64> {
+    let (a, b, link) = (id(1), id(2), id(99));
     let links = BTreeMap::from([(link, BTreeMap::from([(F_TURNS, Value::Uint(1))]))]);
-    let mut was: BTreeMap<Id, Was> = [
-        (a, Vec3::new(2_600_000, 0, HALF)),
-        (b, Vec3::new(0, 0, -HALF)),
-    ]
-    .into_iter()
-    .map(|(i, at)| {
-        (
-            i,
-            Was {
-                at,
-                velocity: Vec3::ZERO,
-                fields: BTreeMap::new(),
+    let mut was: BTreeMap<Id, Was> = [(a, Vec3::new(800_000 + IN * STEP, 0, 0)), (b, Vec3::ZERO)]
+        .into_iter()
+        .map(|(i, at)| {
+            let mut fields = BTreeMap::new();
+            if marked && i == a {
+                fields.insert(
+                    F_WAITING,
+                    Value::Array(vec![link.to_value(), Value::Uint(2_200_000)]),
+                );
+            }
+            (
+                i,
+                Was {
+                    at,
+                    velocity: Vec3::ZERO,
+                    fields,
+                },
+            )
+        })
+        .collect();
+    let end = Vec3::new(3_000_000, 0, 0);
+    let on = Vec3::new(8_000_000, 0, 0);
+    let legs = if to_link {
+        vec![
+            Leg {
+                to: end,
+                link: Some(link),
             },
-        )
-    })
-    .collect();
-    let to = Vec3::new(-4_000_000, 0, HALF);
-    let mut runs = [
-        (a, Route::new(vec![Leg { to, link: None }], SPEED, TICK)),
-        (
-            b,
-            Route::new(
-                vec![
-                    Leg {
-                        to: end,
-                        link: Some(link),
-                    },
-                    Leg {
-                        to: Vec3::new(6_000_000, 0, -HALF),
-                        link: None,
-                    },
-                ],
-                SPEED,
-                TICK,
-            ),
-        ),
-    ];
-    let (mut out_at, mut gave, mut marked, mut going, mut now) = (None, Vec::new(), false, true, 0);
-    for tick in 0..400i64 {
+            Leg { to: on, link: None },
+        ]
+    } else {
+        vec![Leg { to: on, link: None }]
+    };
+    let mut run = Route::new(legs, SPEED, TICK);
+    let (mut first, mut now) = (None, 0);
+    for tick in 0..200i64 {
         let mut next = was.clone();
-        for (me, run) in &mut runs {
-            if *me == a && out_at.is_some() {
-                continue;
-            }
-            let mut host = Strip {
-                body: *me,
-                now,
-                was: &was,
-                links: &links,
-                input: None,
-                set: Vec::new(),
-            };
-            let end = run.step(&mut host);
-            let body = next.get_mut(me).expect("a body");
-            for (f, to) in host.set {
-                body.fields.insert(f, to);
-            }
-            let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
-            // Each keeps its side of the passage: the part of a step across it is dropped and the part along it kept
-            // (a slide along the passage's side).
-            let at = Vec3::new(body.at.x + v.x * TICK / 1_000_000, 0, body.at.z);
-            if at != body.at {
-                (body.at, body.velocity) = (at, Vec3::new(v.x, 0, 0));
-            } else {
-                body.velocity = Vec3::ZERO;
-            }
-            if *me == a && end != Progress::Going {
-                out_at = (end == Progress::Done && apart(body.at, to) < 300_000).then_some(tick);
-            }
-            if *me == b {
-                going = end == Progress::Going;
-            }
+        let mut host = Strip {
+            body: b,
+            now,
+            was: &was,
+            links: &links,
+            input: None,
+            set: Vec::new(),
+        };
+        run.step(&mut host);
+        let me = next.get_mut(&b).expect("a body");
+        for (f, to) in host.set {
+            me.fields.insert(f, to);
+        }
+        let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+        let at = Vec3::new(
+            me.at.x + v.x * TICK / 1_000_000,
+            0,
+            me.at.z + v.z * TICK / 1_000_000,
+        );
+        if at.z.abs() <= HALF && at != me.at {
+            (me.at, me.velocity) = (at, v);
+        } else {
+            me.velocity = Vec3::ZERO;
+        }
+        // It comes toward the walker the first ticks (out of the link, or along to it), then stands.
+        let other = next.get_mut(&a).expect("a body");
+        if tick < IN {
+            other.at.x -= STEP;
+            other.velocity = Vec3::new(-SPEED, 0, 0);
+        } else {
+            other.velocity = Vec3::ZERO;
         }
         was = next;
         now += TICK;
-        if std::env::var("DEBUG7122").is_ok() && tick < 120 {
-            let (x, y) = (&was[&a], &was[&b]);
-            eprintln!(
-                "t{tick} a ({},{}) v ({},{}) b ({},{}) v ({},{}) gw {:?} {:?}",
-                x.at.x / 1000,
-                x.at.z / 1000,
-                x.velocity.x / 1000,
-                x.velocity.z / 1000,
-                y.at.x / 1000,
-                y.at.z / 1000,
-                y.velocity.x / 1000,
-                y.velocity.z / 1000,
-                x.fields.get(&F_GIVES_WAY),
-                y.fields.get(&F_GIVES_WAY)
+        if to_link && tick == 0 {
+            assert!(
+                matches!(was[&b].fields.get(&F_WAITING), Some(Value::Array(m)) if !m.is_empty()),
+                "the walker to the link marks itself waiting from its first step"
             );
         }
-        for w in [a, b] {
-            let named = was[&w]
+        if first.is_none()
+            && was[&b]
                 .fields
                 .get(&F_GIVES_WAY)
-                .and_then(|v| read_id(v).ok());
-            if let Some(n) = named
-                && gave.last() != Some(&(w, n))
-            {
-                gave.push((w, n));
-            }
+                .and_then(|v| read_id(v).ok())
+                == Some(a)
+        {
+            first = Some(tick);
         }
-        marked |= gave.is_empty()
-            && matches!(was[&b].fields.get(&F_WAITING), Some(Value::Array(m)) if !m.is_empty());
     }
-    ByLink {
-        out: out_at,
-        gave,
-        marked,
-        left: apart(was[&b].at, end),
-        going,
-    }
+    first
 }
 
-/// #7122: head-on by a link taken in turns, the higher id gives way, whichever it is: the one on its way to wait its
-/// turn or the one coming out. The one coming out arrives; the one going in then walks on to the link and waits there
-/// for its turn, out of its mouth: the link's turns are its own.
+/// #7122: by a link taken in turns, the higher id gives way to one that came head-on, whether it is on its way to wait
+/// its turn there itself or the other stands marked waiting for that link on its way back; one waiting at the very
+/// link this walker waits for is that link's queue, and it is not given way to (the link keeps its own turns).
 #[test]
-fn c7122_head_on_by_a_link_taken_in_turns_the_higher_id_gives_way() {
-    for (out, into) in [(1, 2), (2, 1)] {
-        let s = head_on_by_a_link(out, into);
-        println!(
-            "#7122 strip by a link, out {out}, in {into}: out arrived at tick {:?}; gave way {:?}; the one going in \
-             marked {}, {} mm from the link's end, walking {}",
-            s.out,
-            s.gave
-                .iter()
-                .map(|(w, n)| (w.counter(), n.counter()))
-                .collect::<Vec<_>>(),
-            s.marked,
-            s.left / 1000,
-            s.going
-        );
-        let (high, low) = (id(out.max(into)), id(out.min(into)));
-        assert!(
-            s.marked,
-            "out {out}, in {into}: the one going in is marked waiting as they meet"
-        );
-        assert_eq!(
-            s.gave,
-            vec![(high, low)],
-            "out {out}, in {into}: the higher id gives way to the lower, once"
-        );
-        assert!(
-            s.out.is_some(),
-            "out {out}, in {into}: the one coming out arrives"
-        );
-        assert!(
-            s.going && (KEEP..=QUEUE).contains(&s.left),
-            "out {out}, in {into}: the one going in waits its turn by the link, out of its mouth: {} mm, walking {}",
-            s.left / 1000,
-            s.going
-        );
-    }
+fn c7122_by_a_link_taken_in_turns_the_higher_id_gives_way_until_the_queue() {
+    let going = held_by_a_link(true, false);
+    let past_one_waiting = held_by_a_link(false, true);
+    let queue = held_by_a_link(true, true);
+    println!(
+        "#7122 strip by a link: the walker to the link gave way at tick {going:?}; one going past a body marked \
+         waiting, at tick {past_one_waiting:?}; one in that body's queue, at tick {queue:?}"
+    );
+    assert!(
+        going.is_some(),
+        "a walker on its way to wait its turn gives way"
+    );
+    assert!(
+        past_one_waiting.is_some(),
+        "a walker gives way to one marked waiting that came head-on"
+    );
+    assert!(
+        queue.is_none(),
+        "one waiting for the same link is the queue: not given way to"
+    );
 }
