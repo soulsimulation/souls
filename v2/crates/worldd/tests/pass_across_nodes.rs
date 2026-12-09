@@ -105,12 +105,13 @@ fn i6719_two_walkers_on_two_nodes_pass_through_a_doorway_apart() {
     // The doorway on the way in from the west of the square: its end on the ground, and its end on the floor (in the
     // floor's frame), from the two plans through it.
     let inside = Vec3::new(0, 0, -3_000_000);
-    let west = place(&town, id(9), ground, Vec3::new(-40_000_000, 0, 30_000_000));
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = place(&town, id(9), ground, west_at);
     let legs = town.plan(&west, floor, inside).expect("a way in");
     let k = legs.iter().position(|l| l.link.is_some()).expect("a doorway");
     let (link, outer) = (legs[k].link, legs[k].to);
     let back = place(&town, id(9), floor, inside);
-    let legs = town.plan(&back, ground, outer).expect("a way out");
+    let legs = town.plan(&back, ground, west_at).expect("a way out");
     let inner = legs
         .iter()
         .find(|l| l.link == link)

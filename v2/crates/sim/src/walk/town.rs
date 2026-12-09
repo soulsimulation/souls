@@ -2773,6 +2773,14 @@ impl Town {
             .map(|b| b.place)
     }
 
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: &self.tree,
+            surfaces: &self.surfaces,
+        }
+    }
+
     /// The town as the host's questions read it in a tick: the map shared, a route search's scratch behind a cell
     /// (what it finds is cached), the rest shared.
     pub fn view(&mut self) -> View<'_> {
@@ -4625,14 +4633,6 @@ impl<'a> View<'a> {
     /// Each node's surface a body stands on.
     pub fn surfaces(&self) -> &'a BTreeMap<Id, Surface> {
         self.surfaces
-    }
-
-    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
-    pub fn across(&self) -> crate::host::Across<'_> {
-        crate::host::Across {
-            tree: &self.tree,
-            surfaces: &self.surfaces,
-        }
     }
 
     /// Point `at` of node `node`'s frame (µm) carried up the tree to the first node a body stands on (the open ground,
