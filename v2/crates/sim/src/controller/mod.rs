@@ -1098,7 +1098,9 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
-        // Among the near where it now stands, at once (#6718): another handed out of its seat this tick sees it there.
+        // Among the near where it now stands, at once (#6718), not where it was held in the slot (#6995's mark):
+        // another handed out of its seat this tick sees it there, a body stood still takes no step that would enter
+        // it, and who is near (a walk's guard, a rise's landing) must see it here.
         self.near.put_moved(&placed);
         Ok(h)
     }

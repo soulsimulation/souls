@@ -1351,7 +1351,13 @@ fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(
+    controller: &Controller,
+    body: Id,
+    node: Id,
+    p: [i64; 2],
+    radius: i64,
+) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
@@ -1360,9 +1366,11 @@ fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius:
             continue;
         }
         if let Some(b) = controller.body(id) {
+            // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
+            // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
             out.push(Near {
                 id: b.id,
-                position: b.pose.position,
+                position: near_point(controller, b),
                 velocity: b.linear,
             });
         }
