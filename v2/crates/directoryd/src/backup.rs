@@ -617,6 +617,17 @@ impl Bucket {
     }
 }
 
+/// A world's own stores (#6752): every line of the checked-in list under `worlds/<world>/` but the log and its
+/// checkpoints (O3 ships those), whichever program writes it (worldd's words and tokens, the gateway's uploads, the
+/// operator's generation label). The world's shipper ships them all, and O12's restore brings them all back.
+pub fn world_stores(world: &str) -> R<Vec<Entry>> {
+    let prefix = format!("worlds/{world}/");
+    Ok(resolve(&checked_in()?, &[world])
+        .into_iter()
+        .filter(|e| e.path.starts_with(&prefix) && e.copy != Copy::O3)
+        .collect())
+}
+
 /// The checked-in list's lines that `owner` keeps, `<world>` filled in with `worlds` ([`resolve`]).
 pub fn owned_by(owner: &str, worlds: &[&str]) -> R<Vec<Entry>> {
     Ok(resolve(&checked_in()?, worlds)

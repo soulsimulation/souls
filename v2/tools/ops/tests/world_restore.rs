@@ -1,6 +1,7 @@
 //! #6590 A2 and A3: a placed world's folder rebuilt from the bucket alone (`ops world-restore`). A `worldd serve` world
 //! with one Soul walks and ships its log and its own stores to folders standing in for the bucket (as `o12-restore.sh`
-//! does); it is killed and its folder deleted. `world-restore` writes a new folder from the bucket and the seed's
+//! does); it is killed and its folder deleted. It is on a store generation (a reseed's label) and holds a creator's
+//! uploads, a kept one and a held one: both come back, and the restore finds the label with no `--generation` (#6752). `world-restore` writes a new folder from the bucket and the seed's
 //! support files (the release's bundle, for an imported world). Started with no store it prints the state hash the lost
 //! world had at its last shipped record and answers the Soul's next act with a receipt; the tool wrote nothing to
 //! either store. Restored again and started with the store, it takes the next epoch, and the lost writer's next write
@@ -348,6 +349,10 @@ fn restore(
     said
 }
 
+/// The lost world's store generation (#4954) and an upload's name, its hash, as the gateway keeps it (#6752).
+const LABEL: &str = "20261209T120000Z";
+const UPLOAD: &str = "1220bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 #[test]
 fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let (ops, worldd) = programs();
@@ -358,10 +363,21 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     copy_tree(&seed, &support);
     let lost = d.join("a");
     std::fs::rename(&seed, &lost).unwrap();
+    // #6752: a reseeded world's label, and the gateway's uploads as it keeps them (by hash; a held one under held/).
+    std::fs::write(lost.join(supervisor::GENERATION_FILE), format!("{LABEL}\n")).unwrap();
+    std::fs::create_dir_all(lost.join("uploads/held")).unwrap();
+    std::fs::write(lost.join("uploads").join(UPLOAD), b"a creator's picture").unwrap();
+    std::fs::write(lost.join("uploads/held").join(UPLOAD), b"a held model").unwrap();
     let instance = format!("{0}-{0}-{1}", to_hex(&root.scope().0), root.counter());
+    let world = supervisor::World::parse(&instance).expect("the instance");
     let (bucket_dir, backup_dir) = (d.join("bucket"), d.join("backup"));
     let spec = format!("folder:{}", bucket_dir.display());
-    let bucket = supervisor::bucket::Bucket::from_spec(&spec).expect("the store");
+    // The world's objects are under its generation; the test reads them there.
+    let bucket = supervisor::bucket::Generation::new(
+        supervisor::bucket::Bucket::from_spec(&spec).expect("the store"),
+        world,
+        Some(LABEL),
+    );
     let key = d.join("backup.key");
     std::fs::write(&key, "a test passphrase, never production's\n").unwrap();
     let backup = [
@@ -400,6 +416,7 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     }
     // Still: the records on the disk all landed, twice over a second apart, and the world's stores shipped.
     let tokens = format!("store/worlds/{}/world-tokens", to_hex(&root.scope().0));
+    let shipped_too = ["uploads", "generation"].map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
     let mut last = (0, 0);
     let end = Instant::now() + Duration::from_secs(60);
     loop {
@@ -407,7 +424,11 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
             on_disk(&lost.join("log")).len() as u64,
             shipped(&bucket, root).1,
         );
-        if now.0 == now.1 && now == last && backup_dir.join(&tokens).is_file() {
+        if now.0 == now.1
+            && now == last
+            && backup_dir.join(&tokens).is_file()
+            && shipped_too.iter().all(|k| backup_dir.join(k).is_file())
+        {
             break;
         }
         assert!(Instant::now() < end, "the bucket never caught up: {now:?}");
@@ -434,7 +455,13 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let original_tokens = std::fs::read(lost.join("tokens")).unwrap();
     std::fs::remove_dir_all(&lost).unwrap();
     // The lost writer, still holding its claim (see the module's notes): the claim in force when it was lost.
-    let store = || supervisor::bucket::Bucket::from_spec(&spec).expect("the store");
+    let store = || {
+        supervisor::bucket::Generation::new(
+            supervisor::bucket::Bucket::from_spec(&spec).expect("the store"),
+            world,
+            Some(LABEL),
+        )
+    };
     let mut stale = Directory::new(store(), Name::new("machine-a").unwrap())
         .claim(&root.scope().0, root)
         .expect("the lost writer's claim");
@@ -474,6 +501,11 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         "the world's tokens came back"
     );
     assert!(b.join("log.text").is_dir(), "the world's words came back");
+    // #6752: no `--generation` and none in the support folder: the label the world's stores shipped; and its uploads.
+    assert!(said.contains(&format!("generation: {LABEL}, as the world's stores last shipped it")), "{said}");
+    assert_eq!(supervisor::generation(&b).unwrap().as_deref(), Some(LABEL));
+    assert_eq!(std::fs::read(b.join("uploads").join(UPLOAD)).unwrap(), b"a creator's picture");
+    assert_eq!(std::fs::read(b.join("uploads/held").join(UPLOAD)).unwrap(), b"a held model");
     let mut w = Served::start(&worldd, &b, &socket, &[], &[]);
     let started = w.line("worldd: started at tick");
     println!("A2: {started}");

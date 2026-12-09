@@ -1,6 +1,7 @@
 //! O20 (#2812) A4: a store no line of `v2/tools/ops/stores.json` covers fails this test. The machine's data folder is
 //! made by the stores' own programs' open calls (the account store, pairing and its tokens file, a world's log and
-//! its text store with an upload), so a store a task adds there without a line is named here.
+//! its text store with an upload, the gateway's uploads folder with a file kept and one held, and a reseed's store
+//! generation label), so a store a task adds there without a line is named here.
 
 use std::path::{Path, PathBuf};
 
@@ -70,8 +71,20 @@ fn machine(root: &Path) {
     text.remove(r, author, 1, sim::text::Grade::Erased)
         .expect("erased");
     text.close();
+    // The gateway's uploads (#3697), opened as `gatewayd --uploads <world>/uploads` opens them; a file kept by hash and
+    // one held, as it writes them (#6752).
+    let uploads = world.join("uploads");
+    gatewayd::uploads::Uploads::open(&uploads, std::env::current_exe().expect("a program"), false)
+        .expect("the gateway's uploads");
+    std::fs::write(uploads.join(UPLOAD), b"a creator's picture").expect("an upload");
+    std::fs::write(uploads.join("held").join(UPLOAD), b"a held model").expect("a held upload");
+    // A reseed's store generation label (#4954).
+    std::fs::write(world.join("generation"), "20261209T120000Z\n").expect("the generation");
     drop((accounts, pairing));
 }
+
+/// An upload's name as the gateway keeps it: its hash.
+const UPLOAD: &str = "1220aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
 fn a4_every_store_on_a_machine_is_listed() {
@@ -178,6 +191,51 @@ fn w3b_placed_identity_and_private_authority_recovery_stores_are_covered() {
     assert_eq!(
         directoryd::worlds::create::NameRecord::read(&held.bytes).unwrap(),
         world
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
+    use directoryd::directory::folder::Folder;
+    let root = scratch("i6752");
+    machine(&root);
+    let names: Vec<String> = backup::world_stores("w1")
+        .expect("the list reads")
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    for n in ["uploads", "generation", "text", "world-tokens"] {
+        assert!(names.contains(&n.to_owned()), "{n} is one of the world's stores: {names:?}");
+    }
+    assert!(!names.contains(&"log".to_owned()), "O3 ships the log");
+    // The world's shipper, as `worldd serve` runs it: every one of the world's stores, from the world's folder.
+    let world = root.join("worlds").join("w1");
+    let bucket = Folder::new(root.join("bucket"));
+    let key = backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
+    let mut shipper = backup::Shipper::new(
+        bucket,
+        key,
+        world.clone(),
+        backup::world_stores("w1").unwrap(),
+        root.join("staging"),
+    );
+    shipper.strip = "worlds/w1/".into();
+    let shipped: Vec<String> = shipper.due(1).expect("ships").into_iter().map(|s| s.name).collect();
+    assert!(shipped.contains(&"uploads".to_owned()) && shipped.contains(&"generation".to_owned()), "{shipped:?}");
+    // A blank machine: the bucket and the passphrase alone.
+    let back = root.join("back");
+    let bucket = Folder::new(root.join("bucket"));
+    let key = backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
+    let restored = backup::restore(&bucket, Some(&key), &backup::world_stores("w1").unwrap(), &back, "worlds/w1/")
+        .expect("restores");
+    assert!(restored.iter().any(|r| r.name == "uploads" && r.files == 2), "{restored:?}");
+    assert_eq!(std::fs::read(back.join("uploads").join(UPLOAD)).unwrap(), b"a creator's picture");
+    assert_eq!(std::fs::read(back.join("uploads/held").join(UPLOAD)).unwrap(), b"a held model");
+    assert_eq!(
+        supervisor::generation(&back).expect("reads"),
+        Some("20261209T120000Z".to_owned()),
+        "the label comes back"
     );
     let _ = std::fs::remove_dir_all(root);
 }

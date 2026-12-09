@@ -9,7 +9,8 @@
 //! 1. **Fetch,** as O12's restore does ([`shipping::fetch`]): the directory record, the checkpoint pointer, one
 //!    checkpoint and the pieces after it, each piece's CRC checked and a gap refused. The store is `--store`, else
 //!    `$WORLDD_STORE`, else `$DIRECTORY_STORE_URL` (as `worldd serve` reads it), under the world's store generation
-//!    (`--generation`, else the support folder's `generation` file). Every call is a read: the store is wrapped so a
+//!    (`--generation`, else the support folder's `generation` file, else the label the world's own stores last
+//!    shipped, #6752, read first from where step 4 reads them). Every call is a read: the store is wrapped so a
 //!    write is refused (`restore-read-only`), and a read-only key is enough.
 //! 2. **Check** the checkpoint as a served world's start reads it ([`worldd::answers::restore`]): its CRC, every record
 //!    against the hash that names it, its seed; its world and record must be the pointer's, and it must name its place
@@ -27,7 +28,7 @@
 //!    it, and the checkpoint's must come out exactly. A world with no checkpoint shipped gets its whole log from
 //!    record 0, written by the log's own writer, with no cut.
 //! 4. **`header`** from the pieces (every piece names the same T6 header bytes, or the restore is refused), and the
-//!    world's own stores (its words and uploads, `tokens`, `tokens.souls`) by O20's restore
+//!    world's own stores (its words, `tokens`, `tokens.souls`, the gateway's `uploads/`, `generation`) by O20's restore
 //!    ([`backup::restore_world`]) from `$SOULS_BACKUP_URL`'s bucket when it is set, else the world's store, with the
 //!    key `$SOULS_BACKUP_KEY_FILE` names.
 //! 5. **The support files** the release's bundle gives (a seed of the same facts for an imported world, `worldd fork`
@@ -173,6 +174,32 @@ fn restore(args: &[String]) -> R<()> {
             format!("{}: a restore never writes over a world", to.display()),
         );
     }
+    // #6752: else the label the world's stores last shipped. Its copy is keyed outside every generation, so it is read
+    // before the world's objects, from the backup's bucket or the world's store as the other stores are (step 4).
+    let generation = match generation {
+        Some(g) => Some(g),
+        None => {
+            io(&to, std::fs::create_dir_all(&to))?;
+            let lineage = to_hex(&world.lineage);
+            let got = match Bucket::from_env().transpose()? {
+                Some(b) => backup::restore_world_store(&ReadOnly(b), &lineage, &to, "generation")?,
+                None => backup::restore_world_store(
+                    &ReadOnly(Bucket::from_spec(&spec)?.for_world()),
+                    &lineage,
+                    &to,
+                    "generation",
+                )?,
+            };
+            let label = got
+                .map(|_| supervisor::generation(&to).map_err(|e| err("generation-bad", &e)))
+                .transpose()?
+                .flatten();
+            if let Some(g) = &label {
+                say(&format!("generation: {g}, as the world's stores last shipped it"));
+            }
+            label
+        }
+    };
     let fork = match &from {
         Some(f) => support_world(f, instance)?,
         None => false,

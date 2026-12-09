@@ -17,6 +17,8 @@ Each has one owning program; the list says how each is copied.
 | the gateway's tokens file (W2) | directoryd | `directory/gateway-tokens` | as it is (written whole, renamed) | each 270 s, when changed |
 | words and uploads: the text store (K16, V1b) | worldd | `worlds/<world>/log.text/` | `text`, then `uploads/`, then `removed`, in that order | each 270 s, when changed |
 | the removal list (K16) | worldd | `worlds/<world>/log.text/removed` | as it is (append-only); the longer copy wins | within a second of a change |
+| a creator's uploads (#3697) | gatewayd | `worlds/<world>/uploads/` | every file (each written once and renamed), shipped by the world's shipper | each 270 s, when changed |
+| the store generation label (#4954) | ops (a reseed) | `worlds/<world>/generation` | as it is, keyed outside every generation, so a restore reads it first (#6752) | each 270 s, when changed |
 | usage, health history (O21) | ops | `ops/usage.sqlite`, `ops/health-history/` | online backup; every file | each 270 s, when changed |
 
 The log and its checkpoints are listed too, as `o3`: O3 ships them. A task that adds a store adds a line;
