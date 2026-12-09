@@ -1858,6 +1858,8 @@ mod crowd_5605;
 mod crowd_gate;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/form_walk_bodies.rs"]
+mod form_walk_bodies;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
