@@ -1149,6 +1149,13 @@ impl Forms {
         self.by_body.contains_key(&body) || self.waiting.contains_key(&body)
     }
 
+    /// The intent of `body`'s run in progress, if it has one (#6482: whether the run is still the one an intent
+    /// started).
+    pub fn run_intent(&self, body: Id) -> Option<Id> {
+        let run = self.by_body.get(&body)?;
+        self.runs.get(run).map(|fr| fr.intent.id)
+    }
+
     /// Whether form `form` of `node`'s kind `entry` is for those its `who` link names (`who: {link: t}`), takes down
     /// the actor's own link of that type, and `body`'s own run in progress is on `node` and links it so: a swing
     /// walked to and not yet sat in, whose `get_off` is the swinger's. Who may lets that body through ([`Forms::may_or_linking`]): its new act ends the run as any new act

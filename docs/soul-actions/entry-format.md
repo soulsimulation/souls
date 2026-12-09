@@ -803,8 +803,11 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat. Neither key is read by the engine yet: the Soul client reads both (#6477), and
-  the world keeping a part running is #6482.
+  starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  the role in its place and `while` holds, the world starts the act whenever the member does nothing else, ends it
+  when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
+  act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
+  world does not have its parts run yet.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the
