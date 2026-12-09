@@ -1036,9 +1036,9 @@ impl Controller {
 
     /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
     /// the driver holding all its locomotion (#7265: a passenger moving to the helm of the boat it sits in). It never
-    /// touches a surface on the way: its motion's owner stays a slot. The caller hands it in where it already is, as
-    /// seen in the new slot's frame, and glides it to its place there ([`Controller::glide`]): a body in a slot with a
-    /// glide is stepped along it each tick until it arrives. `support-not-slot` when it is in no slot.
+    /// touches a surface on the way: its motion's owner stays a slot. The caller first glides it, in the frame of the
+    /// slot it is in ([`Controller::glide`]: a body in a slot with a glide is stepped along it each tick until it
+    /// arrives), to where it is handed over. `support-not-slot` when it is in no slot.
     pub fn slot_over(
         &mut self,
         body: Id,

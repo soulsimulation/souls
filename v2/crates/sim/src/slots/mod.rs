@@ -772,11 +772,13 @@ pub struct Request<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     /// The sit or lie in progress; `in_slot` once its contact handed the body over; `from`, where the body stood
-    /// when the world began gliding it onto the seat (none with no glide).
+    /// when the world began gliding it onto the seat (none with no glide); `over`, the place of the same thing it
+    /// moves over from (#7265), still held, and its pose still in that place's frame, until contact hands it over.
     Lowering {
         instance: Instance,
         in_slot: bool,
         from: Option<Vec3>,
+        over: Option<Spot>,
     },
     /// In the slot, its legs held by a driver with no timer (none when another claim took them).
     Seated(Option<Driver>),
@@ -1466,7 +1468,14 @@ impl Slots {
         let key = self.by_body.remove(&body)?;
         self.rising.remove(&key);
         let under_way = match self.held.remove(&key)?.state {
-            State::Lowering { instance, .. } | State::Rising(instance) => Some(instance),
+            State::Lowering { instance, over, .. } => {
+                if let Some(left) = over {
+                    self.held.remove(&left);
+                    self.changed.push(left.0);
+                }
+                Some(instance)
+            }
+            State::Rising(instance) => Some(instance),
             State::Seated(_) => None,
         };
         self.changed.push(key.0);
@@ -1684,6 +1693,7 @@ impl Slots {
                     instance,
                     in_slot: false,
                     from,
+                    over: None,
                 },
             },
         );
@@ -1995,16 +2005,17 @@ impl Slots {
     }
 
     /// `r.body`, seated at `from`, moves over to place `spot` of seat `at`, another slot of the same thing (#7265): its
-    /// seated driver ends and the sit (or lie) move starts and claims the legs. The body is handed from slot to slot
-    /// where it already is, as seen in the new slot's frame, and the world glides it to its place there over the sit's
-    /// start-up, at a walk's pace at most ([`step_off_time`]): it never stands up, never touches a floor and never
-    /// appears anywhere. The place it left is released. The sit is measured from the place it takes. A place farther
-    /// than [`CLIMB_BOUND`] from the one it sits in is refused `out-of-reach`: a step over, never a walk. A way over
-    /// that passes a body (seated or standing) or anything but the thing's own boxes is refused as a sit's way is
-    /// (`place-way-taken`, or `place-way-crossing` while that body moves). From then on
-    /// it is a sit in its slot finishing (`in_slot`): cancelled, it stays seated where it now is (its glide runs on to
-    /// its place), or is handed onto the floor when another claim took its legs, as after any sit's contact, so it is
-    /// never left in a slot it does not hold. Refused, it stays seated where it was.
+    /// seated driver ends and the sit (or lie) move starts and claims the legs. The world glides the body, in the frame
+    /// of the place it sits in, to the place it takes, over the sit's start-up and at a walk's pace at most
+    /// ([`step_off_time`]); at the sit's contact it is handed from that slot to the new one, where it has arrived
+    /// ([`Slots::fire`]), and the place it left is given back. Until then that place stays its own (`over`), as the
+    /// world's tree has it: a restart in between seats it there again, its pose agreeing. It never stands up, never
+    /// touches a floor and never appears anywhere. The sit is measured from the place it takes. A place farther than
+    /// [`CLIMB_BOUND`] from the one it sits in, or on another floor, is refused `out-of-reach`: a step over, never a
+    /// walk. A way over that passes a body (seated or standing) or anything but the thing's own boxes is refused as a
+    /// sit's way is (`place-way-taken`, or `place-way-crossing` while that body moves). Cut before contact, it glides
+    /// back to the place it left and is seated there ([`Slots::back_over`]), or is handed onto the floor from there
+    /// when another claim took its legs. Refused, it stays seated where it was.
     #[allow(clippy::too_many_arguments)]
     fn move_over(
         &mut self,
@@ -2096,20 +2107,20 @@ impl Slots {
             return refuse(
                 "place-way-taken",
                 format!(
-                    "{} slot {}: something other than {} stands between it and the place it sits in; rise and walk \
-                     there",
+                    "{} slot {}: something other than {} stands between the place it sits in and the place it \
+                     takes; rise and walk there",
                     show(r.thing),
                     at.place.slot,
                     show(r.thing)
                 ),
             );
         }
-        // In the new slot's frame: where it sits now, and the place it glides to.
-        let start = at
+        // In the frame of the place it sits in: where it glides to, the place it takes. It stays in that frame, as
+        // the world's tree has it, until the sit's contact hands it over there.
+        let to = left
             .facing
-            .unrotate(here.minus(at.point).map_err(offset)?)
+            .unrotate(there.minus(left.point).map_err(offset)?)
             .map_err(offset)?;
-        let turn = at.turn(spot)?;
         // A step of metres is walked (#6823): the start-up lasts at least that long.
         let least = step_off_time(far);
         let paced =
@@ -2149,38 +2160,24 @@ impl Slots {
             .record(instance)
             .and_then(|m| m.ends.first().copied())
             .unwrap_or(now);
-        let frame = Frame {
-            node: r.thing,
-            slot: Some(at.place.slot),
-        };
-        // Its stance first: a refusal there leaves it where it was, in its old seat.
-        let back = c.body(r.body).map(|b| b.pose);
-        let handed = c.set(r.body, d, Part::Stance(r.stance)).and_then(|()| {
-            c.slot_over(r.body, d, frame, start, turn, now)?;
+        let glided = c.set(r.body, d, Part::Stance(r.stance)).and_then(|()| {
             c.glide(
                 r.body,
                 crate::controller::Glide {
-                    to: at.spot(spot),
+                    to,
                     from_at: now,
                     by,
                     land: None,
                 },
             )
         });
-        if let Err(e) = handed {
-            // Handed back where it was, if it had been handed over, so it is held where it is posed.
-            if let Some(p) = back
-                && c.body(r.body).is_some_and(|b| b.pose.frame != p.frame)
-            {
-                let _ = c.slot_over(r.body, d, p.frame, p.position, p.orientation, now);
-            }
+        if let Err(e) = glided {
             moves.cancel(c, due, instance, now, lit(e.name));
             self.sit_still(c, from);
             return Err(e);
         }
-        let o = at.facing.rotate(at.spot(spot)).map_err(offset)?;
-        c.mark_held(r.body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
-        self.release(from);
+        // The place it leaves stays its own until contact: its legs are the sit's now.
+        self.set(from, State::Seated(None));
         self.held.insert(
             key,
             Hold {
@@ -2188,8 +2185,9 @@ impl Slots {
                 stance: r.stance,
                 state: State::Lowering {
                     instance,
-                    in_slot: true,
+                    in_slot: false,
                     from: None,
+                    over: Some(from),
                 },
             },
         );
@@ -2257,6 +2255,39 @@ impl Slots {
         let key = *self.by_body.get(&body)?;
         let seated = matches!(self.held.get(&key)?.state, State::Seated(_));
         (seated && !self.runs.contains_key(&seat_of(key))).then_some(seat_of(key))
+    }
+
+    /// A move over from `left` to `key` that ends before its contact (#7265): the place it was moving to is given
+    /// back, the body is held at `left` again, seated with no timer if it can be, and glides back to its place there
+    /// in that frame, which it never left.
+    fn back_over(&mut self, c: &mut Controller, key: Spot, left: Spot, now: Micros) {
+        let Some(h) = self.held.remove(&key) else {
+            return;
+        };
+        self.changed.push(key.0);
+        self.by_body.insert(h.body, left);
+        self.sit_still(c, left);
+        if let Some(at) = self.places.get(&seat_of(left)) {
+            let to = at.spot(left.2);
+            let far = c
+                .body(h.body)
+                .map(|b| {
+                    b.pose
+                        .position
+                        .minus(to)
+                        .map_or(0, |d| d.x.abs().max(d.z.abs()))
+                })
+                .unwrap_or(0);
+            let _ = c.glide(
+                h.body,
+                crate::controller::Glide {
+                    to,
+                    from_at: now,
+                    by: now + step_off_time(far),
+                    land: None,
+                },
+            );
+        }
     }
 
     /// The body stays in the slot with no move: a driver with no timer holds its legs and its stance, if it can.
@@ -2345,8 +2376,52 @@ impl Slots {
         }
         let (body, now) = (hold.body, t.due);
         let handed = match (&fired, hold.state) {
-            // Moved over from another place of its thing (#7265): handed in at its start, it is in the slot already.
-            (Fired::Phase { phase: 1, .. }, State::Lowering { in_slot: true, .. }) => None,
+            // Moving over from another place of its thing (#7265): handed from that slot to this one where it has
+            // glided to, and the place it left given back.
+            (
+                Fired::Phase { phase: 1, .. },
+                State::Lowering {
+                    over: Some(left), ..
+                },
+            ) => {
+                let d = moves.driver(instance).unwrap_or(0);
+                let h = at.turn(key.2).and_then(|turn| {
+                    c.slot_over(
+                        body,
+                        d,
+                        Frame {
+                            node: key.0,
+                            slot: Some(key.1),
+                        },
+                        at.spot(key.2),
+                        turn,
+                        now,
+                    )
+                });
+                match &h {
+                    Ok(_) => {
+                        if let Ok(o) = at.facing.rotate(at.spot(key.2)) {
+                            c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+                        }
+                        self.held.remove(&left);
+                        self.changed.push(left.0);
+                        self.set(
+                            key,
+                            State::Lowering {
+                                instance,
+                                in_slot: true,
+                                from: None,
+                                over: None,
+                            },
+                        );
+                    }
+                    Err(r) => {
+                        moves.cancel(c, due, instance, now, lit(r.name));
+                        self.back_over(c, key, left, now);
+                    }
+                }
+                Some(h)
+            }
             (Fired::Phase { phase: 1, .. }, State::Lowering { .. }) => {
                 let d = moves.driver(instance).unwrap_or(0);
                 let h = hand_in(c, &at, key, body, d, now)
@@ -2358,6 +2433,7 @@ impl Slots {
                             instance,
                             in_slot: true,
                             from: None,
+                            over: None,
                         },
                     ),
                     // Refused into the slot (E11c review): the sit ends by that name and the seat is given back, so
@@ -2458,6 +2534,17 @@ impl Slots {
         start: Micros,
         now: Micros,
     ) -> Option<R<HandOff>> {
+        // A move over cut before contact (#7265): back to the place it left, which it still holds.
+        if let State::Lowering {
+            in_slot: false,
+            over: Some(left),
+            ..
+        } = state
+        {
+            self.back_over(c, key, left, now);
+            let at = self.places.get(&seat_of(left))?.clone();
+            return self.give_way(c, &at, floors, left, now);
+        }
         if let State::Lowering {
             in_slot: false,
             from,
