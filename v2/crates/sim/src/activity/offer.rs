@@ -133,6 +133,9 @@ pub(super) struct Offers {
     pub(super) timers: BTreeMap<Id, Id>,
     /// Why each waiting pair's last start was refused, by its activity: said when a member asks it to act.
     pub(super) why: BTreeMap<Id, Refusal>,
+    /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
+    /// answer to one is refused `kind-withdrawn`.
+    pub(super) withdrawn: BTreeSet<Id>,
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -344,9 +347,28 @@ impl Activities {
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
+        if self.offers.withdrawn.contains(&offer) {
+            return refuse(
+                "kind-withdrawn",
+                format!(
+                    "{} ended: its kind was withdrawn (a creator undid its definition)",
+                    show(offer)
+                ),
+            );
+        }
         let Some(o) = self.offers.open.get(&offer) else {
             return refuse("offer-missing", show(offer));
         };
+        // Withdrawn at a commit earlier in this tick, its offers not yet ended ([`Activities::end_withdrawn_offers`]).
+        if self.withdrawn.contains(&o.kind) {
+            return refuse(
+                "kind-withdrawn",
+                format!(
+                    "{} ended: its kind was withdrawn (a creator undid its definition)",
+                    show(offer)
+                ),
+            );
+        }
         if !o.asked.contains(&body) {
             return refuse("not-asked", show(body));
         }
@@ -879,6 +901,55 @@ impl Activities {
         } else {
             self.lapse_offer(tree, target, t.due)
         })
+    }
+
+    /// #7343: whether an open offer of a withdrawn kind is still to be ended ([`Activities::end_withdrawn_offers`]).
+    pub fn offers_withdrawing(&self) -> bool {
+        self.offers
+            .open
+            .values()
+            .any(|o| self.withdrawn.contains(&o.kind))
+    }
+
+    /// #7343: each open offer of a withdrawn kind ends now, not at its lapse: no answer to it is taken again (refused
+    /// `kind-withdrawn`), so neither a give nor a later accept's new pair is made of a kind the world no longer knows.
+    /// One with its own node still live is told by that node's end ([`Activities::end_withdrawn`]); any other is told
+    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`].
+    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, due: &mut DueList, at: Micros) {
+        let ended: Vec<Id> = self
+            .offers
+            .open
+            .iter()
+            .filter(|(_, o)| self.withdrawn.contains(&o.kind))
+            .map(|(id, _)| *id)
+            .collect();
+        for offer in ended {
+            let Some(o) = self.offers.open.remove(&offer) else {
+                continue;
+            };
+            self.offers.timers.remove(&o.timer);
+            due.cancel((o.expires, o.timer));
+            self.offers.withdrawn.insert(offer);
+            if self.live.contains_key(&offer) {
+                continue;
+            }
+            let fields = BTreeMap::from([
+                (1, offer.to_value()),
+                (2, Value::Text(name(super::KIND_WITHDRAWN))),
+            ]);
+            let by = (at, Actor::World, Cause::World);
+            if let Err(r) = self.emit(
+                tree,
+                o.place,
+                o.audience,
+                by,
+                super::ENDED,
+                fields,
+                Vec::new(),
+            ) {
+                eprintln!("a withdrawn offer's end was not told: {r}");
+            }
+        }
     }
 
     fn lapse_offer(&mut self, tree: &mut Tree, offer: Id, now: Micros) -> R<()> {
