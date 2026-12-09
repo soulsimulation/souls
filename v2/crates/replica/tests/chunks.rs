@@ -167,6 +167,40 @@ impl World {
         }
     }
 
+    /// How many levels of chunks the ground lists: 0 when it lists its children.
+    fn ground_levels(&self) -> usize {
+        let whole = self.replica.tree().seal_whole().unwrap();
+        let by_hash: BTreeMap<Vec<u8>, &Vec<u8>> =
+            whole.nodes.iter().map(|(h, b)| (h.to_bytes(), b)).collect();
+        // The first hash a record lists, if any.
+        let first = |bytes: &[u8]| -> Option<Vec<u8>> {
+            let Value::Map(m) = replica::encode::decode(bytes).unwrap().value else {
+                panic!("a record is a map")
+            };
+            match m.get(&10) {
+                Some(Value::Array(a)) => match a.first() {
+                    Some(Value::Bytes(b)) => Some(b.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let (mut levels, mut bytes) = (0, self.ground_record());
+        loop {
+            let Some(h) = first(&bytes) else {
+                return levels;
+            };
+            let next = by_hash[&h].clone();
+            let Value::Map(m) = replica::encode::decode(&next).unwrap().value else {
+                panic!("a record is a map")
+            };
+            if m.contains_key(&1) {
+                return levels;
+            }
+            (levels, bytes) = (levels + 1, next);
+        }
+    }
+
     /// A checkpoint's records read the tree back, chunks and all, to the same hashes and the same children.
     fn reads_back(&self) {
         let whole = self.replica.tree().seal_whole().unwrap();
@@ -252,8 +286,12 @@ fn a_child_joining_or_leaving_mid_list_re_sends_its_chunk_not_every_chunk_after_
 #[test]
 fn a_list_crosses_64_both_ways_grows_two_levels_and_empties_its_last_chunk() {
     let mut w = World::new((0..CHUNK as u64).map(|k| 1_000 + k));
-    let flat = w.ground_lists();
-    assert_eq!(flat, CHUNK, "at {CHUNK} children the ground lists them");
+    assert_eq!(
+        w.ground_lists(),
+        CHUNK,
+        "at {CHUNK} children the ground lists them"
+    );
+    assert_eq!(w.ground_levels(), 0);
     let at_64 = w.ground_record();
     // Over 64: chunks; back to 64: the same record and hash as before.
     let extra = w.id(5_000);
@@ -271,6 +309,7 @@ fn a_list_crosses_64_both_ways_grows_two_levels_and_empties_its_last_chunk() {
     }
     w.follow();
     assert!(w.ground_lists() <= CHUNK);
+    assert_eq!(w.ground_levels(), 2, "chunks of chunks");
     w.reads_back();
     // One leaving and one joining in the middle of two levels: the root, the ground, two levels of chunks.
     let mid = w.id(10_000 + 45 * CHUNK as u64);
@@ -291,4 +330,39 @@ fn a_list_crosses_64_both_ways_grows_two_levels_and_empties_its_last_chunk() {
     assert_eq!(w.ground_lists(), CHUNK);
     assert_eq!(w.ground_record(), at_64, "the ground's record at 64 again");
     w.reads_back();
+}
+
+/// A cut that moves (#6689 review) shifts every later chunk one place among its node's chunks, unchanged: the world's
+/// records still serve each, however many seals later, so a new follower syncs the whole ground.
+#[test]
+fn a_chunk_one_place_over_is_still_served_to_a_new_follower() {
+    let mut w = World::new((0..2_226u64).map(|k| 1_000 + 2 * k));
+    let mut lists = w.ground_lists();
+    let mut moved = false;
+    for k in 1..400u64 {
+        w.remove(w.id(1_000 + 2 * k));
+        w.follow();
+        moved = w.ground_lists() != lists;
+        if moved {
+            break;
+        }
+        lists = w.ground_lists();
+    }
+    assert!(moved, "a cut moved");
+    // Seals with nothing changed, past the window replaced records are kept for.
+    for _ in 0..(replica::sync::SMALL_SEALS + 2) {
+        let sealed = w.replica.tree_for_seal().seal().unwrap();
+        w.records.keep(&sealed);
+    }
+    let mut fresh = Copy::default();
+    let s = fresh
+        .sync(
+            &[w.root],
+            &mut Served {
+                tree: w.replica.tree(),
+                records: &w.records,
+            },
+        )
+        .unwrap();
+    assert!(s.fetched > 2_000, "{} records", s.fetched);
 }

@@ -71,7 +71,8 @@ type Bigs = BTreeMap<u64, Hash>;
 /// A node lists at most this many child hashes (field 10) (#6675): a node with more lists the hashes of chunk
 /// records instead, each `{5: audience, 10: [hash, ...]}` holding the next run of about this many ([`cuts`]), in id
 /// order, and chunks of chunks past this many chunks. One child that moves changes its chunk's record, not a list of
-/// every sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
+/// every sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.5 KB (at most 9 KB), not
+/// 80 KB.
 pub const CHUNK: usize = 64;
 
 /// Whether a new tree chunks its child lists ([`CHUNK`]). Off until every client a world serves reads chunk records:
