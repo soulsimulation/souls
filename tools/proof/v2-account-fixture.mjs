@@ -24,7 +24,7 @@ export function verifyAccountArtifacts(checkout, pin) {
   const changed=execFileSync('git',['-C',checkout,'diff','--name-only',manifest.sourceHead,'HEAD'],{encoding:'utf8'}).trim().split('\n').filter(Boolean);
   if (changed.some(path=>!proofFiles.has(path))) fail('artifact-source-difference');
   for (const [path,expected] of Object.entries(manifest.source)) if(hash(readFileSync(inside(checkout,path)))!==expected) fail('artifact-source');
-  for (const required of ['v2/crates/directoryd/src/pairing/account.rs','v2/crates/gatewayd/src/control.rs','v2/web/src/pairing/card.ts','v2/client/src/account/account.mjs']) if(!manifest.source[required]) fail('artifact-source-missing');
+  for (const required of ['v2/crates/directoryd/src/pairing/account.rs','v2/crates/gatewayd/src/control.rs','v2/web/src/pairing/card.ts','v2/client/release.json']) if(!manifest.source[required]) fail('artifact-source-missing');
   for (const name of ['directoryd','gatewayd']) {
     const binary=manifest.bins?.[name];
     if (!binary || basename(binary.path)!==name || hash(readFileSync(inside(checkout,binary.path)))!==binary.hash) fail('binary');
