@@ -6130,7 +6130,9 @@ impl Engine {
         node: Id,
         goal: Vec3,
     ) -> Option<Vec3> {
+        eprintln!("DBG7181 ask {} body {} goal {goal:?} marked {:?}", show(intent), show(body), self.marked.get(&intent).map(|x| show(*x)));
         let a = *self.marked.get(&intent)?;
+        eprintln!("DBG7181 carry {:?}", self.carries.get(&a).map(|k| (k.ground == node, k.lowering(), k.lifting(), k.track.last().map(|t| t.1))));
         let carry = self
             .carries
             .get(&a)
@@ -6154,6 +6156,7 @@ impl Engine {
                 carrier.feet.z - at.z + to.z,
             );
             let ground = |p: Vec3| way_is_ground(c, town, node, *end, p, p);
+            eprintln!("DBG7181 end {k} {} place {place:?} ground {}", show(*end), ground(place));
             if ground(place) {
                 continue;
             }
