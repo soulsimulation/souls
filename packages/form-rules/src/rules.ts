@@ -342,10 +342,11 @@ export function decide(input: Input): Verdict {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
-      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it
-      // (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
+      // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
+      // #7272): it is where it is.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && typeof def.posture === 'string' && seatsOnce(form) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -763,6 +764,29 @@ export function crossing(def: Bounds, stored: unknown, level: { at_least?: Int; 
 }
 // timed:end
 
+/** The step by which `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step, when that
+ *  is a sit or a lie (worldd `seats_once`, #7193); else null. */
+function seatsOnce(form: Form | undefined): string | null {
+  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
+ *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
+ *  step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+ *  `posture` field (`sit`, `lie` or `stand`, as the world states its stance there), or, with none, the slot's own
+ *  posture (D8). A body held standing is never already seated or laid. A seat held in another posture is not the
+ *  act's own, so the pick goes on to a free one, as the world's does. The world admits that act (its needs are met)
+ *  and then refuses its walk to another seat of the same thing at run time, `resource-held`, because the body's hold
+ *  on the seat it is in keeps its legs; these rules read needs, not the world's holds, so they answer yes there. With
+ *  no seat free they refuse `slot_taken` (need -1), their name for the world's `place.none-free` (#3802). */
+export function heldAsAsked(form: Form | undefined, def: { posture?: string } | undefined, body: Node | undefined): boolean {
+  const step = seatsOnce(form);
+  if (step === null || typeof def?.posture !== 'string') return false;
+  const held = typeof body?.fields?.posture === 'string' ? body.fields.posture : def.posture;
+  return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
+}
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -779,12 +803,6 @@ export type WhoVerdict =
   | { verdict: 'unknown'; who: unknown; node: string; link: string; read: Read[] };
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
-/** Whether `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so
- *  a body already in the slot it takes is where it would be (worldd `seats_once`, #7193). */
-export function seatsOnce(form: Form | undefined): boolean {
-  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
-  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie');
-}
 
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
  *  takes, or that an effect reparents the actor into (worldd `selects_body_slot`, #3802). */
@@ -816,7 +834,7 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
     const own = Object.keys(entry.slots ?? {}).find((name) => {
       const d = entry.slots![name], list = self.slots?.[name];
-      return seatsOnce(form) && d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+      return heldAsAsked(form, d, actor) && d.admits === 'body' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
     });
     if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
