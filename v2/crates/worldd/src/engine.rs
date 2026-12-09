@@ -1996,7 +1996,9 @@ impl Engine {
                 if !in_way.is_empty() {
                     let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
                     let why = "souls:partner-left";
-                    self.say_waiting(&mut tree, activity, why, Some(a.body), in_way, w);
+                    let load = self.carries.get(&activity).map_or(activity, |c| c.board);
+                    let who = (Some(a.body), None);
+                    self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
                     self.leave_waits.insert(a.id, activity);
                     self.hold(activity, a);
                     self.collect(Some((a.id, a.soul)));
@@ -2005,7 +2007,7 @@ impl Engine {
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
-                self.carrier_leaves(&mut tree, activity, a.body, now, (a.id, a.soul))?;
+                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul))?;
                 // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).
                 let lone = self
                     .activities
@@ -2873,37 +2875,90 @@ impl Engine {
         if in_way.is_empty() {
             return Some(carry);
         }
-        let activity = carry.activity;
+        let (activity, load) = (carry.activity, carry.board);
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
-        self.say_waiting(tree, activity, why, None, in_way, by);
+        self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
         None
     }
 
-    /// Says on crew `activity` that its load is kept held, as breaking off its carry (`why`, by `leaver` when a member's
-    /// leave) would set it down on the bodies `in_way` (#7250, #7259: `souls:set-down-waiting`), unless the world last
-    /// said so of the same bodies. A word not said is logged and changes nothing else.
+    /// A carry broken off as a carrier is gone from the world (`why`, #7270): nobody holds that end, so it is never
+    /// kept while it could come down. Straight down when no body outside the crew is there ([`Engine::release_onto`]);
+    /// else on the nearest clear ground beside it ([`Carry::clear_aside`]: no body in it and no fixed box over it), the
+    /// world saying why on the crew with where ([`Engine::say_waiting`]). The carry is handed back to be broken off.
+    /// With no clear ground within the load's own length it stays where it is, unsupported, kept as
+    /// [`Engine::kept_over`] keeps one, and the world says so by name (`carry.no-clear-ground`, once): None.
+    fn gone_down(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        mut carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+    ) -> Option<Carry> {
+        let from = here.map(|h| h.0);
+        let in_way = self.release_onto(c, &carry, from);
+        if in_way.is_empty() {
+            return Some(carry);
+        }
+        let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
+        let holders: Vec<Id> = self
+            .activities
+            .members(activity)
+            .map(|m| m.iter().map(|m| m.body).collect())
+            .unwrap_or_default();
+        let fixed = Fixed::of(tree, ground).ok();
+        let clear = |q: &sim::activity::carry::Quad| under(c, ground, q, &holders).is_empty();
+        match carry.clear_aside(from, fixed.as_ref(), clear) {
+            Ok(Some(d)) => {
+                carry.aside = Some(d);
+                self.say_waiting(tree, (activity, load), why, (None, Some(d)), in_way, by);
+                Some(carry)
+            }
+            _ => {
+                if !self.kept.contains_key(&activity) {
+                    eprintln!(
+                        "worldd: carry.no-clear-ground: {} stays where it is, unsupported: {} stand{} where it would \
+                         come down and no ground beside it within its own length is clear",
+                        show(load),
+                        named(tree, &in_way),
+                        if in_way.len() == 1 { "s" } else { "" },
+                    );
+                }
+                self.carries.insert(activity, carry);
+                self.kept.insert(activity, (why, here));
+                self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
+                None
+            }
+        }
+    }
+
+    /// Says on crew `activity` that its `load` is kept held, as breaking off its carry (`why`, by `leaver` when a
+    /// member's leave) would set it down on the bodies `in_way` (#7250, #7259: `souls:set-down-waiting`), or (#7270) is
+    /// set down `aside` of them, unless the world last said so of the same bodies. A word not said is logged and
+    /// changes nothing else.
+    #[allow(clippy::too_many_arguments)]
     fn say_waiting(
         &mut self,
         tree: &mut Tree,
-        activity: Id,
+        (activity, load): (Id, Id),
         why: &'static str,
-        leaver: Option<Id>,
+        (leaver, aside): (Option<Id>, Option<[i64; 2]>),
         in_way: BTreeSet<Id>,
         by: (Micros, Actor, Cause),
     ) {
-        if self.waiting_said.get(&activity) == Some(&in_way) {
+        if aside.is_none() && self.waiting_said.get(&activity) == Some(&in_way) {
             return;
         }
-        if let Some(load) = self.carries.get(&activity).map(|c| c.board) {
-            let e = &mut self.activities;
-            e.next = tree.next();
-            if let Err(r) = e.set_down_waiting(tree, activity, load, why, leaver, &in_way, by) {
-                eprintln!(
-                    "worldd: why {} keeps holding was not said: {r}",
-                    show(activity)
-                );
-            }
+        let e = &mut self.activities;
+        e.next = tree.next();
+        let what = (leaver, aside);
+        if let Err(r) = e.set_down_waiting(tree, activity, load, why, what, &in_way, by) {
+            eprintln!(
+                "worldd: why {} keeps holding was not said: {r}",
+                show(activity)
+            );
         }
         self.waiting_said.insert(activity, in_way);
     }
@@ -2912,8 +2967,10 @@ impl Engine {
     /// written: a carry it is in breaks off, its load set down where it is (`souls:partner-left`, 0.135 C3), unless
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
     /// empty and the world says so (`souls:carry-going-on`, `souls:carrier-left`).
+    #[allow(clippy::too_many_arguments)]
     fn carrier_leaves(
         &mut self,
+        c: &Controller,
         tree: &mut Tree,
         activity: Id,
         body: Id,
@@ -2986,8 +3043,15 @@ impl Engine {
             }
             return Ok(());
         }
-        if let Err(r) = self.broke_off(&mut carry, tree, now, None, "souls:partner-left", Some(by))
-        {
+        // #7270: never onto a body outside the crew (a leave was judged before it, #7250; a retire or a Soul gone is
+        // set down beside it, [`Engine::gone_down`]).
+        let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
+        let why = "souls:partner-left";
+        let here = self.kept.get(&activity).and_then(|k| k.1);
+        let Some(mut carry) = self.gone_down(c, tree, carry, here, why, w) else {
+            return Ok(());
+        };
+        if let Err(r) = self.broke_off(&mut carry, tree, now, here, why, Some(by)) {
             self.unhold(activity);
             return Err(r);
         }
@@ -3440,12 +3504,14 @@ impl Engine {
                     // #7259: never onto a body outside the crew: kept held while one stands there. A carrier gone from
                     // the world leaves nobody holding its end: that carry is not kept.
                     let world = (now, Actor::World, Cause::World);
-                    let mut carry = match keep {
-                        true => match self.kept_over(c, tr, carry, None, why, world) {
-                            Some(carry) => carry,
-                            None => continue,
-                        },
-                        false => carry,
+                    // #7270: a carrier gone is never kept while the load can come down: on clear ground beside.
+                    let kept_here = self.kept.get(&a).and_then(|k| k.1);
+                    let kept = match keep {
+                        true => self.kept_over(c, tr, carry, None, why, world),
+                        false => self.gone_down(c, tr, carry, kept_here, why, world),
+                    };
+                    let Some(mut carry) = kept else {
+                        continue;
                     };
                     let off = offs.remove(&a);
                     let more = off.map_or_else(BTreeMap::new, |(o, t)| off_fields(&o, t));
@@ -4183,7 +4249,7 @@ impl Engine {
             if !member {
                 continue;
             }
-            if let Err(r) = self.carrier_leaves(&mut tree, activity, body, now, (intent, soul)) {
+            if let Err(r) = self.carrier_leaves(c, &mut tree, activity, body, now, (intent, soul)) {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
             self.activities.next = tree.next();
@@ -4372,7 +4438,8 @@ impl Engine {
                 || self.raising.contains_key(&activity)
                 || self.raise_parked(activity);
             if carried
-                && let Err(r) = self.carrier_leaves(tree, activity, m.body, now, (m.intent, soul))
+                && let Err(r) =
+                    self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
             {
                 eprintln!(
                     "worldd: gone {} not let go of {}: {r}",

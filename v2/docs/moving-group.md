@@ -128,8 +128,12 @@ not wait. The break-offs the world starts itself are judged the same way (#7259)
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
-A carrier gone from the world (a retire, a Soul whose client is gone) is not kept: nobody holds its end, so its load
-comes down where it is, as before. Each time a carry is kept, the world says why on the
+A carrier gone from the world (a retire, a Soul whose client is gone) is not kept while its load can come down:
+nobody holds its end (#7270). With a body outside the crew where it would land, it is set down on the nearest clear
+ground beside: no body in it and no fixed box over it, searched outward from there in rings 100 mm apart out to the
+load's own length; the world says why and how far aside. With no such ground it stays where it is, unsupported, judged
+again each tick, and the world says so by name (`carry.no-clear-ground`). Each time a carry is kept, the world says why
+on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
 leave), again only when who stands there changes.
 

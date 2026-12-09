@@ -482,55 +482,72 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     }
 }
 
-/// A post 300 mm square and 2 m tall, with no roles: something a carrier can be held up against.
-fn post_entry() -> json::Value {
-    json::parse(
-        r#"{
-      "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
-      "geometry":{"bounds_mm":[300,2000,300],"solids_mm":[[0,0,150,150,0,0,2000]]}
-    }"#,
-    )
+/// A fixed box with no roles, `half` its half-extents on the plan and 2 m tall (mm): a post, a wall.
+fn box_entry(name: &str, half: [i64; 2]) -> json::Value {
+    let [x, z] = half;
+    json::parse(&format!(
+        r#"{{
+      "format":"souls-entry/1", "kind":"test:{name}", "owner":"thing",
+      "geometry":{{"bounds_mm":[{},2000,{}],"solids_mm":[[0,0,{x},{z},0,0,2000]]}}
+    }}"#,
+        2 * x,
+        2 * z
+    ))
     .unwrap()
 }
 
-/// `text`'s world with a post standing at `at` (the open ground's frame, µm), its entry written beside the others.
-fn with_post(d: &Path, text: String, at: Vec3) -> String {
-    std::fs::write(d.join("entries/post.json"), post_entry().to_json()).unwrap();
+/// `text`'s world with each box `(name, middle, half)` standing there (the open ground's frame, µm; half-extents mm),
+/// its entry written beside the others.
+fn with_boxes(d: &Path, text: String, boxes: &[(&str, Vec3, [i64; 2])]) -> String {
     let mut f = json::parse(&text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
     };
     let num = |n: i64| json::Value::Int(i128::from(n));
-    for (key, value) in top.iter_mut() {
-        if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
-            kinds.push(
-                json::parse(&format!(
-                    r#"{{"ref":"post@1","hash":"{}","name":"test:post","form":"point"}}"#,
-                    replica::encode::to_hex(&replica::ids::sha256(b"post@1"))
-                ))
-                .unwrap(),
-            );
-        }
-        if let ("things", json::Value::Arr(things)) = (key.as_str(), value) {
-            things.push(json::Value::Obj(vec![
-                ("id".into(), json::Value::s("post")),
-                ("ref".into(), json::Value::s("post@1")),
-                ("def".into(), json::Value::s("post@1")),
-                ("parent".into(), json::Value::Null),
-                (
-                    "pose".into(),
-                    json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec()),
-                ),
-                ("scale_ppm".into(), num(1_000_000)),
-                ("name".into(), json::Value::s("post")),
-                (
-                    "solids".into(),
-                    json::parse("[[0,0,150,150,0,0,2000,5,0]]").unwrap(),
-                ),
-            ]));
+    for (name, at, half) in boxes {
+        std::fs::write(
+            d.join(format!("entries/{name}.json")),
+            box_entry(name, *half).to_json(),
+        )
+        .unwrap();
+        let r = format!("{name}@1");
+        for (key, value) in top.iter_mut() {
+            if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
+                kinds.push(
+                    json::parse(&format!(
+                        r#"{{"ref":"{r}","hash":"{}","name":"test:{name}","form":"point"}}"#,
+                        replica::encode::to_hex(&replica::ids::sha256(r.as_bytes()))
+                    ))
+                    .unwrap(),
+                );
+            }
+            if let ("things", json::Value::Arr(things)) = (key.as_str(), value) {
+                things.push(json::Value::Obj(vec![
+                    ("id".into(), json::Value::s(name)),
+                    ("ref".into(), json::Value::s(&r)),
+                    ("def".into(), json::Value::s(&r)),
+                    ("parent".into(), json::Value::Null),
+                    (
+                        "pose".into(),
+                        json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec()),
+                    ),
+                    ("scale_ppm".into(), num(1_000_000)),
+                    ("name".into(), json::Value::s(name)),
+                    (
+                        "solids".into(),
+                        json::parse(&format!("[[0,0,{},{},0,0,2000,5,0]]", half[0], half[1]))
+                            .unwrap(),
+                    ),
+                ]));
+            }
         }
     }
     f.to_json()
+}
+
+/// `text`'s world with a post 300 mm square standing at `at`: something a carrier can be held up against.
+fn with_post(d: &Path, text: String, at: Vec3) -> String {
+    with_boxes(d, text, &[("post", at, [150, 150])])
 }
 
 /// #7259: a load the world sets down as its carriers walk apart. The back is held up by a post while the front's walk is
@@ -645,4 +662,185 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
             c.at(hand)
         );
     }
+}
+
+/// `text`'s world with thing `id` lying at `at` instead (the open ground's frame, µm).
+fn moved(text: String, id: &str, at: Vec3) -> String {
+    let mut f = json::parse(&text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let num = |n: i64| json::Value::Int(i128::from(n));
+    for (key, value) in top.iter_mut() {
+        let ("things", json::Value::Arr(things)) = (key.as_str(), value) else {
+            continue;
+        };
+        for t in things {
+            let json::Value::Obj(fields) = t else {
+                continue;
+            };
+            if !fields
+                .iter()
+                .any(|(k, v)| k == "id" && *v == json::Value::s(id))
+            {
+                continue;
+            }
+            for (k, v) in fields.iter_mut() {
+                if k == "pose" {
+                    *v = json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec());
+                }
+            }
+        }
+    }
+    f.to_json()
+}
+
+/// The middle between two bodies on the plan.
+fn middle_of(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
+}
+
+/// The world's `souls:set-down-waiting` words since part `first`.
+fn waiting_words(c: &Case, first: usize) -> Vec<replica::effects::Event> {
+    logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+        .cloned()
+        .collect()
+}
+
+/// #7270: a carrier gone from the world (a retire) leaves nobody holding its end, so its load is never kept while it
+/// can come down: with a stranger standing where it would land, it is set down on the nearest clear ground beside, the
+/// world saying why on the crew (`souls:set-down-waiting`, `edit.would-bury`, `souls:partner-left`, the stranger, and how
+/// far aside). It lands clear of every body, and the stranger is not moved. Before #7270 it came down on the stranger.
+#[test]
+fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
+    let mut c = Case::new("gone-beside");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    let middle = middle_of(c.at(0), c.at(1));
+    c.walk(2, middle);
+    let stood = c.at(2);
+    assert!(
+        under(stood, middle),
+        "the stranger stands under the held load: {stood:?}, middle {middle:?}"
+    );
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let first = logged(&c.w).len();
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let said = waiting_words(&c, first);
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    let said = &said[0];
+    assert_eq!(
+        said.fields.get(&1),
+        Some(&crew.to_value()),
+        "on the crew: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&3),
+        Some(&Value::Bytes(b"edit.would-bury".to_vec())),
+        "by the safety rule's name: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&4),
+        Some(&Value::Text(Name::new("souls:partner-left").unwrap())),
+        "naming the break-off: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&5),
+        Some(&Value::Array(vec![stranger.to_value()])),
+        "naming who stands in the way: {said:?}"
+    );
+    assert!(
+        said.fields.contains_key(&7),
+        "saying how far aside: {said:?}"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    for hand in [0, 2] {
+        assert!(
+            !under(c.at(hand), rest),
+            "the load came down on body {hand}: {:?}, load {rest:?}",
+            c.at(hand)
+        );
+    }
+}
+
+/// #7270: with no clear ground beside within the load's own length (walls close round it, a stranger under it), a load
+/// whose carrier is gone from the world stays where it is, unsupported: the world says so by name
+/// (`carry.no-clear-ground`) and goes on, another Soul's walk taken and done.
+#[test]
+fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
+    // The crate lies 6 m east of where the other cases have it, so the walls are clear of where the Souls first stand.
+    let at = p(6 * M, 8 * M);
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places();
+    let (r, mm) = (sim::ground::HUMAN_RADIUS, 1000);
+    // A body under the crate's middle (600 x 2000 mm) stops a load set aside less than 300 + r mm across it or 1000 + r
+    // along it; the walls' inner edges stop it 100 mm before that, and their outer edges past the crate's own length. A
+    // gap in the west wall at each carrier's place to walk in by.
+    let (ix, iz, out) = (500 + r, 1900 + r, 3300);
+    assert!(
+        front.max(-back) / mm + r + 60 < iz,
+        "the carriers' places fit inside the pen"
+    );
+    let gap = r + 60 + 50;
+    let (lo, hi) = (back.min(front) / mm, back.max(front) / mm);
+    let wall = |x0: i64, x1: i64, z0: i64, z1: i64| {
+        (
+            Vec3::new(at.x + (x0 + x1) / 2 * mm, 0, at.z + (z0 + z1) / 2 * mm),
+            [(x1 - x0) / 2, (z1 - z0) / 2],
+        )
+    };
+    let walls = [
+        ("east", wall(ix, out, -out, out)),
+        ("north", wall(-ix, ix, iz, out)),
+        ("south", wall(-ix, ix, -out, -iz)),
+        ("west-a", wall(-out, -ix, -out, lo - gap)),
+        ("west-b", wall(-out, -ix, lo + gap, hi - gap)),
+        ("west-c", wall(-out, -ix, hi + gap, out)),
+    ];
+    let boxes: Vec<_> = walls.iter().map(|(n, (m, h))| (*n, *m, *h)).collect();
+    let mut c = Case::new_with("no-clear", |d, text| {
+        with_boxes(d, moved(text, "crate", at), &boxes)
+    });
+    c.crew("crate", at, &crate_entry());
+    let middle = middle_of(c.at(0), c.at(1));
+    c.walk(2, middle);
+    assert!(
+        under(c.at(2), middle),
+        "the stranger stands under the held load"
+    );
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    assert!(said.contains("unsupported"), "named, and why: {said}");
+    std::thread::sleep(Duration::from_secs(1));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "the load stays where it is");
+    // The world goes on: the stranger walks out of the pen by the gone back's gap, and its walk is done.
+    let out_by = Vec3::new(at.x - 4 * M, 0, at.z + back);
+    let got = c.aim(2, out_by);
+    assert_eq!(
+        got.kind, 1,
+        "the stranger's walk is taken and done: {got:?}"
+    );
 }

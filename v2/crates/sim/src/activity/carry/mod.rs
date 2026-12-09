@@ -1646,6 +1646,10 @@ pub struct Carry {
     /// it only by their common motion and it is never re-centred on them ([`Carry::node_at`]). None: the node between
     /// them (a lift's, an unseat's).
     pub held: Option<(Vec3, Quat)>,
+    /// How far aside of straight down its next break-off sets the load down, on the plan, µm (#7270: a carrier gone
+    /// from the world, its load set down on the nearest clear ground, [`Carry::clear_aside`]). Taken by that
+    /// break-off's track: the node goes down and across to it together.
+    pub aside: Option<Xz>,
 }
 
 /// How far the carriers may drift from their span at the lift before the carry breaks off, µm (0.135 C3): a partner
@@ -1701,6 +1705,7 @@ impl Carry {
             hoist: None,
             back: true,
             held: None,
+            aside: None,
         }
     }
 
@@ -1887,12 +1892,21 @@ impl Carry {
         if tree.handle(node).is_none() {
             return refuse("carry-set-down-nowhere", replica::world_model::show(node));
         }
+        // #7270: a break-off set down aside goes down and across to it together.
+        let [dx, dz] = match phase {
+            Phase::Release(_) => self.aside.take().unwrap_or([0, 0]),
+            _ => [0, 0],
+        };
         let (c, q) = rest;
+        let c = Vec3::new(c.x + dx, c.y, c.z + dz);
         let up = self.rests_on(tree, node, c, q)?;
         let (position, orientation) = self.load.resting(Vec3::new(c.x, c.y + up, c.z), q)?;
         // The node comes down until the load's middle, `above` it, is `rest` over what it rests on.
         let drop = height + self.load.above - up - self.load.rest;
-        let to = (Vec3::new(from.0.x, from.0.y - drop, from.0.z), from.1);
+        let to = (
+            Vec3::new(from.0.x + dx, from.0.y - drop, from.0.z + dz),
+            from.1,
+        );
         let t1 = at + hoist_time(drop);
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
@@ -2337,6 +2351,55 @@ impl Carry {
             None => self.track.last().map(|t| (t.1, t.2)).or(here),
         };
         from.map(|p| self.outline(p)).transpose()
+    }
+
+    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) that
+    /// `clear` finds clear (#7270: no body in it) and no fixed box of `fixed` overlaps, searched outward from there in
+    /// rings 100 mm apart, sixteen ways round each, out to the load's own length: the offset on the plan, µm. None when
+    /// no such place is that near, or the landing has no outline.
+    pub fn clear_aside(
+        &self,
+        here: Option<(Vec3, Quat)>,
+        fixed: Option<&Fixed>,
+        clear: impl Fn(&Quad) -> bool,
+    ) -> R<Option<Xz>> {
+        let Some(landing) = self.release_landing(here)? else {
+            return Ok(None);
+        };
+        // Sixteen ways round, ppm of a unit step (cos, sin of k * 22.5 degrees).
+        const ROUND: [[i64; 2]; 16] = [
+            [1_000_000, 0],
+            [923_880, 382_683],
+            [707_107, 707_107],
+            [382_683, 923_880],
+            [0, 1_000_000],
+            [-382_683, 923_880],
+            [-707_107, 707_107],
+            [-923_880, 382_683],
+            [-1_000_000, 0],
+            [-923_880, -382_683],
+            [-707_107, -707_107],
+            [-382_683, -923_880],
+            [0, -1_000_000],
+            [382_683, -923_880],
+            [707_107, -707_107],
+            [923_880, -382_683],
+        ];
+        const RING: i64 = 100_000;
+        let most = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let mut r = RING;
+        while r <= most {
+            for [cx, sz] in ROUND {
+                let d = [r * cx / 1_000_000, r * sz / 1_000_000];
+                let moved = landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                let free = fixed.is_none_or(|f| f.quads.iter().all(|q| !overlap(&moved, q)));
+                if free && clear(&moved) {
+                    return Ok(Some(d));
+                }
+            }
+            r += RING;
+        }
+        Ok(None)
     }
 
     /// The outline on the plan of the load resting under its node held at `(c, q)` ([`Carry::landing`]).
