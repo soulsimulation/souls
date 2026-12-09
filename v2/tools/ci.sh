@@ -5,8 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
-# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0, facts-sim-1, facts-worldd-0, facts-worldd-1 or
-# facts-worldd-2 (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
+# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1 or facts-worldd-0 to -5 (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -15,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-0 | facts-sim-1 | facts-worldd-0 | facts-worldd-1 | facts-worldd-2 | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-5] | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -182,9 +181,8 @@ tests_worldd_slots() {
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
 # chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: two legs for sim and
-# three for worldd (facts-<crate>-<k>), each every second or third chosen test: on a hosted runner sim's in one leg took
-# 44 minutes (tests/g3b.rs 26 of them), and worldd's hit the 45-minute limit in one leg (tests/eden.rs about 31 minutes)
-# and in two (8 Dec). A measure or a timing over the same files starts its reason "a measure:" and is left out;
+# six for worldd (facts-<crate>-<k>), each every second or sixth chosen test, so each leg keeps about 15 minutes under
+# the 45-minute limit on a hosted runner (8 Dec: worldd's 66 tests took 28 to 32 minutes a leg in three, build included). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
 # The three files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
@@ -583,7 +581,7 @@ if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
-for k in 0 1 2; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/3" --release; fi; done
+for k in 0 1 2 3 4 5; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/6" --release; fi; done
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

@@ -426,7 +426,7 @@ fn a1_racks_turned_90_and_180_degrees_park_and_unpark_a_bicycle() {
 /// open defect, #3940's note; a point with no place within reach is `sim::spots`'
 /// `a_point_with_no_place_within_reach_has_none`.)
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c15_a_point_with_no_room_is_acted_at_from_the_nearest_place_within_reach() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -687,7 +687,7 @@ fn last_frames(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>)> {
 /// [`i3802_a_form_with_no_slot_takes_the_nearest_free_one`]'s fourth). The world is stopped and served again on the
 /// same folder: the three are seated in the same slots, the fourth is still refused, and each of the three rises.
 #[test]
-#[ignore = "fails: #6821, a place refusal other than the one expected"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c19_three_souls_share_a_sofa_each_in_its_own_slot_over_a_restart() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -2099,7 +2099,7 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
 
 /// The harbour's first rowing boat (today's e_4b754b5c, at (16.0, 166.0) m): its quay is 3.6 m west of its oars.
 #[test]
-#[ignore = "fails: #6823, boarding or landing ends metres off"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
     boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", 12.7);
 }
@@ -2430,7 +2430,7 @@ fn a_walk_before_a_sit_goes_to_the_seats_own_stand_point() {
 /// born a few metres off it: a channel walked along (today's e_c3bd69c8), a wood's glade (e_062ad11b), a flower
 /// garden wandered (e_71c560a7) and a hedge hidden behind (e_0b36856a). Each ends `done`.
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn land_features_are_walked_to_on_their_own_shapes() {
     let ends = [
         (
@@ -2729,7 +2729,7 @@ fn edit_form(
 /// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
 /// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
-#[ignore = "fails: #6820, a route refused (no-way, out-of-reach)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
     use replica::rules::json::{Value as J, parse};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -3762,7 +3762,7 @@ fn c22_an_area_off_a_things_floors_is_walked_to_on_the_ground() {
 /// standing ground, which starts within the 1 m a flight's top may be carried (`sim::links`, #3979). Their kind borrows `eden:stair_flight`'s entry through Eden's map, as live Eden's import does: the facts must be
 /// exported with `--map content/worlds/eden/map.json` (without it, `go_up` ends `no_such_kind`).
 #[test]
-#[ignore = "fails: #6818, no_such_kind for a kind Eden's entries have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i3983_the_courtyard_houses_roof_stairs_go_up_onto_their_roofs() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
@@ -4325,7 +4325,7 @@ fn public_parts(dir: &Path) -> Vec<Vec<u8>> {
 /// or 2 km away, is refused by name. The log and the public stream carry the punt's courses (its loop, the steer, the
 /// way back, its loop again) and the rider in its seat.
 #[test]
-#[ignore = "fails: #6823, boarding or landing ends metres off"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     use replica::sky::int;
     let facts = facts_path();
@@ -4585,7 +4585,7 @@ fn served_family(at: &str, tag: &str, cases: &[(&str, &str, &str)]) -> Vec<Strin
 /// outdoor lights are on or lit, so the world, deciding a form's needs at commit (#3888), refuses lighting each first
 /// by its need `field_differs`, as it refuses opening a door seeded open; each is put out, then lit again.
 #[test]
-#[ignore = "fails: #6822, forms end field_differs, field-unknown or resource-held"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn c25_lights_fire_doors_and_locks_from_outside() {
     let mut wrong = served_family(
         "74.0,-1.0",
@@ -4801,7 +4801,7 @@ fn l42_water_and_the_garden_from_outside() {
 /// `eden:pie`, whose `eat_a_slice` is a set by an amount (`slices` by -1): a Soul takes it and eats a slice, on a served
 /// full Eden. The pack has no take of its own: the body's `pick_up` takes it into a hand.
 #[test]
-#[ignore = "fails: #6818, no_such_kind for a kind Eden's entries have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn w14_a_soul_eats_a_slice_from_edens_borrowed_pie_pack() {
     let wrong = served_steps(
         "96.5,25.0",
@@ -4822,7 +4822,7 @@ fn w14_a_soul_eats_a_slice_from_edens_borrowed_pie_pack() {
 /// (watering needs a can in hand, and `feed` a free hand). A box further than 20 m from any heap finds none
 /// (`thing.none-selected`).
 #[test]
-#[ignore = "fails: #6818, no_such_kind for a kind Eden's entries have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn w14_a_soul_feeds_a_borrowed_planter_box_from_a_borrowed_compost_heap() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let wet = std::env::temp_dir().join(format!("eden-w14feed-wet-{}", std::process::id()));
@@ -4883,7 +4883,7 @@ fn last_stances(dir: &Path) -> BTreeMap<Id, Stood> {
 /// The world is stopped and served again on the same folder: the 40 are still standing in their spots, the 41st is
 /// still refused, and once one steps down the 41st steps up into the freed spot.
 #[test]
-#[ignore = "fails: #6821, a place refusal other than the one expected"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
     use sim::controller::Stance;
     let facts = facts_path();
@@ -5132,7 +5132,7 @@ fn reach_steps(facts: &str, at: &str, tag: &str, cases: &[(&str, &str, &str)]) -
 /// from where the body stood; #6822 found that want stale. Flushed, the cistern is empty until it refills, so a second flush at once is
 /// refused by its need `field_differs`.
 #[test]
-#[ignore = "fails: #6822, forms end field_differs, field-unknown or resource-held"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_toilet_upstairs_is_flushed_from_its_bathroom_not_from_below() {
     // The toilet stands at (1725, 1005) mm in the cottage's frame; the living room's origin at (0, 1520).
     let facts = facts_in_room(
@@ -5181,7 +5181,7 @@ fn projected_courses(v: &Value, out: &mut Vec<replica::schedule::course::Course>
 /// boards it in its boarding stop by the balloon's own `ride` form, is carried aloft in its slot (a rise there is
 /// refused `boarding-frame-away`), and rises at its home once the balloon is back.
 #[test]
-#[ignore = "fails: #6818, no_such_kind for a kind Eden's entries have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 // A real process on the real clock: its waits and rates are real time.
 #[allow(clippy::disallowed_methods)]
 fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
@@ -5342,7 +5342,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
 /// its own free place in the basket; aloft a rise is refused `boarding-frame-away`; back home each gets off onto the
 /// ground. Served again, the course is in the log and nothing is given twice.
 #[test]
-#[ignore = "fails: #6818, no_such_kind for a kind Eden's entries have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 // A real process on the real clock: its waits are real time.
 #[allow(clippy::disallowed_methods)]
 fn three_souls_ride_the_eden_balloon_together_on_a_world_seeded_before_it_flew() {
@@ -6196,7 +6196,7 @@ fn walk_sit_rise_walk(
 /// rise's answer comes while the world still carries the body off the bench (its step off, no link): the walk's spot
 /// ask was made from the seat's point, inside the bench, and refused `spot-none-free`; now it waits for the carry's end.
 #[test]
-#[ignore = "fails: #6819, names an entity id the exported facts no longer have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_sits_at_a_picnic_table_from_afar_rises_and_walks_on_at_once() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -6240,7 +6240,7 @@ fn a_soul_sits_at_a_picnic_table_from_afar_rises_and_walks_on_at_once() {
 /// not one of the hotel's, so the stair's line, in the hotel's frame, was metres off the body at its near end: every
 /// walk down was refused `link-not-here` and a Soul that went up stayed on the roof.
 #[test]
-#[ignore = "fails: #6819, names an entity id the exported facts no longer have"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_walks_down_from_a_roof_terrace_after_sitting_there() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -6773,7 +6773,7 @@ const INDOOR: &[Visit] = &[
 /// holds them. Needs facts exported with Eden's map (`export.ts --map content/worlds/eden/map.json`), as live Eden's
 /// things name their entries.
 #[test]
-#[ignore = "fails: #6822, forms end field_differs, field-unknown or resource-held"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn indoor_things_do_what_a_person_asks() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");

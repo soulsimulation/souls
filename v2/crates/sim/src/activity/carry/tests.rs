@@ -444,7 +444,7 @@ fn outline(c: Vec3, q: Quat) -> Quad {
 }
 
 #[test]
-#[ignore = "fails: #6814, the planner refuses the board's route through the door (destination-gone)"]
+#[ignore = "needs the exported Eden facts file"]
 fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     let mut s = setup();
     let ground = s.town.ground;

@@ -508,7 +508,7 @@ struct Changed {
 /// K18b); this test's ladder does. The ladder's own reroutes (a walk without progress, a walk-out's end) are counted
 /// and printed with the most routes one tick searched.
 #[test]
-#[ignore = "fails: #6815, a wall-clock tick bound missed under load"]
+#[ignore = "needs the exported Eden facts file"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
     let r = ground_changes();
     assert_eq!(r.whole, 0, "A4: no change builds the whole ground");
@@ -833,7 +833,7 @@ fn guarded(t: &mut Town, p: &Part, node: Id, walkers: &[Who], g: &mut Guarded, t
 /// walkers and up to 16 bodies near the thing changed, is compared with the whole-world guard's. Both are timed.
 /// `G2B_ON_ONLY=1` times the guard on the town alone.
 #[test]
-#[ignore = "needs the exported Eden facts file"]
+#[ignore = "fails: #7130, 31 minutes on a hosted runner, past a facts leg's room (Eden's facts)"]
 fn eden_guard_judges_only_what_a_change_can_affect() {
     let (mut g, mut times) = (Guarded::default(), Times::default());
     let walkers_on = |starts: &[Vec3], ground: Id| -> Vec<Who> {

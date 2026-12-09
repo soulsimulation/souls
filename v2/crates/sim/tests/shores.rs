@@ -830,7 +830,7 @@ fn walkers_cross_the_pond() {
 /// A1 on Eden: a swimmer walks across the west lake shore to shore, and across the river bank to bank where it wades
 /// and where it swims, through the runner, at the gaits' speeds; a body that may not swim walks round the lake dry.
 #[test]
-#[ignore = "fails: #6816, a 15 cm jump in one tick on dry ground"]
+#[ignore = "needs the exported Eden facts file"]
 fn walkers_cross_eden_waters() {
     let im = eden();
     let ground = im.nodes["ground"];
