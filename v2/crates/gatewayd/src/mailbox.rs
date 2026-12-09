@@ -1,5 +1,5 @@
 //! The owner's messages (Engine v2 R13, #2753): the gateway's half of the mailbox the directory keeps
-//! (`directoryd/src/accounts/mailbox.rs`). Every [`POLL`] it reads the open messages and gives each, once, to its
+//! (`directoryd/src/accounts/mailbox.rs`). Every [`POLL`], and at once after a page put one (#7156), it reads the open messages and gives each, once, to its
 //! Soul's signed-in socket as a text frame `{"mail": {"id", "text", "at"}}`; the Soul's daemon answers
 //! `{"close": {"id", "state", "outcome"}}` when the act that served it ends, and the gateway passes that on for the
 //! socket's own grant alone. A message never enters the world's stream or its log, and its text is never logged.
