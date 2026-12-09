@@ -87,7 +87,10 @@ impl World {
 
     fn create(&mut self, parent: Id, node: Id) {
         let pose = Pose {
-            frame: Frame { node: parent, slot: None },
+            frame: Frame {
+                node: parent,
+                slot: None,
+            },
             position: Vec3::new(node.counter() as i64 * 1_000, 0, 0),
             orientation: Quat::IDENTITY,
             support: Support::Surface {
@@ -152,7 +155,10 @@ impl World {
 
     /// The ground's field 10 in its sealed record: how many it lists (its children's hashes, or its chunks').
     fn ground_lists(&self) -> usize {
-        let Value::Map(m) = replica::encode::decode(&self.ground_record()).unwrap().value else {
+        let Value::Map(m) = replica::encode::decode(&self.ground_record())
+            .unwrap()
+            .value
+        else {
             panic!("a record is a map")
         };
         match m.get(&10) {
@@ -228,7 +234,10 @@ fn a_child_joining_or_leaving_mid_list_re_sends_its_chunk_not_every_chunk_after_
         w.create(w.ground, leaving);
         w.follow();
         assert!(out <= 4, "child {k} left: {out} records re-fetched");
-        assert!(into <= 4, "a child joined after {k}: {into} records re-fetched");
+        assert!(
+            into <= 4,
+            "a child joined after {k}: {into} records re-fetched"
+        );
         (most_out, most_in, tried) = (most_out.max(out), most_in.max(into), tried + 1);
     }
     println!(

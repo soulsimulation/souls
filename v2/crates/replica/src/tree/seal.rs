@@ -105,7 +105,10 @@ const CHUNK_MOST: usize = 4 * CHUNK;
 /// finisher over the id's scope and counter. A fixed function of the id: no clock, no draw.
 fn spread(id: Id, level: u64) -> u64 {
     let s = u128::from_be_bytes(id.scope().0);
-    let mut x = (s as u64) ^ ((s >> 64) as u64).rotate_left(29) ^ id.counter() ^ level.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    let mut x = (s as u64)
+        ^ ((s >> 64) as u64).rotate_left(29)
+        ^ id.counter()
+        ^ level.wrapping_mul(0xD6E8_FEB8_6659_FD93);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^ (x >> 31)
@@ -122,7 +125,7 @@ fn cuts(ids: &[Id], level: u64) -> Vec<usize> {
     let mut ends = Vec::with_capacity(ids.len() / CHUNK + 1);
     let (mut start, mut last_hit) = (0usize, None::<usize>);
     for (i, id) in ids.iter().enumerate() {
-        let hit = spread(*id, level) % CHUNK as u64 == 0;
+        let hit = spread(*id, level).is_multiple_of(CHUNK as u64);
         let alone = last_hit.is_none_or(|j| i - j >= CHUNK_LEAST);
         if hit {
             last_hit = Some(i);
@@ -355,7 +358,14 @@ impl Tree {
         out: Option<Giving<'_>>,
     ) -> R<(Hash, Vec<u8>)> {
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(self.chunked, rec.id, rec.audience, children, || self.covered_ids(slot), out)?;
+        let listed = chunked(
+            self.chunked,
+            rec.id,
+            rec.audience,
+            children,
+            || self.covered_ids(slot),
+            out,
+        )?;
         let Value::Map(mut m) = self.record(rec, self.parent_id(rec), bigs) else {
             unreachable!("a record is a map")
         };
@@ -449,7 +459,14 @@ impl Tree {
             hashes.push(self.state_node(c)?);
         }
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(self.chunked, rec.id, rec.audience, hashes, || self.covered_ids(slot), None)?;
+        let listed = chunked(
+            self.chunked,
+            rec.id,
+            rec.audience,
+            hashes,
+            || self.covered_ids(slot),
+            None,
+        )?;
         // The children's array as `bytes_of` writes it (each hash a byte string of 34), written straight from the
         // hashes: a node such as the ground has thousands of children, and one walking Soul rehashes it every tick.
         let mut children = crate::encode::head(4, listed.len() as u64);
