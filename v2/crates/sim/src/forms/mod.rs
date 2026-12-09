@@ -1838,8 +1838,8 @@ impl Forms {
             && w.reach
                 .distance(body, &m.effector, None, node, p)
                 .is_some_and(|d| d <= m.reach)
-            // A round (#7374) holds the point itself: a thing's box within reach is not enough (under a tree's crown,
-            // far from its trunk), so its approach stays unless the point is within reach.
+            // A round (#7374) holds the point itself: a thing's box within reach is not enough (a wide thing held at a
+            // narrow point), so its approach stays unless the point is within reach.
             && (m.round.is_none()
                 || w.reach.round(body, node, p).is_some_and(|(o, edge)| {
                     skills::round::flat(o) - edge <= m.reach

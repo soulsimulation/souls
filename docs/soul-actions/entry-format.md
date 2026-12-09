@@ -978,7 +978,7 @@ its contact: from contact the hand on `side` (`left` or `right`) keeps hold of t
 the body round it at the distance it stood, in `turn_us` (1 to 8 s; never faster than a walk). A round claims
 `locomotion` (every leg), reaches with a `hand` and ends in `hold_us`, which the round ends: `done` once round,
 `round-blocked` where something stops the body, `out-of-reach` when the point itself, not just the thing, is beyond
-`reach_mm` (`swing_round`, on a lamp post's `grip` or a tree's `trunk`). Contact is the one instant at the end of start-up; a phase
+`reach_mm` (`swing_round`, on a lamp post's `grip` or a path light's `cap`). Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
 point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
 `swing` (a hinged leaf pushed through its arc), `stroke` (a hand drawn along a line), `tug` (a handle drawn down) and

@@ -31,19 +31,6 @@
         }
       ],
       "effects": []
-    },
-    "swing_round": {
-      "who": "anyone",
-      "starts": "act",
-      "needs": [],
-      "steps": [
-        {
-          "step": "move",
-          "move": "swing_round",
-          "at": "trunk"
-        }
-      ],
-      "effects": []
     }
   },
   "areas": {
