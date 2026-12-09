@@ -3380,6 +3380,7 @@ impl Engine {
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
     /// empty and the world says so (`souls:carry-going-on`, `souls:carrier-left`).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn carrier_leaves(
         &mut self,
         c: &Controller,
@@ -4906,142 +4907,8 @@ impl Engine {
     ) -> bool {
         let mut done = true;
         for activity in self.activities.ids() {
-            let Some(m) = self
-                .activities
-                .members(activity)
-                .and_then(|ms| ms.iter().find(|m| m.soul == soul))
-                .cloned()
-            else {
-                continue;
-            };
-            let Some((audience, part)) = tree
-                .handle(activity)
-                .and_then(|h| tree.node(h))
-                .map(|n| (n.audience(), n.parent()))
-            else {
-                continue;
-            };
-            let ask = Ask {
-                soul,
-                intent: m.intent,
-                at: now,
-            };
-            // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
-            // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
-            let carried = self.carries.contains_key(&activity)
-                || self.raising.contains_key(&activity)
-                || self.raise_parked(activity);
-            if carried
-                && let Err(r) =
-                    self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), true)
-            {
-                eprintln!(
-                    "worldd: gone {} not let go of {}: {r}",
-                    show(soul),
-                    show(activity)
-                );
-                done = false;
-                continue;
-            }
-            self.activities.next = tree.next();
-            let mut left = self.activities.leave(
-                tree,
-                c,
-                &mut self.moves,
-                &mut self.due,
-                &mut self.mint,
-                ask,
-                m.body,
-                activity,
-            );
-            let mut kept = false;
-            if left.as_ref().is_err_and(|r| r.name == "support.holders") {
-                // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
-                let share = kept_of(tree, activity) + 1;
-                let saved = (
-                    tree.frozen(),
-                    self.activities.stream.len(),
-                    self.activities.next,
-                );
-                let again = self
-                    .mark(tree, now, activity, audience, share)
-                    .and_then(|()| {
-                        self.activities.next = tree.next();
-                        self.activities.leave(
-                            tree,
-                            c,
-                            &mut self.moves,
-                            &mut self.due,
-                            &mut self.mint,
-                            ask,
-                            m.body,
-                            activity,
-                        )
-                    });
-                left = match again {
-                    Ok(at) => {
-                        kept = true;
-                        Ok(at)
-                    }
-                    // Letting go would drop it even with its share kept (it was the last but the kept shares): its
-                    // share is not written, and it stays holding.
-                    Err(r) => {
-                        (*tree, self.activities.next) = (saved.0, saved.2);
-                        self.activities.stream.truncate(saved.1);
-                        Err(match r.name {
-                            "support.none" | "support.holders" => refusal("support.none", r.detail),
-                            _ => r,
-                        })
-                    }
-                };
-            }
-            let said = match left {
-                Ok(_) => {
-                    self.kept_named.remove(&(activity, soul));
-                    if !carried {
-                        self.drop_grip(tree, activity, m.body, now, world);
-                    }
-                    self.activities.next = tree.next();
-                    self.activities
-                        .member_gone(tree, activity, audience, m.body, soul, since, world)
-                }
-                // The part's only holder: it keeps holding (letting go would drop it), named once.
-                Err(r) if r.name == "support.none" => {
-                    let n = self.activities.members(activity).map_or(0, <[_]>::len);
-                    kept = self
-                        .kept_named
-                        .insert((activity, soul), (since, n))
-                        .is_none();
-                    Ok(())
-                }
-                Err(r) => {
-                    done = false;
-                    Err(r)
-                }
-            };
-            if let Err(r) = said {
-                eprintln!(
-                    "worldd: gone {} did not leave {}: {r}",
-                    show(soul),
-                    show(activity)
-                );
-            }
-            if let (true, Some(part)) = (kept, part) {
-                self.activities.next = tree.next();
-                if let Err(r) = self
-                    .activities
-                    .hold_kept_missing(tree, activity, part, soul, world)
-                {
-                    eprintln!("worldd: a kept hold was not named: {r}");
-                }
-            }
-            if self.activities.members(activity).is_none() {
-                self.raising.remove(&activity);
-                self.kept_named.retain(|(a, _), _| *a != activity);
-                if let Some(s) = self.asm.as_mut() {
-                    s.ended(activity);
-                }
-            }
+            done &= self.leave_for_world(tree, c, activity, soul, WorldLeave::Gone(since), now)
+                != Left::Again;
         }
         done
     }
@@ -5087,7 +4954,8 @@ impl Engine {
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
         if carried
-            && let Err(r) = self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
+            && let Err(r) =
+                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), true)
         {
             eprintln!(
                 "worldd: gone {} not let go of {}: {r}",
