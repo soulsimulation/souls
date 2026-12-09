@@ -2,7 +2,18 @@
   "format": "souls-entry/1",
   "kind": "eden:piano_bench",
   "owner": "thing",
+  "points": {"behind": {"role": "stand", "at_mm": [0, 0, 450], "yaw_mdeg": 180000}},
+  "slots": {"seat": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 0], "stand": "behind"}},
   "geometry": {"bounds_mm":[770,460,310]},
+  "forms": {
+    "sit": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need": "slot_free", "slot": "seat"}],
+      "steps": [{"step": "walk_to", "point": "seat"}, {"step": "sit", "slot": "seat"}],
+      "effects": [{"change": "reparent", "what": "actor", "into": "seat", "event": "sat_down"}]
+    }
+  },
   "motion": {"how":"two_hands"},
   "loose": {"ever":true},
   "looks": {
