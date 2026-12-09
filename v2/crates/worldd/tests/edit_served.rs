@@ -3300,7 +3300,7 @@ fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
 /// (replayed whole) the hedge holds its solids and the committed ground has no room for a body inside it. Placed where a Soul
 /// stands it is refused `edit.would-bury`, as g1e's boot wall is (both need BUILDSAFE's served bury check).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7121, the form's effect leaves the bell's field unset (EDEN_FACTS)"]
+#[ignore = "needs Eden's facts file (EDEN_FACTS)"]
 async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     use replica::kinds::defined;
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
@@ -3506,11 +3506,12 @@ async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     assert_eq!(rang.kind, 1, "the form runs to its receipt: {rang:?}");
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
+    // The bell's own field, its `n` (28: since #4090 a creator's field may not take the import's numbers, 1 to 27).
     let rung = t
         .node(t.handle(bell_id).unwrap())
         .unwrap()
         .fields()
-        .get(&1)
+        .get(&28)
         .cloned();
     println!("the bell's field rung on the served log: {rung:?}");
     assert!(
