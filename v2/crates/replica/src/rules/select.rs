@@ -64,20 +64,27 @@ fn seats_once(form: Option<&Value>) -> Option<&str> {
 
 /// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
 /// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
-/// `lie` step, or a sit into a slot whose posture is `lie`, lays the body; it is held lying when its `posture` says so,
-/// or, with none, when the slot's own does. Another posture leaves the pick to a free seat, as the world's: the world
-/// admits it and refuses its walk at run time (`resource-held`, the body's hold), which rules of needs do not model;
-/// with none free, `slot_taken` (need -1), the rules' name for the world's `place.none-free` (#3802).
+/// `lie` step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+/// `posture` field (`sit`, `lie` or `stand`, the world's stance there, `worldd::needs`), or, with none, the slot's own
+/// posture (D8). A body held standing is never already seated or laid. Another posture leaves the pick to a free seat,
+/// as the world's: the world admits that act and refuses its walk to another seat of the same thing at run time
+/// (`resource-held`, the body's hold), which rules of needs do not model; with none free, `slot_taken` (need -1), the
+/// rules' name for the world's `place.none-free` (#3802).
 pub(super) fn held_as_asked(form: Option<&Value>, def: &Value, body: Option<&Value>) -> bool {
     let (Some(step), Some(slot)) = (seats_once(form), def.get("posture").and_then(Value::str))
     else {
         return false;
     };
     let held = body
-        .and_then(|b| b.get("posture"))
+        .and_then(|b| b.get("fields"))
+        .and_then(|f| f.get("posture"))
         .and_then(Value::str)
         .unwrap_or(slot);
-    (step == "lie" || slot == "lie") == (held == "lie")
+    held == if step == "lie" || slot == "lie" {
+        "lie"
+    } else {
+        "sit"
+    }
 }
 
 /// `chosenSlots`' body half: each body slot argument left out, the free one nearest the actor (from the slot's stand

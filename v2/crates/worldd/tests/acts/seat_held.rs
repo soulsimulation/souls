@@ -65,3 +65,19 @@ fn i7272_a_sit_asked_lying_on_the_sofa_is_not_answered_done_lying() {
         "names the hold and what would work: {d}"
     );
 }
+
+/// #7274: the world states a seated body's posture to the rules (`fields.posture`, its stance), so a sit that names
+/// the very seat the Soul lies along is refused by the seat's need, `slot_taken`: the seat is not the sit's own, as
+/// the rules' mirrors say too, and nothing is answered done while the Soul still lies there.
+#[test]
+fn i7274_a_sit_naming_the_seat_it_lies_along_is_refused_slot_taken() {
+    let (run, mut a, _b) = serve("i7274");
+    let lie = a.act("test:stretch_out", Some(sofa()), seat_named("seat_1"));
+    println!("#7274 stretch out: {lie:?}");
+    lie.expect("lay along the sofa");
+    let sit = a.act("test:sit", Some(sofa()), seat_named("seat_1"));
+    let detail = a.detail();
+    println!("#7274 sit on seat_1: {sit:?} {detail:?}");
+    run.stop();
+    assert_eq!(sit, Err("slot_taken".to_owned()));
+}
