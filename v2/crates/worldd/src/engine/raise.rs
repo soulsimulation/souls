@@ -232,6 +232,8 @@ impl Engine {
             .handle(part)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("part-missing", show(part)))?;
+        // #7136: a part whose entry does not read is not raised.
+        self.readable(plain(node.kind().as_str()))?;
         let spec = self
             .raise_specs
             .get(plain(node.kind().as_str()))
@@ -498,13 +500,16 @@ impl Engine {
     /// A raise's or a lowering's commit was written (`written`) or refused: its take starts its track; a part stood up
     /// is said raised and held; one refused there turns back.
     pub(super) fn raise_written(&mut self, r: &Ready, written: bool, now: Micros, live: &Tree) {
+        let Some((intent, soul)) = r.by else {
+            return;
+        };
         if let Some(asm) = self.asm.as_mut() {
             asm.written(r.activity, r.step, written);
         }
         let Some(mut ra) = self.raising.remove(&r.activity) else {
             return;
         };
-        let word = (now, Actor::Soul(r.soul), Cause::Intent(r.intent));
+        let word = (now, Actor::Soul(soul), Cause::Intent(intent));
         match (r.step, written) {
             (Step::Taken, true) => {
                 let Some(audience) = live
@@ -549,7 +554,7 @@ impl Engine {
                 ra.carry = Some(carry);
                 ra.since = now;
                 self.raising.insert(r.activity, ra);
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             (Step::Seated, true) => {
                 let mut tree = live.frozen();
@@ -572,7 +577,7 @@ impl Engine {
                 {
                     eprintln!("worldd: a raise's holds were not said at its end: {e}");
                 }
-                self.collect(Some((r.intent, r.soul)));
+                self.collect(Some((intent, soul)));
             }
             (Step::Seated, false) => {
                 ra.settling = false;
@@ -811,6 +816,9 @@ impl Engine {
     /// [`RAISE_HELD`] why [`BUSY_WORD`] and `souls:carry-grips` `souls:held`; the intent that ended it, if still open, is
     /// refused [`MAP_BUSY`]. `false` when it is no raise.
     pub(super) fn raise_busy(&mut self, r: &Ready, now: Micros, live: &Tree) -> bool {
+        let Some((intent, soul)) = r.by else {
+            return false;
+        };
         let Some(ra) = self.raising.get_mut(&r.activity) else {
             return false;
         };
@@ -844,8 +852,8 @@ impl Engine {
         }
         if let Some(asm) = self.asm.as_mut() {
             asm.refused.push((
-                r.intent,
-                r.soul,
+                intent,
+                soul,
                 refusal(
                     MAP_BUSY,
                     format!(

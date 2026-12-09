@@ -23,13 +23,17 @@
 # its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
-# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), souls-mcp (the chat-app connector,
-# which each release moves and starts: release.sh mcp_move), and souls-cost (a service and its timer).
+# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), and souls-cost (a service and its timer).
+# One owner for each unit (#7304): souls-mcp (the chat-app connector) and souls-watch-look are the release's alone,
+# laid and started by each release (release.sh mcp_move, watch_move); this install never lays them. A unit both lay
+# (souls-directory, souls-origin, souls-host) that a release laid before any install is adopted only when its bytes are
+# this bundle's (recorded as the install's); any other copy is refused, as anything else not its own is.
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
 # (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
 # alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
-# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else. Uninstall
-# stops and disables both. It never reads or
+# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else; and the host
+# agent (souls-host, #6538), the only way the directory places a world or writes its files (#6591): it runs a
+# placement only when the directory asks. Uninstall stops and disables all three. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail
@@ -46,11 +50,12 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.service souls-host.service souls-alarms.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
 COST_TIMER=souls-cost.timer
+HOST=souls-host.service
 # Everything it may make, and so everything it may remove: the user, three folders it owns whole, its units.
 OWNED=("user $ACCOUNT" "tree $LIB" "tree $DATA" "tree $ETC" "tree $DROPIN" "tree $ALARMS_DROPIN")
 for u in "${UNIT_FILES[@]}"; do OWNED+=("file $UNITS/$u"); done
@@ -86,11 +91,22 @@ owned_exists() {
 recorded() { [ -f "$R$STATE" ] && grep -qxF "$1" "$R$STATE"; }
 record() { [ "$MODE" = plan ] || recorded "$1" || echo "$1" >> "$STATE"; }
 
-# Refuses, changing nothing, when something it would make is already there and not recorded as its own.
+# Refuses, changing nothing, when something it would make is already there and not recorded as its own. A unit a
+# release laid before any install (#7304) is adopted when its bytes are the bundle's `<from>/units/<unit>`: the unit
+# loop records it, and writes nothing.
 preflight() {
-  local item foreign=()
+  local from=$1 item foreign=()
   for item in "${OWNED[@]}"; do
-    if owned_exists "$item" && ! recorded "$item"; then foreign+=("$item"); fi
+    owned_exists "$item" && ! recorded "$item" || continue
+    case $item in
+      "file $UNITS/"*)
+        if cmp -s "$from/units/${item##*/}" "$R${item#file }"; then
+          echo "install: adopting ${item#file } (byte-identical to this bundle's, laid by a release)"
+          continue
+        fi
+        ;;
+    esac
+    foreign+=("$item")
   done
   if [ ${#foreign[@]} -gt 0 ]; then
     printf 'install: already there and not made by this install: %s\n' "${foreign[@]}" >&2
@@ -291,6 +307,21 @@ SOULS_OPS_DIRECTORY=http://127.0.0.1:$DIRECTORY_PORT"
   if [ -n "$R" ] || ! systemctl is-active --quiet "$COST_TIMER"; then
     act "start $COST_TIMER" systemctl start "$COST_TIMER"
   fi
+  # The host agent (#6591): the directory places worlds and writes their files only through it. The path unit it
+  # replaces (souls-place.path, which watched an inbox the directory wrote) is stopped and removed, so the two never
+  # both take requests.
+  if [ -z "$R" ] && [ -f "$UNITS/souls-place.path" ]; then
+    act "disable souls-place.path" systemctl disable --now --quiet souls-place.path
+    act "remove $UNITS/souls-place.path" rm -f "$UNITS/souls-place.path"
+  fi
+  if [ -n "$R" ] || ! systemctl is-enabled --quiet "$HOST" 2> /dev/null; then
+    act "enable $HOST" systemctl enable --quiet "$HOST"
+  fi
+  if [ -n "$R" ] || ! systemctl is-active --quiet "$HOST"; then
+    act "start $HOST" systemctl start "$HOST"
+  elif [ "$UNITS_CHANGED" = 1 ]; then
+    act "restart $HOST" systemctl restart "$HOST"
+  fi
 }
 
 # The machine: Linux with systemd 254 or later (worldd@ uses RestartSteps) and cgroup v2; node for the origin.
@@ -336,6 +367,10 @@ uninstall() {
   if recorded "file $UNITS/$COST_TIMER"; then
     if systemctl is-active --quiet "$COST_TIMER"; then act "stop $COST_TIMER" systemctl stop "$COST_TIMER"; fi
     if systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then act "disable $COST_TIMER" systemctl disable --quiet "$COST_TIMER"; fi
+  fi
+  if recorded "file $UNITS/$HOST"; then
+    if systemctl is-active --quiet "$HOST"; then act "stop $HOST" systemctl stop "$HOST"; fi
+    if systemctl is-enabled --quiet "$HOST" 2> /dev/null; then act "disable $HOST" systemctl disable --quiet "$HOST"; fi
   fi
   units_quiet
   [ -f "$STATE" ] || {
@@ -383,12 +418,14 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
-  # The host agent (#6538): its unit, its key and its own two files beside the placement's, laid and not started.
+  # The host agent (#6538, #6591): its unit, its key and its own two files beside the placement's, enabled and started;
+  # the path unit it replaced is in no plan.
   for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
-    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root"; do
+    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root" \
+    "enable $HOST" "start $HOST"; do
     grep -qxF "would $l" "$tmp/plan" || die "check: the host agent's '$l' missing from plan"
   done
-  ! grep -qE "^would (enable|start) souls-host" "$tmp/plan" || die "check: the install would start the host agent"
+  ! grep -q "souls-place.path" "$tmp/plan" || die "check: the plan names souls-place.path"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
   # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
   for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
@@ -400,6 +437,25 @@ check() {
   printf '%s\n' "${OWNED[@]}" > "$tmp/placed$STATE"
   INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" > "$tmp/plan2" || die "check: the plan over a placed client refused"
   ! grep -q "^would client" "$tmp/plan2" || die "check: an install would replace a placed client"
+  # #7304: a released machine: installed before souls-mcp and souls-host were the install's to record, then released,
+  # so the release laid souls-mcp.service (and souls-watch-look.service) and souls-host.service with no install
+  # record. The plan goes past preflight: souls-mcp is never the install's (no line names it), souls-host is adopted
+  # since its bytes are the bundle's. A souls-host.service with other bytes is refused, naming it, nothing changed.
+  cp -R "$tmp/placed" "$tmp/released"
+  grep -vxF "file $UNITS/$HOST" "$tmp/placed$STATE" > "$tmp/released$STATE"
+  mkdir -p "$tmp/released$UNITS"
+  for u in souls-mcp.service souls-watch-look.service "$HOST"; do cp "$HERE/units/$u" "$tmp/released$UNITS/$u"; done
+  INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > "$tmp/plan3" 2> "$tmp/plan3.err" ||
+    die "check: the plan on a released machine refused: $(cat "$tmp/plan3.err")"
+  ! grep -q "souls-mcp\|souls-watch-look" "$tmp/plan3" || die "check: the install plans the release's own units"
+  grep -qxF "install: adopting $UNITS/$HOST (byte-identical to this bundle's, laid by a release)" "$tmp/plan3" ||
+    die "check: the release's identical souls-host.service is not adopted"
+  echo '# another copy' >> "$tmp/released$UNITS/$HOST"
+  ! INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > /dev/null 2> "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit was taken over"
+  grep -qxF "install: already there and not made by this install: file $UNITS/$HOST" "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit is not named in the refusal"
+  echo "check: a released machine: the release's units are not the install's; an identical shared unit is adopted, another refused"
   grep -qxF "would dir $ETC 751 root:root" "$tmp/plan" && grep -qxF "would perms $ETC 751 root:$ACCOUNT" "$tmp/plan" ||
     die "check: a fresh install does not make $ETC 751"
   (
@@ -428,7 +484,7 @@ check() {
     mkdir -p "$R$LIB" "$R$ETC"
     printf '%s\n' "${OWNED[@]}" > "$R$STATE"
     recorded "tree $LIB" || die "check: programs are not owned by the installation record"
-    preflight
+    preflight "$tmp/b"
     perms() {
       if [ -n "$(find "$1" -prune -perm 755)" ]; then echo '755 root root'; else echo '644 root root'; fi
     }
@@ -652,8 +708,8 @@ main() {
     plan)
       MODE=plan
       [ -n "$R" ] || machine
-      preflight
-      install_all "${from:?plan --from <bundle>}"
+      preflight "${from:?plan --from <bundle>}"
+      install_all "$from"
       [ "$CHANGES" -gt 0 ] && echo "plan: $CHANGES changes; nothing changed" || echo "plan: nothing to change"
       ;;
     apply)
@@ -661,9 +717,9 @@ main() {
       [ "$(id -u)" = 0 ] || die "apply runs as root"
       MODE=apply
       machine
-      preflight
-      install_all "${from:?apply --from <bundle>}"
-      echo "applied: $CHANGES changes (nothing started but $ALARMS and $COST_TIMER)"
+      preflight "${from:?apply --from <bundle>}"
+      install_all "$from"
+      echo "applied: $CHANGES changes (nothing started but $ALARMS, $COST_TIMER and $HOST)"
       ;;
     uninstall)
       [ -z "$R" ] || die "INSTALL_ROOT is for plans only"

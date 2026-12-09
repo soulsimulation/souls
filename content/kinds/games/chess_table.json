@@ -85,47 +85,15 @@
     "move_white": {
       "who": {"link": "white"},
       "starts": "act",
-      "takes": {"from": {"type": "count"}, "to": {"type": "count"}, "promotion": {"type": "count"}},
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "white"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
-      "hatch": {
-        "module": "prov-12200000000000000000000000000000000000000000000000000000000000000000",
-        "reads": [
-          {"field": "pieces"},
-          {"field": "turn"},
-          {"field": "en_passant"},
-          {"field": "castling"},
-          {"arg": "from"},
-          {"arg": "to"},
-          {"arg": "promotion"}
-        ],
-        "steps_most": 20000,
-        "answers": "verdict",
-        "why": "why_chess"
-      },
       "effects": [{"change": "set", "field": "turn", "to": "black", "event": "moved"}]
     },
     "move_black": {
       "who": {"link": "black"},
       "starts": "act",
-      "takes": {"from": {"type": "count"}, "to": {"type": "count"}, "promotion": {"type": "count"}},
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "black"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
-      "hatch": {
-        "module": "prov-12200000000000000000000000000000000000000000000000000000000000000000",
-        "reads": [
-          {"field": "pieces"},
-          {"field": "turn"},
-          {"field": "en_passant"},
-          {"field": "castling"},
-          {"arg": "from"},
-          {"arg": "to"},
-          {"arg": "promotion"}
-        ],
-        "steps_most": 20000,
-        "answers": "verdict",
-        "why": "why_chess"
-      },
       "effects": [{"change": "set", "field": "turn", "to": "white", "event": "moved"}]
     },
     "resign_white": {
@@ -266,7 +234,6 @@
     "game": "game",
     "chess": "chess",
     "board_game": "board game",
-    "why_chess": "Whether a chess move is legal depends on every piece, the castling rights and en passant; no declared need can say it.",
     "howto_play": "Take a side, begin once both sides are taken, then move in turn until the game ends or a player resigns."
   },
   "card": {"text": "card", "category": "game", "synonyms": ["chess", "board_game"]},

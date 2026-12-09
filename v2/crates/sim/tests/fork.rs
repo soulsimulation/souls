@@ -525,7 +525,7 @@ fn eden_text() -> String {
 /// A1 on the Eden import's newest checkpoint: from the request to the end of the fork's first tick (one part, appended
 /// and durable). Two repeats, each a fresh fork of the same checkpoint.
 #[test]
-#[ignore = "needs the exported Eden facts file; run in release"]
+#[ignore = "a measure: needs the exported Eden facts file; run in release"]
 fn a1_a_fork_of_edens_newest_checkpoint_runs_its_first_tick_under_a_second() {
     let mut im = import_eden::load(&eden_text()).expect("Eden loads");
     let (nodes, links) = im.tree.counts();

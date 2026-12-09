@@ -882,8 +882,38 @@ impl Map {
     /// their other portals), and its floors and links as read now are put on, `version` giving each floor's version.
     /// Nothing else is read or cut again. A building first read here is put on the same way.
     pub fn replace(&mut self, b: &Building, version: &dyn Fn(Id) -> u64) {
+        self.replace_all([b], version);
+    }
+
+    /// [`Map::replace`] for a group of buildings read again together (#7076): every one's old floors and links leave
+    /// the map first, then every one's floors are put on, then every one's links, so a step from one's floor onto
+    /// another's (#3227, `crate::links::floor_joins`) finds its far end on the other's floor as put on now, as a whole
+    /// build finds it. A step onto the floor of a building outside the group must not be on the map: the group holds
+    /// every building that shares a step with one of it.
+    pub fn replace_all<'b>(
+        &mut self,
+        bs: impl IntoIterator<Item = &'b Building>,
+        version: &dyn Fn(Id) -> u64,
+    ) {
         self.hands_parts = std::sync::OnceLock::new();
-        if let Some(old) = self.owned.remove(&b.thing) {
+        let bs: Vec<&Building> = bs.into_iter().collect();
+        for b in &bs {
+            self.take_off(b.thing);
+        }
+        let mut base = HashMap::new();
+        for b in &bs {
+            base.extend(self.add_floors(b, b.place, version));
+        }
+        for b in &bs {
+            self.add_links(b, &base);
+        }
+        self.scratch.fit(self.portals.len());
+    }
+
+    /// Takes what building `thing` put on the map off it: the pieces of its floors and the portals of its links (the
+    /// open ground's pieces keep only their other portals).
+    fn take_off(&mut self, thing: Id) {
+        if let Some(old) = self.owned.remove(&thing) {
             for f in &old.floors {
                 for q in self.by_patch.remove(&(*f, None)).unwrap_or_default() {
                     for p in self.empty_piece(q) {
@@ -902,10 +932,7 @@ impl Map {
             }
             self.meets_elsewhere -= old.elsewhere;
         }
-        self.unread.retain(|(id, _)| *id != b.thing);
-        let base = self.add_floors(b, b.place, version);
-        self.add_links(b, &base);
-        self.scratch.fit(self.portals.len());
+        self.unread.retain(|(id, _)| *id != thing);
     }
 
     /// The dry pieces of the open ground's square `sq`.

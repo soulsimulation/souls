@@ -145,6 +145,8 @@ pub struct Gateway {
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
     /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
     pub mailbox_calls: mailbox::Calls,
+    /// Woken when a page's message was put (#7156): the open messages are read at once, not at the next [`mailbox::POLL`].
+    pub mailbox_put: tokio::sync::Notify,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -408,6 +410,7 @@ impl Gateway {
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
             mailbox_calls: mailbox::Calls::default(),
+            mailbox_put: tokio::sync::Notify::new(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),

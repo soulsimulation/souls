@@ -723,7 +723,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     replay.close(None).await.unwrap();
     drop(replay);
     // Reopen the durable store as a fresh process would; sending alone did not remove the item.
-    let restored = Runtime::open(scratch.join("kept"), profiles).unwrap();
+    let copy = runtime.settled_copy(&scratch.join("kept"), &scratch.join("kept-restarted"));
+    let restored = Runtime::open(copy, profiles).unwrap();
     let after = json::parse(&restored.frame(&gw, grant()).unwrap()).unwrap();
     assert_eq!(
         after
@@ -1051,7 +1052,8 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     })
     .await
     .expect("the writer takes every word");
-    let mut reopened = super::store::Store::open(scratch.join("kept")).unwrap();
+    let copy = runtime.settled_copy(&scratch.join("kept"), &scratch.join("kept-on-disk"));
+    let mut reopened = super::store::Store::open(copy).unwrap();
     let on_disk = reopened
         .frame(&grant().to_text(), i64::try_from(crate::unix_ms()).unwrap())
         .unwrap();

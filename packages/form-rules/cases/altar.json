@@ -1,0 +1,217 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:altar (#7202): its two candles are lit and snuffed with a hand free; lighting lit candles names snuff_candles. The same lit-or-out flag as a campfire (camp).",
+ "cases": [
+  {
+   "name": "light_candles_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "light_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "light_candles_already_lit_names_snuff",
+   "act": {
+    "this": "a1",
+    "form": "light_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar",
+      "fields": {
+       "candles_lit": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "snuff_candles"
+    },
+    "says": "already_lit"
+   }
+  },
+  {
+   "name": "light_candles_hands_full",
+   "act": {
+    "this": "a1",
+    "form": "light_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "snuff_candles_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "snuff_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar",
+      "fields": {
+       "candles_lit": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "snuff_candles_already_out_names_light",
+   "act": {
+    "this": "a1",
+    "form": "snuff_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "light_candles"
+    },
+    "says": "already_out"
+   }
+  },
+  {
+   "name": "snuff_candles_hands_full",
+   "act": {
+    "this": "a1",
+    "form": "snuff_candles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:altar",
+      "fields": {
+       "candles_lit": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

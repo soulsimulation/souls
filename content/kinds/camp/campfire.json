@@ -3,7 +3,8 @@
   "kind": "eden:campfire",
   "owner": "thing",
   "state": {
-    "lit": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+    "lit": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "fuel": { "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 6, "audience": { "rule": "everyone" } }
   },
   "points": {
     "logs": { "role": "contact", "at_mm": [0, 250, 0] },
@@ -55,6 +56,33 @@
       ],
       "effects": []
     },
+    "add_fuel": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "log": {
+          "type": "thing",
+          "select": { "of": "things", "kind": "eden:firewood_log", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "state", "field": "fuel", "at_most": 5, "says": "fuel_full" },
+        { "need": "hand", "holds": "eden:firewood_log" }
+      ],
+      "steps": [{ "step": "walk_to", "point": "stand" }],
+      "effects": [
+        { "change": "remove", "what": { "arg": "log" }, "event": "log_added" },
+        { "change": "set", "field": "fuel", "by": 1, "event": "fire_fed" },
+        { "change": "timer", "form": "burn_down", "after_us": 900000000, "event": "log_burning" }
+      ]
+    },
+    "burn_down": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{ "need": "state", "field": "fuel", "at_least": 1 }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "fuel", "by": -1, "event": "log_burned" }]
+    },
     "sit": {
       "who": "anyone",
       "starts": "act",
@@ -79,12 +107,15 @@
     "table": [
       { "part": "flame", "field": "lit", "do": "show", "at": { "true": 1, "false": 0 } },
       { "part": "flame", "field": "lit", "do": "flame", "at": { "true": 1000, "false": 0 } },
-      { "part": "light", "field": "lit", "do": "glow", "at": { "true": 800, "false": 0 } }
+      { "part": "light", "field": "lit", "do": "glow", "at": { "true": 800, "false": 0 } },
+      { "part": "fill", "field": "fuel", "do": "show", "range": [0, 1], "to": [0, 1] },
+      { "part": "fill", "field": "fuel", "do": "scale", "axis": "y", "range": [0, 6], "to": [0, 1000] }
     ],
-    "shape": {"round":4,"shapes":[{"kind":"torus","at":[0,60,0],"r":440,"r2":70,"segments":10,"tint":"stone","pitch":90000},{"kind":"cyl","at":[-120,120,0],"r":55,"h":700,"segments":6,"tint":"wood","pitch":90000,"yaw":20000},{"kind":"cyl","at":[120,120,0],"r":55,"h":700,"segments":6,"tint":"wood","pitch":90000,"yaw":-20000},{"kind":"cyl","at":[0,200,0],"r":50,"h":650,"segments":6,"tint":"wood","pitch":90000,"yaw":90000},{"kind":"cyl","at":[0,40,0],"r":250,"h":20,"segments":10,"tint":"ember","role":"light"},{"kind":"cone","at":[0,380,0],"r":180,"h":360,"segments":7,"tint":"flame","role":"flame","pivot":[0,220,0]}],"palette":{"stone":"#817b70","wood":"#806045","ember":"#6b2b18","flame":"#ffae42"},"tags":["camping","fire","campfire","object"]}
+    "shape": {"round":4,"shapes":[{"kind":"torus","at":[0,60,0],"r":440,"r2":70,"segments":10,"tint":"stone","pitch":90000},{"kind":"cyl","at":[-120,120,0],"r":55,"h":700,"segments":6,"tint":"wood","pitch":90000,"yaw":20000},{"kind":"cyl","at":[120,120,0],"r":55,"h":700,"segments":6,"tint":"wood","pitch":90000,"yaw":-20000},{"kind":"cyl","at":[0,200,0],"r":50,"h":650,"segments":6,"tint":"wood","pitch":90000,"yaw":90000},{"kind":"cyl","at":[0,40,0],"r":250,"h":20,"segments":10,"tint":"ember","role":"light"},{"kind":"cyl","at":[0,290,-90],"r":60,"h":600,"segments":6,"tint":"wood","pitch":90000,"yaw":45000,"role":"fill","pivot":[0,230,0]},{"kind":"cyl","at":[0,290,90],"r":60,"h":600,"segments":6,"tint":"wood","pitch":90000,"yaw":-45000,"role":"fill","pivot":[0,230,0]},{"kind":"cyl","at":[0,400,0],"r":60,"h":560,"segments":6,"tint":"wood","pitch":90000,"role":"fill","pivot":[0,230,0]},{"kind":"cone","at":[0,380,0],"r":180,"h":360,"segments":7,"tint":"flame","role":"flame","pivot":[0,220,0]}],"palette":{"stone":"#817b70","wood":"#806045","ember":"#6b2b18","flame":"#ffae42"},"tags":["camping","fire","campfire","object"]}
   },
   "text": {
-    "card": "A laid campfire of logs in a stone ring: light it, warm up by it, put it out.",
+    "card": "A campfire in a stone ring: light it, feed it a log, warm up, sit, put it out.",
+    "fuel_full": "The fire is stacked high: let it burn down before adding another log.",
     "already_lit": "The campfire is already burning.",
     "already_out": "The campfire is already out.",
     "not_lit": "The campfire is out: light it first.",

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
-import { defaultCommand } from './children.mjs';
+import { standIn } from './stand-in.mjs';
 import { addGodToken } from './worldops.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { appendFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREA
 db.exec('CREATE TABLE IF NOT EXISTS god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
 if (!db.prepare('SELECT 1 FROM world_meta_v1 WHERE world_id=?').get(process.env.WORLD_KEY + '-1')) db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(process.env.WORLD_KEY + '-1', JSON.stringify({ owner: process.env.WORLD_OWNER_ID || null }));
 db.close(); await import(${JSON.stringify(new URL('./fake-world.mjs', import.meta.url).pathname)});`);
-const command = (w, port) => { const c = defaultCommand(w, port, { publicOrigin: ORIGIN }); return { cmd: process.execPath, args: [born], env: { ...c.env, DATA_DIR: w.dataDir, FAKE_HITS: hits } }; };
+const command = (w, port) => standIn(w, port, { script: born, env: { FAKE_HITS: hits } });
 const open = () => openLauncher({ port: PORT, range: RANGE, dataDir: data, webDir, templatesDir, command, eager: 0, log: () => {}, cobuilders: true, thumbnailRate: { limit: 100 }, moderationVetoTtlMs: 0 });
 let L;
 before(async () => { L = await open(); });
@@ -187,7 +187,7 @@ test('Clerk sign-in: the owner’s verified session sets it, another account’s
   writeFileSync(join(cdir, 'jwks.json'), JSON.stringify({ keys: [keys.jwk] }));
   const envFile = join(cdir, 'fixture.env'), preload = new URL('../../tools/lib/clerk-jwks-preload.mjs', import.meta.url).pathname;
   writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${corigin}`, `SIM_TEST_JWKS_FILE=${join(cdir, 'jwks.json')}`, `NODE_OPTIONS=--import=${preload}`, ''].join('\n'));
-  const ccommand = (w, port, o) => { const c = defaultCommand(w, port, { ...o, publicOrigin: corigin }); return { cmd: process.execPath, args: [born], env: { ...c.env, DATA_DIR: w.dataDir } }; };
+  const ccommand = (w, port) => standIn(w, port, { script: born });
   const C = await openLauncher({ port: CPORT, range: [P0 + 6, P0 + 7], dataDir: join(cdir, 'data'), webDir, templatesDir, authEnvFile: envFile, publicOrigin: corigin, command: ccommand, eager: 0, log: () => {} });
   try {
     const alice = await keys.sign('user_alice'), bob = await keys.sign('user_bob');

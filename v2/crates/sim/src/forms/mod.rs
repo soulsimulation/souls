@@ -123,7 +123,7 @@ use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
-use crate::host::{Geometry, Run, Staged, hand_on, lend, step};
+use crate::host::{Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
@@ -705,6 +705,8 @@ pub struct Forms {
     by_timer: BTreeMap<Id, RunId>,
     by_intent: BTreeMap<Id, RunId>,
     walks: Vec<Run>,
+    /// What the walks did to their bodies' marks since the caller last took them (#7273, [`Forms::take_marks`]).
+    marks: Vec<WalkMarks>,
     planning: BTreeSet<RunId>,
     last: RunId,
     /// Runs that ended, in order; the caller drains it.
@@ -766,6 +768,9 @@ pub struct Forms {
     /// The world's stocked containers (#4837): a `create` of a stock's kind at one gives the made thing its carried
     /// fields ([`Forms::stocks`]).
     stocks: std::sync::Arc<Stocks>,
+    /// Every kind's timed fields' defaults (#6371): a `create` sets each on the made thing at its tick
+    /// ([`Forms::timed`]).
+    timed: std::sync::Arc<crate::timed::Defaults>,
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
     /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
     refusal: Option<(RunId, Name, String)>,
@@ -887,6 +892,21 @@ impl Forms {
     /// Walks in progress, stepped each tick by [`Forms::tick`].
     pub fn walking(&self) -> usize {
         self.walks.len()
+    }
+
+    /// What the walks did to their bodies' marks since the last call, in order (#7273): the world sets them on the
+    /// bodies as it sets a body's own walk's ([`crate::host::Runner::form_walk_marks`]).
+    pub fn take_marks(&mut self) -> Vec<WalkMarks> {
+        std::mem::take(&mut self.marks)
+    }
+
+    /// Lets go of `body`'s walk, if one runs: it is over, and its marks with it.
+    fn drop_walk(walks: &mut Vec<Run>, marks: &mut Vec<WalkMarks>, body: Id) {
+        let before = walks.len();
+        walks.retain(|r| r.body != body);
+        if walks.len() != before {
+            marks.push(WalkMarks::Over(body));
+        }
     }
 
     /// When run `run` is due to have ended, world time (C20): its start plus its steps' [`span`]. `None` once it
@@ -1149,6 +1169,13 @@ impl Forms {
         self.by_body.contains_key(&body) || self.waiting.contains_key(&body)
     }
 
+    /// The intent of `body`'s run in progress, if it has one (#6482: whether the run is still the one an intent
+    /// started).
+    pub fn run_intent(&self, body: Id) -> Option<Id> {
+        let run = self.by_body.get(&body)?;
+        self.runs.get(run).map(|fr| fr.intent.id)
+    }
+
     /// Whether form `form` of `node`'s kind `entry` is for those its `who` link names (`who: {link: t}`), takes down
     /// the actor's own link of that type, and `body`'s own run in progress is on `node` and links it so: a swing
     /// walked to and not yet sat in, whose `get_off` is the swinger's. Who may lets that body through ([`Forms::may_or_linking`]): its new act ends the run as any new act
@@ -1309,7 +1336,7 @@ impl Forms {
         let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) else {
             return false;
         };
-        self.walks.retain(|r| r.body != body);
+        Self::drop_walk(&mut self.walks, &mut self.marks, body);
         let _ = w.controller.release(body, d);
         self.wake(w, run, Woke::Walked(Progress::Failed(name(how))), now);
         true
@@ -1647,8 +1674,9 @@ impl Forms {
                 detail: replica::world_model::show(body),
             });
         }
-        // An act that waits behind its run's seat step (below) keeps its steps as asked: it is turned and fitted to the
-        // body's place once, when it starts and is opened again, never twice.
+        // An act that waits behind its run's seat step (below) keeps its steps and effects as asked: it is turned and
+        // fitted to the body's place once, when it starts and is opened again, never twice (nor its own seat's sit and
+        // link dropped for a seat the run under way is leaving, #7193 review).
         // A run whose sit or rise a crossing body holds (P4e) has no move under way: it is left at once, below, and the
         // new act starts now, never queued behind a sit that would seat the body after its Soul asked otherwise.
         let asked = running
@@ -1656,7 +1684,7 @@ impl Forms {
             .and_then(|old| self.runs.get(&old))
             .and_then(|fr| fr.runner.step())
             .is_some_and(posture)
-            .then(|| steps.clone());
+            .then(|| (steps.clone(), effects.clone()));
         // A turned thing's points are walked to turned with it (C13, #3440).
         let mut steps = steps;
         if node != body
@@ -1673,15 +1701,97 @@ impl Forms {
         // that moves the actor, `form_runner::rises_out`) is done from inside: its own walks to the thing's points are
         // dropped too (a phone box opened from inside, 0.135 E17), never walked by legs the slot holds.
         let in_its_slot = w.places.as_ref().and_then(|p| p.slots.held_by(body)) == Some(node);
+        // A form that seats the actor in the very slot of the thing it already holds (a sleep asked by a Soul lying
+        // in that bed, #7193) is done where it is: its sit is not made again, so nothing rises and its walk is dropped
+        // below, and a link of the actor's own it already holds on the thing is kept, not made a second time.
+        let held_slot = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.held_place(body))
+            .filter(|p| p.thing == node)
+            .map(|p| p.place.slot);
+        // Only a form whose one posture step is that sit (a sleep, a lie), in the posture the body holds there: one
+        // that rises and sits again (sit-ups on an exercise chair) keeps its steps, and is refused for its taken slot
+        // as before; so is a sit asked by a body lying there, or a lie by one sitting (#7272), never answered done in
+        // the posture it did not ask for.
+        let stance = w.places.as_ref().and_then(|p| p.slots.stance(body));
+        let at_own = held_slot.filter(|held| {
+            let mut posture = steps
+                .iter()
+                .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
+            matches!(
+                (posture.next(), posture.next()),
+                (Some(Step::Sit { slot, on: None, stand: false, lie }), None) if slot == held
+                    && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
+            )
+        });
+        // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
+        let seat_only =
+            at_own.is_some_and(|_| !slots_taken(node, &steps, &effects, long.is_some()).is_empty());
+        let mut effects = effects;
+        if let Some(held) = at_own {
+            steps.retain(
+                |s| !matches!(s, Step::Sit { slot, on: None, stand: false, .. } if *slot == held),
+            );
+            let soul = match intent.actor {
+                Actor::Soul(s) => s,
+                _ => body,
+            };
+            effects.retain(|e| match e {
+                form_runner::Effect::Link {
+                    ty,
+                    soul: s,
+                    next: None,
+                    ..
+                } => {
+                    let end = if *s { soul } else { body };
+                    !w.tree
+                        .links_at(node)
+                        .iter()
+                        .any(|l| w.tree.ty(l) == ty && l.other == end)
+                }
+                _ => true,
+            });
+        }
         let stays = in_its_slot
             && !steps
                 .iter()
                 .any(|s| matches!(s, Step::Rise | Step::Sit { .. }));
+        // A form that seats the actor in another place of the thing it already sits in, with no rise of its own (a
+        // passenger's `ride` to the helm after its `board`, #7265), moves it over there from its seat (`Slots`): its
+        // walks to the thing's points are dropped, never walked by legs the seat holds, and it never leaves the thing.
+        // Only from a finished sit, never from a seat that moves with its cabin, and only in the posture it already
+        // holds (a sit asked lying is not a move over, #7272): as `Slots` takes it.
+        let seated_here = w
+            .places
+            .as_ref()
+            .and_then(|p| Some((p.slots.seated_in(body)?, p.slots.stance(body)?)))
+            .filter(|((thing, _), _)| *thing == node)
+            .map(|((_, slot), stance)| (slot, stance));
+        let moves_over = seated_here.is_some_and(|(held, stance)| {
+            !steps.iter().any(|s| matches!(s, Step::Rise))
+                && steps.iter().any(|s| match s {
+                    Step::Sit {
+                        slot,
+                        lie,
+                        stand,
+                        on: None,
+                    } => {
+                        let asks = match (lie, stand) {
+                            (true, _) => crate::controller::Stance::Lie,
+                            (_, true) => crate::controller::Stance::Stand,
+                            _ => crate::controller::Stance::Sit,
+                        };
+                        *slot != held && asks == stance
+                    }
+                    _ => false,
+                })
+        });
         if node == body || in_its_slot {
             steps.retain(|s| match s {
                 Step::WalkTo {
                     on: None, approach, ..
-                } => !*approach && !stays,
+                } => !*approach && !stays && !moves_over,
                 // An approach to a thing argument (#6980) is the binding's, not the form's: dropped as the others.
                 Step::WalkTo { approach, .. } => !*approach,
                 _ => true,
@@ -1811,7 +1921,7 @@ impl Forms {
                     .filter(|p| p.thing == node)
                     .map(|p| (node, p.place.slot)),
             ),
-            false => None,
+            false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
         };
         let reserves = node != body
             && !self.shared.contains(&node)
@@ -1887,7 +1997,7 @@ impl Forms {
             // A seat taken or left, or a ground posture, runs to its end first, as a cancel lets it: the body is never
             // left half seated nor moved off a legal path. The new act waits, numbered now, and starts as the old run
             // is left after that step (`wake`); a later act takes its place, and the one it replaces ends `left`.
-            if let Some(steps) = asked {
+            if let Some((steps, effects)) = asked {
                 self.last += 1;
                 let run = self.last;
                 let waiting = Waiting {
@@ -2205,6 +2315,12 @@ impl Forms {
         self.stocks = stocks;
     }
 
+    /// Every kind's timed fields' defaults (#6371, [`crate::timed::defaults_of`]): a `create` sets each on the made
+    /// thing at its tick, so none counts from world time zero. Called after [`Forms::new`] or [`Forms::recover`].
+    pub fn timed(&mut self, timed: std::sync::Arc<crate::timed::Defaults>) {
+        self.timed = timed;
+    }
+
     /// Writes run `run`'s effects at `at`, but no key already written or waiting to be. Each effect's entries, worked
     /// out against the tree and what is already in [`Forms::out`], go in order, the first carrying its key; they are
     /// one part. All of the run's effects or none: a refusal takes back what this call wrote and is returned.
@@ -2213,6 +2329,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
+        within_reach: &dyn Fn(Id) -> Option<bool>,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2290,6 +2407,8 @@ impl Forms {
                 reserved: &reserved,
                 now: at,
                 stocks: &self.stocks,
+                timed: &self.timed,
+                within_reach,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2447,7 +2566,11 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => self.emit(w.tree, w.controller, w.mint, run, now),
+            true => {
+                let (geometry, body) = (w.geometry, fr.body);
+                let within = move |thing: Id| geometry.within_reach(body, thing);
+                self.emit(w.tree, w.controller, w.mint, &within, run, now)
+            }
             false => Ok(()),
         };
         for t in &staged.timers {
@@ -2460,7 +2583,7 @@ impl Forms {
             return self.finish(w, run, name("timer-refused"), now);
         }
         if let Err(r) = effect {
-            return self.finish(w, run, name(r.name), now);
+            return self.end_refused(w, run, r, now);
         }
         // A run a new act waits on is left once its posture step is done (#4187).
         if !matches!(next, Next::End(_))
@@ -2482,9 +2605,37 @@ impl Forms {
         r: Refusal,
         now: Micros,
     ) {
+        self.woken_by(w, run, r, now, Woke::Moved);
+    }
+
+    /// Run `run` is woken by the world's refusal `r` as `woke` (a move refused, a walk whose legs are held by another
+    /// run, #7192): an end by that name in this wake keeps the refusal's words for the act's answer.
+    fn woken_by<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        r: Refusal,
+        now: Micros,
+        woke: fn(Name) -> Woke,
+    ) {
         let how = name(r.name);
         self.refusal = Some((run, how.clone(), r.detail));
-        self.wake(w, run, Woke::Moved(how), now);
+        self.wake(w, run, woke(how), now);
+        self.refusal = None;
+    }
+
+    /// Run `run` ends by the world's refusal `r` (its effect refused, its walk's legs held by another run), its words
+    /// kept for the act's answer (#7192).
+    fn end_refused<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        r: Refusal,
+        now: Micros,
+    ) {
+        let how = name(r.name);
+        self.refusal = Some((run, how.clone(), r.detail));
+        self.finish(w, run, how, now);
         self.refusal = None;
     }
 
@@ -2521,7 +2672,7 @@ impl Forms {
                         .claim(body, &skills::route::Route::sent(0, 0).shape())
                     {
                         Ok(driver) => fr.walk = Some(driver),
-                        Err(r) => return self.finish(w, run, name(r.name), now),
+                        Err(r) => return self.end_refused(w, run, r, now),
                     }
                 }
                 self.planning.insert(run);
@@ -2535,13 +2686,14 @@ impl Forms {
             {
                 Ok(driver) => {
                     fr.walk = Some(driver);
+                    self.marks.push(WalkMarks::Began(body));
                     self.walks.push(Run {
                         body,
                         driver,
                         skill,
                     });
                 }
-                Err(r) => self.wake(w, run, Woke::Walked(Progress::Failed(name(r.name))), now),
+                Err(r) => self.woken_by(w, run, r, now, |n| Woke::Walked(Progress::Failed(n))),
             },
             // A standing slot (C33, #3598) is taken by the same hand-off on the body's feet: B2's rise move (the body
             // stays upright; its contact hands it into the slot) held in the standing stance.
@@ -2636,7 +2788,7 @@ impl Forms {
                         self.settled.insert(body, d);
                         self.wake(w, run, Woke::Moved(name("done")), now);
                     }
-                    Err(r) => self.wake(w, run, Woke::Moved(name(r.name)), now),
+                    Err(r) => self.refused(w, run, r, now),
                 }
             }
             // Out of a seat by B3's rise (its end wakes the run, [`Forms::fire`]); up from a ground posture, or a body
@@ -2714,9 +2866,23 @@ impl Forms {
                     .controller
                     .body(body)
                     .is_some_and(|b| b.pose.support == replica::pose::Support::Slot);
-                if held.is_some_and(|stance| {
-                    found.seated || (in_slot && stance == Some(crate::controller::Stance::Stand))
-                }) {
+                // A move done on the ground (`Move::ground`: push-ups, yoga) is refused a body the slot holds standing
+                // (#5729): the slot keeps it on its feet, so it would lie down where it is held standing.
+                let standing = in_slot && held == Some(Some(crate::controller::Stance::Stand));
+                if found.ground && standing {
+                    let thing = w.places.as_ref().and_then(|p| p.slots.held_by(body));
+                    let r = Refusal {
+                        name: "move-needs-ground",
+                        detail: format!(
+                            "{} is done on the ground; {} is held standing in a slot of {}",
+                            found.name.as_str(),
+                            show(body),
+                            thing.map_or_else(|| "a thing".to_owned(), show),
+                        ),
+                    };
+                    return self.refused(w, run, r, now);
+                }
+                if standing || (found.seated && held.is_some()) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(
@@ -2896,7 +3062,7 @@ impl Forms {
         };
         let body = fr.body;
         if let Some(d) = fr.walk.take() {
-            self.walks.retain(|r| r.body != body);
+            Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);
         }
         // A seat's move ends through the places (E11b), as a cancel under it does in `Slots::fire`: a sit not yet in
@@ -2961,7 +3127,8 @@ impl Forms {
             .take()
             .filter(|(r, n, _)| *r == run && *n == how)
             .map(|(.., why)| why)
-            .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"));
+            .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
+            .or_else(|| fr.runner.words(&how).map(str::to_owned));
         self.ended.push(Ended {
             run,
             body: fr.body,
@@ -2991,7 +3158,7 @@ impl Forms {
                     body,
                     at: now,
                     how: name(r.name),
-                    why: None,
+                    why: Some(r.detail).filter(|d| !d.is_empty()),
                 }),
             }
         }
@@ -3075,6 +3242,11 @@ impl Forms {
             return;
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
+        // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.
+        self.marks
+            .extend(staged.emits.iter().cloned().map(WalkMarks::Set));
+        self.marks
+            .extend(staged.ended.iter().map(|(b, _)| WalkMarks::Over(*b)));
         let _ = hand_on(&staged, w.controller);
         self.crossings.extend(staged.crossings.iter().copied());
         let _ = w.due.apply(&staged);
@@ -3150,7 +3322,7 @@ impl Forms {
                         match refused {
                             Some(r) => {
                                 fr.mv = None;
-                                self.wake(w, run, Woke::Moved(name(r.name)), t.due);
+                                self.refused(w, run, r, t.due);
                             }
                             None => {
                                 // A step off the seat is written again with its landing (#6951).
