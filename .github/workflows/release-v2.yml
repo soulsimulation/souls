@@ -229,10 +229,11 @@ jobs:
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
-      - name: The chat-app connector's packages
+      - name: The bundle's named packages
         if: ${{ inputs.part != 'move' }}
-        # The bundle's mcp.tar (install.sh mcp, #6236) carries the connector's named imports, and refuses one that is
-        # not installed: zod, through @souls/ground. Only that package is installed.
+        # The bundle's appearance tool (install.sh appearance) carries its named imports, and refuses one that is not
+        # installed: zod, through @souls/ground. Only that package is installed. The chat-app connector's mcp.tar is
+        # the pinned client release with its own packages (#7361).
         run: pnpm install --frozen-lockfile --filter @souls/ground
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
