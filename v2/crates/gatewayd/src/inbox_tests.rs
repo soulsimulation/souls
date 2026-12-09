@@ -925,11 +925,39 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         }
     });
     let words = Arc::new(worldd::words::in_memory(Scope([9; 16])).unwrap());
-    let said = words
-        .write(b"are you there?", Audience::Of(id(1)), id(4))
-        .unwrap();
+    // #7099: each word of the burst has its own text, so a failure names the word that was not kept; the probe's
+    // text is apart from them.
+    let say = |text: &str| {
+        words
+            .write(text.as_bytes(), Audience::Of(id(1)), id(4))
+            .unwrap()
+    };
+    let probe = say("are you there?");
+    let burst: Vec<_> = (0..WORDS).map(|n| say(&format!("word {n}"))).collect();
     let feed = served::start_with(Hub::with_words(words)).unwrap();
     served::listen(feed.clone(), &views_path).unwrap();
+    let speak = |words, sequence: u64| {
+        let mut speech = entry(
+            Said {
+                words,
+                reach_mm: 1000,
+                audience: Audience::Of(id(1)),
+                hearers: [id(2)].into(),
+                length: 500_000,
+            }
+            .event(),
+            Audience::Of(id(1)),
+        );
+        speech.envelope.sequence = sequence;
+        speech.envelope.at = crate::socket::unix_us();
+        feed.record(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Bytes(lineage().to_bytes())),
+                (2, Value::Array(vec![speech.to_value()])),
+            ])))
+            .unwrap(),
+        );
+    };
 
     let token = Token::issue(grant()).unwrap();
     let mut tokens = Tokens::default();
@@ -956,38 +984,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     let world_link = tokio::spawn(crate::world_link::run(gw.clone(), world_path.clone()));
     let views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
     runtime.register(&gw, grant(), token.hash()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while gw.views.held() == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the capture subscribes once its body is proven");
-
-    for n in 0..WORDS {
-        let mut speech = entry(
-            Said {
-                words: said,
-                reach_mm: 1000,
-                audience: Audience::Of(id(1)),
-                hearers: [id(2)].into(),
-                length: 500_000,
-            }
-            .event(),
-            Audience::Of(id(1)),
-        );
-        speech.envelope.sequence = 100 + n;
-        speech.envelope.at = crate::socket::unix_us();
-        feed.record(
-            encode(&Value::Map(BTreeMap::from([
-                (1, Value::Bytes(lineage().to_bytes())),
-                (2, Value::Array(vec![speech.to_value()])),
-            ])))
-            .unwrap(),
-        );
-        tokio::time::sleep(Duration::from_millis(60)).await;
-    }
-    let kept = || {
+    let kept_words = || -> Vec<String> {
         let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
         f.get("inbox")
             .unwrap()
@@ -995,10 +992,41 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
             .unwrap()
             .arr()
             .unwrap()
-            .len()
+            .iter()
+            .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+            .collect()
+    };
+    // #7099: the capture holding its subscription (`held`) is the gateway's side only: the subscribe frame still
+    // crosses the views link to the world's view tier, and a word recorded before the tier takes it reaches nobody.
+    // The world's own signal that the subscription is in place is a word delivered through it: the capture keeps a
+    // probe. The view tier takes its commands in order, so every word recorded after a delivered one is delivered.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for sequence in 1.. {
+            speak(probe, sequence);
+            for _ in 0..10 {
+                if kept_words().iter().any(|w| w == "are you there?") {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    })
+    .await
+    .expect("the capture subscribes once its body is proven, and keeps a probe");
+
+    for (n, words) in (0..WORDS).zip(burst) {
+        speak(words, 500 + n);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let missing = || -> Vec<String> {
+        let kept = kept_words();
+        (0..WORDS)
+            .map(|n| format!("word {n}"))
+            .filter(|w| !kept.contains(w))
+            .collect()
     };
     let _ = tokio::time::timeout(Duration::from_secs(10), async {
-        while kept() < WORDS as usize {
+        while !missing().is_empty() {
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
     })
@@ -1011,7 +1039,11 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         .cloned()
         .collect();
     assert!(full.is_empty(), "the capture was let go: {full:?}");
-    assert_eq!(kept(), WORDS as usize, "every word addressed to it is kept");
+    assert_eq!(
+        missing(),
+        Vec::<String>::new(),
+        "every word addressed to it is kept"
+    );
     tokio::time::timeout(Duration::from_secs(10), async {
         while runtime.waiting() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1023,16 +1055,22 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     let on_disk = reopened
         .frame(&grant().to_text(), i64::try_from(crate::unix_ms()).unwrap())
         .unwrap();
+    let on_disk: Vec<_> = on_disk
+        .get("inbox")
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .arr()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+        .collect();
     assert_eq!(
-        on_disk
-            .get("inbox")
-            .unwrap()
-            .get("items")
-            .unwrap()
-            .arr()
-            .unwrap()
-            .len(),
-        WORDS as usize,
+        (0..WORDS)
+            .map(|n| format!("word {n}"))
+            .filter(|w| !on_disk.contains(w))
+            .collect::<Vec<_>>(),
+        Vec::<String>::new(),
         "every word is on disk"
     );
     gw.closing.send_replace(true);
