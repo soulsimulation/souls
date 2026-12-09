@@ -3315,7 +3315,9 @@ impl Clock {
                 activity: together[0].activity,
                 step: Step::Together,
                 effects: together.iter().flat_map(|r| r.effects.clone()).collect(),
-                holders: together.iter().flat_map(|r| r.holders.clone()).collect(),
+                // Every body is judged for a batch: one crew's holder is a stranger to another's lift. A batch so
+                // refused is prepared again member by member, each with its own holders not judged.
+                holders: Vec::new(),
             };
             self.together.insert(r.activity, together);
             self.part_job(r);
