@@ -1856,10 +1856,9 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
 }
 
 /// A Soul asleep on the ground, its node 1.5 m beside the front's way out: nearer than its whole body may reach and a
-/// body's radius. Refused before anyone moves, and it sleeps on. The refusal is main's, its next still loops, and the
-/// crew is still stuck: a way that is blocked is a gap this leaves open (#5616), not one this passes.
-/// #7221: a step out may also be tried on its line turned away (#7187). Then the put may go in, each carrier stepped
-/// clear of the part and none nearer the sleeper than it stood; either way the sleeper stays and sleeps on.
+/// body's radius, so the step on the carrier's own line is never taken. The step is then tried on that line turned
+/// away (#7187), and the put goes in: each carrier stepped clear of the part, none nearer the sleeper than it stood,
+/// and the sleeper stays and sleeps on.
 #[test]
 fn step_out_never_onto_a_sleepers_head_or_feet() {
     let (mut c, span, goes, node) = beside_a_sleeper("p5612s", 1_500_000);
@@ -1867,21 +1866,16 @@ fn step_out_never_onto_a_sleepers_head_or_feet() {
     let (feet, places) = carried_to(&mut c, span, &goes);
     let held = grips(&c);
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    if got.kind == 1 {
-        stepped_clear(&c, &goes, &feet, &places, &held);
-        let now = rest(&c.w, &[c.fb, c.bb]);
-        for k in 0..2 {
-            assert!(
-                plan(now[k], node) >= plan(feet[k], node),
-                "carrier {k} stepped toward the sleeper: from {:?} to {:?}, its node {node:?}",
-                feet[k],
-                now[k]
-            );
-        }
-    } else {
-        let said = (got.kind, got.reason.as_str());
-        assert_eq!(said, (2, "site.occupied"), "near a sleeper: {got:?}");
-        assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
+    assert_eq!(got.kind, 1, "near a sleeper, on a turned line: {got:?}");
+    stepped_clear(&c, &goes, &feet, &places, &held);
+    let now = rest(&c.w, &[c.fb, c.bb]);
+    for k in 0..2 {
+        assert!(
+            plan(now[k], node) >= plan(feet[k], node),
+            "carrier {k} stepped toward the sleeper: from {:?} to {:?}, its node {node:?}",
+            feet[k],
+            now[k]
+        );
     }
     assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
     assert!(lies(&c.w, third), "and sleeps on");
