@@ -8,7 +8,7 @@
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "state": {
-    "raised": { "n": 1, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+    "raised": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
   "roles": {
     "proposer": {

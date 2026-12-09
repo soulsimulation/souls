@@ -12,7 +12,7 @@
           "receipt": "toast_raise_1",
           "expect": {
             "verdict": "yes",
-            "changes": [{ "change": "set", "node": "t1", "field": "raised", "n": 1, "to": 1 }],
+            "changes": [{ "change": "set", "node": "t1", "field": "raised", "n": 28, "to": 1 }],
             "events": [{ "event": "eden:toast_raised", "node": "t1", "changes": [0] }, { "event": "eden:toast_timed", "node": "t1", "changes": [] }],
             "timers": [{ "node": "t1", "form": "lower", "after_us": 6000000, "event": 1 }]
           }
@@ -23,7 +23,7 @@
           "receipt": "toast_lower_1",
           "expect": {
             "verdict": "yes",
-            "changes": [{ "change": "set", "node": "t1", "field": "raised", "n": 1, "to": 0 }],
+            "changes": [{ "change": "set", "node": "t1", "field": "raised", "n": 28, "to": 0 }],
             "events": [{ "event": "eden:toast_lowered", "node": "t1", "changes": [0] }]
           }
         }
