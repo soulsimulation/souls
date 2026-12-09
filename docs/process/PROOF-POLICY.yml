@@ -25,9 +25,7 @@ tiers:
     typical: visible UI or behaviour
     required: [T1, one uncut real-speed clip of the changed journey on a fake-mind world (desktop; phone too when layout changed)]
     not_required: [playtest]
-  # T3 needs the maintainer's sign-off. One exception, by path: a change that touches only `*.test.ts`/`*.test.mjs` files
-  # under apps/server/src/edge* (plus T0 files) computes T1 (`when: tests-only` below, #928). Its reviewer checks that no
-  # assertion was deleted or loosened and no `skip`/`todo` was added (skipped checks count as unproved, AGENTS.md).
+  # T3 needs the maintainer's sign-off.
   T3:
     typical: Soul behaviour, navigation or engine, shared or brittle code
     required: [T2, scenario playtest with repeats_per_arm repeats per arm, reviewer agent pass, maintainer sign-off]
@@ -67,21 +65,7 @@ paths:
   # T3: this file. It sets every other change's tier and which PRs wait for the maintainer, so changing it is at least
   # the highest tier it governs. (proof-check reads the base branch's copy, so a PR never lowers its own tier.)
   - { glob: "docs/process/PROOF-POLICY.yml", tier: T3 }
-  # Test-only fixes under the edge family (flake fixes such as #917 and #922): no product code changes, so there is
-  # no journey for a clip and nothing for a playtest to compare; T1's focused tests are the proof. Any other non-T0
-  # file in the change (product code, a shared fixture) keeps the T3 rule below (#928).
-  - { glob: "apps/server/src/edge*.test.{ts,mjs}", tier: T1, when: tests-only }
-  - { glob: "apps/server/src/edge/**/*.test.{ts,mjs}", tier: T1, when: tests-only }
-  # T3: Soul behaviour, navigation, engines and the shared protocol
-  - { glob: "apps/server/src/{edge,intent,soul,brain,body,purpose,lifecycle,nav}*", tier: T3 }
-  # The original * keeps top-level names (edge-*.ts, soul-*.ts); nested family directories need **.
-  - { glob: "apps/server/src/{edge,intent,soul,brain,body,purpose,lifecycle,nav}/**", tier: T3 }
-  # These god modules implement Soul navigation/perception, engine edits and BUILDSAFE, not ordinary admin logic.
-  # See architecture/map.md (God mode / EngineBridge) and architecture/split.md (the read-facade boundary).
-  - { glob: "apps/server/src/god/{nav,perceive,engine-bridge,buildsafe}*", tier: T3 }
-  # The split read model, menu facade, deltas and worker transport must preserve the authoritative Soul view.
-  - { prefix: "apps/server/src/split/", tier: T3 }
-  - { prefix: "packages/brain/", tier: T3 }
+  # T3: engines and the shared protocol
   - { prefix: "packages/kernel/", tier: T3 }
   - { prefix: "packages/protocol/", tier: T3 }
   - { glob: "packages/engine-*/**", tier: T3 }
@@ -91,7 +75,6 @@ paths:
   - { prefix: "worlds/", tier: T2 }
   - { prefix: "packages/client/", tier: T2 }
   # T1: logic with no visible change
-  - { prefix: "apps/server/", tier: T1 }
   - { prefix: "packages/", tier: T1 }
   - { prefix: "tools/edge-skill/", tier: T1 }
   - { prefix: "tools/client-eval/", tier: T1 }

@@ -1,10 +1,10 @@
 # The one-validation suite on Modal CPU containers instead of the laptop (lane OPS2). Driven by remote-suite.sh,
 # which stages head.tgz (+ base.tgz, REFS.txt) in $REMOTE_SUITE_SRC; don't run this file by hand.
-# Fan-out (lane t4-o1, 2026-10-19): the steps run as GROUPS in separate containers at once (SUITE_ONLY), and V5 as
-# V5_SHARDS contiguous shards (V5_SHARD); merge() then rebuilds the serial run's out/ layout exactly: one SUMMARY.tsv
-# in the serial step order, one V5-server-full.log (the shard logs concatenated in order, i.e. the serial TAP), one
-# RUN-METADATA.json (suiteCompleted only if every group completed). Each group's own SUMMARY/metadata/V0/install
-# logs stay under out/groups/<name>/ for audit. A missing group, step or shard fails closed in the gate.
+# Fan-out (lane t4-o1, 2026-10-19): the steps run as GROUPS in separate containers at once (SUITE_ONLY); merge() then
+# rebuilds the serial run's out/ layout exactly: one SUMMARY.tsv in the serial step order and one RUN-METADATA.json
+# (suiteCompleted only if every group completed). Each group's own SUMMARY/metadata/V0/install logs stay under
+# out/groups/<name>/ for audit. A missing group or step fails closed in the gate. The old server's V5 shards left with
+# apps/server (#2839).
 # Inside: node $REMOTE_SUITE_NODE + pnpm 10.27.0, `pnpm install --frozen-lockfile` (offline from the image's cached
 # dependency layer when the lockfile matches it), then
 # tools/test-harness/one-validation.sh --skip <skip> (V7 real-Chrome walks and V8 laptop-history boot are skipped by
@@ -74,9 +74,6 @@ prep() {  # prep <tgz> <dir>: unpack, make it a git repo (one-validation's V0 re
     tail -n 1 "$alog"
   fi
   git init -q -b main && git add -A && git -c user.email=suite@local -c user.name=suite commit -qm "$(basename "$2")" || return 1
-  if [ -f /in/historical-inputs.pack ]; then
-    git index-pack --stdin < /in/historical-inputs.pack || return 1
-  fi
   # the image's dependency layer serves this tree when it was fetched for the identical lockfile (sha256)
   local log="/out/install-$(basename "$2").log" lock; lock=$(sha256sum pnpm-lock.yaml | cut -d' ' -f1)
   if [ -f /deps/LOCK.sha256 ] && [ "$lock" = "$(cat /deps/LOCK.sha256)" ]; then
@@ -92,7 +89,6 @@ prep() {  # prep <tgz> <dir>: unpack, make it a git repo (one-validation's V0 re
 rm -rf /out /work  # never inherit a previous input's tree or results (see single_use_containers below)
 mkdir -p /out
 cp /in/RUN-METADATA.json /out/
-cp /in/historical-inputs.pack.json /out/ 2>/dev/null || true
 prep /in/head.tgz /work/head || exit 1
 BASE=none
 if [ -f /in/base.tgz ]; then prep /in/base.tgz /work/base || exit 1; BASE=/work/base; fi
@@ -114,15 +110,14 @@ PY
 
 # Serial step order (one-validation.sh); merge() writes SUMMARY rows in this order. Unknown rows follow, in group order.
 ORDER = ["V1-types", "V2-build-root", "V2-build-worlds", "V3-harness", "V3-walk", "V3-bundle", "V3-packages", "V3-mars-engine", "V3-client-cli",
-         "V3-launcher-unit", "V4-web", "V4-web-baseline", "V5-server-full", "V5-server-baseline", "V6-scenarios", "V6-party",
+         "V3-launcher-unit", "V4-web", "V4-web-baseline", "V6-scenarios", "V6-party",
          "V6-souls-r2", "V6-join-clerk", "V6-join-dev", "V6-souls-ux", "V6-mars-two", "V6-lm-two",
          "V7-old-worlds", "V7-new-world", "V7-camera-dpr2", "V7-god-modal", "V8-history-boot"]
 # Right-sized fan-out (lane gate-cost, 2026-10-26, team/lanes/MODAL-POLICY.md rule 3). Step times of the 7696422b0 gate
 # (seconds): V3-mars-engine 421, V3-client-cli 393, V6-souls-r2 286, V3-launcher-unit 214, V4-web 211, V6-lm-two 187,
 # V3-packages 171, V6-party 146, V6-mars-two 127, V3-walk 97, V1-types 70. Group a builds the web twice (prep + V2) and
 # keeps 8 CPU; every other container is 4 CPU / 8 GB. The former small groups b, c, d, e, f, w run as one container "s"
-# (serial sum ~1870 s, i.e. ~31-40 min at 4 CPU). Four shorter V5 tasks queue under the same three-small-container
-# cap: interrupted tasks lose less work without raising simultaneous resources. Tests remain serial within a task.
+# (serial sum ~1870 s, i.e. ~31-40 min at 4 CPU). Tests remain serial within a task.
 # Every step of ORDER is in exactly one group. Ports differ per V6 step, but each group still runs its steps serially.
 GROUPS = {
     "a": ["V1-types", "V2-build-root", "V2-build-worlds", "V3-harness", "V3-bundle", "V3-packages", "V4-web", "V4-web-baseline",
@@ -134,16 +129,13 @@ GROUPS = {
           "V6-mars-two", "V6-lm-two"],
 }
 LARGE = {"a"}  # groups on the 8 CPU / 16 GB function; all others use 4 CPU / 8 GB
-V5_SHARDS = 4
-V5_CONTAINERS = 2
-assert sorted(s for g in GROUPS.values() for s in g) == sorted(set(ORDER) - {"V5-server-full", "V5-server-baseline"})
+assert sorted(s for g in GROUPS.values() for s in g) == sorted(ORDER)
 
 
 # max_containers (lane GATECAP, 2026-10-23; Modal 1.5.2 keyword): the Modal workspace has a 100-container limit.
-# `modal run` makes a fresh ephemeral app per run, so this caps ONE run, not all of them. Keep the existing peak of
-# three small containers plus one large container independent of V5 task count. V5 keeps its two-container ceiling;
-# the other small steps keep one slot. The cross-gate bound is the ledger team/lanes/GATES.inflight.
-MAX_SMALL = 3
+# `modal run` makes a fresh ephemeral app per run, so this caps ONE run, not all of them: one small container (group s)
+# plus one large. The cross-gate bound is the ledger team/lanes/GATES.inflight.
+MAX_SMALL = 1
 
 
 # single_use_containers: a preempted input is restarted by Modal, and without this it can land on a warm container that
@@ -153,20 +145,13 @@ def run_large(skip: str, server_files: str = "", only: str = "", shard: str = ""
     return suite(skip, server_files, only, shard)
 
 
-@app.function(image=image, cpu=4.0, memory=8192, timeout=4 * 3600, single_use_containers=True, max_containers=MAX_SMALL - V5_CONTAINERS)
+@app.function(image=image, cpu=4.0, memory=8192, timeout=4 * 3600, single_use_containers=True, max_containers=MAX_SMALL)
 def run(skip: str, server_files: str = "", only: str = "", shard: str = "") -> bytes:
     return suite(skip, server_files, only, shard)
 
 
-@app.function(image=image, cpu=4.0, memory=8192, timeout=4 * 3600, single_use_containers=True, max_containers=V5_CONTAINERS)
-def run_v5(skip: str, server_files: str = "", only: str = "", shard: str = "") -> bytes:
-    return suite(skip, server_files, only, shard)
-
-
 def runner_for(name):
-    if name in LARGE:
-        return run_large
-    return run_v5 if name == "v5" or name.startswith("v5-") else run
+    return run_large if name in LARGE else run
 
 
 def suite(skip: str, server_files: str, only: str, shard: str) -> bytes:
@@ -184,20 +169,13 @@ def suite(skip: str, server_files: str, only: str, shard: str) -> bytes:
 
 
 def plan(server_files: str, only: str = ""):
-    """(name, only, shard) per container. A bounded --server-files run keeps V5 (and its baseline) in one container.
-    A scoped run (only = the contract steps release-gate.sh --scope auto picked) launches only the groups and V5 shards
-    holding those steps."""
+    """(name, only, shard) per container. A scoped run (only = the contract steps release-gate.sh --scope auto picked)
+    launches only the groups holding those steps."""
     pick = set(only.split(",")) - {""}
     jobs = []
     for name, steps in GROUPS.items():
         chosen = [s for s in steps if not pick or s in pick]
         if chosen: jobs.append((name, ",".join(chosen), ""))
-    if pick and "V5-server-full" not in pick:
-        return jobs
-    if server_files.split():
-        jobs.append(("v5", "V5-server-full,V5-server-baseline", ""))
-    else:
-        jobs += [(f"v5-{i}", "V5-server-full", f"{i}/{V5_SHARDS}") for i in range(1, V5_SHARDS + 1)]
     return jobs
 
 
@@ -214,7 +192,7 @@ def merge(out: str, jobs, results):
     import shutil
     final, suite = os.path.join(out, "out"), os.path.join(out, "out", "suite")
     os.makedirs(suite, exist_ok=True)
-    rows, problems, metas, shard_logs = {}, [], {}, []
+    rows, problems, metas = {}, [], {}
     for (name, only, shard), data in zip(jobs, results):
         gdir = os.path.join(out, "out", "groups", name)
         if isinstance(data, BaseException) or not isinstance(data, bytes):
@@ -236,7 +214,7 @@ def merge(out: str, jobs, results):
             src = os.path.join(gout, keep)
             if os.path.exists(src): shutil.move(src, os.path.join(gdir, os.path.basename(keep)))
         for f in os.listdir(gout):
-            if f.startswith("install-") or f == "historical-inputs.pack.json":
+            if f.startswith("install-"):
                 dst = final if name == jobs[0][0] else gdir
                 shutil.move(os.path.join(gout, f), os.path.join(dst, f))
         if name == jobs[0][0]:
@@ -247,22 +225,14 @@ def merge(out: str, jobs, results):
         for step, exit_, secs, log in grows:
             if step not in wanted and not (step == "V8-history-boot" and exit_ == "SKIP" and "V8-history-boot" in wanted):
                 problems.append(f"group {name}: unexpected row {step}"); continue
-            if shard:
-                shard_logs.append((int(shard.split("/")[0]), step, exit_, secs, gsuite))
-                continue
             if step in rows: problems.append(f"duplicate row {step}"); continue
             rows[step] = [step, exit_, secs, log]
         for f in os.listdir(gsuite):  # step logs, case inventories, attribution files
             if f.startswith("prep-"): shutil.move(os.path.join(gsuite, f), os.path.join(gdir, f)); continue
-            if shard and f.startswith("V5-"):
-                shutil.move(os.path.join(gsuite, f), os.path.join(gdir, f)); continue
             dst = os.path.join(suite, f)
             if os.path.exists(dst): problems.append(f"group {name}: file collision {f}"); continue
             shutil.move(os.path.join(gsuite, f), dst)
         shutil.rmtree(tmp, ignore_errors=True)
-    shard_jobs = [j for j in jobs if j[2]]
-    if shard_jobs:
-        rows["V5-server-full"] = merge_v5(out, shard_jobs, shard_logs, suite, problems)
     # one RUN-METADATA.json: the staged identity, completed only if every group completed on the same runtime
     with open(os.path.join(SRC, "RUN-METADATA.json")) as f:  # local: the staged identity remote-suite.sh wrote
         meta = json.load(f)
@@ -286,52 +256,6 @@ def merge(out: str, jobs, results):
     return problems
 
 
-def merge_v5(out, shard_jobs, shard_logs, suite, problems):
-    """Concatenate the shard TAP logs in shard order; check the shards are an exact, ordered cover of the file list."""
-    n = len(shard_jobs)
-    got = sorted(shard_logs)
-    if [g[0] for g in got] != list(range(1, n + 1)):
-        problems.append(f"V5 shards missing/duplicated: {[g[0] for g in got]}")
-        return ["V5-server-full", "SHARDS-MISSING", "0", "-"]
-    if all(g[2] == "SKIP" for g in got):  # --skip V5: every shard skipped the step, like the serial run
-        return ["V5-server-full", "SKIP", "0", "-"]
-    groups_dir = os.path.join(out, "out", "groups")
-    alls, cover = set(), []
-    for i, *_ in got:
-        g = os.path.join(groups_dir, f"v5-{i}")
-        try:
-            alls.add(open(os.path.join(g, "V5-all-files.txt")).read())
-            cover.append(open(os.path.join(g, "V5-shard-files.txt")).read())
-        except Exception as e:
-            problems.append(f"V5 shard {i}: no file lists ({e})")
-    if len(alls) != 1 or "".join(cover) != next(iter(alls), None):
-        problems.append("V5 shards are not an exact ordered cover of the server test files")
-        exit_ = "SHARDS-MISMATCH"
-    else:
-        exits = [g[2] for g in got]
-        bad = [e for e in exits if not e.isdigit()]
-        exit_ = bad[0] if bad else str(max(int(e) for e in exits))
-    with open(os.path.join(suite, "V5-server-full.log"), "wb") as w:
-        for i, *_ in got:
-            p = os.path.join(groups_dir, f"v5-{i}", "V5-server-full.log")
-            if not os.path.exists(p):
-                problems.append(f"V5 shard {i}: no log"); exit_ = "SHARD-LOG-MISSING"; continue
-            with open(p, "rb") as r:
-                shutil_copy(r, w)
-    with open(os.path.join(suite, "V5-server-full-files.jsonl"), "wb") as w:
-        for i, *_ in got:
-            p = os.path.join(groups_dir, f"v5-{i}", "V5-server-full-files.jsonl")
-            if os.path.exists(p):
-                with open(p, "rb") as r: shutil_copy(r, w)
-    secs = str(max(int(g[3]) for g in got if g[3].isdigit()) if any(g[3].isdigit() for g in got) else 0)
-    return ["V5-server-full", exit_, secs, "/out/suite/V5-server-full.log"]
-
-
-def shutil_copy(r, w):
-    import shutil
-    shutil.copyfileobj(r, w)
-
-
 @app.local_entrypoint()
 def main(out: str, skip: str = "V7,V8", server_files: str = "", only: str = ""):
     import time
@@ -339,7 +263,7 @@ def main(out: str, skip: str = "V7,V8", server_files: str = "", only: str = ""):
         raise ValueError(f"--only names unknown steps: {only}")
     jobs = plan(server_files, only)
     t0 = time.time()
-    print(f"fan-out: {len(jobs)} tasks, at most {MAX_SMALL + len(LARGE)} concurrent containers (V5: {V5_CONTAINERS}): {', '.join(j[0] for j in jobs)}")
+    print(f"fan-out: {len(jobs)} tasks, at most {MAX_SMALL + len(LARGE)} concurrent containers: {', '.join(j[0] for j in jobs)}")
     calls = [runner_for(name).spawn(skip, server_files, only, shard) for name, only, shard in jobs]
     results = []
     for call in calls:  # in job order; a failed container is an exception result, which merge() reports and fails closed

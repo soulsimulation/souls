@@ -19,34 +19,11 @@ test('body-authoring source of the pinned presets is T1; other tools stay T0', (
   assert.equal(tier(['tools/body-authoring-notes/x.md']), 'T0');
 });
 
-test('server and package logic is T1; visible UI is T2; Soul/engine is T3', () => {
-  assert.equal(tier(['apps/server/src/account-auth.ts']), 'T1');
+test('package logic is T1; visible UI is T2; engines and the shared protocol are T3', () => {
   assert.equal(tier(['packages/world-compiler/src/x.ts', 'pnpm-lock.yaml']), 'T1');
   assert.equal(tier(['apps/web/src/hud.ts', 'docs/a.md']), 'T2');
-  assert.equal(tier(['apps/server/src/intent-arrivals.ts']), 'T3');
-  assert.equal(tier(['packages/engine-mars/src/nav.ts']), 'T3');
-});
-
-test('Soul and navigation families retain top-level protection and cover nested directories', () => {
-  for (const family of ['edge', 'intent', 'soul', 'brain', 'body', 'purpose', 'lifecycle', 'nav']) {
-    for (const suffix of ['-example.ts', '/nested/example.ts']) {
-      const file = `apps/server/src/${family}${suffix}`;
-      assert.equal(tier([file]), 'T3', file);
-      assert.equal(tier([file], ['tier:T0']), 'T3', `${file}: labels never lower protection`);
-    }
-  }
-  assert.equal(tier(['apps/server/src/edge/ledger/ledger.ts']), 'T3');
-});
-
-test('shared god navigation/perception and split read-facade code require T3', () => {
-  for (const file of [
-    'apps/server/src/god/nav.ts', 'apps/server/src/god/perceive.ts',
-    'apps/server/src/god/engine-bridge.ts', 'apps/server/src/god/buildsafe-rule.ts',
-    'apps/server/src/split/menu-world.test.ts', 'apps/server/src/split/read-model.ts',
-  ]) assert.equal(tier([file]), 'T3', file);
-  for (const file of ['apps/server/src/account-auth.ts', 'apps/server/src/god/assets.ts', 'apps/server/src/http.ts']) {
-    assert.deepEqual(tierForFile(file, policy), { tier: 'T1', rule: 'apps/server/' }, file);
-  }
+  for (const file of ['packages/engine-native/src/x.ts', 'packages/kernel/src/k.ts', 'packages/protocol/src/p.ts']) assert.equal(tier([file]), 'T3', file);
+  assert.equal(tier(['packages/kernel/src/k.ts'], ['tier:T0']), 'T3', 'labels never lower protection');
 });
 
 test('a change to the proof policy itself is T3, and only the policy file', () => {
@@ -103,19 +80,19 @@ test('malformed rules are rejected', () => {
   assert.throws(() => loadPolicy('paths:\n  - { prefix: "docs/", tier: T9 }\ndefault_tier: T1\n'));
 });
 
-// #928: test-only fixes under the edge family are T1; anything else in the change keeps T3.
-test('edge tests compute T1 only when the change touches nothing but tests and T0 paths', () => {
-  assert.equal(tier(['apps/server/src/edge-read-browse-free.test.ts', 'changes/browse-west-shelf-fixture.md']), 'T1', '#917');
-  assert.equal(tier(['apps/server/src/edge-body-rolling.test.ts', 'changes/rolling-doze-pinned-id.md']), 'T1', '#922');
-  assert.equal(tier(['apps/server/src/edge/ledger/ledger.test.ts']), 'T1', 'nested edge/** tests');
-  assert.equal(tier(['apps/server/src/edge-x.test.mjs', 'docs/a.md', 'apps/server/src/edge-y.test.ts']), 'T1');
-  assert.equal(tier(['apps/server/src/edge-x.test.ts', 'apps/server/src/edge-x.ts']), 'T3', 'with product code under the edge family');
-  assert.equal(tier(['apps/server/src/edge-x.test.ts', 'apps/server/test/core-a-fixture.ts']), 'T3', 'with a shared fixture (T1, not a test)');
-  assert.equal(tier(['apps/server/src/edge-x.test.ts', 'apps/web/src/hud.ts']), 'T3', 'with any non-T0 file');
-  assert.equal(tier(['apps/server/src/edge-x.test.ts'], ['tier:T3']), 'T3', 'a label still raises');
-  for (const file of ['apps/server/src/soul-x.test.ts', 'apps/server/src/nav-x.test.ts', 'apps/server/src/body/x.test.ts', 'packages/kernel/src/x.test.ts', 'apps/server/src/split/menu-world.test.ts']) assert.equal(tier([file]), 'T3', `${file}: other families are unchanged`);
-  assert.deepEqual(tierForFile('apps/server/src/edge-x.test.ts', policy), { tier: 'T3', rule: 'apps/server/src/{edge,intent,soul,brain,body,purpose,lifecycle,nav}*' }, 'without the change context the T3 rule applies');
-  assert.equal(tierForFile('apps/server/src/edge-x.test.ts', policy, { testsOnly: true }).tier, 'T1');
-  assert.equal(tier(['apps/server/src/edge-x.spec.ts']), 'T3', 'only *.test.ts and *.test.mjs');
+// #928: a `when: tests-only` rule applies only when the change touches nothing but tests and T0 paths. The edge family
+// that used it left with apps/server (#2839); the rule kind stays, checked on a policy of its own.
+test('a tests-only rule computes its tier only when the change touches nothing but tests and T0 paths', () => {
+  const own = loadPolicy(['paths:', '  - { prefix: "docs/", tier: T0 }', '  - { prefix: "changes/", tier: T0 }',
+    '  - { glob: "lib/edge*.test.{ts,mjs}", tier: T1, when: tests-only }', '  - { glob: "lib/edge*", tier: T3 }',
+    '  - { prefix: "lib/", tier: T1 }', 'default_tier: T1', ''].join('\n'));
+  const t = files => tierFor(files, own).tier;
+  assert.equal(t(['lib/edge-a.test.ts', 'changes/x.md']), 'T1');
+  assert.equal(t(['lib/edge-x.test.mjs', 'docs/a.md', 'lib/edge-y.test.ts']), 'T1');
+  assert.equal(t(['lib/edge-x.test.ts', 'lib/edge-x.ts']), 'T3', 'with product code under the family');
+  assert.equal(t(['lib/edge-x.test.ts', 'lib/fixture.ts']), 'T3', 'with a shared fixture (T1, not a test)');
+  assert.deepEqual(tierForFile('lib/edge-x.test.ts', own), { tier: 'T3', rule: 'lib/edge*' }, 'without the change context the T3 rule applies');
+  assert.equal(tierForFile('lib/edge-x.test.ts', own, { testsOnly: true }).tier, 'T1');
+  assert.equal(t(['lib/edge-x.spec.ts']), 'T3', 'only *.test.ts and *.test.mjs');
   assert.throws(() => loadPolicy('paths:\n  - { prefix: "a/", tier: T1, when: sometimes }\ndefault_tier: T1\n'), /unknown when/);
 });

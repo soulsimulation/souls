@@ -92,10 +92,10 @@ test('wired: the page, the two pairings and the god approval count; the build de
   assert.match(src('./PairApprove.tsx'), /setOk\(true\); countPairing\('pair:'\+code\);/);
   assert.match(src('./GodPanel.tsx'), /await G\.approve\(code\); countEvent\('god connected'\);/);
   assert.match(src('../vite.config.ts'), /__SIM_GOATCOUNTER__: JSON\.stringify\(process\.env\.SIM_GOATCOUNTER \?\? 'simeden'\)/);
-  // The world pages' only CSP is frame-ancestors (security-headers.ts). A connect-src/img-src/default-src added there must allow
-  // https://simeden.goatcounter.com, or no visit is counted.
-  const csp = src('../../server/src/security-headers.ts').match(/export const FRAME_ANCESTORS = "([^"]*)"/)?.[1];
-  assert.ok(csp !== undefined); assert.ok(!/(default|connect|img)-src/.test(csp!) || /goatcounter\.com/.test(csp!), csp);
+  // The world pages' only CSP is the front door's frame-ancestors (v2/tools/ops/proxy/soul-game.caddy). A connect-src/img-src/
+  // default-src added there must allow https://simeden.goatcounter.com, or no visit is counted.
+  const csps = [...src('../../../v2/tools/ops/proxy/soul-game.caddy').matchAll(/Content-Security-Policy "([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(csps.length > 0); for (const csp of csps) assert.ok(!/(default|connect|img)-src/.test(csp) || /goatcounter\.com/.test(csp), csp);
 });
 
 test('#1385: the referrer from before the Clerk presync is counted once, within a minute, as its origin only', () => {

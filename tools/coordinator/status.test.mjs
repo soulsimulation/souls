@@ -43,7 +43,7 @@ test('queueDepth: queued and running counted per workflow file, largest first', 
 
 test('collect + format: merges by merged_at, train order by number with tier and wait, needs:rebase, queue', async () => {
   const pr = (number, o = {}) => ({ number, title: `PR ${number}`, draft: false, state: 'open', base: { ref: 'main' }, head: { sha: `${number}`.padEnd(40, 'a') }, labels: [{ name: 'merge:ready' }], ...o });
-  const files = { 12: ['docs/a.md'], 9: ['apps/server/src/edge-x.ts'], 15: ['docs/b.md'] };
+  const files = { 12: ['docs/a.md'], 9: ['packages/kernel/src/edge-x.ts'], 15: ['docs/b.md'] };
   const prs = { 9: pr(9), 12: pr(12), 15: pr(15, { draft: true }) };
   const calls = [];
   const api = { get: async path => {

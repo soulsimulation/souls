@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-const SERVED = ['tools/world-skill/SKILL.md', 'tools/world-launcher/soul/skill.md', 'tools/world-launcher/soul/instructions.md', 'tools/god-skill/SKILL.md',
+const SERVED = ['tools/world-launcher/soul/skill.md', 'tools/world-launcher/soul/instructions.md', 'tools/god-skill/SKILL.md',
   'tools/edge-skill/SKILL.md', 'tools/edge-skill/INSTRUCTIONS.md', 'apps/web/index.html', 'apps/web/changelog.html'];
 const RETIRED = [/\bSim\b/, /\bEden worlds?\b/i, /\ban Eden world\b/i, /MMO World Simulator/, /\bEden Soul\b/, /\bin Eden\b(?! \d)/];
 /** Still allowed, by name, until #949: "open Sim window" (shared with the pinned CLIs' printed approval lines) and the
@@ -19,11 +19,4 @@ test('served skills, guides and page meta use the one product name', () => {
     const text = read(p).replace(PENDING, '(#949)');
     for (const re of RETIRED) { const m = text.match(re); assert.equal(m, null, `${p}: "${m?.[0]}" near "${m ? text.slice(Math.max(0, m.index - 40), m.index + 40) : ''}"`); }
   }
-});
-
-test('the built-in skills the server writes (central-mind skill, edge stub) use the one product name', async () => {
-  const { skillMd } = await import('../../apps/server/src/skill.ts');
-  const { edgeSkillStub } = await import('../../apps/server/src/edge/skill-stub.ts');
-  for (const text of [skillMd('https://soul.game/w/toy'), edgeSkillStub('https://soul.game/w/toy')])
-    for (const re of RETIRED) assert.equal(text.replace(PENDING, '(#949)').match(re), null, String(re));
 });

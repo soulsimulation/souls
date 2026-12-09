@@ -277,7 +277,7 @@ test('all package TAP documents and explicit package exits are mandatory', t => 
   assert.match(r.errors.join('\n'), /missing package exit/);
 });
 test('package output: the EF4 package counts as conformance under its old name catalog (runs before 2026-10-16), never twice', t => {
-  const all = (last) => ['music', 'engine-mars', 'world-compiler', 'generators', 'ground', 'kernel', 'brain', 'engine-toy', 'engine-contract', 'protocol', 'engine-native', last]
+  const all = (last) => ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', last]
     .map(p => tap([{ name: 'ok' }], { prefix: `## ${p}` }) + `## ${p} exit=0\n`).join('');
   for (const last of ['conformance', 'catalog']) {
     const r = readRun(fixture(t, { step: 'V3-packages', log: all(last) }), expected, manifest(), ['V3-packages']);
@@ -395,7 +395,8 @@ test('receipt evidence hashes change when returned log contents change', t => {
   assert.notEqual(before.evidence[path], after.evidence[path]);
 });
 test('the fixed release contract includes every package/server/web/harness step', () => {
-  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V5-server-full', 'V6-mars-two', 'V6-lm-two']) assert.ok(REQUIRED_STEPS.includes(s));
+  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V6-mars-two', 'V6-lm-two']) assert.ok(REQUIRED_STEPS.includes(s));
+  assert.ok(!REQUIRED_STEPS.includes('V5-server-full'), 'the old server suite left with apps/server (#2839)');
 });
 
 // ── Baseline cache (MODAL-POLICY rule 1): fake Modal runs in a throwaway git repository ────────────────────────────
@@ -446,117 +447,6 @@ function fakeModal(calls, nodeVersionFor = () => 'v22.23.0', onlys = []) {
 const gate = async (repo, args, remoteRun, lines = [], extra = {}) => ({ rc: await main(args, { root: repo.dir, remoteRun, log: l => lines.push(l), repo: null, ...extra }), lines });
 const receiptOf = out => JSON.parse(readFileSync(join(out, 'receipt.json'), 'utf8'));
 
-function collisionFixture(t) {
-  const repo = gateRepo(t);
-  // This recovery exception belongs to the original collector, not whichever collector is current.
-  // historical-inputs.mjs transports this public producer file into source-archive test runs.
-  const collector = execFileSync('git', ['show', '5dc672b8d53607e79f8d16eb9ec24c616f238e37:tools/test-harness/modal_suite.py'],
-    { cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8' });
-  repo.commit('tools/test-harness/modal_suite.py', collector);
-  repo.commit('apps/server/src/one.test.ts', '// first server file\n');
-  const ref = repo.commit('apps/server/src/two.test.ts', '// second server file\n'), dir = join(repo.dir, '.lane/collision');
-  const meta = { schemaVersion: 1, sourceSha: ref, harnessRef: ref, harnessTree: gitIn(repo.dir, 'rev-parse', `${ref}:tools/test-harness`),
-    harnessArchiveSha256: shaOf(execFileSync('git', ['-C', repo.dir, 'archive', '--format=tar.gz', ref, 'tools/test-harness'])),
-    sourceArchiveSha256: shaOf('retained source archive'), node: '22', suiteExit: 0 };
-  writeFullRun(dir, meta);
-  const plans = {
-    a: ['V1-types,V2-build-root,V2-build-worlds,V3-harness,V3-bundle,V3-packages,V4-web,V4-web-baseline,V6-scenarios,V6-join-clerk,V6-join-dev,V7-old-worlds,V7-new-world,V7-camera-dpr2,V7-god-modal,V8-history-boot', null],
-    s: ['V3-walk,V3-mars-engine,V3-client-cli,V3-launcher-unit,V6-party,V6-souls-r2,V6-souls-ux,V6-mars-two,V6-lm-two', null],
-    'v5-1': ['V5-server-full', '1/2'], 'v5-2': ['V5-server-full', '2/2'],
-  };
-  const file = p => join(dir, 'out', p), load = p => JSON.parse(readFileSync(file(p), 'utf8'));
-  const original = load('RUN-METADATA.json');
-  const rawRows = readFileSync(file('suite/SUMMARY.tsv'), 'utf8').trimEnd().split('\n'), header = rawRows.shift();
-  const rows = new Map(rawRows.map(r => [r.split('\t')[0], r]));
-  const logs = [], attrs = [];
-  for (const [name, [only, shard]] of Object.entries(plans)) {
-    mkdirSync(file(`groups/${name}`), { recursive: true });
-    writeFileSync(file(`groups/${name}/RUN-METADATA.json`), JSON.stringify(original));
-    writeFileSync(file(`groups/${name}/SUMMARY.tsv`), header + '\n' + only.split(',').filter(s => rows.has(s)).map(s => rows.get(s)).join('\n') + '\n');
-    if (!shard) continue;
-    const src = name === 'v5-1' ? 'src/one.test.ts' : 'src/two.test.ts';
-    const log = tap([{ name: src, source: 'apps/server/' + src }]), counts = parseTap(log).counts;
-    const summary = { event: 'test:summary', counts: {
-      tests: counts.tests, suites: counts.suites, passed: counts.pass, failed: counts.fail, cancelled: counts.cancelled, skipped: counts.skipped, todo: counts.todo, topLevel: counts.topLevel,
-    } };
-    const attr = [{ event: 'test:pass', file: '/work/head/apps/server/' + src, name: src, type: 'test' }, summary, summary].map(e => JSON.stringify(e)).join('\n') + '\n';
-    for (const [f, bytes] of Object.entries({ 'V5-all-files.txt': 'src/one.test.ts\nsrc/two.test.ts\n', 'V5-shard-files.txt': src + '\n', 'V5-server-full.log': log, 'V5-server-full-files.jsonl': attr })) writeFileSync(file(`groups/${name}/${f}`), bytes);
-    logs.push(log); attrs.push(attr);
-  }
-  writeFileSync(file('suite/V5-server-full.log'), logs.join('')); writeFileSync(file('suite/V5-server-full-files.jsonl'), attrs.join(''));
-  writeFileSync(file('suite/V0-assets.log'), '');
-  const raw = { ...original, suiteCompleted: false, fanout: { groups: Object.fromEntries(Object.entries(plans).map(([name, [only, shard]]) => [name, { only, shard, suiteExit: 0 }])), problems: ['s', 'v5-1', 'v5-2'].map(g => `group ${g}: file collision V0-assets.log`) } };
-  writeFileSync(file('RUN-METADATA.json'), JSON.stringify(raw));
-  const read = () => readSuiteRun(dir, { sourceSha: ref, suiteTree: suiteTree(repo.dir, ref), node: '22' }, manifest(), repo.dir);
-  return { repo, dir, ref, file, load, raw, read, edit: (p, fn) => writeFileSync(file(p), fn(readFileSync(file(p), 'utf8'))),
-    json: (p, fn) => writeFileSync(file(p), JSON.stringify(fn(load(p)))) };
-}
-test('known informational collisions recover only from full retained execution, preserving raw false and assertion failures', t => {
-  const f = collisionFixture(t), before = readFileSync(f.file('RUN-METADATA.json'));
-  const r = f.read(); assert.deepEqual(r.errors, []); assert.equal(r.metadata.suiteCompleted, false);
-  assert.equal(r.collectionRecovery.rawSuiteCompleted, false); assert.equal(r.collectionRecovery.serverFiles, 2);
-  assert.equal(r.evidence[f.file('groups/v5-1/V5-server-full.log')], shaOf(readFileSync(f.file('groups/v5-1/V5-server-full.log'))));
-  assert.deepEqual(readFileSync(f.file('RUN-METADATA.json')), before);
-  writeFileSync(f.file('suite/V3-bundle.log'), tap([{ name: 'real baseline budget failure', status: 'fail' }]));
-  for (const p of ['suite/SUMMARY.tsv', 'groups/a/SUMMARY.tsv']) f.edit(p, s => s.replace('V3-bundle\t0', 'V3-bundle\t1'));
-  const failed = f.read(); assert.deepEqual(failed.errors, []); assert.equal(failed.steps['V3-bundle'].tests[0].status, 'fail');
-  assert.equal(compareRuns(failed, failed, manifest()).status, 'blocked');
-  const refused = cacheAdd(f.dir, { root: f.repo.dir, cacheDir: f.file('unused-cache') });
-  assert.equal(refused.stored, false); assert.match(refused.reason, /baseline failure has no quarantine: real baseline budget failure/);
-});
-test('collection recovery fails closed on missing, altered or incomplete retained evidence', async t => {
-  const cases = {
-    'missing group': f => renameSync(f.file('groups/s'), f.file('retained-s')),
-    'extra group': f => mkdirSync(f.file('groups/extra')),
-    'other collision': f => f.json('RUN-METADATA.json', m => { m.fanout.problems[0] = 'group s: file collision V3-walk.log'; return m; }),
-    'extra collision': f => f.json('RUN-METADATA.json', m => { m.fanout.problems.push(m.fanout.problems[0]); return m; }),
-    'wrong group plan': f => f.json('RUN-METADATA.json', m => { m.fanout.groups.s.only = 'V3-walk'; return m; }),
-    'incomplete group': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, suiteCompleted: false })),
-    'failed group': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, suiteExit: 1 })),
-    'group runtime': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, nodeVersion: 'v22.99.0' })),
-    'group source': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, sourceSha: 'a'.repeat(40) })),
-    'group archive': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, harnessArchiveSha256: 'a'.repeat(64) })),
-    'bounded group': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, serverFiles: ['src/one.test.ts'] })),
-    'scoped group': f => f.json('groups/s/RUN-METADATA.json', m => ({ ...m, only: ['V3-walk'] })),
-    'missing summary': f => renameSync(f.file('groups/a/SUMMARY.tsv'), f.file('retained-summary')),
-    'missing group row': f => f.edit('groups/a/SUMMARY.tsv', s => s.replace(/^V3-bundle.*\n/m, '')),
-    'duplicate group row': f => f.edit('groups/a/SUMMARY.tsv', s => s + 'V3-bundle\t0\t1\t/out/suite/V3-bundle.log\n'),
-    'root elapsed mismatch': f => f.edit('suite/SUMMARY.tsv', s => s.replace('V1-types\t0\t1', 'V1-types\t0\t2')),
-    'root exit mismatch': f => f.edit('suite/SUMMARY.tsv', s => s.replace('V1-types\t0', 'V1-types\t1')),
-    'V8 duplicate': f => f.edit('suite/SUMMARY.tsv', s => s + 'V8-history-boot\tSKIP\t0\t-\n'),
-    'truncated inventory': f => f.edit('groups/v5-1/V5-all-files.txt', () => 'src/one.test.ts\n'),
-    'duplicate shard': f => f.edit('groups/v5-2/V5-shard-files.txt', () => 'src/one.test.ts\n'),
-    'merged log differs': f => f.edit('suite/V5-server-full.log', s => s + '\n'),
-    'invalid UTF-8 cannot collapse bytes': f => writeFileSync(f.file('suite/V5-server-full.log'), Buffer.from([0xff])),
-    'merged attribution differs': f => f.edit('suite/V5-server-full-files.jsonl', s => s + '\n'),
-    'shard exits cannot mask one another': f => {
-      const p = 'groups/v5-1/V5-server-full.log';
-      writeFileSync(f.file(p), tap([{ name: 'src/one.test.ts', source: 'apps/server/src/one.test.ts', status: 'fail' }]));
-      f.edit('groups/v5-1/V5-server-full-files.jsonl', s => s.replaceAll('"event":"test:pass"', '"event":"test:fail"').replaceAll('"passed":1', '"passed":0').replaceAll('"failed":0', '"failed":1'));
-      f.edit('groups/v5-2/SUMMARY.tsv', s => s.replace('V5-server-full\t0', 'V5-server-full\t1'));
-      f.edit('suite/SUMMARY.tsv', s => s.replace('V5-server-full\t0', 'V5-server-full\t1'));
-      for (const suffix of ['.log', '-files.jsonl']) writeFileSync(f.file(`suite/V5-server-full${suffix}`), [1, 2].map(n => readFileSync(f.file(`groups/v5-${n}/V5-server-full${suffix}`), 'utf8')).join(''));
-    },
-    'missing assets diagnostic': f => renameSync(f.file('suite/V0-assets.log'), f.file('retained-assets')),
-    'symlink diagnostic': f => { renameSync(f.file('suite/V0-assets.log'), f.file('retained-assets')); symlinkSync(f.file('retained-assets'), f.file('suite/V0-assets.log')); },
-    'truncated TAP': f => f.edit('suite/V3-walk.log', s => s.replace(/# duration_ms.*\n/, '')),
-    'missing scenario inventory': f => renameSync(f.file('suite/V6-party-cases.json'), f.file('retained-cases')),
-    'scoped run': f => f.json('RUN-METADATA.json', m => ({ ...m, only: REQUIRED_STEPS })),
-    'forged harness archive': f => f.json('RUN-METADATA.json', m => ({ ...m, harnessArchiveSha256: 'a'.repeat(64) })),
-    'unsupported collector': f => {
-      const ref = f.repo.commit('tools/test-harness/modal_suite.py', '# unsupported collector\n');
-      for (const p of ['RUN-METADATA.json', ...['a', 's', 'v5-1', 'v5-2'].map(g => `groups/${g}/RUN-METADATA.json`)])
-        f.json(p, m => ({ ...m, harnessRef: ref, harnessTree: gitIn(f.repo.dir, 'rev-parse', `${ref}:tools/test-harness`),
-          harnessArchiveSha256: shaOf(execFileSync('git', ['-C', f.repo.dir, 'archive', '--format=tar.gz', ref, 'tools/test-harness'])) }));
-    },
-  };
-  for (const [name, mutate] of Object.entries(cases)) await t.test(name, t => {
-    const f = collisionFixture(t); mutate(f); const r = f.read(); assert.ok(r.errors.length, name);
-    if (name === 'unsupported collector') assert.match(r.errors.join('\n'), /unsupported collector/);
-    if (name === 'shard exits cannot mask one another') assert.match(r.errors.join('\n'), /v5-1: exit\/assertion mismatch/);
-  });
-});
-
 test('solo baseline imports reuse only the verified executed suite, retain driver attribution and block runtime changes without reruns', async t => {
   const repo = gateRepo(t), imported = join(repo.dir, '.lane/import'), base = repo.base;
   await fakeModal([])(imported, base, base, '22', repo.dir);
@@ -602,18 +492,18 @@ test('a blocked gate still caches its fresh baseline and writes each new failure
   const failing = async (dir, sourceSha, ...rest) => {
     const d = await modal(dir, sourceSha, ...rest);
     if (sourceSha === c1) {
-      writeFileSync(join(dir, 'out/suite/V5-server-full.log'), tap([{ name: 'works', status: 'fail', source: 'apps/web/src/widget.test.ts' }]).replace("'fixture assertion failed'", "'hug lost, see https://ws--app.modal.run/x'"));
+      writeFileSync(join(dir, 'out/suite/V3-launcher-unit.log'), tap([{ name: 'works', status: 'fail', source: 'apps/web/src/widget.test.ts' }]).replace("'fixture assertion failed'", "'hug lost, see https://ws--app.modal.run/x'"));
       const summary = join(dir, 'out/suite/SUMMARY.tsv');
-      writeFileSync(summary, readFileSync(summary, 'utf8').replace('V5-server-full\t0\t', 'V5-server-full\t1\t'));
+      writeFileSync(summary, readFileSync(summary, 'utf8').replace('V3-launcher-unit\t0\t', 'V3-launcher-unit\t1\t'));
     }
     return d;
   };
   const r = await gate(repo, [c1, '--baseline', repo.base, '--out', out, '--cache', cache], failing);
   const receipt = receiptOf(out);
-  assert.equal(r.rc, 1); assert.equal(receipt.status, 'blocked'); assert.deepEqual(receipt.newFailures.map(f => `${f.step} ${f.id}`), ['V5-server-full works']);
+  assert.equal(r.rc, 1); assert.equal(receipt.status, 'blocked'); assert.deepEqual(receipt.newFailures.map(f => `${f.step} ${f.id}`), ['V3-launcher-unit works']);
   assert.deepEqual(receipt.cache.stored.map(s => s.label), ['baseline'], 'the fresh baseline is cached although the candidate is blocked');
   const text = readFileSync(join(out, 'new-failures.txt'), 'utf8');
-  assert.match(text, /^=== V5-server-full \| works \| apps\/web\/src\/widget\.test\.ts\n\(TAP block\)\n# Subtest: works\nnot ok 1 - works\n/);
+  assert.match(text, /^=== V3-launcher-unit \| works \| apps\/web\/src\/widget\.test\.ts\n\(TAP block\)\n# Subtest: works\nnot ok 1 - works\n/);
   assert.match(text, /hug lost, see <modal-url>/); assert.doesNotMatch(text, /modal\.run/);
 });
 test('the receipt hashes the harness rename list, and an invalid list stops the gate before Modal', async t => {
@@ -634,9 +524,9 @@ test('a modified cache entry or another harness tree is a miss, never a silent r
   const tree = suiteTree(repo.dir, 'HEAD'), m = manifest(), at = { root: repo.dir };
   const look = (identity) => lookupCache(cache, identity, m, REQUIRED_STEPS, {}, at.root);
   assert.equal(look({ sourceSha: c1, suiteTree: tree, node: '22' }).hit, true);
-  const log = join(cache, cacheKey({ sourceSha: c1, suiteTree: tree, node: '22' }), 'out/suite/V5-server-full.log');
+  const log = join(cache, cacheKey({ sourceSha: c1, suiteTree: tree, node: '22' }), 'out/suite/V3-launcher-unit.log');
   writeFileSync(log, readFileSync(log, 'utf8').replace('ok 1 - works', 'ok 1 - works # edited'));
-  assert.match(look({ sourceSha: c1, suiteTree: tree, node: '22' }).reason, /changed since it was stored: suite\/V5-server-full.log/);
+  assert.match(look({ sourceSha: c1, suiteTree: tree, node: '22' }).reason, /changed since it was stored: suite\/V3-launcher-unit.log/);
   assert.match(look({ sourceSha: c1, suiteTree: 'f'.repeat(64), node: '22' }).reason, /no cached run/);
   assert.match(look({ sourceSha: c1, suiteTree: tree, node: '26' }).reason, /no cached run/);
   // the tampered entry is not reused: the gate runs the baseline again and keeps the existing entry untouched
@@ -711,22 +601,23 @@ test('a dry run prints the plan without Modal and without writing an output dire
 
 // ── Scoped candidate gates (MODAL-POLICY rule 4) ──────────────────────────────────────────────────────────────────
 test('scope: steps follow the changed areas; docs/tools never gate; anything unnamed takes the full contract', () => {
-  const V6 = REQUIRED_STEPS.filter(s => s.startsWith('V6-'));
   assert.deepEqual(scopeFor(['apps/web/src/a.ts']).steps, ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle', 'V4-web']);
-  assert.deepEqual(scopeFor(['apps/server/src/a.ts']).steps, ['V1-types', 'V3-packages', 'V3-walk', 'V5-server-full', ...V6]);
-  assert.deepEqual(scopeFor(['packages/kernel/src/a.ts']).steps, ['V1-types', 'V3-packages', 'V3-mars-engine', 'V3-walk', 'V5-server-full']);
-  assert.deepEqual(scopeFor(['tools/world-launcher/launcher.mjs']).steps, ['V3-launcher-unit', ...V6]);
+  assert.equal(scopeFor(['apps/server/src/a.ts']).resolved, 'full', 'apps/server is gone (#2839): an unnamed path');
+  assert.deepEqual(scopeFor(['packages/kernel/src/a.ts']).steps, ['V1-types', 'V3-packages', 'V3-walk']);
+  assert.deepEqual(scopeFor(['tools/world-launcher/launcher.mjs']).steps, ['V3-launcher-unit']);
+  assert.deepEqual(scopeFor(['tools/god-skill/a.mjs']).steps, ['V1-types', 'V3-packages', 'V4-web']);
   assert.deepEqual(scopeFor(['tools/client-eval/b.mjs']).steps, ['V3-client-cli']);
   assert.equal(scopeFor(['tools/edge-skill/a.mjs']).resolved, 'none', '#1754: the gate runs no legacy client test');
-  assert.deepEqual(scopeFor(['tools/body-authoring/pip/robot.mjs']), { resolved: 'scoped', steps: ['V5-server-full'], diff: { files: 1, byArea: { 'tools/body-authoring/': 1 }, unmapped: [], unmappedCount: 0 } });
+  assert.deepEqual(scopeFor(['tools/body-authoring/pip/robot.mjs']), { resolved: 'scoped', steps: ['V3-packages'], diff: { files: 1, byArea: { 'tools/body-authoring/': 1 }, unmapped: [], unmappedCount: 0 } });
   const none = scopeFor(['docs/a.md', 'tools/test-harness/x.mjs', 'tools/ops/y.sh', 'README.md', '']);
   assert.equal(none.resolved, 'none'); assert.deepEqual(none.steps, []); assert.deepEqual(none.diff.byArea, { 'docs/': 2, 'tools/': 2 });
   for (const f of ['pnpm-lock.yaml', 'package.json', 'mars/viewer/engine/x.ts', 'worlds/eden/a.json', 'vendor/x.js', '.github/workflows/ci.yml']) {
     const r = scopeFor(['apps/web/src/a.ts', f]);
     assert.equal(r.resolved, 'full', f); assert.deepEqual(r.steps, REQUIRED_STEPS); assert.deepEqual(r.diff.unmapped, [f]);
   }
-  // all three product areas: everything but the client CLI, launcher and harness self-tests
-  assert.deepEqual(REQUIRED_STEPS.filter(s => !scopeFor(['apps/web/a.ts', 'apps/server/b.ts', 'packages/c/d.ts']).steps.includes(s)), ['V3-client-cli', 'V3-launcher-unit', 'V3-harness']);
+  // both product areas: everything but the mars engine, client CLI, launcher, harness self-tests and the V6 e2es
+  assert.deepEqual(REQUIRED_STEPS.filter(s => !scopeFor(['apps/web/a.ts', 'packages/c/d.ts']).steps.includes(s)),
+    ['V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', ...REQUIRED_STEPS.filter(s => s.startsWith('V6-'))]);
   assert.throws(() => parseArgs(['abc', '--scope', 'some']), /--scope is full or auto/);
 });
 test('scope auto: a web-only candidate runs only its steps against the cached full baseline and is never cached', async t => {
@@ -777,10 +668,10 @@ test('cache-add stores a bare remote-suite run (no gate receipt) only when it pa
   await fakeModal([])(failing, c1, head, '22', repo.dir);
   assert.ok(!existsSync(join(runs, 'receipt.json')));
   // an unquarantined test failure in an otherwise complete run is refused
-  writeFileSync(join(failing, 'out/suite/V5-server-full.log'), tap([{ name: 'works', status: 'fail', source: 'apps/server/src/a.test.ts' }]));
-  writeFileSync(join(failing, 'out/suite/SUMMARY.tsv'), readFileSync(join(failing, 'out/suite/SUMMARY.tsv'), 'utf8').replace('V5-server-full\t0', 'V5-server-full\t1'));
+  writeFileSync(join(failing, 'out/suite/V3-launcher-unit.log'), tap([{ name: 'works', status: 'fail', source: 'tools/world-launcher/a.test.mjs' }]));
+  writeFileSync(join(failing, 'out/suite/SUMMARY.tsv'), readFileSync(join(failing, 'out/suite/SUMMARY.tsv'), 'utf8').replace('V3-launcher-unit\t0', 'V3-launcher-unit\t1'));
   const refused = cacheAdd(failing, { root: repo.dir, cacheDir: cache });
-  assert.equal(refused.stored, false); assert.match(refused.reason, /run: V5-server-full: baseline failure has no quarantine: works/);
+  assert.equal(refused.stored, false); assert.match(refused.reason, /run: V3-launcher-unit: baseline failure has no quarantine: works/);
   const added = cacheAdd(bare, { root: repo.dir, cacheDir: cache });
   assert.equal(added.stored, true, added.reason);
   assert.equal(added.key, `${c1}-${suiteTree(repo.dir, 'HEAD')}-node22`);
@@ -880,12 +771,12 @@ test('cache: an entry stored under the old suite-tree definition is found when i
   assert.equal(rc, 0, r.blockers.join('\n')); assert.deepEqual(calls, [c2]); assert.equal(r.baseline.source, 'cached'); assert.equal(r.baseline.legacyKey, true);
 });
 // ── CI evidence (#1463) ──
-const CI_STEPS = ['V1-types', 'V2-build-root', 'V3-client-cli', 'V3-launcher-unit', 'V4-web', 'V5-server-full'];
+const CI_STEPS = ['V1-types', 'V2-build-root', 'V3-client-cli', 'V3-launcher-unit', 'V4-web'];
 const here = p => readFileSync(new URL(p, import.meta.url), 'utf8');
 const tapLog = (names = ['works'], skipped = []) => [...names.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${i + 1} - ${n}`),
   ...skipped.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${names.length + i + 1} - ${n} # SKIP fixture`),
   `2026-11-09T02:37:10.7Z # tests ${names.length + skipped.length}`, '2026-11-09T02:37:10.7Z # pass 1', `2026-11-09T02:37:10.7Z # skipped ${skipped.length}`, '2026-11-09T02:37:10.7Z # todo 0'].join('\n');
-const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', web: 'success', latency: 'success', 'server-0': 'success', 'server-1': 'success', 'server-2': 'success', packages: 'success', native: 'success' };
+const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', web: 'success', packages: 'success' };
 function fakeGithub({ sha, runs, jobs, logs = {} }) {
   const calls = [];
   const ids = {};
@@ -893,8 +784,7 @@ function fakeGithub({ sha, runs, jobs, logs = {} }) {
     if (path.includes('/workflows/ci.yml/runs?head_sha=')) return { workflow_runs: runs };
     const id = Number(/\/runs\/(\d+)\/jobs/.exec(path)?.[1]); return { jobs: Object.entries(jobs[id] || {}).map(([name, conclusion], i) => { ids[1000 + i] = name; return { id: 1000 + i, name, conclusion }; }) }; };
   const log = id => { const name = ids[id]; if (logs[name] instanceof Error) throw logs[name]; return logs[name] ?? tapLog(); };
-  const files = { '.github/workflows/ci.yml': here('../../.github/workflows/ci.yml'), '.github/scripts/server-test-files.mjs': 'export const SERVER_SHARDS = 3;\n',
-    '.github/scripts/ci-scope.mjs': '// picker\n', '.github/scripts/test-legs.mjs': here('../../.github/scripts/test-legs.mjs'), 'package.json': here('../../package.json'), 'tools/test-harness/web-suite.sh': here('./web-suite.sh'), 'tools/test-harness/web-loader.mjs': '// loader\n' };
+  const files = { '.github/workflows/ci.yml': here('../../.github/workflows/ci.yml'), '.github/scripts/ci-scope.mjs': '// picker\n', '.github/scripts/test-legs.mjs': here('../../.github/scripts/test-legs.mjs'), 'package.json': here('../../package.json'), 'tools/test-harness/web-suite.sh': here('./web-suite.sh'), 'tools/test-harness/web-loader.mjs': '// loader\n' };
   const base = { ...files };
   return { api, log, calls, files, base, args: (extra = {}) => ({ repo: 'o/r', api, log, file: p => files[p] ?? null, baselineFile: p => base[p] ?? null, ...extra }) };
 }
@@ -922,10 +812,6 @@ test('CI evidence: only a successful push-to-main or merge_group ci.yml run at t
   assert.match(full.calls[1], /runs\/7\/jobs\?filter=latest/);
   const again = fakeGithub({ sha, runs: [ciRun(sha, { run_attempt: 2 })], jobs: { 7: allJobs } });
   assert.equal(ciEvidence(sha, again.args()).run.attempt, 2);
-  // a failed or missing server shard keeps V5 on Modal; other steps stay covered
-  const shard = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: { ...allJobs, 'server-2': 'cancelled' } } });
-  const s2 = ciEvidence(sha, shard.args());
-  assert.ok(!s2.covered.includes('V5-server-full')); assert.match(s2.notCovered['V5-server-full'], /server-2=cancelled/);
   // every launcher leg counts: one failed or missing leg keeps V3-launcher-unit on Modal
   const legs = Number(/launcher: \{ legs: (\d+)/.exec(here('../../.github/scripts/test-legs.mjs'))[1]);
   assert.deepEqual(Object.keys(allJobs).filter(j => j.startsWith('launcher-')), Array.from({ length: legs }, (_, i) => `launcher-${i}`));
@@ -979,7 +865,6 @@ test('CI evidence is bound to the baseline\'s CI definitions: each weakening pro
   const one = (edit, step, why) => { const r = probe(edit); assert.deepEqual(r.covered, CI_STEPS.filter(s => s !== step), step); assert.match(r.notCovered[step], why); };
   one(f => { f['tools/test-harness/web-suite.sh'] += 'exit 0\n'; }, 'V4-web', /web-suite\.sh/);
   one(f => { f['tools/test-harness/web-loader.mjs'] += '// changed\n'; }, 'V4-web', /web-loader\.mjs/);
-  one(f => { f['.github/scripts/server-test-files.mjs'] = 'export const SERVER_SHARDS = 4;\n'; }, 'V5-server-full', /server-test-files\.mjs/);
   one(f => { f['.github/scripts/test-legs.mjs'] += '// changed\n'; }, 'V3-launcher-unit', /test-legs\.mjs/);
   one(f => { f['package.json'] = JSON.stringify({ scripts: { ...JSON.parse(f['package.json']).scripts, typecheck: 'true' } }); }, 'V1-types', /package\.json#typecheck/);
   one(f => { f['package.json'] = JSON.stringify({ scripts: { ...JSON.parse(f['package.json']).scripts, 'test:client': 'true' } }); }, 'V3-client-cli', /package\.json#test:client/);
@@ -995,11 +880,11 @@ test('CI evidence refuses a covered job whose log shows an unquarantined skip or
   const real = here('../world-launcher/backup-restic.test.mjs').includes("'backup, version history, restore by night, retention, off-box copy'");
   assert.ok(real, 'the launcher test the CI job used to skip');
   const skip = 'backup, version history, restore by night, retention, off-box copy';
-  const g = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { 'launcher-1': tapLog(['works'], [skip]), 'server-1': '2026-11-09T02:37:10.7Z no tests ran\n' } });
+  const g = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { 'launcher-1': tapLog(['works'], [skip]), web: '2026-11-09T02:37:10.7Z no tests ran\n' } });
   const r = ciEvidence(sha, g.args());
   assert.match(r.notCovered['V3-launcher-unit'], /unquarantined skip "backup, version history/);
-  assert.match(r.notCovered['V5-server-full'], /server-1: incomplete node test summaries/);
-  assert.deepEqual(r.covered, ['V1-types', 'V2-build-root', 'V3-client-cli', 'V4-web']);
+  assert.match(r.notCovered['V4-web'], /web: incomplete node test summaries/);
+  assert.deepEqual(r.covered, ['V1-types', 'V2-build-root', 'V3-client-cli']);
   // a quarantined skip is evidence, and is listed
   const q = { entries: [{ step: 'V3-launcher-unit', id: skip, status: 'skip', reason: 'fixture', owner: 'fixture' }] };
   const ok = ciEvidence(sha, g.args({ quarantine: q }));
@@ -1138,7 +1023,7 @@ test('bundle baseline carry: original full execution stays immutable and candida
   const f = carryFixture(t), manifestPath = join(f.dir, 'CACHE.json'), cacheBefore = readFileSync(manifestPath),
     rawTapPath = join(f.dir, 'out/suite/V3-bundle.log'), tapBefore = readFileSync(rawTapPath);
   const proof = await prepareBundleBaselineCarry(f.dir, f.options());
-  assert.equal(proof.provenance.unchangedStages.length, 18);
+  assert.equal(proof.provenance.unchangedStages.length, REQUIRED_STEPS.length - 1);
   assert.equal(proof.originalRun.metadata.harnessRef, f.source);
   assert.equal(proof.originalRun.metadata.harnessTree, gitIn(f.repo.dir, 'rev-parse', `${f.source}:tools/test-harness`));
   assert.equal(proof.originalRun.steps['V3-bundle'].tests.some(x => x.id.includes('assets/shared.js')), false);

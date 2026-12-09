@@ -3,51 +3,10 @@
   "note": "Reviewed renames and replacements of baseline assertions (docs/testing/remote-gate.md#renames). A removed baseline id is satisfied only when every `to` id is new (absent from the baseline) and ran and passed in the candidate's same step. Ids are exactly as the receipt prints them.",
   "entries": [
     {
-      "step": "V5-server-full",
-      "from": "Little Martians startup does not queue occupied-link routing or concurrent link egress",
-      "to": "Little Martians startup does not queue occupied-link routing, concurrent link egress or stair landing clearance",
-      "reason": "Same test, extended to the third Little Martians startup rule (stair landing clearance) when that rule was added",
-      "pr": "#867"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "a qualifying non-Little-Martians edge world still activates both rules after the existing three",
-      "to": "a qualifying non-Little-Martians edge world activates the three stair-traffic rules after the existing three",
-      "reason": "Same test, renamed when the stair landing rule made it three stair-traffic rules instead of two",
-      "pr": "#867"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "an uploaded body stays home and the log says so",
-      "to": [
-        "a world that cannot resolve a carried reference keeps the default look and says why",
-        "\\#795: a carried reference is resolved for its owner, pulled only when the body can change, and worn",
-        "\\#795: a refused reference (unpublished, withdrawn, policy, unreachable) keeps the default look and names the code",
-        "\\#795: a carried body whose source never answers is refused body.source-slow within the deadline; the trip succeeds",
-        "\\#795: a traveller in the default look arrives in it, also where an earlier visit left a carried body"
-      ],
-      "reason": "Intended behaviour change: an uploaded body now travels as a reference (#795 A2). The old assertion (it stays home) is replaced by the travel tests: an unresolvable reference keeps the default look and says why; a resolvable one is pulled and worn; refused and slow sources keep the default look",
-      "pr": "#835"
-    },
-    {
       "step": "V3-mars-engine",
       "from": "a tall body picnics on a blanket (0.2 m); a 0.2 m seat for eating still does not fit it",
       "to": "a tall body picnics on a blanket (0.2 m), eats on a 0.1 m stool and on a 1.6 m one: no seat height is refused",
       "reason": "Same test, reversed by the maintainer's direction that Souls sit on any seat a def declares whatever its height: the 0.2 m eating seat that did not fit now fits, and 0.1 m and 1.6 m seats are added",
-      "pr": "#1087"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "use-check: the sit capability is blocked on a seat too high for the body, from the baked seat top",
-      "to": "use-check: a seat higher than the body's comfortable range is offered and sat on (\\#1083)",
-      "reason": "Same use-check, reversed by #1083: a seat above the old comfortable range is now offered and sat on; the only remaining limit, standing reach, is covered by the new 2.05 m / 2.2 m god stool test",
-      "pr": "#1087"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "use-check: every core seat suits the shortest look, and SEAT_HEIGHTS is what the library revisions store",
-      "to": "use-check: every core seat has a real height, and SEAT_HEIGHTS is what the library revisions store",
-      "reason": "Same test: with no comfortable seat range left (#1083), each core seat is checked for a real height instead of fitting the shortest look; the SEAT_HEIGHTS check is unchanged",
       "pr": "#1087"
     },
     {
@@ -134,263 +93,11 @@
       "pr": "#1632"
     },
     {
-      "step": "V5-server-full",
-      "from": "routes the coarse search already finds are byte-identical to 3.59.4 (paged ground)",
-      "to": "routes the coarse search already finds are byte-identical to 0.64.4 (paged ground)",
-      "reason": "Release renumbered to 0.x (#1500): 3.59.4 is now 0.64.4; same test, same golden hashes",
-      "pr": "#1500"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "routes the coarse search already finds are byte-identical to 3.59.4 (unpaged ground)",
-      "to": "routes the coarse search already finds are byte-identical to 0.64.4 (unpaged ground)",
-      "reason": "Release renumbered to 0.x (#1500): 3.59.4 is now 0.64.4; same test, same golden hashes",
-      "pr": "#1500"
-    },
-    {
       "step": "V3-launcher-unit",
       "from": "writes without an idempotency key are never repeated: ack on world.busy and on unreachable",
       "to": "\\#1753: ack and result are retried with one key after a busy refusal and a dropped connection",
       "reason": "#1753: ack and result became keyed writes, retried with one key until answered (safe: the world answers a repeat from the message state); the old test asserted they were never retried",
       "pr": "#1762"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "restart: started receipts keep being followed, waiting receipts are re-armed (clean close)",
-      "to": "restart: in-flight receipts end at boot with a named reason; finished ones are untouched (clean close)",
-      "reason": "#2051: an act in flight at a restart now ends at boot with a named reason instead of resuming; same test, retitled to the new contract",
-      "pr": "#2056"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "mid-exit snapshot and a fresh Node process preserve claims, identity and receipt completion",
-      "to": "mid-exit snapshot and a fresh Node process preserve claims and identity; the stand ends lost-on-restart and the body stands",
-      "reason": "#2051: a stand in flight at a restart ends lost-on-restart instead of completing; same test, retitled to the new contract",
-      "pr": "#2056"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "public read:here preserves server-selected shelf content through an active native restart",
-      "to": "public read:here keeps server-selected shelf content and progress across an active native restart",
-      "reason": "#2051: the shelf read in flight at a restart ends lost-on-restart; same test, retitled to the new contract",
-      "pr": "#2056"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "the exact active native painting receipt and program survive a SQLite/snapshot restart and finish once",
-      "to": "an active native painting at a SQLite/snapshot restart ends lost-on-restart and publishes nothing",
-      "reason": "#2051: a painting in flight at a restart ends lost-on-restart instead of resuming; same test, retitled to the new contract",
-      "pr": "#2056"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "\\#1281 H4: a flag in a secret place is not named until she knows the place",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "Secrecy-only test removed (#1262: no place is secret); the replacement asserts the opposite, that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "\\#1281 H4: a flag in a secret room upstairs is not named either",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "Secrecy-only test removed (#1262: no place is secret); the replacement asserts the opposite, that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "knowledge at scales: district summary, far names, memory of visits, look around, secret places",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "Same test; its secret-place section is replaced by the check that a stored secret mark hides nothing (#1262)",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "god route: mark a place secret by id or name, list, refuse unknown and root",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "The god route that marked a place secret is unmounted (#1262); the replacement shows a stored mark is ignored",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "god world: a secret place is not walked to by name (walk:<ref> offers, plain words, everyday synonyms)",
-      "to": "god world: a place is walked to by name (walk:<ref> offers, plain words)",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "a refusal never names an alternative in a secret place the Soul does not know; it names the next one, or none",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "The #1832 hidden hook it tested is removed (#1262); the replacement asserts that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "a spot asked for by id in a secret place the Soul does not know gets no reason: not spot.no-room, not spot.taken",
-      "to": "knowledge at scales: district summary, far names, memory of visits, look around; a stored secret mark hides nothing",
-      "reason": "The #1832 hidden hook it tested is removed (#1262); the replacement asserts that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: with no secret place every field is there: the control",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Same control, kept in edge-public-record.test.ts when the secret-place scrub tests were removed (#1262)",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a secret place is gone from self.placePath, receipts[].endedAt and receipts[].capability, by id and by name; the rest stays",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: what is inside a secret place goes with it, and so do world rows naming it; a Soul's own words stay",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a receipt that ended inside a place built later goes by its position; an open one goes while the Soul is in there",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A2: a Soul's own token still reads everything",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a public place outlives a secret one that sounds like it; words mean nothing in a key or an enum",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a seat goes with its place, by its own id; and a receipt in a public place keeps its path and its verb",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a real seat: its occupier entry goes with the place",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: with a secret place in the world, no receipt carries a chosen target",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "A1: a new field can't bring one back: the scrub works on the answer, not on field names",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "\\#1141: a timeline field added later carries no secret place; a title is the Soul's own words and stays",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "\\#1141: on the real record, a journey's fields pass the scrub and a title doesn't",
-      "to": "a walk on the public record keeps its capability, its end place and position",
-      "reason": "Secrecy-only test of the public-record scrub (#1234) removed (#1262: no place is secret); the public record keeps every field, as the replacement checks",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "exact known destinations beat partial Soul names while exact Souls, ambiguity and secrecy retain their meaning",
-      "to": "exact known destinations beat partial Soul names while exact Souls and ambiguity retain their meaning",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "Eden: far spots by id, and what the catalog and live picture publish > the catalog is served by tag, and a place made secret leaves it",
-      "to": "Eden: far spots by id, and what the catalog and live picture publish > the catalog is served by tag, and a place with a stored secret mark stays in it",
-      "reason": "Same test; a stored secret mark now leaves the place in the catalog (#1262)",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "Eden: far spots by id, and what the catalog and live picture publish > a thing upstairs is in the room it stands in; a secret upstairs room takes its things, and what stands under it, out of the catalog",
-      "to": "Eden: far spots by id, and what the catalog and live picture publish > a thing upstairs is in the room it stands in",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "Eden: far spots by id, and what the catalog and live picture publish > a far spot in a secret place is not known by its id to a Soul that has not been there, and the refusal does not name it",
-      "to": "Eden: far spots by id, and what the catalog and live picture publish > the catalog is served by tag, and a place with a stored secret mark stays in it",
-      "reason": "Secrecy-only test removed (#1262: no place is secret); the replacement asserts the opposite, that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "Eden: far spots by id, and what the catalog and live picture publish > the live picture names where a Soul is, and never a secret place",
-      "to": "Eden: far spots by id, and what the catalog and live picture publish > the live picture names where a Soul is, in a place with a stored secret mark too",
-      "reason": "Same test; a Soul in a place with a stored secret mark is now named with its position and speech (#1262)",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "Eden: far spots by id, and what the catalog and live picture publish > a thing in a secret room upstairs leaves the live picture with its state (\\#1751, the catalog's outline rule)",
-      "to": "Eden: far spots by id, and what the catalog and live picture publish > a thing upstairs is in the live picture with its state (\\#1751)",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "a secret place, what stands in it and what is done in it are left out",
-      "to": "everything published is public, and the counts match; a place whose data says secret is listed (\\#1262)",
-      "reason": "Secrecy-only test removed (#1262: no place is secret); the replacement asserts the opposite, that a place marked secret is seen like any other",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "everything published is public, and the counts match",
-      "to": "everything published is public, and the counts match; a place whose data says secret is listed (\\#1262)",
-      "reason": "Same test; a place whose data says secret is now counted and listed (#1262)",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "secret ancestors, inherited private room and coordinate construction closure cannot be bypassed",
-      "to": "inherited private room and coordinate construction closure cannot be bypassed",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "protected and masked answers are unchanged: secret, private, construction, aloft, rigid body, faded",
-      "to": "protected and masked answers are unchanged: private, construction, aloft, rigid body, faded",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "a far hand-worked thing: left out of the whole menu, taken by id with a walk, unknown in a secret place",
-      "to": "a far hand-worked thing: left out of the whole menu, taken by id with a walk",
-      "reason": "Same test, renamed when its secrecy assertions were removed (#1262: no place is secret); its other assertions are kept",
-      "pr": "#2016"
     },
     {
       "step": "V3-launcher-unit",
@@ -405,72 +112,6 @@
       "to": "social crawlers receive the Souls identity and the large starburst card without JavaScript",
       "reason": "Same test, renamed when the social card changed from the CDN halo to the large starburst (pwa/icon-social.png)",
       "pr": "#2177"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "CLI BODY authenticates privately and completed plans remain readable by ID",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-body-cli.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "CLI body look: show, seeded random, set parts and colours, classic preset, refusal",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-body-look-cli.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "conversation start keeps the old single form and adds explicit unique group recipients",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-cli-group-converse.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "invalid group entries refuse rather than losing a recipient or inventing a target",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-cli-group-converse.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "published group argv sends one invitation POST, preserves backend refusals, and never accepts peers for them",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-cli-group-converse.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "published CLI normalizes plain words with params exactly once and preserves explicit capability IDs",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-cli-word-params.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "CLI look around / explore: short around frame with walk ids; --full raw; here has district and far",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and edge-knowledge-cli.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "pair-soul <id> from a fresh folder: owner window within one poll, real name, nobody else, Approve connects",
-      "to": "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)",
-      "reason": "Intended behaviour change (#1754): the legacy client is retired and pair-inwindow-cli.test.ts, which drove it, is deleted; the route it was fetched from is replaced by the assertion that it answers 404",
-      "pr": "#2137"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "single-controller CLI is distinct from retained legacy CLI and instructions preserve window binding",
-      "to": [
-        "single-controller CLI is served and instructions preserve window binding",
-        "the legacy client is retired: /eden-agent.mjs answers 404 on every world (\\#1754)"
-      ],
-      "reason": "#1754: the legacy CLI is no longer retained; the controller CLI and instructions assertions are kept in the renamed test, the legacy ones become the 404 test",
-      "pr": "#2137"
     },
     {
       "step": "V3-launcher-unit",
@@ -528,6 +169,19 @@
       "reason": "Removed with rankCapabilities (#1921): caps --search ranks with the local catalog's find, tested in catalog.test.mjs",
       "pr": "#2033"
     },
+    {"step": "V4-web", "from": "actual retained wall artwork has a tightly fitted ordinary camera inside the real hall", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V4-web", "from": "actual nested roof-cover fixture permits only classified roof removal from a close interior probe", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "historical input transport resolves original SHAs in an independent Git database", "removed": true,"reason": "The transported inputs were the old server's test fixtures and the four-group collector; both left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "modal fan-out: four V5 tasks queue under the unchanged three-small plus one-large cap", "to": "modal fan-out: one large and one small group, every step in exactly one, no server shards (#2839)", "reason": "No V5 shards any more (#2839); the same check of the groups and their containers", "pr": "#7133"},
+    {"step": "V3-harness", "from": "modal fan-out: a bounded --server-files run keeps V5 and its baseline in one container", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-harness", "from": "known informational collisions recover only from full retained execution, preserving raw false and assertion failures", "removed": true,"reason": "The historical four-group collector recovery checked V5 shards, which left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "collection recovery fails closed on missing, altered or incomplete retained evidence", "removed": true,"reason": "The historical four-group collector recovery checked V5 shards, which left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-harness", "from": "v5 shards are an exact, ordered, non-empty cover balanced by seconds", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-harness", "from": "v5 shards: unknown files weigh the median; more shards than files leaves empties at the end", "removed": true,"reason": "The old server and its V5 shards left with apps/server (#2839): nothing runs what this checked", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "without --install a missing revision is reported, exit 1, and nothing is installed", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "--install installs exactly the expected revision with the release's own CLI, never collecting other browsers, then checks it", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "a failed install never stops a release: exit 0, a WARN edenEyes: degraded line and the degraded marker", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V3-launcher-unit", "from": "--warn checks only: a missing browser is WARN edenEyes: degraded and exit 0, and nothing is installed", "removed": true,"reason": "The old server's Eyes worker, whose browser this release step installed, left with apps/server (#2839)", "pr": "#7133"},
     {
       "step": "V3-client-cli",
       "from": "\\#1268: a word in an id or name ranks above the same word in a description",
@@ -541,41 +195,6 @@
       "to": "a place's own name finds the place first, with the walk to send",
       "reason": "Removed with searchOrder (#1921): the world no longer names places for a search; the local catalog's find orders them",
       "pr": "#2033"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "PM-R057 vocabulary over HTTP: natural names resolve (resolved), unknown gets did_you_mean, object capabilities act via /act",
-      "to": "PM-R057 over HTTP: the walk id of a place acts, an unknown id is refused, object capabilities act via /act",
-      "reason": "Same test, renamed when acts moved from words to offered ids (#1911): a place's walk id acts and an unknown id is refused; the object-capability act via /act is kept",
-      "pr": "#2175"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "legacy: without strict the words still execute; the server flag lets a strict client through for one release",
-      "to": "\\#1911: without strict, words are refused with the gate's code and nothing happens; the offered id acts",
-      "reason": "Same test, reversed by #1911: words no longer act without strict and the server flag is gone; the replacement asserts the refusal and that the offered id acts",
-      "pr": "#2175"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "\\#2133 every world adopts stall-release-support/1 at boot after stand-height/2, then \\#2294 held-activity/1 last, and the engine has both on",
-      "to": "\\#2133 every world adopts stall-release-support/1 at boot after stand-height/2, then climb-spacing/1, \\#2294 held-activity/1 and the wait bounds, and the engine has them on",
-      "reason": "Same test, renamed when the boot adoption chain gained climb-spacing/1 and the wait bounds; it still asserts stall-release-support/1 after stand-height/2 and held-activity/1 adopted at boot with the engine flags on",
-      "pr": "#2333"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "levels: enter on any condition, at once and straight to the highest that holds",
-      "to": "levels: enter on any condition, straight to the highest that holds (red and black at once, amber once it has held 12 s)",
-      "reason": "Same test, renamed when amber began waiting 12 s before it enters (lone-Soul amber fix); red and black still enter at once, straight to the highest that holds",
-      "pr": "#2334"
-    },
-    {
-      "step": "V5-server-full",
-      "from": "rollback through the real CLI: words exit 2 with no act until the flag is on, then they act; off again, they refuse",
-      "to": "through the real CLI: words exit 2 with no act; the offered id acts",
-      "reason": "Same test, renamed when the free-text flag was removed (#1911): words still exit 2 with no act through the real CLI, and the offered id acts",
-      "pr": "#2175"
     },
     {
       "step": "V3-launcher-unit",
@@ -598,17 +217,12 @@
       "reason": "Intended behaviour change: idle exit is off by default because world time never stops (#2235 A3); the same test now asserts the new default",
       "pr": "#2238"
     },
-    {"step": "V5-server-full", "from": "resolve advises: ranked candidates with schemas and availability, and it never executes", "to": ["candidates for words: ranked, with schemas and availability, and nothing executes", "\\#1910: the resolve route is gone: 410 naming the client's find, and nothing happens"], "reason": "#1910: the resolve route answers 410; the same candidates assertions call resolveCandidates directly", "pr": "#2138"},
     {"step": "V3-launcher-unit", "from": "alarms: at moveWallMs always, at untilWallMs only with a listener; unloaded again after it served; kept across a restart", "to": "alarms: at moveWallMs and at untilWallMs, listener or not (#2367); unloaded again after it served; kept across a restart", "reason": "#2367 A1: an unloaded world now loads for any deadline in its horizon, listener or not; the same test asserts the new rule", "pr": "#2369"},
-    {"step": "V5-server-full", "from": "\\#1910: the resolve route is gone: 410 naming the client's find, and nothing happens", "to": "\\#1910: the resolve route is gone: 410 naming the upgrade command, and nothing happens", "reason": "#1937: only a client from before find calls resolve, so its 410 names the upgrade command; same assertions on the new body", "pr": "#2398"},
     {"step": "V3-launcher-unit", "from": "\\#2257 A6: adopt and pair --move name the device a Soul was taken from, and warn when its memory stayed there", "to": "\\#2257 A6, \\#2401 A1: adopt is refused while an agent is connected, naming its device; --move or a free take name the device a Soul was taken from, and warn when its memory stayed there", "reason": "#2401: the same test now also covers the decided move rule (refused while connected, --move, free take)", "pr": "#2403"},
-    {"step": "V5-server-full", "from": "\\#1295 A5: an open-ended sit holds nothing once seated; a timed one runs until it ends", "to": "\\#1295 A5, \\#2452 A3: a sit closes its message done once seated, timed or not, and goes on; a timed lie runs until it ends", "reason": "#2452 A3 (coordinator decision): a sit is done once seated, so the world closes the message itself; same test, the agent close and timed lie assertions kept, a timed sit added", "pr": "#2456"},
-    {"step": "V5-server-full", "from": "\\#2444: a world that stops in a shard releases its render slot, so it never blocks the other worlds of the program", "to": "\\#2469: a world that stops in a shard mid-render keeps its slot until that render ends; then the next world gets it", "reason": "#2469 A3: a slot is freed only by its render's end, no longer by its world's stop; same lock test, the stop-time release replaced by the render's own", "pr": "#2472"},
     {"step": "V3-launcher-unit", "from": "review: a world dropped while it loads stops alone; its program and the world beside it run on; one writer per data dir", "to": "review, \\#2469 A2: a world dropped while it loads stops alone, whatever its boot time; its program and the world beside it run on; one writer per data dir", "reason": "#2469 A2: same test, now with a boot held past the old 3 s drop grace (removed); its exit asserted 0, and its log may show the boot ended at its projection instead of a saved snapshot", "pr": "#2472"},
     {"step": "V4-web", "from": "the last focused or touched tab owns the sound; a hidden tab never sounds", "to": "the last focused or touched tab owns the sound; the owner keeps it while hidden", "reason": "#2467 A1: a hidden tab that holds the sound keeps it; same test, the hidden-owner assertion inverted", "pr": "#2478"},
     {"step": "V4-web", "from": "P1: a Clerk world page loads its sign-in after the arrival unless the page came for a sign-in step", "to": "P1, #2516: a Clerk world page loads its sign-in only when the page came for a sign-in step", "reason": "#2516: same assertions; Clerk no longer loads after the arrival, so the name says only when", "pr": "#2564"},
     {"step": "V4-web", "from": "a first visit to a world on a satellite goes to the sync first and comes back to the same address", "to": ["#2516: an anonymous first visit never syncs and never calls the provider", "#2516: a page that will load Clerk (a sign-in step, an ask on this tab) syncs first and comes back to the same address"], "reason": "#2516 A1: an anonymous first visit no longer syncs (the old assertion inverted); a page that loads Clerk still syncs first and comes back to the same address", "pr": "#2564"},
-    {"step": "V5-server-full", "from": "stall stacks: on unless SIM_STALL_STACK=0, after SIM_STALL_STACK_MS; report files are release-relative or bare names", "to": "stall stacks: only with SIM_STALL_STACK=1, after SIM_STALL_STACK_MS; report files are release-relative or bare names", "reason": "#2607: stall stacks are opt-in; the default is now off, so the name says only with SIM_STALL_STACK=1 (the same checks plus the off cases)", "pr": "#2608"},
     {"step": "V3-launcher-unit", "from": "inline: eden.mjs carries the current home.mjs", "to": "inline: inline.mjs builds eden.mjs from its modules", "reason": "#3118: a PR no longer carries the rebuilt eden.mjs (CI, eden-sync.yml and the release stamp build it), so the same test checks that inlining every module succeeds and yields valid JavaScript instead of that the committed copy is current", "pr": "#3118"},
     {"step": "V3-launcher-unit", "from": "configured binding damage refuses startup; absent initial configuration is disabled", "to": "configured binding damage refuses startup; an absent binding is disabled until one is written", "reason": "#4210 (B3-1): the launcher reads its binding file again when it changes, so an absent binding is ordinary operation until the switch command writes one; same test, the live re-read asserted", "pr": "#4210"},
     {"step": "V4-web", "from": "each gesture move names an old pose; other moves draw nothing", "to": "every move a body form runs plays a pose of its own, never another move's; object moves draw nothing", "reason": "0.134 B2: every body move now has a pose of its own (not only the gestures); same test widened to every move a body form runs", "pr": "#4313"},
@@ -633,13 +247,6 @@
       "pr": "#5187"
     },
     {"step": "V4-web", "from": "0–3 available owned Souls stay inline with creation; four collapse the entire group into a pile", "to": "0–3 available owned Souls stay inline; four or more fold the chips into a pile, New Soul stays in the bar", "reason": "New Soul stays in the bar with 4+ Souls (the pile folds the chips only); same test, renamed, now also checks 5 Souls", "pr": "#5331"},
-    {"step": "V5-server-full", "from": "\\#1502 R1-R3: five walks waiting at the warm moment on Eden: no whole menu built, re-plans start only while a tick has spent under 40 ms on them, each re-plan as the whole-menu path gave, each walk starts or fails with its code", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "\\#1502 R2: a wait the budget holds back keeps its navigation flag, its deadline moves with the hold, and it is planned on a later tick", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "\\#1502 R2: a 20-walk backlog at the warm moment under a tiny budget: none times out on the budget; each starts or fails with its own code", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "Eden 2026: labels a moving ride invalidated after the first build are warmed by the tick loop alone", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "Eden 2026: a roof walk acted before navigation is warm waits and walks; genuine refusals still refuse", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "Eden 2026: roof things are offered available only when a stair from the ground reaches them", "removed": true, "reason": "Deleted (#5539): it starts the old world server and engine (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when #5003 moved Eden's unreachable roof planters, the walk it uses, to the ground", "pr": "#5550"},
-    {"step": "V5-server-full", "from": "unchanged offline Eden preserves exact scene hash under cooperative preparation", "removed": true, "reason": "Deleted (#5539): an exact entity count of Eden in the old server's god model (apps/server), which no production world runs (#2839 audit, 27 Nov); it broke when Eden's template gained 8 things (5586 to 5594)", "pr": "#5550"},
     {"step": "V4-web", "from": "the vantage is the corner diagonal to the door, set in from the walls, under the ceiling, with a wide lens", "to": "the vantage is chosen for where the Soul is going and the side it will face, sees the door, and keeps the door leaf out", "reason": "Intended contract change (C16, #5356): a room's vantage is scored over its planned spots for where the Soul goes and faces, so the fixed corner diagonal to the door goes; the successor still checks the vantage's height under the ceiling and its wide lens, and the planned corners are checked by the new room-plan test", "pr": "#5559"},
     {"step": "V4-web", "from": "Broadcast: a new lead whose Souls are all in the frame already is eased to, unless the framing changes clearly", "to": "Broadcast: a new lead whose Souls are all in the frame already is moved to, never cut to (\\#5771)", "reason": "Intended rule change (#5771): Broadcast cuts only between scenes, so a new lead already in the frame is now always a move; same test, renamed", "pr": "#5777"},
     {"step": "V4-web", "from": "Broadcast: a fresh shot of the same Soul is a cut to a clearly different framing (\\#5708, the 30 s hold)", "to": "Broadcast: a fresh shot of the same Soul is a move to a clearly different framing (\\#5708, the 30 s hold; \\#5771)", "reason": "Intended rule change (#5771): a fresh shot of the same subject is now a move, not a cut; same test, renamed", "pr": "#5777"},
@@ -657,6 +264,49 @@
     {"step": "V3-launcher-unit", "from": "new and forked worlds receive the controller CLI path and no legacy CLI path (\\#1754)", "to": "worlds receive the controller CLI path and no legacy CLI path (\\#1754)", "reason": "Intended change (#6403): forked worlds are gone; same test, renamed", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "world records cannot set the launcher allowlist, and old-world fork commands remain unchanged", "to": "world records cannot set the launcher allowlist", "reason": "Intended change (#6403): fork commands are gone; same test, renamed", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "register-fork: allowlist, loopback only, needs the copy, never the launcher registry", "removed": true, "reason": "fork and shard are removed from the launcher (#6403); register-fork now answers 410 world.old-engine, tested in old-engine-refusal.test.mjs", "pr": "#6971"},
+    {"step": "V3-launcher-unit", "from": "account creation caps use verified owner, survive restart, serialize concurrent attempts and return Retry-After", "removed": true, "reason": "account-creation.test.mjs: the old create path (createWorld) runs only beside an injected world program; its account caps stay covered by creation-policy.test.mjs (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "compile cache: world commands carry it only when the launcher has one", "removed": true, "reason": "compile-cache.test.mjs: the old world program's compile cache and strip cache go with the old engine; compileCacheDir keeps its test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "strip cache: a second boot reads the stripped text back, byte for byte Node's own strip", "removed": true, "reason": "compile-cache.test.mjs: the old world program's compile cache and strip cache go with the old engine; compileCacheDir keeps its test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "worlds receive the controller CLI path and no legacy CLI path (\\#1754)", "removed": true, "reason": "controller-publishing.test.mjs: the old world program's environment goes with the old engine (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a world survives its own errors, and comes back exactly from a hang and a memory runaway", "removed": true, "reason": "crash-proof.test.mjs: the old world server's own fault recovery; the launcher's restart is covered on the stand-in (guard.test.mjs) (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "worlds get the EDGE_EYES* settings and the browser path from the launcher env, and none without them", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "an unset world allowlist preserves every legacy Eyes env byte, including URL/world/off", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "world allowlist trims and dedupes exact Eden and approved scratch slugs; near matches stay off", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a present empty world list disables all worlds, including an inherited explicit URL", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a nonempty list cannot enable Eyes without explicit world opt-in, and explicit off dominates", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "world allowlist rejects malformed, glob, URL and empty comma tokens", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a nonempty list with an explicit viewer URL or other setting is ambiguous for every child", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "scoping preserves GPU, rate, nice and browser settings and production /worlds path decoration", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "world records cannot set the launcher allowlist", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "the launcher and the world agree on what the Eyes user agent is", "removed": true, "reason": "eyes-env.test.mjs: the old world program's Eyes environment goes with the old engine; eyesAgent keeps a test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "the god label is display text: a second account sees a visitor view, cannot take the world, and cannot wear the label", "removed": true, "reason": "god-label.test.mjs: the god-label check is in the old create path only, which makes old-engine worlds (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#2501: a handover of Eden 2026 reconnects its viewer within the release bar, and no tick is skipped", "removed": true, "reason": "handover-reconnect.test.mjs: an old Eden world's snapshot and clock across a handover; the launcher's handover is covered on the stand-in (handover-race.test.mjs) (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "reload hands every world to the new release with no refused connection and no 5xx", "removed": true, "reason": "keeper.test.mjs: the keeper no longer starts worlds (no default world program); its launcher handover keeps its tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a keep-alive connection idle at the switch still answers its next request (a POST), then closes cleanly", "removed": true, "reason": "keeper.test.mjs: the keeper no longer starts worlds (no default world program); its launcher handover keeps its tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a release whose worlds cannot boot fails its canary: only that world pauses (no error), the running release serves on, no reload", "removed": true, "reason": "keeper.test.mjs: the keeper no longer starts worlds (no default world program); its launcher handover keeps its tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "SIGTERM stops the keeper, its launcher and every world", "removed": true, "reason": "keeper.test.mjs: the keeper no longer starts worlds (no default world program); its launcher handover keeps its tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "Clerk launcher: the signed-in creator is the god at birth; others are visitors; dev tokens are nobody", "removed": true, "reason": "launcher-auth.test.mjs: what the old world did with a signed-in creator; the launcher's Clerk checks keep their tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "public override passes validation and both child envs without inheriting unrelated parent settings", "removed": true, "reason": "launcher-clerk-config.test.mjs: renamed: the old world program's Clerk environment is gone; the launcher's Clerk settings keep the test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "worlds get SIM_LIBRARY_DIR from the launcher pool, and none without it", "removed": true, "reason": "library-dir.test.mjs: the old world program's environment goes with the old engine (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "hidden Mars live proof preserves all 176 public non-Soul physical entities and historical definitions", "removed": true, "reason": "live-proof-template.test.mjs: an old-engine genesis read by the old world server (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "causes 1, 3, 4 on an Eden core world: corruption quarantined in place, a held database lock recovered exactly, a full disk pruned by retention", "removed": true, "reason": "no-stuck-world.test.mjs: the old world server's own fault recovery (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "A2 (cause 2) on an Eden core world (durable clock): a step that hangs on every boot is quarantined by its identity, and the world comes up and runs", "removed": true, "reason": "no-stuck-world.test.mjs: the old world server's own fault recovery (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "the pool: no command and no oldEngine refuses a world with code old-engine", "removed": true, "reason": "old-engine-refusal.test.mjs: renamed: the oldEngine option is removed (#6563) (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#6403: a registry entry marked fork answers 503 world.old-engine, even with --old-engine, and no child starts", "removed": true, "reason": "old-engine-refusal.test.mjs: renamed: the oldEngine option is removed (#6563) (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "the built-in skills the server writes (central-mind skill, edge stub) use the one product name", "removed": true, "reason": "one-name.test.mjs: the old world server's built-in skills go with it (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "op.mjs soul-*: approve a TEST Soul on a test world, message it as the card does, read its inbox, delete it; every guard", "removed": true, "reason": "op-souls.test.mjs: the operator commands end to end through the old world's op-souls routes; the guards keep their tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "op.mjs god-pending/god-approve: the owner's god pairing approved unattended on a scratch test world; refused once a person's Soul lives there", "removed": true, "reason": "op-souls.test.mjs: the operator commands end to end through the old world's op-souls routes; the guards keep their tests (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#2381 A2: plan --for on a local fake-mind world acknowledges the card with its first step and keeps it open", "removed": true, "reason": "soul-plan-for-ack.test.mjs: the old Soul client against the old world server (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#3380 A5: <world>/safety.md and eden.mjs help safety give the same text, from safety.md", "removed": true, "reason": "soul-safety.test.mjs: renamed: the old world's own /safety.md is gone; the client's help keeps the test (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "A2: the released 2.32.0 client upgrades itself to head from the server's real manifest", "removed": true, "reason": "soul-upgrade-compat.test.mjs: the released 2.32.0 client against the old world's own manifest and routes (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#1937: the released 2.32.0 client prints the refusal of a client below the world's minimum", "removed": true, "reason": "soul-upgrade-compat.test.mjs: the released 2.32.0 client against the old world's own manifest and routes (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "\\#1937: the released 2.32.0 client, calling the retired resolve route, prints the upgrade command", "removed": true, "reason": "soul-upgrade-compat.test.mjs: the released 2.32.0 client against the old world's own manifest and routes (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "world servers get SIM_COBUILDERS only when the launcher turns co-builders on", "removed": true, "reason": "worldops.test.mjs: the old world program's environment goes with the old engine (#6563)", "pr": "#6563"},
+    {"step": "V3-client-cli", "from": "\\#2274 A2: Eden 2026, \"eden house 3 kitchen\", \"eden house 3\" and a unique name", "removed": true, "reason": "catalog-eden.test.mjs: an old Eden world booted in memory; find's ranking keeps its tests in soul/catalog.test.mjs (#6563)", "pr": "#6563"},
+    {"step": "V3-client-cli", "from": "\\#2312: Eden 2026, \"sit at the bandstand\" finds the benches round it, and a Soul sits on one by id", "removed": true, "reason": "catalog-eden.test.mjs: an old Eden world booted in memory; find's ranking keeps its tests in soul/catalog.test.mjs (#6563)", "pr": "#6563"},
+    {"step": "V3-client-cli", "from": "frames from the world's differ keep a copy whose hash is the world's", "removed": true, "reason": "live.test.mjs: renamed: the frames are written out, not built by the old world (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "real launcher forwards asset-view bytes, validators and world isolation to the real HTTP handler", "removed": true, "reason": "asset-view.test.mjs: the old world server's asset-view handler behind the launcher; the launcher's proxying is covered on the stand-in (launcher.test.mjs) (#6563)", "pr": "#6563"},
+    {"step": "V3-launcher-unit", "from": "a restart after a killed recovery makes progress: it recovers from its boot and is not killed again", "removed": true, "reason": "recovery-loop.test.mjs: the old world server's own recovery under the pool; the pool's restart and hold are covered on the stand-in (guard.test.mjs) (#6563)", "pr": "#6563"},
     {"step": "V3-launcher-unit", "from": "public names never become an old world slug", "removed": true, "reason": "fork.test.mjs is deleted (#6403); the same slug cases (Mars, Eden, littlemartians) are in launcher.test.mjs", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "forkOptions: launcher settings over the descriptor; root path refused", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},
     {"step": "V3-launcher-unit", "from": "\\#2444: a world from a shard is taken over once its release answers, though its program runs on with other worlds", "removed": true, "reason": "fork and shard are removed from the launcher (#6403)", "pr": "#6971"},

@@ -5,7 +5,7 @@ regions and construction components. Every activity example is checked by the en
 `mars/viewer/engine/scenarios/eden-camp.ts`; tests: `mars/viewer/engine/test/eden-camp.test.ts`. Generated here:
 [`manifest.json`](manifest.json) (the affordance manifest, schema `eden-camp-affordances/1`) and [`plan.svg`](plan.svg)
 (top-down plan). A test fails if either is out of date. The world definition is [`../world.json`](../world.json)
-(`scene: "eden-camp"`); the Sim adapter is `packages/engine-mars`.
+(`scene: "eden-camp"`); the Sim adapter was the old engine's (deleted, #2839).
 
 ![plan](plan.svg)
 
