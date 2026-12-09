@@ -2497,8 +2497,13 @@ fn wear(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, preset: &str) {
 /// the standard body, then with the same three wearing a medium, a large and a giant body (the S17 reproduction:
 /// each edit took 9.7 to 10.2 s, and of two sent at once one was lost); then two edits sent at the same moment, each
 /// answered. `cargo test -p worldd --release --test edit_served eden_6285 -- --ignored --nocapture`.
+/// A measure, not a check (#7124): its bar is a wall-clock ratio of two edits of about a tenth of a second each, the
+/// three classes' kept guards against the standard's alone, so it depends on the machine. Release build, 9 Dec, a
+/// workstation: 150 ms against 201 ms (1.34x) in both of two runs; a hosted runner went over twice. The defect it was
+/// written for (#6285: each class's map cut whole, about 4.5 s a class on Eden) is many times over that bar on any
+/// machine, and each class's kept guard is checked against the whole rebuild by `sim`'s `edit_classes`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7124, every class's edits over twice the standard's time on a hosted runner (Eden's facts)"]
+#[ignore = "a measure: needs the exported Eden facts file; a wall-clock ratio, release build, quiet machine (#7124)"]
 async fn eden_6285_edits_with_every_body_class_present_answer_fast() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
