@@ -1124,8 +1124,10 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
     };
     let silent = Arc::new(AtomicBool::new(false));
     let asks = Arc::new(AtomicU64::new(0));
+    // The sequence the world says it has sealed.
+    let sealed = Arc::new(AtomicU64::new(1_000));
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
-    let (world_silent, world_asks) = (silent.clone(), asks.clone());
+    let (world_silent, world_asks, world_sealed) = (silent.clone(), asks.clone(), sealed.clone());
     let world = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let (mut read, mut write) = socket.into_split();
@@ -1147,7 +1149,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                     }
                 }
             });
-            let (silent, body) = (world_silent.clone(), body.clone());
+            let (silent, body, sealed) = (world_silent.clone(), body.clone(), world_sealed.clone());
             tokio::spawn(async move {
                 while let Some(raw) = rx.recv().await {
                     while silent.load(Ordering::SeqCst) {
@@ -1163,7 +1165,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                             lineage: Scope([7; 16]),
                             zone: id(0),
                             epoch: 1,
-                            sequence: 1_000,
+                            sequence: sealed.load(Ordering::SeqCst),
                         };
                         reply.insert(1, version.to_value());
                         reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
@@ -1198,10 +1200,11 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
             .write(text.as_bytes(), Audience::Of(id(1)), id(4))
             .unwrap()
     };
-    let (probe, during, after) = (
+    let (probe, during, after, unproven) = (
         say("are you there?"),
         say("said while the recheck hangs"),
         say("said after it"),
+        say("its own proof unanswered"),
     );
     let feed = served::start_with(Hub::with_words(words)).unwrap();
     served::listen(feed.clone(), &views_path).unwrap();
@@ -1277,7 +1280,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
     // The world goes silent. The next ask is the 2 s recheck's, as nothing else is asking: it hangs.
     silent.store(true, Ordering::SeqCst);
     let at = asks.load(Ordering::SeqCst);
-    let asked = |more: u64| {
+    let asked = |at: u64, more: u64| {
         let asks = asks.clone();
         async move {
             while asks.load(Ordering::SeqCst) < at + more {
@@ -1285,12 +1288,12 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), asked(1))
+    tokio::time::timeout(Duration::from_secs(10), asked(at, 1))
         .await
         .expect("the capture rechecks its owner");
     speak(during, 200);
     // The recheck's ask is given up at 3 s and the capture asks again: for the word's proof, or the next recheck.
-    tokio::time::timeout(Duration::from_secs(10), asked(2))
+    tokio::time::timeout(Duration::from_secs(10), asked(at, 2))
         .await
         .expect("the recheck goes unanswered and the capture asks again");
     silent.store(false, Ordering::SeqCst);
@@ -1316,6 +1319,38 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
         Vec::<&str>::new(),
         "an unanswered recheck loses no word"
     );
+    assert_eq!(gw.views.held(), 1, "the capture kept one subscription");
+
+    // A word whose own proof goes unanswered waits, and the 2 s recheck keeps it, but only once the world has sealed
+    // past it: ownership is never proven earlier than the word.
+    sealed.store(350, Ordering::SeqCst);
+    silent.store(true, Ordering::SeqCst);
+    let at = asks.load(Ordering::SeqCst);
+    speak(unproven, 400);
+    tokio::time::timeout(Duration::from_secs(10), asked(at, 1))
+        .await
+        .expect("the capture proves the word");
+    // Its proof is given up at 3 s; the next ask is the recheck's.
+    tokio::time::timeout(Duration::from_secs(10), asked(at, 2))
+        .await
+        .expect("the word's proof goes unanswered and the capture rechecks");
+    silent.store(false, Ordering::SeqCst);
+    // The recheck is answered with the world sealed below the word; the one after it shows that recheck is done.
+    tokio::time::timeout(Duration::from_secs(10), asked(at, 4))
+        .await
+        .expect("the capture rechecks again");
+    assert!(
+        !kept_words().iter().any(|w| w == "its own proof unanswered"),
+        "a proof sealed before the word does not keep it"
+    );
+    sealed.store(1_000, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !kept_words().iter().any(|w| w == "its own proof unanswered") {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the recheck keeps the waiting word once the world has sealed past it");
     assert_eq!(gw.views.held(), 1, "the capture kept one subscription");
     gw.closing.send_replace(true);
     world_link.abort();

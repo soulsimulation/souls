@@ -36,7 +36,8 @@ enum Owner {
 }
 
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
-/// keeps. Past it the oldest are let go, as a gap.
+/// keeps. Past it the oldest are let go; the kept inbox's coverage never claims to be complete, so the client
+/// already reads that words may be missing.
 const WAITING: usize = 64;
 
 /// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
