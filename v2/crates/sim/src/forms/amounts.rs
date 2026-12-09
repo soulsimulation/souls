@@ -797,24 +797,25 @@ impl Cx<'_> {
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
                 // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
                 // the body stands now, never anywhere on the same ground, so nothing is put in from afar.
-                let beside = |f: Frame| {
-                    f.slot.is_none()
-                        && self.view.at(self.body).is_some_and(|b| b.node == f.node)
-                        && (self.within_reach)(thing) != Some(false)
+                let loose = |f: Frame| {
+                    f.slot.is_none() && self.view.at(self.body).is_some_and(|b| b.node == f.node)
                 };
-                if self
-                    .view
-                    .at(thing)
-                    .is_none_or(|f| f.node != self.body && !beside(f))
-                {
-                    return refuse(
-                        "not-held",
-                        format!(
-                            "{} holds no {} and it is not within reach",
-                            show(self.body),
-                            show(thing)
-                        ),
-                    );
+                match self.view.at(thing) {
+                    Some(f) if f.node == self.body => {}
+                    Some(f) if loose(f) => {
+                        if (self.within_reach)(thing) == Some(false) {
+                            return refuse(
+                                "not-held",
+                                format!("{} is not within reach of {}", show(thing), show(self.body)),
+                            );
+                        }
+                    }
+                    _ => {
+                        return refuse(
+                            "not-held",
+                            format!("{} holds no {}", show(self.body), show(thing)),
+                        );
+                    }
                 }
                 if self.view.within(into, thing) {
                     return refuse(
