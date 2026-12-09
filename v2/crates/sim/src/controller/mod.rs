@@ -560,7 +560,7 @@ pub struct Controller {
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
     /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
-    /// through their frames, [`Controller::crossing`]).
+    /// through their frames, [`Controller::crossers`]).
     crossing: BTreeSet<Id>,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
@@ -1578,7 +1578,7 @@ impl Controller {
 
     /// The bodies being carried across a link now, in id order (#6719): out of [`Controller::near`] while they cross,
     /// each where the mover last left it in the frame it crosses in.
-    pub fn crossing(&self) -> impl Iterator<Item = &Moved> {
+    pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
         self.crossing.iter().filter_map(|id| self.body(*id))
     }
 

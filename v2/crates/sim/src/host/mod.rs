@@ -1220,7 +1220,7 @@ impl Across<'_> {
         let mut here = None;
         let r = i128::from(radius).pow(2);
         let mut out = Vec::new();
-        for b in controller.crossing().filter(|b| b.id != body) {
+        for b in controller.crossers().filter(|b| b.id != body) {
             let on = b.pose.frame.node;
             let (position, velocity) = if on == node {
                 (b.pose.position, b.linear)
