@@ -260,7 +260,7 @@ struct Row {
     nodes: BTreeMap<String, Id>,
     kinds: BTreeMap<String, Name>,
     maker: UnixStream,
-    /// The creator's id and its actor.
+    /// The creator's id, for the test clock's count of its batches.
     maker_id: Id,
     actor: Actor,
     edits: u64,
