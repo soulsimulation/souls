@@ -154,7 +154,7 @@
     {"def": "core/birch@1", "placed": 2, "entry": "eden:birch", "forms": "own", "pr": 3060},
     {"def": "core/birdbath@1", "placed": 2, "entry": "eden:birdbath", "forms": "own", "pr": 7232},
     {"def": "core/bollard@1", "placed": 2, "entry": "eden:bollard", "forms": "base", "base": "scenery", "card": "description"},
-    {"def": "core/campfire@1", "placed": 2, "entry": "eden:campfire", "forms": "own", "pr": 3051, "state": {"lit": {"from": "lit"}}},
+    {"def": "core/campfire@1", "placed": 2, "entry": "eden:campfire", "forms": "own", "pr": 7264, "state": {"lit": {"from": "lit"}, "fuel": "default"}},
     {"def": "core/channel@1", "placed": 2, "entry": "eden:channel", "forms": "own", "note": "placed along a path; the entry is one 30 m piece", "pr": 3076},
     {"def": "core/cup-of-coffee-pack@1", "placed": 2, "entry": "eden:cup_of_coffee", "forms": "own", "pr": 3048, "state": {"coffee": "default", "sips": "default"}},
     {"def": "core/dartboard@1", "placed": 2, "entry": "eden:dartboard", "forms": "own", "pr": 3042, "state": {"darts_in": "default"}},
