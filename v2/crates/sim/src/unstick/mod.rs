@@ -631,8 +631,8 @@ pub trait Unstick: World {
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3>;
-    /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point only a
-    /// standard body may stand on would be off its ground still). A world with one class answers `nearest`.
+    /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point
+    /// only a standard body may stand on would be off its ground still). A world with one class answers `nearest`.
     fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
         let _ = body;
         self.nearest(node, at)

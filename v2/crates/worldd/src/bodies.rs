@@ -987,8 +987,9 @@ impl Bodies {
                     // A body the log had where it may not stand (killed mid-climb out of a seat, E11d) climbs on by
                     // the climb's own rule from where it was (`sim::slots::Resumed`); with no clean way on it is never
                     // carried through a cut: it is placed at its floor's nearest legal point, and [`Bodies::begin`]
-                    // seats it again or leaves it standing there, named. Never refused while its floor holds a point,
-                    // so one body never stops the others starting.
+                    // seats it again or leaves it standing there, named. One off its floor over no seat (inside a
+                    // thing's boxes, #7129) is left where it was, held until its own walk walks it out. Never refused
+                    // while its floor holds a point, so one body never stops the others starting.
                     Some(s) => {
                         let r = self.slots.resume(
                             &self.town,

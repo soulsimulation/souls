@@ -308,6 +308,12 @@ fn restarts_after_a_set_down_move_nobody() {
             .collect();
     let stranger = body_of(&c.w, c.w.souls[2]);
     let inside = under(before[2], at);
+    // Until the walkers' map holds a crew's load (#6392's map cut), a walker sent to its middle stands inside it.
+    assert!(
+        inside,
+        "the walker stands inside the set-down load: {:?}, load {at:?}",
+        before[2]
+    );
     for restart in 1..=5 {
         let first = logged(&c.w).len();
         c.restart();
@@ -338,12 +344,10 @@ fn restarts_after_a_set_down_move_nobody() {
                         && e.fields.get(&4) == e.fields.get(&5)
                 });
         }
-        if inside {
-            assert!(
-                reported,
-                "restart {restart}: the body found inside the load is reported"
-            );
-        }
+        assert!(
+            reported,
+            "restart {restart}: the body found inside the load is reported"
+        );
     }
     // Never stuck: its own next walk takes it out and on.
     let goal = Vec3::new(before[2].x + 3 * M, 0, before[2].z);

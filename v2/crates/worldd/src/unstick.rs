@@ -35,7 +35,9 @@ pub struct Unstuck {
     /// The bodies off the ground a walk-out was asked for (each once while it is off the ground).
     asked_out: BTreeSet<Id>,
     /// The bodies a restart found off the ground over no seat (#7129: inside a thing's boxes): never moved to resolve
-    /// the overlap, each is walked out only when its own walk runs, and that walk goes on from where it lands.
+    /// the overlap, each is walked out only when its own walk runs, and that walk goes on from where it lands. A body
+    /// walked out stays in `Runner::off_ground` until a ground change finds it again (`Runner::reground`), as after an
+    /// edit; its held mark is cleared when it lands, so its walks run.
     pub found: BTreeSet<Id>,
 }
 

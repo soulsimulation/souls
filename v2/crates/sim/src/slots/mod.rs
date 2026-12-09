@@ -1007,7 +1007,9 @@ impl Slots {
     /// floor, it stands ([`Resumed::Stood`]); over it but more than [`RESUME_ABOVE`] above it (a step down from a raised
     /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695); more
     /// than [`RESUME_ABOVE`] below it (its ground corrected since), it is placed on it, named ([`Resumed::Lifted`]). Off
-    /// it (a kill during a climb out), it climbs on by the climb's own rule from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
+    /// it over no seat it could be climbing out of (inside a thing's boxes, #7129), it is left where it is
+    /// ([`Resumed::Overlaps`]). Off it near a seat (a kill during a climb out), it climbs on by the climb's own rule
+    /// from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
     /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
     /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
     /// ([`Resumed::Held`]): never carried through a cut. No body standing is asked of, since a restart adds them
