@@ -1697,15 +1697,15 @@ impl Forms {
         // that rises and sits again (sit-ups on an exercise chair) keeps its steps, and is refused for its taken slot
         // as before; so is a sit asked by a body lying there, or a lie by one sitting (#7272), never answered done in
         // the posture it did not ask for.
-        let lying = w.places.as_ref().and_then(|p| p.slots.stance(body))
-            == Some(crate::controller::Stance::Lie);
+        let stance = w.places.as_ref().and_then(|p| p.slots.stance(body));
         let at_own = held_slot.filter(|held| {
             let mut posture = steps
                 .iter()
                 .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
             matches!(
                 (posture.next(), posture.next()),
-                (Some(Step::Sit { slot, on: None, stand: false, lie }), None) if slot == held && *lie == lying
+                (Some(Step::Sit { slot, on: None, stand: false, lie }), None) if slot == held
+                    && stance == Some(if *lie { crate::controller::Stance::Lie } else { crate::controller::Stance::Sit })
             )
         });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.

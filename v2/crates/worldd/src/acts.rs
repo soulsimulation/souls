@@ -3588,8 +3588,12 @@ impl Acts {
                         .held_place(body)
                         .filter(|p| p.thing == *node && !unlisted(p.place.slot))
                         .filter(|p| match (seats_once(f), stance) {
-                            (Some(step), Some(sim::controller::Stance::Lie)) => lays(step, names, p.place.slot),
-                            (Some(step), Some(sim::controller::Stance::Sit)) => !lays(step, names, p.place.slot),
+                            (Some(step), Some(sim::controller::Stance::Lie)) => {
+                                lays(step, names, p.place.slot)
+                            }
+                            (Some(step), Some(sim::controller::Stance::Sit)) => {
+                                !lays(step, names, p.place.slot)
+                            }
                             _ => false,
                         })
                         .map(|p| p.place.slot);
