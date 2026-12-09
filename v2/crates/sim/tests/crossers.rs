@@ -112,7 +112,13 @@ fn i6719_a_body_crossing_a_link_is_seen_from_either_side_in_the_seers_frame() {
         .to;
     // Straight out from the doorway, in the ground's frame.
     let inner_up = up_to(&t.tree, ground, floor, inner);
-    let out = |m: i64| toward(outer, Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z), m);
+    let out = |m: i64| {
+        toward(
+            outer,
+            Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z),
+            m,
+        )
+    };
     let at_x = |dx: i64| Vec3::new(inside.x + dx, inside.y, inside.z);
     let mut c = Runner::new(TICK);
     // In: a walker 4 m out from the doorway walks in; a body stands on the floor.
