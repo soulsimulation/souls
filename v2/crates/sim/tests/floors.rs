@@ -508,7 +508,7 @@ fn a3_eden_routes_before_and_after() {
             ));
         }
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
-        std::fs::write(path, out).unwrap();
+        std::fs::write(path, &out).unwrap();
         println!("A3: {ROUTES} routes written to .local/routes/{name}");
         out
     };
