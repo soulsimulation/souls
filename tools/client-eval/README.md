@@ -75,7 +75,7 @@ nearest one, `find <its name>` to check the name finds it again, a walk there, t
 refusal before the thing's last act is tried once more after the rest (`lie` before `get_up`). Each try is `done`,
 `refused` by a rule the world states (a code in `RULES`, with its reason) or a `defect` (no usable reason, a code not
 in `RULES`, an act offered to nobody, a hang, a walk that does not arrive, a thing `find` cannot name). Fake minds,
-loopback only, the engine from the shared build; eight Souls sweep Eden in about fifteen minutes.
+loopback only, the engine from the shared build; eight Souls sweep Eden in about seventeen minutes. A running act is read to its end from its receipt (up to four minutes past the client's own wait).
 
 ```sh
 node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 8 --out .local/every-act/eden.json --md .local/every-act/eden.md
