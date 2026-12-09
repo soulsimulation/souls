@@ -45,9 +45,9 @@ fn selects_body_slot(form: &Value, key: &str) -> bool {
     })
 }
 
-/// `seatsOnce` (worldd `seats_once`): the form's only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so a
-/// body already in the slot it takes is where it would be (#7193).
-pub(super) fn seats_once(form: Option<&Value>) -> bool {
+/// `seatsOnce` (worldd `seats_once`): the step by which the form takes one posture and keeps it, its only `sit`,
+/// `lie`, `rise` or `settle` step when that is a sit or a lie (#7193).
+fn seats_once(form: Option<&Value>) -> Option<&str> {
     let posture: Vec<&str> = form
         .and_then(|f| f.get("steps"))
         .and_then(Value::arr)
@@ -56,7 +56,35 @@ pub(super) fn seats_once(form: Option<&Value>) -> bool {
         .filter_map(|s| s.get("step").and_then(Value::str))
         .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
         .collect();
-    matches!(posture.as_slice(), ["sit" | "lie"])
+    match posture.as_slice() {
+        [one @ ("sit" | "lie")] => Some(one),
+        _ => None,
+    }
+}
+
+/// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
+/// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
+/// `lie` step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+/// `posture` field (`sit`, `lie` or `stand`, the world's stance there, `worldd::needs`), or, with none, the slot's own
+/// posture (D8). A body held standing is never already seated or laid. Another posture leaves the pick to a free seat,
+/// as the world's: the world admits that act and refuses its walk to another seat of the same thing at run time
+/// (`resource-held`, the body's hold), which rules of needs do not model; with none free, `slot_taken` (need -1), the
+/// rules' name for the world's `place.none-free` (#3802).
+pub(super) fn held_as_asked(form: Option<&Value>, def: &Value, body: Option<&Value>) -> bool {
+    let (Some(step), Some(slot)) = (seats_once(form), def.get("posture").and_then(Value::str))
+    else {
+        return false;
+    };
+    let held = body
+        .and_then(|b| b.get("fields"))
+        .and_then(|f| f.get("posture"))
+        .and_then(Value::str)
+        .unwrap_or(slot);
+    held == if step == "lie" || slot == "lie" {
+        "lie"
+    } else {
+        "sit"
+    }
 }
 
 /// `chosenSlots`' body half: each body slot argument left out, the free one nearest the actor (from the slot's stand
@@ -68,11 +96,25 @@ fn chosen_slots(
     this: &Value,
     actor: Option<&Value>,
     me: Option<&str>,
+    things: bool,
     args: &mut Vec<(String, Value)>,
 ) -> Result<bool, String> {
     let mut changed = false;
+    let admits = if things { "thing" } else { "body" };
     for key in sorted(form.get("takes")) {
-        if args.iter().any(|(k, _)| k == key) || !selects_body_slot(form, key) {
+        let take = has(form.get("takes"), key);
+        let select = take.and_then(|t| t.get("select"));
+        // A thing's place (#7196): a slot argument chosen from this thing's own free slots that no body takes.
+        let thing_slot = take.and_then(|t| t.get("type")).and_then(Value::str) == Some("slot")
+            && has(select, "of").and_then(Value::str) == Some("free_slots")
+            && has(select, "in").and_then(Value::str) == Some("this")
+            && !selects_body_slot(form, key);
+        let wanted = if things {
+            thing_slot
+        } else {
+            selects_body_slot(form, key)
+        };
+        if args.iter().any(|(k, _)| k == key) || !wanted {
             continue;
         }
         let slots = entry.get("slots");
@@ -86,7 +128,7 @@ fn chosen_slots(
                 let taken = has(this.get("slots"), name)
                     .and_then(Value::arr)
                     .map_or(0, |l| l.len() as i128);
-                d.get("admits").and_then(Value::str) == Some("body")
+                d.get("admits").and_then(Value::str) == Some(admits)
                     && matches!(d.get("most"), Some(Value::Int(m)) if taken < *m)
                     && of
                         .and_then(Value::arr)
@@ -101,9 +143,9 @@ fn chosen_slots(
             .unwrap_or(&[])
             .iter()
             .find(|(name, d)| {
-                seats_once(Some(form))
+                !things
+                    && held_as_asked(Some(form), d, actor)
                     && d.get("admits").and_then(Value::str) == Some("body")
-                    && d.get("posture").and_then(Value::str).is_some()
                     && of
                         .and_then(Value::arr)
                         .is_none_or(|l| l.iter().any(|x| x.str() == Some(name.as_str())))
@@ -121,16 +163,23 @@ fn chosen_slots(
         let Some(first) = free.first() else {
             return Err(key.to_owned());
         };
+        let anchored = things && has(select, "anchor").and_then(Value::str) == Some("this");
         let (origin, me) = (
             at(this.get("at_mm")),
-            at(actor.and_then(|a| a.get("at_mm"))),
+            at(if anchored {
+                this.get("at_mm")
+            } else {
+                actor.and_then(|a| a.get("at_mm"))
+            }),
         );
         let far = |name: &str| -> Option<i128> {
             let d = has(slots, name)?;
+            // A thing's place by its own point, where the thing goes (a rack's stands share one stand point).
             let stand = d
                 .get("stand")
                 .and_then(Value::str)
-                .and_then(|p| has(entry.get("points"), p));
+                .and_then(|p| has(entry.get("points"), p))
+                .filter(|_| !things);
             let p = at(stand.map_or(d.get("at_mm"), |s| s.get("at_mm")))?;
             let (o, m) = (origin?, me?);
             Some((0..3).map(|k| (m[k] - (o[k] + p[k])).pow(2)).sum())
@@ -265,7 +314,7 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
 }
 
 /// `chosenSlots`: each body slot argument the act leaves out (its body half), then each thing argument the act leaves
-/// out that its form describes by a selector.
+/// out that its form describes by a selector, then each thing's place it leaves out (worldd `thing_slot_pick`).
 pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Value>) -> Choice {
     let this = act.get("this").and_then(Value::str).unwrap_or_default();
     let Some(entry) = has(has(state.get("nodes"), this), "kind")
@@ -290,20 +339,13 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
         nodes,
         state.get("actor").and_then(Value::str).unwrap_or_default(),
     );
-    let mut changed = match has(nodes, this).map(|n| {
-        chosen_slots(
-            entry,
-            form,
-            n,
-            actor,
-            state.get("actor").and_then(Value::str),
-            &mut args,
-        )
-    }) {
-        Some(Ok(c)) => c,
-        Some(Err(key)) => return Choice::NoSlot(key),
-        None => false,
-    };
+    let me = state.get("actor").and_then(Value::str);
+    let mut changed =
+        match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, me, false, &mut args)) {
+            Some(Ok(c)) => c,
+            Some(Err(key)) => return Choice::NoSlot(key),
+            None => false,
+        };
     for key in sorted(form.get("takes")) {
         let Some(t) = has(form.get("takes"), key) else {
             continue;
@@ -329,6 +371,12 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
                 changed = true;
             }
         }
+    }
+    // A thing's place left out (#7196), after the things: a missing thing is told before its place.
+    match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, me, true, &mut args)) {
+        Some(Ok(c)) => changed |= c,
+        Some(Err(key)) => return Choice::NoSlot(key),
+        None => {}
     }
     if !changed {
         return Choice::Same;
