@@ -8742,10 +8742,12 @@ pub fn start<S: Storage + 'static>(
             Ok((body, build))
         })
         .collect::<R<BTreeMap<_, _>>>()?;
+    // A world whose bodies are not class-aware takes recorded heights (a look's, #7427), never another class or hover.
+    let default = skills::wear::DEFAULT;
     if make_built.is_none()
         && recorded_builds
             .values()
-            .any(|build| *build != skills::wear::DEFAULT)
+            .any(|build| (build.size, build.hover_mm) != (default.size, default.hover_mm))
     {
         return Err(Refusal {
             name: "body-class-unprepared",
@@ -9187,7 +9189,19 @@ pub fn start<S: Storage + 'static>(
             }
             let made = match (make_built, make) {
                 (Some(make), _) => Some(make(&placed, &recorded_builds)),
-                (None, Some(make)) => Some(make(&placed)),
+                // The plain maker adds every body at the default build; each recorded height is admitted after.
+                (None, Some(make)) => Some(make(&placed).and_then(|mut b| {
+                    for (&body, &build) in &recorded_builds {
+                        if b.runner
+                            .controller
+                            .build(body)
+                            .is_some_and(|had| had != build)
+                        {
+                            b.admit_height(body, build)?;
+                        }
+                    }
+                    Ok(b)
+                })),
                 _ => None,
             };
             if let Some(made) = made {
