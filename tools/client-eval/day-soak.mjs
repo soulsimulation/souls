@@ -345,7 +345,7 @@ export async function run(o) {
           const s = buf.slice(0, k); buf = buf.slice(k + 1);
           let l; try { l = JSON.parse(s); } catch { continue; }
           last = l;
-          ev({ ev: 'line', run: n, kind: l.kind ?? null, id: l.id ?? null, replay: l.replay ?? null });
+          ev({ ev: 'line', run: n, kind: l.kind ?? null, id: l.id ?? null, replay: l.replay ?? null, ...(l.kind === 'mail' ? {} : { raw: s.slice(0, 400) }) });
           if (l.kind === 'mail' && l.id) { ev({ ev: 'seen', run: n, id: l.id, replay: l.replay ?? null }); queue.push(l); serveNext(); }
           else if (['wake', 'invite', 'called', 'act-end'].includes(l.kind)) { queue.push(l); serveNext(); }
         }
