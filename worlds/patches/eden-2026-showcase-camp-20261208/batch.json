@@ -1,0 +1,39 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 7204,
+  "note": "Eden purpose (#7204, tracker #7199): the camp outfitters in the makers' yard (workshop 3, empty until now): what a camp needs, to use before taking it out. An ash hearth to light and clear, a kindling block, a lantern oil station, a wash station, a cold meal bench, a pantry and a provision rack along the north wall; a camp chair kit, a camp bench, a lost and found box and a hollow stump along the south wall clear of the door; a practice mat and a tent to mend at the ends; food, lamps and small camp things on two long tables. Adds things only.",
+  "ops": [
+    {"op": "place", "name": "showcase-camp-ash-hearth", "kind": "eden:ash_hearth", "in": "region-makers-yard-workshop-3/Barn", "at": [-5, 0, -3.7], "yaw": 0, "title": "Ash hearth"},
+    {"op": "place", "name": "showcase-camp-kindling-block", "kind": "eden:kindling_block", "in": "region-makers-yard-workshop-3/Barn", "at": [-3.55, 0, -3.65], "yaw": 0, "title": "Kindling block"},
+    {"op": "place", "name": "showcase-camp-oil-station", "kind": "eden:lantern_oil_station", "in": "region-makers-yard-workshop-3/Barn", "at": [-2.2, 0, -3.7], "yaw": 0, "title": "Lantern oil station"},
+    {"op": "place", "name": "showcase-camp-wash-station", "kind": "eden:wash_station", "in": "region-makers-yard-workshop-3/Barn", "at": [-0.7, 0, -3.65], "yaw": 0, "title": "Wash station"},
+    {"op": "place", "name": "showcase-camp-cold-meal", "kind": "eden:cold_meal_bench", "in": "region-makers-yard-workshop-3/Barn", "at": [0.8, 0, -3.7], "yaw": 0, "title": "Cold meal bench"},
+    {"op": "place", "name": "showcase-camp-pantry", "kind": "eden:pantry", "in": "region-makers-yard-workshop-3/Barn", "at": [2.2, 0, -3.85], "yaw": 0, "title": "Camp pantry"},
+    {"op": "place", "name": "showcase-camp-provision-rack", "kind": "eden:provision_rack", "in": "region-makers-yard-workshop-3/Barn", "at": [3.5, 0, -3.85], "yaw": 0, "title": "Provision rack"},
+    {"op": "place", "name": "showcase-camp-ash-bucket", "kind": "eden:ash_bucket", "on": "showcase-camp-ash-hearth", "title": "Ash bucket"},
+    {"op": "place", "name": "showcase-camp-oil-lantern", "kind": "eden:oil_lantern", "on": "showcase-camp-oil-station", "title": "Oil lantern"},
+    {"op": "place", "name": "showcase-camp-mess-kit", "kind": "eden:mess_kit", "on": "showcase-camp-wash-station", "title": "Mess kit"},
+    {"op": "place", "name": "showcase-camp-cold-wrap", "kind": "eden:cold_wrap", "on": "showcase-camp-cold-meal", "title": "Cold wrap"},
+    {"op": "place", "name": "showcase-camp-chair-kit", "kind": "eden:camp_chair_kit", "in": "region-makers-yard-workshop-3/Barn", "at": [-4.6, 0, 3.7], "yaw": 3.1416, "title": "Camp chair kit"},
+    {"op": "place", "name": "showcase-camp-bench", "kind": "eden:camp_bench", "in": "region-makers-yard-workshop-3/Barn", "at": [3, 0, 3.8], "yaw": 3.1416, "title": "Camp bench"},
+    {"op": "place", "name": "showcase-camp-lost-and-found", "kind": "eden:lost_and_found", "in": "region-makers-yard-workshop-3/Barn", "at": [4.4, 0, 3.8], "yaw": 3.1416, "title": "Lost and found"},
+    {"op": "place", "name": "showcase-camp-hollow-stump", "kind": "eden:hollow_stump", "in": "region-makers-yard-workshop-3/Barn", "at": [5.4, 0, 3.7], "yaw": 3.1416, "title": "Hollow stump"},
+    {"op": "place", "name": "showcase-camp-practice-mat", "kind": "eden:practice_mat", "in": "region-makers-yard-workshop-3/Barn", "at": [-5.4, 0, 0], "yaw": 1.5708, "title": "Practice mat"},
+    {"op": "place", "name": "showcase-camp-torn-tent", "kind": "eden:mendable_tent", "in": "region-makers-yard-workshop-3/Barn", "at": [5, 0, 0], "yaw": 4.7124, "title": "Camp tent to mend"},
+    {"op": "place", "name": "showcase-camp-food-table", "kind": "eden:long_table", "in": "region-makers-yard-workshop-3/Barn", "at": [-2, 0, 0], "yaw": 0, "title": "Camp food table"},
+    {"op": "place", "name": "showcase-camp-ration-tin", "kind": "eden:ration_tin", "in": "showcase-camp-food-table", "at": [-0.9, 0.76, 0.12], "title": "Ration tin"},
+    {"op": "place", "name": "showcase-camp-loaf-half", "kind": "eden:loaf_half", "in": "showcase-camp-food-table", "at": [-0.3, 0.76, 0.12], "title": "Half loaf"},
+    {"op": "place", "name": "showcase-camp-loaf-quarter", "kind": "eden:loaf_quarter", "in": "showcase-camp-food-table", "at": [0.4, 0.76, 0.12], "title": "Quarter loaf"},
+    {"op": "place", "name": "showcase-camp-kindling-bundle", "kind": "eden:kindling_bundle", "in": "showcase-camp-food-table", "at": [0.8, 0.76, 0.12], "title": "Kindling bundle"},
+    {"op": "place", "name": "showcase-camp-wrapper", "kind": "eden:wrapper", "in": "showcase-camp-food-table", "at": [1.15, 0.76, 0.12], "title": "Food wrapper"},
+    {"op": "place", "name": "showcase-camp-lamp-table", "kind": "eden:long_table", "in": "region-makers-yard-workshop-3/Barn", "at": [1.5, 0, 0], "yaw": 0, "title": "Lamp table"},
+    {"op": "place", "name": "showcase-camp-crank-lamp", "kind": "eden:crank_lamp", "in": "showcase-camp-lamp-table", "at": [-0.9, 0.76, 0.12], "title": "Crank lamp"},
+    {"op": "place", "name": "showcase-camp-candle-stand", "kind": "eden:candle_stand", "in": "showcase-camp-lamp-table", "at": [-0.25, 0.76, 0.12], "title": "Candle stand"},
+    {"op": "place", "name": "showcase-camp-camp-pillow", "kind": "eden:camp_pillow", "in": "showcase-camp-lamp-table", "at": [0.4, 0.76, 0.12], "title": "Camp pillow"},
+    {"op": "place", "name": "showcase-camp-pillow-kit", "kind": "eden:pillow_repair_kit", "in": "showcase-camp-lamp-table", "at": [1, 0.76, 0.12], "title": "Pillow repair kit"}
+  ],
+  "views": [
+    {"name": "camp", "from": [154, 2.6, -77.6], "at": [154, 0.7, -72], "fov": 75}
+  ]
+}

@@ -237,7 +237,9 @@ standing reach above its feet. No carrier is exempt, at any step:
   the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
   One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
   the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
-  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612); when no
+  carrier's own line has such a point (a carrier beside the end of a long, thin part, whose line runs along the part's
+  side), the same along that line turned 15°, 30°, 45°, 60°, 75° and 90°, each way in turn (#7187). Its whole walk
   there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
   that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
   nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
