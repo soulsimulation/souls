@@ -2,10 +2,24 @@
   "format": "souls-entry/1",
   "kind": "eden:rug",
   "owner": "thing",
-  "state": {"rolled":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
-  "points": {"end":{"role":"stand","at_mm":[-1150,0,0]}},
+  "state": {"rolled":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}},"askew":{"n":29,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
+  "points": {"end":{"role":"stand","at_mm":[-1150,0,0]},"edge":{"role":"contact","at_mm":[-1000,20,0]}},
   "geometry": {"bounds_mm":[2000,50,1400]},
   "forms": {
+    "straighten": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need":"state","field":"askew","is":true,"says":"already_straight"},{"need":"state","field":"rolled","is":false,"says":"unroll_first"},{"need":"hand","free":true}],
+      "steps": [{"step":"walk_to","point":"end"},{"step":"move","move":"tug","at":"edge"}],
+      "effects": [{"change":"set","field":"askew","to":false,"event":"straightened"}]
+    },
+    "nudge": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need":"state","field":"askew","is":false,"says":"already_askew"},{"need":"state","field":"rolled","is":false,"says":"unroll_first"},{"need":"hand","free":true}],
+      "steps": [{"step":"walk_to","point":"end"},{"step":"move","move":"slide","at":"edge"}],
+      "effects": [{"change":"set","field":"askew","to":true,"event":"knocked_askew"}]
+    },
     "roll_up": {
       "who": "anyone",
       "starts": "act",
@@ -27,6 +41,7 @@
   "looks": {
     "model": "look:rug",
     "table": [
+      {"part":"body","field":"askew","do":"rotate","axis":"y","at":{"true":9000,"false":0},"over_us":300000},
       {"part":"body","field":"rolled","do":"show","at":{"true":0,"false":1}},
       {"part":"flip","field":"rolled","do":"show","at":{"true":1,"false":0}}
     ],
@@ -43,11 +58,14 @@
     }
   },
   "text": {
-    "card": "A woven floor rug: sit or lie on it, roll it up, carry it elsewhere.",
+    "card": "A woven floor rug: sit or lie on it, straighten it, roll it up, carry it.",
     "floor": "floor",
     "carpet": "carpet",
     "mat": "mat",
-    "howto_roll": "Roll it up, then unroll it."
+    "howto_roll": "Roll it up, then unroll it.",
+    "already_straight": "The rug already lies straight.",
+    "already_askew": "The rug already lies askew.",
+    "unroll_first": "Unroll the rug first."
   },
   "card": {"text":"card","category":"floor","synonyms":["carpet","mat"]},
   "howtos": {"roll":{"text":"howto_roll","steps":[{"form":"roll_up"},{"form":"unroll"}]}}

@@ -6,10 +6,14 @@
     "fish": { "n": 28, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "grip": { "role": "grip", "at_mm": [0, 320, 0] }
+    "grip": { "role": "grip", "at_mm": [0, 320, 0] },
+    "lid": { "role": "contact", "at_mm": [0, 232, 0] }
   },
   "geometry": { "bounds_mm": [440, 330, 300] },
-  "forms": {},
+  "forms": {
+    "take_fish": {"who": "anyone", "starts": "act", "needs": [{"need": "state", "field": "fish", "at_least": 1, "says": "creel_empty"}, {"need": "hand", "free": true}], "steps": [{"step": "move", "move": "slide", "at": "lid"}], "effects": [{"change": "create", "kind": "eden:camp_fish", "into": "actor_hand", "event": "fish_taken"}]}
+  },
+  "stock": { "fish": { "kind": "eden:camp_fish", "count": "fish", "take": "take_fish" } },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "looks": {
@@ -20,9 +24,10 @@
     "shape": {"round":6,"shapes":[{"kind":"box","at":[0,110,0],"size":[440,220,300],"round":30,"tint":"wicker"},{"kind":"box","at":[0,226,0],"size":[420,12,280],"tint":"lid"},{"kind":"box","at":[0,250,0],"size":[300,40,90],"round":12,"tint":"fish","role":"fin"},{"kind":"sweep","at":[0,0,0],"path":[[-200,220,0],[0,320,0],[200,220,0]],"r":10,"segments":5,"tint":"lid"}],"palette":{"wicker":"#b98a4e","lid":"#8a6235","fish":"#d8a250"},"tags":["fishing","creel","basket","object"]}
   },
   "text": {
-    "card": "A fishing creel that holds one caught fish.",
+    "card": "A fishing creel that holds one caught fish: take the fish out to cook it.",
     "field": "field",
-    "fish": "fish"
+    "fish": "fish",
+    "creel_empty": "The creel is empty: catch a fish into it at an angling pool first."
   },
   "card": { "text": "card", "category": "field", "synonyms": ["fish"] }
 }

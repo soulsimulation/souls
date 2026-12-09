@@ -759,6 +759,92 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
 }
 
+/// #7181: a rail's crew stands at the rail's own end places, the ones the world publishes (`carry grip <rail>
+/// back|front` with no `--from`, and a take's "next: stand at"), and sets it in across both bents from 0.9 m outside
+/// its posts' line, as an agent does. Those places are a body's room beyond the bents' posts and no more, so a crew walk
+/// that ends a little short (PR 7177's run: 40 mm; a crew walk ends within 0.3 m of its goal) left each end's place
+/// beside the rail, where the set-in ends, inside a post's room: the put was refused `part.grip-out-of-reach ... is not
+/// ground it can walk`, and only a driver's own rule (stand 2.0 m out) got it in. Now the put walks each end to the
+/// nearest place beyond, on its line from its hold and within reach, and the rail is seated, joined to both bents.
+#[test]
+fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_posts() {
+    let d = scratch("shaderailin");
+    let (facts, slots) = shade_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        4,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let site = im.nodes["shade-site"];
+    let bents = [im.nodes["timber-bent-1"], im.nodes["timber-bent-2"]];
+    let rails = [im.nodes["timber-rail-1"], im.nodes["timber-rail-2"]];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    for (k, (faces, holder, slot)) in [
+        ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
+        ([at(1_350, 1_500), at(-1_350, 1_500)], 2, "bent_b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, faces[0]), (holder, faces[1])],
+            "beside a bent's edges",
+        );
+        let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
+        done(
+            hands[0].act("part:take", hold, part(bents[k])),
+            "a bent taken",
+        );
+        done(hands[0].act("part:put", hold, into(slot)), slot);
+        done(
+            hands[0].act("activity:leave", hold, BTreeMap::new()),
+            "Soul 1 lets go",
+        );
+    }
+    // The rail's own end places, from its middle along it, mm: what the world publishes for it.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+    let entry =
+        json::parse(&std::fs::read_to_string(root.join("timber_rail.json")).unwrap()).unwrap();
+    let [back, front] = sim::activity::carry::Load::of(&entry).unwrap().places();
+    let (back, front) = (back / 1000, front / 1000);
+    println!("the rail's end places: {back} mm and {front} mm from its middle");
+    // Rail 1 lies 0.5 m west of rail_l (its posts' line, 850 mm west of the site's middle). Souls 1 and 4 at its own
+    // end places take it, and carry it 0.4 m on west, 0.9 m outside the posts' line, each 40 mm short of its place.
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-1_350, back)), (3, at(-1_350, front))],
+        "Souls 1 and 4 at rail 1's own end places",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[3]);
+    done(hands[0].act("part:take", c, part(rails[0])), "rail 1 taken");
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-1_750, back + 40)), (3, at(-1_750, front - 40))],
+        "rail 1 carried 0.9 m outside its posts' line",
+    );
+    done(
+        hands[0].act("part:put", c, into("rail_l")),
+        "rail 1 set in from 0.9 m out",
+    );
+    assert_eq!(where_is(&w, rails[0]).0, Some(site), "rail 1 in the site");
+    assert_eq!(joints_at(&w, rails[0]), 2, "rail_l joins both bents");
+}
+
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
 /// (the walkers' ground keeps the seeded bents' posts where they stand, so nobody can stand in the first site's bent
 /// places). A crew of two takes bent 1 (its posts' boxes on), its front walks it out of the bent's line, 8 m east and in

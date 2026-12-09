@@ -237,7 +237,9 @@ standing reach above its feet. No carrier is exempt, at any step:
   the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
   One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
   the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
-  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612); when no
+  carrier's own line has such a point (a carrier beside the end of a long, thin part, whose line runs along the part's
+  side), the same along that line turned 15°, 30°, 45°, 60°, 75° and 90°, each way in turn (#7187). Its whole walk
   there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
   that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
   nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
@@ -563,7 +565,17 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `looks.shape` is the parts of the thing the look gate draws (`node tools/entry/look.mjs`): `shapes`, `round`, `palette`,
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
-draws; a text, list or schedule field changes no part, so it is not drawn. One exception (#5766): `faces`, a list
+draws; a text, list or schedule field changes no part, so it is not drawn. Each of `shapes` is one part of the shape
+language the god skill draws with ([its table](../../tools/god-skill/SKILL.md), there in metres): `kind` (`box`, `rbox`,
+`wedge`, `cyl`, `cone`, `capsule`, `sphere`, `ring`, `torus`, `arch`, `lathe`, `extrude`, `loft`, `sweep`), `at`
+`[x, y, z]` (every part has one; y is up), and the kind's own keys: `size` `[x, y, z]` (a box), `r` and `h` (a
+cylinder, axis up, centred; `r2` its top), `profile` `[[radius, y], …]` (a lathe, revolved about +y from `at`),
+`polygon` `[[x, z], …]` and `h` (an extrude), `segments` (round parts' sides), `arc`. Any part may take `yaw`, `pitch`
+and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrggbb"}`), `material`, `glow` and
+`role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
+`"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
+thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
+example. One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
@@ -649,6 +661,10 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
   thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
+  A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
+  stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
+  `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
+  must be held or within reach, else `out-of-reach` by its name, before any walk (#7196).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
@@ -893,7 +909,12 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 
 `node tools/entry/activity.mjs <file> --out content/kinds/<family>` writes the entry, first key `"from"` naming the short
 file (a comment: in no section and no hash), and its rule and effect cases under `packages/form-rules/cases`: per role,
-joined, refused when its place is taken or the role is full, and left. `node tools/entry/activity.mjs --check` (run by
+joined, refused when its place is taken or the role is full, and left; and for each form the short file adds (#7244),
+a rule case with every need met, one per need unmet and an effect case doing it, in the same two files. It writes them
+for a form whose `who` is `anyone`, `world` or a role's `link` and whose needs are each a `state` need that a field
+`is` a value; any other form (a need of the hand, a field `at_least` a count) it names in its answer under
+`cases_not_written`, with why, and its cases are written by hand (the next section says how). A form that already has
+rule cases in another file there is left to them. `node tools/entry/activity.mjs --check` (run by
 the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
 hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
 hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
@@ -909,6 +930,19 @@ met, setting `winner` and `phase` `over`; and `new_game`, which sets them back. 
 "anyone on a side" is written as `anyone` for the end and the new game: the end is guarded by the count, and a new game
 by nobody, so a game a group walked away from can be started again. The result stays on the thing until the
 next game. The Soul client's `to_join` line says a thing's stage, its other enum fields and its `_score` counts.
+
+### Writing a case by hand
+
+A rule case (`souls-form-cases/1`) is `{"name", "act": {"this", "form", "args"}, "state": {"actor", "nodes"}, "asker":
+{"sees"}, "expect"}`; `expect` names only the keys it checks (`verdict`, `reason`, `need`, `detail`). A node's
+`fields` hold values as the entry writes them (`"raised": false`). An effect case (`souls-effect-cases/1`) is
+`{"name", "state", "do": [{"act", "now_us", "receipt", "expect"}], "after"}`, and its `expect` and `after` hold values
+as the world stores them: a bool's change is `"to": 1` or `"to": 0`, a text field's `{"text": "<key>"}`. An effect's
+`event` is one entry of `events` (`{"event": "<namespace>:<name>", "node", "changes": [<index into changes>]}`); a
+`timer` effect changes nothing, so its event has `"changes": []`, and it sets one entry of `timers` (`{"node", "form",
+"after_us", "event": <index of its event>}`). A form a timer starts (`"starts": "timer"`) is done in a case as any form
+is; a case with `"world_timers": true` instead lets it run only when due. `tools/entry/activity.mjs`'s `expectedOf` writes
+these, and `packages/form-rules/cases/effects/` holds the examples.
 
 ### Unsupported top-level activity sections
 

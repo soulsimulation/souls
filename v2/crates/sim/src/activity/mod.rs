@@ -1712,6 +1712,48 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
+    /// The world's word that member `leaver`'s leave of `activity` waits (#7250): the carry it would break off would
+    /// set `load` down where the bodies `in_way` stand, none of them holding it. `souls:leave-waiting`, `{1: activity,
+    /// 2: load, 3: edit.would-bury, 4: leaver, 5: [in_way]}`, said at the crew's node to its audience.
+    pub fn leave_waiting(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        leaver: Id,
+        in_way: &BTreeSet<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, load.to_value()),
+            (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
+            (4, leaver.to_value()),
+            (
+                5,
+                Value::Array(in_way.iter().map(|b| b.to_value()).collect()),
+            ),
+        ]);
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        self.emit(
+            tree,
+            node,
+            audience,
+            by,
+            "souls:leave-waiting",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The world's word of a lift's or a set-down's track on `activity`'s node (#5067, [`carry::Hoist`]):
     /// `souls:carry-track`, `{1: activity, 2: load, 3: phase, 4: t0, 5: t1, 6: why}`, said at the node. `phase` is
     /// `souls:lift` (the track begins at t0 and ends at t1), `souls:lifted` (it ended: the load in its carriers'

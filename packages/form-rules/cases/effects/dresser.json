@@ -1,0 +1,105 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:dresser put_away (#7234): a Soul holding a garment puts it away in an open drawer, and the drawers' count grows; a shut chest, full drawers or an empty hand refuses. The other side of a stock's take, as a log is stacked on a firewood stack (garden).",
+ "cases": [
+  {
+   "name": "put_a_garment_away",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "d1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "d1",
+      "form": "put_away",
+      "args": {
+       "garment": "x1"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "remove",
+        "node": "x1"
+       },
+       {
+        "change": "set",
+        "node": "d1",
+        "field": "garments",
+        "n": 29,
+        "to": 10
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:put_away",
+        "node": "d1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:drawer_filled",
+        "node": "d1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "d1": {
+     "kind": "eden:dresser",
+     "fields": {
+      "open": "top",
+      "garments": 10
+     },
+     "links": {
+      "opener": [
+       "b1"
+      ]
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}
