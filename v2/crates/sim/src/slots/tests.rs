@@ -3327,3 +3327,90 @@ fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_s
     assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
     assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
 }
+
+/// #7265: a move over passes through nobody and nothing but its own thing. A body standing between the two places,
+/// or a cut in the floor between them that is neither water nor the thing's own boxes, refuses it `place-way-taken`,
+/// saying so, and the body stays seated where it was.
+#[test]
+fn i7265_a_move_over_through_a_body_or_another_cut_is_refused_and_the_body_stays_seated() {
+    let sit = mv("souls:sit");
+    for blocked_by_body in [true, false] {
+        let mut w = world(chair());
+        let mut place = chair();
+        place.slot = 2;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(-600_000, place.height, 0),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        if blocked_by_body {
+            let id = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(-300_000, 0, 0), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+        } else {
+            // The floor is cut from 450 mm west of the seat it sits in to 100 mm east of it: its way west is over
+            // that cut, not water, while both places' stand points stand on floor.
+            let piece = |x0: i32, x1: i32| {
+                let corners = vec![
+                    [x0, 0, -5_000],
+                    [x1, 0, -5_000],
+                    [x1, 0, 5_000],
+                    [x0, 0, 5_000],
+                ];
+                Piece {
+                    outline: vec![corners.clone()],
+                    vertices: corners,
+                    triangles: vec![[0, 2, 1], [0, 3, 2]],
+                    ground: crate::gaits::Ground::Dry,
+                }
+            };
+            let cut = Surface::new(fixture(1), vec![piece(-5_000, -450), piece(100, 5_000)]);
+            w.floors.insert(fixture(1), cut);
+        }
+        let geo = w.geo();
+        let r = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let out = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[r],
+            2_000_000,
+        );
+        let e = out[0].1.as_ref().expect_err("refused");
+        assert_eq!(e.name, "place-way-taken", "by body {blocked_by_body}: {e}");
+        assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.frame,
+            Frame {
+                node: w.chair,
+                slot: Some(1)
+            },
+            "where it sat"
+        );
+        assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
+    }
+}

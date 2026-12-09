@@ -396,6 +396,28 @@ impl Climb<'_> {
         on
     }
 
+    /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, passes only over open
+    /// floor, water or wading ground, or the boxes of the thing it is in (grown by the body's clearance): never through
+    /// another cut (a wall, a box, another hull). A move over between two places of one thing (#7265) takes it.
+    fn way_over(&self, to: Vec3) -> bool {
+        let from = self.from;
+        let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+        (0..=n).all(|k| {
+            let p = Vec3::new(
+                from.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                0,
+                from.z + (dz * i128::from(k) / i128::from(n)) as i64,
+            );
+            self.floor
+                .place_built(self.body, self.frame(), p, self.facing, self.build)
+                .is_ok()
+                || self.floors.wet(self.node, p)
+                || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
+        })
+    }
+
     /// Where the straight line from `from` to `to` first stands on the floor, sampled as [`Climb::way_out`] samples it
     /// (x and z; `to` when no sample does). Before it the line is over water or the thing's own boxes (#5669: a body
     /// stepping off a raised slot keeps its height until here, so it never sinks into its thing's own boxes).
@@ -1613,7 +1635,7 @@ impl Slots {
         }
         if let Some(from) = over {
             let at = at.clone();
-            return self.move_over(c, due, mint, moves, geo, r, &at, from, spot, now);
+            return self.move_over(c, due, mint, moves, geo, floors, r, &at, from, spot, now);
         }
         // A sit whose way is taken is refused (P4e R1): a body standing still on the seat's floor within LANDING_ROOM
         // of the line from where this one stands to its place in the seat. One moving across that line (a walk, a
@@ -1977,7 +1999,9 @@ impl Slots {
     /// where it already is, as seen in the new slot's frame, and the world glides it to its place there over the sit's
     /// start-up, at a walk's pace at most ([`step_off_time`]): it never stands up, never touches a floor and never
     /// appears anywhere. The place it left is released. The sit is measured from the place it takes. A place farther
-    /// than [`CLIMB_BOUND`] from the one it sits in is refused `out-of-reach`: a step over, never a walk. From then on
+    /// than [`CLIMB_BOUND`] from the one it sits in is refused `out-of-reach`: a step over, never a walk. A way over
+    /// that passes a body (seated or standing) or anything but the thing's own boxes is refused as a sit's way is
+    /// (`place-way-taken`, or `place-way-crossing` while that body moves). From then on
     /// it is a sit in its slot finishing (`in_slot`): cancelled, it stays seated where it now is (its glide runs on to
     /// its place), or is handed onto the floor when another claim took its legs, as after any sit's contact, so it is
     /// never left in a slot it does not hold. Refused, it stays seated where it was.
@@ -1989,6 +2013,7 @@ impl Slots {
         mint: &mut Minter,
         moves: &mut Moves,
         geo: &impl Reach,
+        floors: &dyn crate::mover::Floors,
         r: &Request,
         at: &PlaceAt,
         from: Spot,
@@ -2017,7 +2042,17 @@ impl Slots {
             i128::from(here.z - there.z),
         );
         let far = i64::try_from((dx * dx + dy * dy + dz * dz).isqrt()).unwrap_or(i64::MAX);
-        if left.floor != at.floor || far > CLIMB_BOUND {
+        if left.floor != at.floor {
+            return refuse(
+                "out-of-reach",
+                format!(
+                    "{} slot {}: on another floor than the place it sits in; rise and walk there",
+                    show(r.thing),
+                    at.place.slot,
+                ),
+            );
+        }
+        if far > CLIMB_BOUND {
             return refuse(
                 "out-of-reach",
                 format!(
@@ -2025,6 +2060,47 @@ impl Slots {
                      walk there",
                     show(r.thing),
                     at.place.slot,
+                ),
+            );
+        }
+        // Its way over passes through nobody and nothing but its own thing: no body, seated or standing, within a
+        // body's room of the line, and every point of it on open floor, over water or over the thing's own boxes.
+        if let Some(w) = self.in_the_way(c, at.floor, [here.x, here.z], [there.x, there.z], r.body)
+        {
+            return Err(way_refusal(r.thing, w));
+        }
+        let build = c.build(r.body).ok_or_else(|| Refusal {
+            name: "body-missing",
+            detail: show(r.body),
+        })?;
+        let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor)) else {
+            return refuse("no-surface", show(at.floor));
+        };
+        let own = self
+            .footprints
+            .get(&at.thing)
+            .map_or(&[][..], Vec::as_slice);
+        let way = Climb {
+            floor,
+            floors,
+            own,
+            taken: &|_| false,
+            body: r.body,
+            node: at.floor,
+            facing: at.facing,
+            from: Vec3::new(here.x, 0, here.z),
+            base: there.y - at.place.height,
+            build,
+        };
+        if !way.way_over(Vec3::new(there.x, 0, there.z)) {
+            return refuse(
+                "place-way-taken",
+                format!(
+                    "{} slot {}: something other than {} stands between it and the place it sits in; rise and walk \
+                     there",
+                    show(r.thing),
+                    at.place.slot,
+                    show(r.thing)
                 ),
             );
         }
@@ -2078,6 +2154,7 @@ impl Slots {
             slot: Some(at.place.slot),
         };
         // Its stance first: a refusal there leaves it where it was, in its old seat.
+        let back = c.body(r.body).map(|b| b.pose);
         let handed = c.set(r.body, d, Part::Stance(r.stance)).and_then(|()| {
             c.slot_over(r.body, d, frame, start, turn, now)?;
             c.glide(
@@ -2091,6 +2168,12 @@ impl Slots {
             )
         });
         if let Err(e) = handed {
+            // Handed back where it was, if it had been handed over, so it is held where it is posed.
+            if let Some(p) = back
+                && c.body(r.body).is_some_and(|b| b.pose.frame != p.frame)
+            {
+                let _ = c.slot_over(r.body, d, p.frame, p.position, p.orientation, now);
+            }
             moves.cancel(c, due, instance, now, lit(e.name));
             self.sit_still(c, from);
             return Err(e);
@@ -2113,6 +2196,59 @@ impl Slots {
         self.by_body.insert(r.body, key);
         self.changed.push(key.0);
         Ok(instance)
+    }
+
+    /// The first body other than `body` within [`crate::controller::LANDING_ROOM`] of the line from `a` to `b` (x and z,
+    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (at its place), and whether it moves:
+    /// what a move over between two places of a thing would pass through (#7265).
+    fn in_the_way(
+        &self,
+        c: &Controller,
+        floor: Id,
+        a: [i64; 2],
+        b: [i64; 2],
+        body: Id,
+    ) -> Option<(Id, bool)> {
+        let on = Frame {
+            node: floor,
+            slot: None,
+        };
+        let (ux, uz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+        let len2 = ux * ux + uz * uz;
+        let len = i64::try_from(len2.isqrt()).unwrap_or(i64::MAX);
+        let mid = [a[0] + (b[0] - a[0]) / 2, a[1] + (b[1] - a[1]) / 2];
+        let room = i128::from(crate::controller::LANDING_ROOM);
+        c.near()
+            .bodies_within(floor, mid, crate::controller::LANDING_ROOM + len / 2 + 1)
+            .into_iter()
+            .map(|(o, _)| o)
+            .filter(|&o| o != body)
+            .filter_map(|o| match self.by_body.get(&o) {
+                Some(&k) => {
+                    let p = self.places.get(&seat_of(k))?;
+                    let d = p.facing.rotate(p.spot(k.2)).ok()?;
+                    Some((o, [p.point.x + d.x, p.point.z + d.z]))
+                }
+                None => {
+                    let q = c.body(o)?.pose;
+                    (q.frame == on).then_some((o, [q.position.x, q.position.z]))
+                }
+            })
+            .filter(|(_, q)| {
+                let (wx, wz) = (i128::from(q[0] - a[0]), i128::from(q[1] - a[1]));
+                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+                let (ex, ez) = if len2 == 0 {
+                    (wx, wz)
+                } else {
+                    (wx - ux * t / len2, wz - uz * t / len2)
+                };
+                ex * ex + ez * ez < room * room
+            })
+            .map(|(o, _)| {
+                let moving = c.carried(o) || c.input(o).is_some_and(|i| i.velocity != Vec3::ZERO);
+                (o, moving)
+            })
+            .min_by_key(|&(o, moving)| (moving, o))
     }
 
     /// The seat `body` sits in with its sit finished (not lowering, not rising), unless that seat moves with its cabin
