@@ -1,7 +1,7 @@
 //! #6719: the bodies being carried across a link are out of the near index while they cross, and a walker still
 //! sees them, through the frame each crosses in. On N2's test world a walker crosses the doorway into the building's
-//! ground floor while a body stands on that floor past the doorway's far end, then another crosses out while a body
-//! stands on the open ground past its near end. While each crosses: it is one of the controller's crossers and out of
+//! ground floor while a body stands on that floor, then that body crosses out while another stands on the open
+//! ground outside. While each crosses: it is one of the controller's crossers and out of
 //! the index, and the body standing on the other node sees it in its own frame, within a level of it. Once it lands
 //! it is back in the index and no crosser. A crosser taken out of the world is no crosser.
 mod common;
@@ -21,6 +21,24 @@ fn toward(p: Vec3, to: Vec3, by: i64) -> Vec3 {
     let (dx, dz) = (to.x - p.x, to.z - p.z);
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
     Vec3::new(p.x + dx * by / len, p.y, p.z + dz * by / len)
+}
+
+/// Point `p` of node `node`'s frame in `top`'s frame, up the tree's places.
+fn up_to(tree: &replica::tree::Tree, top: Id, mut node: Id, mut p: Vec3) -> Vec3 {
+    while node != top {
+        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            break;
+        };
+        let (Some(place), Some(parent)) = (n.place(), n.parent()) else {
+            break;
+        };
+        p = place
+            .position
+            .plus(place.orientation.rotate(p).unwrap())
+            .unwrap();
+        node = parent;
+    }
+    p
 }
 
 fn crossing(c: &Runner, who: Id) -> bool {
@@ -47,7 +65,8 @@ fn crossed_and_seen(c: &mut Runner, t: &mut Town, who: Id, sees: Id) {
                 .expect("the one standing")
                 .pose
                 .position;
-            let near = c.near(sees, skills::route::RANGE, t);
+            // (seen at any range: what is checked is the frames, not how far the walk skill looks)
+            let near = c.near(sees, 50_000_000, t);
             let it = near.iter().find(|n| n.id == who).unwrap_or_else(|| {
                 panic!("tick {tick}: the crosser is seen from the other side: {near:?}")
             });
@@ -86,41 +105,31 @@ fn i6719_a_body_crossing_a_link_is_seen_from_either_side_in_the_seers_frame() {
     let (link, outer) = (legs[k].link, legs[k].to);
     let back = stand(&t, id(99), floor, inside);
     let legs = t.plan(&back, ground, west_at).expect("a way out");
-    let k = legs
+    let inner = legs
         .iter()
-        .position(|l| l.link == link)
-        .expect("the same doorway out");
-    let (inner, beyond) = (legs[k].to, legs[k + 1].to);
+        .find(|l| l.link == link)
+        .expect("out through the same doorway")
+        .to;
+    // Straight out from the doorway, in the ground's frame.
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| toward(outer, Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z), m);
+    let at_x = |dx: i64| Vec3::new(inside.x + dx, inside.y, inside.z);
     let mut c = Runner::new(TICK);
-    // In: a walker 1.5 m out from the doorway's near end walks in, a body stands 0.7 m in from its far end.
-    c.add_body(
-        humanoid(),
-        stand(&t, id(2), floor, toward(inner, inside, 700_000)),
-    )
-    .expect("the one standing inside");
-    let first = stand(&t, id(1), ground, toward(outer, beyond, 1_500_000));
-    walk(&mut c, &mut t, first, SPEED, floor, inside).expect("the walk in");
+    // In: a walker 4 m out from the doorway walks in; a body stands on the floor.
+    c.add_body(humanoid(), stand(&t, id(2), floor, at_x(-1_000_000)))
+        .expect("the one standing inside");
+    let first = stand(&t, id(1), ground, out(4_000_000));
+    walk(&mut c, &mut t, first, SPEED, floor, at_x(1_000_000)).expect("the walk in");
     crossed_and_seen(&mut c, &mut t, id(1), id(2));
-    // Out: the body standing inside walks out, a body stands 0.7 m out from the near end.
-    c.add_body(
-        humanoid(),
-        stand(&t, id(3), ground, toward(outer, beyond, 700_000)),
-    )
-    .expect("the one standing outside");
+    // Out: the body standing inside walks out; a body stands on the open ground 3 m out.
+    c.add_body(humanoid(), stand(&t, id(3), ground, out(3_000_000)))
+        .expect("the one standing outside");
     let b = *c.controller.body(id(2)).expect("the body inside");
-    walk(
-        &mut c,
-        &mut t,
-        b,
-        SPEED,
-        ground,
-        toward(outer, beyond, 3_000_000),
-    )
-    .expect("the walk out");
+    walk(&mut c, &mut t, b, SPEED, ground, out(5_000_000)).expect("the walk out");
     crossed_and_seen(&mut c, &mut t, id(2), id(3));
     // A crosser taken out of the world is no crosser: the first walks out again and is removed on the link.
     let b = *c.controller.body(id(1)).expect("the first walker");
-    walk(&mut c, &mut t, b, SPEED, ground, west_at).expect("the first walks out");
+    walk(&mut c, &mut t, b, SPEED, ground, out(6_000_000)).expect("the first walks out");
     for _ in 0..600 {
         c.tick(&mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
