@@ -3079,6 +3079,12 @@ impl Bodies {
         r
     }
 
+    /// The place walks under way, by (activity, body) (0.135 G3): one whose member has left its activity ends where
+    /// it stands at the next [`Bodies::take_places`].
+    pub fn place_walks(&self) -> BTreeSet<(Id, Id)> {
+        self.place_moves.keys().copied().collect()
+    }
+
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
     /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 5 cm only turns. A seated
@@ -4427,7 +4433,7 @@ mod taken_tests {
         grid: &[(f64, f64)],
         leave: usize,
         sizes: &[Size],
-    ) {
+    ) -> usize {
         let arrange = replica::arrange::Arrange {
             shape,
             apart: Some(apart),
@@ -4492,6 +4498,7 @@ mod taken_tests {
         let mut walks: BTreeMap<Id, (Id, Vec3, i128)> = BTreeMap::new();
         let (mut ends, mut on, mut away) = (0, 0, 0i128);
         let n = at.len();
+        let mut left_on_way = 0;
         let counts: Vec<usize> = (2..=n).chain((n - leave..n).rev()).collect();
         for (k, &count) in counts.iter().enumerate() {
             b.runner.activity_memberships(
@@ -4503,21 +4510,45 @@ mod taken_tests {
             // #7111: a leave lays the shape clear of the bodies at rest that are not its members.
             if k > 0 && count < counts[k - 1] {
                 let size = |i: usize| sizes.get(i).copied().unwrap_or(Size::Standard);
-                let laid: Vec<(Vec3, Size)> = places(count, middle)
+                let laid: Vec<(Id, Vec3, Size)> = places(count, middle)
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| (t.4, size(i)))
+                    .map(|(i, t)| (t.1, t.4, size(i)))
                     .collect();
+                let sized: Vec<(Vec3, Size)> = laid.iter().map(|l| (l.1, l.2)).collect();
+                // As worldd's engine has them: at rest, or on a place walk of this activity, which ends where it
+                // stands as the leaver has left (#7111: the last leaver leaves on its way).
                 let moving = b.runner.running_bodies();
+                let walks = b.place_walks();
+                let mut on_way = 0;
                 let still: Vec<(Vec3, Size)> = at[count..]
                     .iter()
                     .enumerate()
-                    .filter(|(_, (who, _))| !moving.contains(who))
+                    .filter(|(_, (who, _))| {
+                        let walking = walks.contains(&(activity, *who));
+                        on_way += usize::from(walking);
+                        !moving.contains(who) || walking
+                    })
                     .map(|(i, (who, _))| (pos(&b, *who), size(count + i)))
                     .collect();
-                let (dx, dz) = sim::activity::places::clear_of(&laid, &still, middle);
+                let from: Vec<Vec3> = laid.iter().map(|l| pos(&b, l.0)).collect();
+                let town = &mut b.town;
+                let stood = |(dx, dz): (i64, i64)| {
+                    laid.iter()
+                        .zip(&from)
+                        .filter(|((who, p, _), f)| {
+                            let p = Vec3::new(p.x + dx, p.y, p.z + dz);
+                            town.view_for(*who)
+                                .is_ok_and(|v| v.stand_reached(ground, p, (ground, **f)).is_some())
+                        })
+                        .count()
+                };
+                let (dx, dz) = sim::activity::places::clear_of(&sized, &still, middle, stood);
                 middle = Vec3::new(middle.x + dx, 0, middle.z + dz);
-                println!("{shape:?} of {count}: laid {dx} µm, {dz} µm off the bodies at rest");
+                left_on_way += on_way;
+                println!(
+                    "{shape:?} of {count}: laid {dx} µm, {dz} µm off the bodies at rest ({on_way} left on its way)"
+                );
             }
             let todo = places(count, middle);
             let mut left = todo.clone();
@@ -4594,6 +4625,7 @@ mod taken_tests {
             away <= 300_000,
             "a place walk left its member {away} µm farther from its place than it began"
         );
+        left_on_way
     }
 
     /// #7044, #6481's ring scene (A1): twelve on a 1.2 m grid join a ring 0.9 m apart one a second, then four leave.
@@ -4648,13 +4680,15 @@ mod taken_tests {
             }
         }
         let sizes: Vec<Size> = (0..grid.len()).map(size).collect();
-        joined_one_by_one(
+        // #7111: four leave the ring, one a second, some on their way to their places; each who stays ends on its own.
+        let on_way = joined_one_by_one(
             replica::arrange::Shape::Ring,
             900_000,
             &grid[4..16],
             4,
             &sizes[4..16],
         );
+        assert!(on_way > 0, "a leaver left on its way to its place");
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
     }
 }

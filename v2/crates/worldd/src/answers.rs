@@ -5299,8 +5299,9 @@ impl Clock {
             // that act (`claim-taken`, intents rule 10). Its moves, if any, begin from there or are left out, as for
             // a seated member.
             let moving = b.runner.running_bodies();
+            let place_walks = b.place_walks();
             let (acting, todo): (Vec<_>, Vec<_>) = e
-                .pending_places(&b.runner.controller, &moving)
+                .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
             let mut taken = b.take_places(&todo);

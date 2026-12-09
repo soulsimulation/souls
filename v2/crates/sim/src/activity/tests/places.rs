@@ -363,7 +363,8 @@ fn take(w: &mut World, at: &mut At) -> Vec<Id> {
     let todo = w.acts.pending_places(
         |b| at.get(&b).map(|p| (root, *p)),
         |_| replica::kinds::sizes::Size::Standard,
-        |_| Vec::new(),
+        |_, _| Vec::new(),
+        |_, _, _| true,
     );
     for t in &todo {
         assert_eq!(t.3, root);
@@ -476,7 +477,8 @@ fn i6481_twenty_stand_in_rows() {
     let todo = w.acts.pending_places(
         |b| at.get(&b).map(|p| (root, *p)),
         |_| replica::kinds::sizes::Size::Standard,
-        |_| Vec::new(),
+        |_, _| Vec::new(),
+        |_, _, _| true,
     );
     assert_eq!(todo.len(), 20);
     assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
@@ -616,7 +618,8 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
             Some((root, p))
         },
         |_| replica::kinds::sizes::Size::Standard,
-        |_| Vec::new(),
+        |_, _| Vec::new(),
+        |_, _, _| true,
     );
     assert_eq!(first.len(), 5);
     for t in &first {
@@ -685,7 +688,8 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
     let again = w.acts.pending_places(
         |b| at.get(&b).map(|p| (root, *p)),
         |_| replica::kinds::sizes::Size::Standard,
-        |_| Vec::new(),
+        |_, _| Vec::new(),
+        |_, _, _| true,
     );
     assert_eq!(again.len(), 6);
     for t in &again {
@@ -720,7 +724,8 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
     let old = w.acts.pending_places(
         |b| at.get(&b).map(|p| (root, *p)),
         |_| replica::kinds::sizes::Size::Standard,
-        |_| Vec::new(),
+        |_, _| Vec::new(),
+        |_, _, _| true,
     );
     assert_eq!(old.len(), 3);
     // A fourth joins while they walk; then their walks end at the old places.
@@ -740,11 +745,12 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
 /// within a body's room of one of the six places round the old middle. The ring is laid clear of it: every place keeps
 /// its room from the leaver (560 mm for two standard bodies), the members at rest (all of them, in `still` too) keep
 /// none from their own ring, and the six still stand on one ring, its middle moved off the leaver. With nobody at rest
-/// that is not a member, the ring closes round the old middle.
+/// that is not a member, the ring closes round the old middle; and so it does where the ground holds no shifted ring
+/// (here, nothing beyond the six's ring round the old middle): a shift never leaves fewer places that can be stood on.
 #[test]
 fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
     use replica::kinds::sizes::Size;
-    for clear in [true, false] {
+    for (clear, walled) in [(true, false), (false, false), (true, true)] {
         let mut w = world(7, 0x71);
         shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
         let mut at = standing(&w);
@@ -772,7 +778,8 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
         let todo = w.acts.pending_places(
             |b| at.get(&b).map(|p| (root, *p)),
             |_| Size::Standard,
-            |_| still.clone(),
+            |_, _| still.clone(),
+            |_, _, p| !walled || apart(p, old) <= 870_000,
         );
         assert_eq!(todo.len(), 6, "every member left takes its place again");
         let nearest = todo.iter().map(|t| apart(t.4, at[&leaver])).min().unwrap();
@@ -788,10 +795,10 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
         };
         on_ring(&w, act, &at, &mut moved);
         println!(
-            "i7111 (clear {clear}): the leaver {nearest} µm from the nearest place; the middle moved {} µm",
+            "i7111 (clear {clear}, walled {walled}): the leaver {nearest} µm from the nearest place; the middle moved {} µm",
             apart(mid, old)
         );
-        if clear {
+        if clear && !walled {
             assert!(nearest >= CLEAR, "a place {nearest} µm from the leaver");
             assert!(apart(mid, old) > 5_000, "the ring's middle moved off");
         } else {

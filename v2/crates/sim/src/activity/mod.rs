@@ -2111,14 +2111,16 @@ impl Activities {
     /// keeps the stand it is given; one given a stand later takes the first of its role no other member holds. A member
     /// in a shape (#6481) takes the place [`places::in_shapes`] gives it for the count now; on the beat, they all wait
     /// until every move among them has ended, then walk together. `size` is a body's size: a shape is spaced by its
-    /// members' rooms (#7081). `still` gives the bodies at rest on a node, each with where it stands and its size: a
-    /// shape that closes up after a leave moves its frame off those that are not its members (#7111,
-    /// [`places::clear_of`]).
+    /// members' rooms (#7081). `still` gives the bodies at rest by an activity, on a node, each with where it stands
+    /// and its size: a shape that closes up after a leave moves its frame off those that are not its members (#7111,
+    /// [`places::clear_of`]), and only where `stand_at` says no fewer of its members could stand on their places (a
+    /// body, a node and a point: whether the body may stand there and reach it).
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
         size: impl Fn(Id) -> Size,
-        still: impl Fn(Id) -> Vec<(Id, Vec3, Size)>,
+        still: impl Fn(Id, Id) -> Vec<(Id, Vec3, Size)>,
+        mut stand_at: impl FnMut(Id, Id, Vec3) -> bool,
     ) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
         let live = &self.live;
         self.placing.retain(|a, _| live.contains_key(a));
@@ -2214,19 +2216,25 @@ impl Activities {
             if self.closing.remove(activity)
                 && let Some((node, f)) = frame
             {
-                let laid: Vec<(Vec3, Size)> = stands
+                let laid: Vec<(Id, Vec3)> = stands
                     .iter()
                     .filter_map(|(m, s, _)| {
                         let (p, yaw) = (*s)?;
-                        Some((f.place(p, yaw).ok()?.0, size(m.body)))
+                        Some((m.body, f.place(p, yaw).ok()?.0))
                     })
                     .collect();
-                let others: Vec<(Vec3, Size)> = still(node)
+                let sized: Vec<(Vec3, Size)> = laid.iter().map(|(b, p)| (*p, size(*b))).collect();
+                let others: Vec<(Vec3, Size)> = still(*activity, node)
                     .into_iter()
                     .filter(|(b, _, _)| !l.node.members.iter().any(|m| m.body == *b))
                     .map(|(_, p, s)| (p, s))
                     .collect();
-                let (dx, dz) = places::clear_of(&laid, &others, f.origin);
+                let stood = |(dx, dz): (i64, i64)| {
+                    laid.iter()
+                        .filter(|(b, p)| stand_at(*b, node, Vec3::new(p.x + dx, p.y, p.z + dz)))
+                        .count()
+                };
+                let (dx, dz) = places::clear_of(&sized, &others, f.origin, stood);
                 if (dx, dz) != (0, 0) {
                     let o = f.origin;
                     let moved = places::Frame {
