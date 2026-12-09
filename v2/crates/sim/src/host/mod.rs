@@ -1225,8 +1225,9 @@ impl Across<'_> {
             let (position, velocity) = if on == node {
                 (b.pose.position, b.linear)
             } else {
+                // a node with no frame (under one moving) sees no crosser from another node, and still its own
                 let Some((o, q)) = *here.get_or_insert_with(|| self.frame(node)) else {
-                    return Vec::new();
+                    continue;
                 };
                 let Some((oo, qq)) = self.frame(on) else { continue };
                 let position = qq
