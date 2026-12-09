@@ -1253,6 +1253,49 @@
         {
           "act": {
             "this": "x1",
+            "form": "open"
+          },
+          "receipt": "ra0",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_opened",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
             "form": "take"
           },
           "receipt": "ra1",
@@ -1301,6 +1344,49 @@
                 "event": 1
               }
             ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "close"
+          },
+          "receipt": "ra2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_shut",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stopped_looking",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
           }
         }
       ],
@@ -1680,7 +1766,13 @@
           "x1": {
             "kind": "eden:crate",
             "fields": {
-              "apples": 6
+              "apples": 6,
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
             }
           },
           "b1": {
@@ -1829,6 +1921,96 @@
         {
           "act": {
             "this": "x1",
+            "form": "close"
+          },
+          "actor": "b1",
+          "now_us": 12000000,
+          "receipt": "rcl1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_shut",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stopped_looking",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "open"
+          },
+          "actor": "b2",
+          "now_us": 14000000,
+          "receipt": "rop1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_opened",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
             "form": "take"
           },
           "actor": "b2",
@@ -1934,6 +2116,96 @@
                 "event": 1
               }
             ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "close"
+          },
+          "actor": "b2",
+          "now_us": 32000000,
+          "receipt": "rcl3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_shut",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stopped_looking",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "open"
+          },
+          "actor": "b3",
+          "now_us": 34000000,
+          "receipt": "rop3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_opened",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
           }
         },
         {
@@ -2049,6 +2321,96 @@
         {
           "act": {
             "this": "x1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "now_us": 52000000,
+          "receipt": "rcl5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_shut",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stopped_looking",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "open"
+          },
+          "actor": "b5",
+          "now_us": 54000000,
+          "receipt": "rop5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "opener",
+                "n": 1,
+                "end": "b5"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lid_opened",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
             "form": "take"
           },
           "actor": "b5",
@@ -2153,7 +2515,13 @@
         "x1": {
           "kind": "eden:crate",
           "fields": {
-            "apples": 5
+            "apples": 5,
+            "open": 1
+          },
+          "links": {
+            "opener": [
+              "b5"
+            ]
           }
         }
       }

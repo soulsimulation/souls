@@ -8339,7 +8339,8 @@ fn imported_fields(dir: &Path) -> BTreeMap<Id, BTreeMap<u64, Value>> {
 /// (`content/worlds/eden/stock.json`, with one row put first here: the street crate nearest the market seeded at 1).
 /// Each stocked copy starts with its row's count in its import (a fridge 3 pies, the office's parcel crate 0, a library
 /// bookcase 120); two takes from one library bookcase give two different books and leave it two lower; the crate
-/// seeded at 1 gives one apple and then refuses by its need; the parcel crate whose row says 0 refuses the first take.
+/// seeded at 1, its lid opened (#7264: a crate shows and gives its apples to the one who opened it), gives one apple and
+/// then refuses by its need; the parcel crate whose row says 0, opened, refuses the first take.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
@@ -8467,6 +8468,12 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         BTreeMap::new(),
         300_000_000,
     );
+    let opened = crater.act_within(
+        "eden:open",
+        Some(crate_of_one),
+        BTreeMap::new(),
+        300_000_000,
+    );
     let one = crater.act_within(
         "eden:take",
         Some(crate_of_one),
@@ -8479,7 +8486,8 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         BTreeMap::new(),
         300_000_000,
     );
-    println!("crate of one: walk {walked:?}; take {one:?}; take {none:?}");
+    println!("crate of one: walk {walked:?}; open {opened:?}; take {one:?}; take {none:?}");
+    opened.expect("its lid is opened");
     one.expect("the crate's one apple is taken");
     let none = none.expect_err("an empty crate refuses");
     assert!(
@@ -8493,8 +8501,10 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
         .set_read_timeout(Some(Duration::from_secs(600)))
         .unwrap();
     let walked = emptier.act_within("eden:walk", Some(empty_crate), BTreeMap::new(), 300_000_000);
+    let opened = emptier.act_within("eden:open", Some(empty_crate), BTreeMap::new(), 300_000_000);
     let refused = emptier.act_within("eden:take", Some(empty_crate), BTreeMap::new(), 300_000_000);
-    println!("empty crate: walk {walked:?}; take {refused:?}");
+    println!("empty crate: walk {walked:?}; open {opened:?}; take {refused:?}");
+    opened.expect("the parcel crate's lid is opened");
     let refused = refused.expect_err("a crate whose row says 0 refuses its first take");
     assert!(
         refused.contains("field_differs"),
