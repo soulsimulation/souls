@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:barrel (#7202): its lid is opened and shut with a hand free; opening an open barrel names close, shutting a shut one names open. The same flag pair as a rain collector's cover (water).",
+ "cases": [
+  {
+   "name": "open_then_close",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "k1"
+      ]
+     },
+     "k1": {
+      "kind": "eden:barrel"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "k1",
+      "form": "open"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "k1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:opened",
+        "node": "k1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "k1",
+      "form": "close"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "k1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shut",
+        "node": "k1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "k1": {
+     "kind": "eden:barrel",
+     "fields": {
+      "open": 0
+     }
+    }
+   }
+  }
+ ]
+}

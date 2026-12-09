@@ -76,7 +76,7 @@ Today the client reaches outside its folder in three ways, and the kit replaces 
 | The client needs | Today | In the kit |
 |---|---|---|
 | The library | built from Rust in the same checkout (`v2/target/wasm-load/pkg`), copied into the served set | `lib/replica.js`, `lib/replica_bg.wasm` |
-| World programs to test against (45 of the 147 test files start real ones) | `cargo build -p worldd -p gatewayd -p directoryd -p testworld -p assets` in the client's CI leg | `bin/linux-x64/` with those five programs, built in release mode |
+| World programs to test against (45 of the 147 test files start real ones) | `cargo build -p worldd -p gatewayd -p directoryd -p testworld -p assets` in the client's CI leg | `bin/linux-x64/` with those programs and directoryd's `register-world`, built in release mode |
 | Shared files the creator command bundles, and helpers its tests start | relative imports into `packages/ground/src` (8 files, with `zod`), 47 furnishing recipes, `v2/tools/origin/`, `v2/tools/teardown/stop.mjs`, `serve.mjs` | `share/`, same files |
 
 **What a kit is.** One file, `souls-kit-<version>.tar.gz`, attached to a GitHub release of this repository tagged

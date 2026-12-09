@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { runner, templateFacts } from '../rack-bay/rack-bay.mjs';
-import { AT, LABELS, RAIL_OUT, buildFour, buildSix, takeDown } from './shade.mjs';
+import { AT, CLOTH_FROM, LABELS, RAIL_FROM, RAIL_OUT, between, buildFour, buildSix, stance, takeDown } from './shade.mjs';
+const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
 
 test('the template exports its shade yard in the carpentry kinds, each named, where the trial expects it', () => {
   const dir = mkdtempSync(join(REPO_ROOT, '.local', 'shade-yard-'));
@@ -69,5 +70,29 @@ test('the take-down takes the cloth off first and holds the bents while the rail
   for (const rail of ['r1', 'r2']) {
     const grips = said.slice(0, unseat(rail)).filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === rail);
     assert.deepEqual(grips.map((w) => [w[4], w[w.indexOf('--out') + 1]]).sort(), [['back', String(RAIL_OUT)], ['front', String(RAIL_OUT)]], `${rail}: its ends stand outside`);
+  }
+});
+
+test('a rail\'s carriers stand within reach of its end grips and clear of the bents\' posts, from the entries (#7085)', async () => {
+  const [near, far] = stance(entry('timber_rail'));
+  assert.ok(near < far, `a place to stand: ${near} to ${far} µm`);
+  assert.ok(RAIL_FROM * 1e6 > near && RAIL_FROM * 1e6 < far, `${RAIL_FROM} m inside ${near} to ${far} µm`);
+  for (const [build, n] of [[buildFour, 4], [buildSix, 6], [takeDown, 4]]) {
+    const rails = (await lines(build, n)).filter((w) => w[1] === 'carry' && w[2] === 'grip' && /^r[12]$/.test(w[3]));
+    assert.ok(rails.length >= 4, `${build.name}: both rails gripped at both ends`);
+    for (const w of rails) assert.equal(w[w.indexOf('--from') + 1], String(RAIL_FROM), `${build.name}: ${w.join(' ')}`);
+  }
+});
+
+test('the cloth\'s back and front carriers stand within reach of its end grips and clear of the bents\' posts, and the cloth passes between the posts (#7179)', async () => {
+  const cloth = entry('shade_cloth');
+  const [near, far] = stance(cloth);
+  assert.ok(near < far, `a place to stand: ${near} to ${far} µm`);
+  assert.ok(CLOTH_FROM * 1e6 > near && CLOTH_FROM * 1e6 < far, `${CLOTH_FROM} m inside ${near} to ${far} µm`);
+  assert.ok(between(cloth) > 0, `the cloth's outline inside the posts' inner faces: ${between(cloth)} mm to spare`);
+  for (const [build, n] of [[buildFour, 4], [buildSix, 6], [takeDown, 4]]) {
+    const ends = (await lines(build, n)).filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === 'cloth' && /^(back|front)$/.test(w[4]));
+    assert.equal(ends.length, 2, `${build.name}: the cloth gripped at both ends`);
+    for (const w of ends) assert.equal(w[w.indexOf('--from') + 1], String(CLOTH_FROM), `${build.name}: ${w.join(' ')}`);
   }
 });

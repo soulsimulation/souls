@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use replica::activity::Role;
 use replica::effects::Refusal;
 use replica::encode::Name;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 
 type R<T> = Result<T, Refusal>;
@@ -123,7 +124,13 @@ pub fn in_pairs(
 /// order the activity holds them, those of other roles first (a lead at a ring's first place), each the place of its
 /// index among them in the shape [`replica::arrange::around`] works out for their count: so a leave moves every later
 /// member up one place and leaves no gap, and a restart, holding the members in the same order, gives each the same.
-pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3, i64)>> {
+///
+/// `sizes` are the members' body sizes, in the same order (#7081; a member none is given for is a standard body): a
+/// shape is spaced by its members' rooms ([`replica::arrange::around_sized`]), so each one's place can be granted.
+pub fn in_shapes(
+    members: &[(Option<&Name>, Option<&Role>)],
+    sizes: &[Size],
+) -> Vec<Option<(Vec3, i64)>> {
     let mut out = vec![None; members.len()];
     let mut seen = BTreeSet::new();
     for (_, s) in members {
@@ -138,12 +145,17 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
             .collect();
         group.sort_by_key(|&i| (members[i].0 == Some(&s.name), i));
         // #6491: pairs stand pair by pair, two by two in this order, each pair's places its own whatever the count.
+        // #7081: any other shape is spaced by its members' rooms.
         let all: Vec<(Vec3, i64)> = if shape.shape == replica::arrange::Shape::Pairs {
             (0..group.len())
                 .map(|k| replica::arrange::pair_places(&shape, k / 2)[k % 2])
                 .collect()
         } else {
-            replica::arrange::around(&shape, group.len() as u64)
+            let of: Vec<Size> = group
+                .iter()
+                .map(|&i| sizes.get(i).copied().unwrap_or(Size::Standard))
+                .collect();
+            replica::arrange::around_sized(&shape, group.len() as u64, &of)
         };
         for (k, i) in group.into_iter().enumerate() {
             out[i] = all.get(k).copied();
@@ -158,10 +170,13 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
 /// [`super::Activities::pending_places`]' for members none of whom holds a stand yet: the k-th member of a role takes
 /// its role's k-th stand; the frame is set from where all of them stand, on one node, turned by the first member
 /// given a stand; members in a shape (#6481) take theirs as [`in_shapes`] gives them, the shape the first of the
-/// members' roles with one. A member keeps where it stands (none) when its role names no stand or none is left, when the
+/// members' roles with one, spaced by `sizes`, the members' body sizes in the same order (#7081). A member keeps where it stands (none) when its role names no stand or none is left, when the
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
-pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Option<Vec3>> {
+pub fn ahead(
+    members: &[(&Role, Option<(replica::ids::Id, Vec3)>)],
+    sizes: &[Size],
+) -> Vec<Option<Vec3>> {
     let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
     let arranged: Vec<(Option<&Name>, Option<&Role>)> = members
         .iter()
@@ -174,7 +189,7 @@ pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Optio
             (Some(&r.name), a)
         })
         .collect();
-    let in_shape = in_shapes(&arranged);
+    let in_shape = in_shapes(&arranged, sizes);
     let mut stands = Vec::new();
     for (i, (role, _)) in members.iter().enumerate() {
         if arranged[i].1.is_some() {

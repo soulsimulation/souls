@@ -79,6 +79,17 @@ impl Size {
         (if a > least { a } else { least }) + (if b > least { b } else { least })
     }
 
+    /// The room a place granted to a body of this class keeps from a body of `other` holding or standing at another
+    /// place, mm (`sim::spots`, #5605): two standard bodies keep both radii, any other pair both radii and 140 mm
+    /// more. A shape's places are spaced by it (`crate::arrange::around_sized`, #7081).
+    pub const fn room_mm(self, other: Size) -> i64 {
+        let sum = self.radius_mm() + other.radius_mm();
+        match (self, other) {
+            (Size::Standard, Size::Standard) => sum,
+            _ => sum + 140,
+        }
+    }
+
     /// The class's name, as a kind's `size` field gives it.
     pub fn name(self) -> &'static str {
         match self {

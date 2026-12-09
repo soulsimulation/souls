@@ -1,0 +1,208 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:birdbath (#7202): a Soul holding a watering can tops it up to the brim, as a planter is watered; with a hand free it tips the old water out. The same held-can rule as a planter's water (garden) would top up a trough (washing).",
+ "cases": [
+  {
+   "name": "top_up_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "top_up"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath"
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "top_up_without_a_can",
+   "act": {
+    "this": "a1",
+    "form": "top_up"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_holding_kind"
+   }
+  },
+  {
+   "name": "top_up_already_full",
+   "act": {
+    "this": "a1",
+    "form": "top_up"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "field_differs",
+    "says": "already_full"
+   }
+  },
+  {
+   "name": "tip_out_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "tip_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "tip_out_already_empty",
+   "act": {
+    "this": "a1",
+    "form": "tip_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath",
+      "fields": {
+       "water": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "says": "already_empty"
+   }
+  },
+  {
+   "name": "tip_out_hands_full",
+   "act": {
+    "this": "a1",
+    "form": "tip_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:birdbath"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

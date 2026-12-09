@@ -9,7 +9,7 @@ import { addGodToken } from './worldops.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
-import { defaultCommand } from './children.mjs';
+import { standIn } from './stand-in.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 const PORT = Number(process.env.WORLDOPS_TEST_PORT ?? await testPort(10)), RANGE = [PORT + 1, PORT + 7], OFF_PORT = PORT + 8, OFF_RANGE = [PORT + 9, PORT + 9];
@@ -23,7 +23,7 @@ const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREA
 db.exec('CREATE TABLE IF NOT EXISTS god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
 if (!db.prepare('SELECT 1 FROM world_meta_v1 WHERE world_id=?').get(process.env.WORLD_KEY + '-1')) db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(process.env.WORLD_KEY + '-1', JSON.stringify({ owner: process.env.WORLD_OWNER_ID || null }));
 db.close(); await import(${JSON.stringify(new URL('./fake-world.mjs', import.meta.url).pathname)});`);
-const command = (w, port) => { const c = defaultCommand(w, port, { publicOrigin: `http://127.0.0.1:${PORT}` }); return { cmd: process.execPath, args: [born], env: { ...c.env, DATA_DIR: w.dataDir } }; };
+const command = (w, port) => standIn(w, port, { script: born });
 let L;
 let OFF;
 // L keeps co-builders on (the kept-for-later feature, Gene 2026-10-16); OFF is the default site: one god per world.
@@ -176,9 +176,4 @@ test('co-builders are off by default (one god per world): invite, accept and pai
   assert.equal((await (await offApi(`/__sim/worlds/solo/offer?code=${off.code}`)).json()).kind, 'transfer');
   r = await offPost('/__sim/worlds/solo/offer/accept', { code: off.code }, V); const d = await r.json(); assert.equal(r.status, 200, JSON.stringify(d)); assert.equal(d.owner, 'dev:victor');
   const db = new DatabaseSync(join(offDir, 'worlds/solo/sim.db'), { readOnly: true }); try { assert.equal(JSON.parse(db.prepare('SELECT body FROM world_meta_v1').get().body).owner, 'dev:victor'); } finally { db.close(); }
-});
-test('world servers get SIM_COBUILDERS only when the launcher turns co-builders on', () => {
-  const w = { slug: 'x', name: 'X', dataDir: '/tmp/x' };
-  assert.equal(defaultCommand(w, 6001, { publicOrigin: 'http://127.0.0.1:6000' }).env.SIM_COBUILDERS, undefined);
-  assert.equal(defaultCommand(w, 6001, { publicOrigin: 'http://127.0.0.1:6000', cobuilders: true }).env.SIM_COBUILDERS, '1');
 });

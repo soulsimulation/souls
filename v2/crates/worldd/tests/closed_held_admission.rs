@@ -1080,3 +1080,42 @@ fn the_geometry_in_use_rule_preserves_existing_world_and_soul_writes() {
         }
     }
 }
+
+/// #7136: a load whose grips do not read (here the front grip's lying hand offsets are not centered) never stops the
+/// engine and is never carried as a load with no grips: its kind is kept unread, and its lift and its take are refused
+/// `entry.unread`, with the kind, what does not read and why, and nothing moves.
+#[test]
+fn a_load_whose_grips_do_not_read_is_refused_by_name_not_carried() {
+    let mut w = Commands::new(false);
+    let mut ramp = entry(false);
+    let Json::Obj(fields) = &mut ramp else {
+        unreachable!()
+    };
+    let (_, Json::Obj(points)) = fields.iter_mut().find(|(k, _)| k == "points").unwrap() else {
+        unreachable!()
+    };
+    let (_, Json::Obj(front)) = points.iter_mut().find(|(k, _)| k == "front").unwrap() else {
+        unreachable!()
+    };
+    front.push((
+        "hand_offsets_mm".into(),
+        json::parse("[[0, 0, 150], [0, 0, -140]]").unwrap(),
+    ));
+    let entries = Arc::new(Json::Obj(vec![("ramp".into(), ramp)]));
+    w.engine = w.engine.with_loads(&entries);
+    for verb in [Verb::Lift, Verb::Take] {
+        let before = w.tree.to_state();
+        let why = w
+            .run(0, verb, w.crew, BTreeMap::from([(1, id(3).to_value())]))
+            .unwrap_err();
+        assert_eq!(why.name, "entry.unread", "{verb:?}: {why:?}");
+        for said in [
+            "kind test:ramp",
+            "its grips do not read",
+            "grip front: hand_offsets_mm",
+        ] {
+            assert!(why.detail.contains(said), "{said}: {why:?}");
+        }
+        assert_eq!(w.tree.to_state(), before);
+    }
+}

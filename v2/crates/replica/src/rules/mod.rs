@@ -9,7 +9,7 @@
 //! | need | meets when | unmet reason |
 //! |---|---|---|
 //! | `state` | a field (or a `field` argument) `is` / is `not` a value (or a `value` argument), or lies in `at_least`..`at_most` (a `timed` field at `state.now_us`); with `of`, a field of the thing an argument names; with `link`, of the place this thing is linked to | `field_differs`, `not_linked` |
-//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most` | `slot_taken` |
+//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most`, or is the one the actor sits or lies in | `slot_taken` |
 //! | `within_reach` | a point is within the reach of the move the form's step makes there, as squares in `i128`; a thing the form walks to first is reached when it is in the actor's place | `out_of_reach` |
 //! | `hand` | the actor has a free hand (`free: true`), every hand empty (`empty: true`) or a hand holding a kind (`holds`) | `no_free_hand`, `hand_not_empty`, `not_holding_kind` |
 //! | `held_by_actor` | this thing (or the `thing` argument) is in one of the actor's hands | `not_held` |
@@ -23,7 +23,8 @@
 //! | `any` | at least one of `fields` is `not` the value | `field_differs` |
 //!
 //! A refused need that names its words (`says`, a key of the entry's text table) returns them with its refusal, but
-//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`).
+//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`), and so
+//! must a `slot` argument that lists them (`of`: a role's own places, #7036), which is chosen among them when left out.
 //! Malformed data is `no` with reason `bad_input` and `detail.what`: the function never panics on any input.
 //!
 //! **A verdict** is `yes`; `no` with `reason`, the need's index, `detail` and one `fix` taken only from data (or
@@ -773,7 +774,8 @@ impl<'a> Rules<'a> {
                 vec![("node".into(), actor_id.cloned().unwrap_or(Value::Null))],
             );
         }
-        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name;
+        // a slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
         let args = self.args();
         for name in sorted(form.get("takes")) {
             let Some(t) = has(form.get("takes"), name) else {
@@ -783,7 +785,8 @@ impl<'a> Rules<'a> {
             let Some(given) = has(args, name) else {
                 continue;
             };
-            if !matches!(ty, Some("field" | "value")) {
+            let listed = ty == Some("slot") && t.get("of").is_some();
+            if !matches!(ty, Some("field" | "value")) && !listed {
                 continue;
             }
             if !includes(t.get("of"), given) {
@@ -1301,14 +1304,40 @@ impl<'a> Rules<'a> {
         if most(def).is_some_and(|m| taken < m) {
             return Outcome::Ok;
         }
+        // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps
+        // it (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
+        let me = self.state.get("actor").and_then(Value::str);
+        let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+        if at_node == this_id
+            && def.get("posture").and_then(Value::str).is_some()
+            && select::seats_once(form)
+            && me.is_some_and(|me| {
+                has(holder.get("slots"), &at_slot)
+                    .and_then(Value::arr)
+                    .is_some_and(|l| l.iter().any(|x| x.str() == Some(me)))
+            })
+        {
+            return Outcome::Ok;
+        }
         let mut fix = Value::Null;
         if let Some(arg_name) = arg_name {
+            // Another of the argument's own choices only, when it lists them (#7036).
+            let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+            let of = matches!(slot_ref, Some(Value::Str(_)))
+                .then(|| has(has(form, "takes"), &arg_name))
+                .flatten()
+                .and_then(|t| t.get("of"));
             for other in sorted(kind.get("slots")) {
                 let Some(d) = has(kind.get("slots"), other) else {
                     continue;
                 };
                 let full = most(d).is_some_and(|m| count(other) >= m);
-                if other == at_slot || !js_eq(d.get("admits"), def.get("admits")) || full {
+                let unlisted = of.is_some_and(|of| !includes(Some(of), &Value::s(other)));
+                if other == at_slot
+                    || !js_eq(d.get("admits"), def.get("admits"))
+                    || full
+                    || unlisted
+                {
                     continue;
                 }
                 self.push(format!("{at_node}/slot/{other}"), Value::Int(count(other)));

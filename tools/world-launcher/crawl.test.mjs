@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CRAWLERS, NOINDEX, robotsTxt, sitemapXml } from './crawl.mjs';
 import { openLauncher } from './launcher.mjs';
-import { defaultCommand } from './children.mjs';
+import { standIn } from './stand-in.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 test('robots.txt names every crawler, allows the site, disallows the private paths and points at the sitemap', () => {
@@ -43,7 +43,7 @@ const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREA
 db.exec('CREATE TABLE IF NOT EXISTS god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
 if (!db.prepare('SELECT 1 FROM world_meta_v1 WHERE world_id=?').get(process.env.WORLD_KEY + '-1')) db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(process.env.WORLD_KEY + '-1', JSON.stringify({ owner: process.env.WORLD_OWNER_ID || null }));
 db.close(); await import(${JSON.stringify(new URL('./fake-world.mjs', import.meta.url).pathname)});`);
-const command = (w, port) => { const c = defaultCommand(w, port, { publicOrigin: `http://127.0.0.1:${PORT}` }); return { cmd: process.execPath, args: [born], env: { ...c.env, DATA_DIR: w.dataDir } }; };
+const command = (w, port) => standIn(w, port, { script: born });
 let L;
 before(async () => { L = await openLauncher({ port: PORT, range: RANGE, dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {} }); });
 after(async () => { await L?.close(); });
