@@ -88,7 +88,7 @@ impl Client {
                 // The refusal's words (field 8), what blocks and what to do next.
                 let why = match a.get(&8) {
                     Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-                    _ => "no words".to_owned(),
+                    _ => format!("no words: {a:?}"),
                 };
                 Err(format!("{}: {why}", t.as_str()))
             }
@@ -178,6 +178,48 @@ fn three_born_walk(facts: &str, (ex, ez): (f64, f64), d: f64, tag: &str) -> Vec<
             println!("{tag}: Soul {n} (born {n}th) to {p:?}: {walked:?}");
             if let Err(e) = walked {
                 failed.push(format!("Soul {n} to {p:?}: {e}"));
+                // DIAG #7115: each body's node and place, and its last 40 records' places.
+                let mut rows: BTreeMap<Id, Vec<(Id, Vec3)>> = BTreeMap::new();
+                for r in sim::log::recover(&std::fs::read(served.1.join("log")).unwrap())
+                    .unwrap()
+                    .records
+                {
+                    if sim::recorder::is_input(&r) {
+                        continue;
+                    }
+                    if let Some(Value::Array(b)) =
+                        Part::read(&r).unwrap().rest.get(&answers::BODIES)
+                    {
+                        for (id, pose, _) in b.iter().filter_map(worldd::bodies::read_row) {
+                            rows.entry(id)
+                                .or_default()
+                                .push((pose.frame.node, pose.position));
+                        }
+                    }
+                }
+                for (id, r) in &rows {
+                    let tail: Vec<String> = r
+                        .iter()
+                        .rev()
+                        .take(60)
+                        .rev()
+                        .map(|(n, p)| {
+                            format!(
+                                "{:?}@({:.2},{:.2},{:.2})",
+                                n.counter(),
+                                p.x as f64 / 1e6,
+                                p.y as f64 / 1e6,
+                                p.z as f64 / 1e6
+                            )
+                        })
+                        .collect();
+                    println!(
+                        "DIAG body {:?}: {} rows; last: {}",
+                        id.counter(),
+                        r.len(),
+                        tail.join(" ")
+                    );
+                }
             }
         }
     }

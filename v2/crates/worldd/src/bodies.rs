@@ -1866,7 +1866,8 @@ impl Bodies {
         // Where that is no place to stand or the walker's walk cannot reach it (a sea, a ridge), from the point stood back [`select::GAP`] outside its edge (a wide line's side) it steps back
         // toward the walker a metre at a time to the first point a body may stand on that the walker's walk may reach
         // (`View::stand_reached`, no route search): the nearest walkable point at its edge on the walker's way there.
-        // A walker already within it, or with no such point nearer it, is there.
+        // A walker already within it on its ground, or with no such point nearer it, is there. One within it on a floor
+        // (a building or a deck standing on it) walks out onto its ground ([`ground_within`], #7123).
         if let Some((half, area)) = place_half_width(tree, node)
             && let Some((frame, at)) = self.pose(body)
             && let Some(ground) = tree
@@ -1877,8 +1878,15 @@ impl Bodies {
             let here = select::point_in(tree, frame, at, ground)?;
             let gap = select::gap(tree, node, ground, here)?;
             if gap <= half {
+                if frame != ground
+                    && let Some(p) =
+                        ground_within(&mut self.town, body, node, ground, here, half, (frame, at))?
+                {
+                    return Ok(Target::new(ground, p));
+                }
                 return Ok(Target::new(frame, at));
             }
+            let tree = &self.town.tree;
             let (edge, middle) = select::nearest_in(tree, node, ground, here)?;
             let (dx, dz) = (here.x - edge.x, here.z - edge.z);
             let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
@@ -3933,6 +3941,52 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
 /// to; the west river's stone bridge, 200 m along the river from a walker by the fishing hamlet, is not where a walk to
 /// the river ends.
 const INNER_REACH: i64 = 20_000_000;
+
+/// How far round a walker on a floor within a place [`ground_within`] looks for the place's ground, µm: across the
+/// largest building's floor to its walls.
+const OFF_FLOOR: i64 = 30_000_000;
+
+/// #7123: where a walker on a floor within place `node` (a building or a deck standing on the place's ground `ground`)
+/// steps onto that ground: of the points on rings [`sim::spots::PITCH`] apart round `here` (µm, the ground's frame), out
+/// to [`OFF_FLOOR`], those of the first ring with any where a body may stand that the walk from `from` may reach
+/// (`View::stand_reached`, map lookups only, no route search), the first of them within `half` of the place. `None`
+/// with none: the walker is there where it stands, as before.
+fn ground_within(
+    town: &mut Town,
+    body: Id,
+    node: Id,
+    ground: Id,
+    here: Vec3,
+    half: i64,
+    from: (Id, Vec3),
+) -> R<Option<Vec3>> {
+    let pitch = sim::spots::PITCH;
+    let ring = {
+        let view = town.view_for(body)?;
+        (1..=OFF_FLOOR / pitch)
+            .find_map(|k| {
+                let n = (6_283 * k / 1_000).max(6);
+                let ring: Vec<Vec3> = (0..n)
+                    .filter_map(|j| {
+                        let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                            .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                            .ok()?;
+                        view.stand_reached(
+                            ground,
+                            Vec3::new(here.x + off.x, 0, here.z + off.z),
+                            from,
+                        )
+                    })
+                    .collect();
+                (!ring.is_empty()).then_some(ring)
+            })
+            .unwrap_or_default()
+    };
+    let tree = &town.tree;
+    Ok(ring
+        .into_iter()
+        .find(|p| select::gap(tree, node, ground, *p).is_ok_and(|g| g <= half)))
+}
 
 /// The area within area `node` (a child of `ground` too, [`place_half_width`]) whose middle the walker at `from` may
 /// stand on and reach, within [`INNER_REACH`] of `edge` (the point of `node`'s edge nearest the walker), nearest the

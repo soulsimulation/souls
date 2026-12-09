@@ -8309,13 +8309,17 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
         let gap = ((m(end_at.x) + 12.0).powi(2) + (m(end_at.z) + 97.0).powi(2)).sqrt();
         match back {
             Some((Ok(_), _)) if on == floor && end_on == ground && gap <= 10.0 => {}
-            _ => failed.push(format!(
+            _ => failed.push({
+                // DIAG #7122: the body's last records.
+                let tail: Vec<String> = r.iter().rev().take(80).rev().map(|(n, p)| format!("{}@({:.2},{:.2},{:.2})", name_of(*n), m(p.x), m(p.y), m(p.z))).collect();
+                println!("DIAG {target}: {}", tail.join(" "));
+                format!(
                 "{target}: there {:?} on {} (sent to {}), back {back:?}, ends on {} {gap:.1} m from the fountain",
                 there.0,
                 name_of(on),
                 name_of(floor),
                 name_of(end_on)
-            )),
+            )}),
         }
     }
     drop(served);
