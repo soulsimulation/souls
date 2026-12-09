@@ -6,7 +6,7 @@
 //     `serve` and its own `gatewayd` (with its own receipts folder), one `directoryd` with test sign-in, and the
 //     viewers' origin (v2/tools/origin) on a routes file naming both gateways, as production's worlds.json does;
 //   - today's launcher, a stand-in: it answers every request with its own name, and serves a moved world's client
-//     files and /v1/config from a served-client build (v2/client/served/build.mjs) as the real launcher does.
+//     files and /v1/config from a stand-in served set (v2/client/test/compat/stand-in-set.mjs) as the real launcher does.
 // Then: (0) a fresh `node eden.mjs pair <front>/w/eden/` fails `pair-world-routing` (production's fault at 07:15),
 // and the file #4520 installed answers /w/eden/v2/ws 404 from Eden's gatewayd (production's fault at 08:34);
 // (1) moved-install.sh refuses a line that names another world's gateway port; (2) moved-install.sh install, run as
@@ -39,7 +39,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOrigin } from '../../origin/origin.mjs';
-import { build } from '../../../client/served/build.mjs';
+import { standInSet } from '../../../client/test/compat/stand-in-set.mjs';
 import { answer } from '../../../client/served/serve.mjs';
 import { request } from '../../../client/src/daemon/client.mjs';
 import { runtimeOf } from '../../../client/src/home/home.mjs';
@@ -119,7 +119,7 @@ await run(process.execPath, [join(v2, 'client/src/mcp/server.mjs'), '--listen', 
 
 // ---- today's launcher, a stand-in --------------------------------------------------------------------------------
 const client = join(dir, 'client');
-build({ out: client, version: '0.0.0', pkg: PKG });
+standInSet({ out: client, version: '0.0.0' });
 const launcherPort = await listen(createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const a = req.method === 'GET' && /^\/w\/(eden|hamlet)\//.test(path) ? answer(client, path) : null;   // as cutover.mjs answers a moved world's client

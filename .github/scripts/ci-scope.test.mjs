@@ -809,6 +809,7 @@ test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side
     'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
     'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
+  assert.match(job, /select\(\.status != "removed"\)/, 'a deleted file is not client work (#7362)');
   assert.equal(job.match(/::error/g).length, 1, 'one line');
   assert.match(job, /::error[^\n]*soulsimulation\/soul/);
   assert.doesNotMatch(job, /label/i, 'by path, with no label');

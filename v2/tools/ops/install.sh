@@ -580,7 +580,7 @@ watch_files() {
 }
 
 # The chat-app connector (K31, #6082; deployed by #6198), as each release (release.sh move, from mcp.tar) puts it in
-# $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
+# $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (ops/client-files.mjs
 # payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
 # app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
 # the daemon's library (replica's wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from
@@ -594,10 +594,9 @@ mcp_files() {
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
   rm -rf "$out"
   mkdir -p "$out/app" "$out/pkg" "$out/ops/proxy" "$out/origin"
-  MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
+  MCP_BUILD="$HERE/client-files.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
     import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
     import { dirname, join } from "node:path";
-    // by environment, not argv: build.mjs runs its own command when argv[1] names it
     const { MCP_BUILD: build, MCP_REPO: repo, MCP_OUT: out } = process.env;
     const { payloadFiles, namedImports, vendored } = await import(build);
     const files = payloadFiles(), text = Object.fromEntries(files.map((f) => [f, readFileSync(join(repo, f), "utf8")]));
@@ -622,7 +621,7 @@ appearance_files() {
   local out=${1:?appearance <out>}
   rm -rf "$out"
   mkdir -p "$out"
-  APPEARANCE_BUILD="$HERE/../../client/served/build.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
+  APPEARANCE_BUILD="$HERE/client-files.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
     import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
     import { dirname, join, relative, resolve } from "node:path";
     const { APPEARANCE_BUILD: build, APPEARANCE_REPO: repo, APPEARANCE_OUT: out } = process.env;
@@ -673,7 +672,7 @@ bundle() {
   if [ -n "${4:-}" ]; then cp -R "$4" "$out/templates"; fi
   rm -rf "$out/client"
   if [ -n "${5:-}" ]; then
-    [ -f "$5/soul-client.json" ] || die "no served client at $5 (v2/client/served/build.mjs)"
+    [ -f "$5/soul-client.json" ] || die "no served client at $5 (node v2/client/pin.mjs served --out <dir>)"
     cp -R "$5" "$out/client"
   fi
   cp "$HERE"/units/* "$out/units/"
