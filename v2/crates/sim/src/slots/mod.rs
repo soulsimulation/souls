@@ -1413,30 +1413,6 @@ impl Slots {
         way_taken(c, at, spot, body).map(|w| way_refusal(thing, w))
     }
 
-    /// The line a sit of `body` into `thing`'s `slot` (else its free slot nearest it) is judged along for its way
-    /// (P4e R1, [`way_taken`]): from where the body stands to its place in the seat, µm, the seat floor's frame. None
-    /// when it stands on another floor or no place is free there.
-    pub fn way_line(
-        &self,
-        c: &Controller,
-        body: Id,
-        thing: Id,
-        slot: Option<u64>,
-    ) -> Option<(Vec3, Vec3)> {
-        let key = (thing, slot.or_else(|| self.free(c, body, thing))?);
-        let at = self.places.get(&key)?;
-        let spot = self.free_spot(key)?;
-        let me = c.body(body)?.pose;
-        if me.frame.node != at.floor || me.frame.slot.is_some() {
-            return None;
-        }
-        let d = at.facing.rotate(at.spot(spot)).ok()?;
-        Some((
-            me.position,
-            Vec3::new(at.point.x + d.x, me.position.y, at.point.z + d.z),
-        ))
-    }
-
     /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs).
     pub fn free_unless(
         &self,
@@ -3014,10 +2990,6 @@ fn lit(s: &'static str) -> Name {
 /// decision of 28 Nov): the caller holds the sit and asks again the next tick, so it waits in place; never answered.
 pub const WAY_CROSSING: &str = "place-way-crossing";
 
-/// A sit's refusal while a body standing still is in its way (P4e R1): the world steps that body aside once if it
-/// can (worldd's sits, #6718), else the sit is refused by this name.
-pub const WAY_TAKEN: &str = "place-way-taken";
-
 /// The refusal of a sit into `thing` whose way [`way_taken`] found taken by `by`, still (`place-way-taken`) or moving
 /// across it ([`WAY_CROSSING`]).
 fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
@@ -3028,7 +3000,7 @@ fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
         };
     }
     Refusal {
-        name: WAY_TAKEN,
+        name: "place-way-taken",
         detail: format!(
             "{}: {} stands in the way; ask again once it has moved, or ask it to move",
             show(thing),
