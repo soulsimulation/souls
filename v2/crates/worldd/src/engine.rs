@@ -2903,14 +2903,10 @@ impl Engine {
             return Some(carry);
         }
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
-        let holders: Vec<Id> = self
-            .activities
-            .members(activity)
-            .map(|m| m.iter().map(|m| m.body).collect())
-            .unwrap_or_default();
-        let fixed = Fixed::of(tree, ground).ok();
-        let clear = |q: &sim::activity::carry::Quad| under(c, ground, q, &holders).is_empty();
-        match carry.clear_aside(from, fixed.as_ref(), clear) {
+        // Every body counts where it is set down, its own carriers' too; with no map of the ground, nowhere is clear.
+        let bodies = |q: &sim::activity::carry::Quad| under(c, ground, q, &[]);
+        let aside = Fixed::of(tree, ground).and_then(|f| carry.clear_aside(from, &f, bodies));
+        match aside {
             Ok(Some(d)) => {
                 carry.aside = Some(d);
                 self.say_waiting(tree, (activity, load), why, (None, Some(d)), in_way, by);
@@ -3048,7 +3044,27 @@ impl Engine {
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
         let why = "souls:partner-left";
         let here = self.kept.get(&activity).and_then(|k| k.1);
+        let last = self
+            .activities
+            .members(activity)
+            .is_some_and(|m| m.len() == 1);
         let Some(mut carry) = self.gone_down(c, tree, carry, here, why, w) else {
+            // The last member going takes the crew's node with it: a load with no clear ground to come down on is left
+            // where it is held, on the ground and out of the crew, unsupported.
+            if last && let Some(mut carry) = self.carries.remove(&activity) {
+                self.kept.remove(&activity);
+                let transfer = self
+                    .mint
+                    .mint()
+                    .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
+                let ground = carry.ground;
+                carry.leave_held(tree, now, ground, here.map(|h| h.0), transfer)?;
+                let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
+                self.activities.stream.extend(effects);
+                self.activities.next = tree.next();
+                let_go(&mut self.activities, tree, activity, w);
+                self.unhold(activity);
+            }
             return Ok(());
         };
         if let Err(r) = self.broke_off(&mut carry, tree, now, here, why, Some(by)) {
@@ -3057,10 +3073,6 @@ impl Engine {
         }
         // #5067: the load goes down on its track, its node kept until it rests. The last member going (a retire: a
         // leave of the last waits) takes the node with it, so its load is set down at once.
-        let last = self
-            .activities
-            .members(activity)
-            .is_some_and(|m| m.len() == 1);
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             if let Some(h) = carry.hoist.as_mut() {

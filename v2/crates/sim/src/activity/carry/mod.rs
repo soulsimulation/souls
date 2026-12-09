@@ -96,7 +96,7 @@ pub mod raise;
 mod tests;
 pub mod turn;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{Body as EffectBody, Change, ChangeRec, Header, Refusal, Rest, TransferRec};
 use replica::group::{Belonging, Group, Leave, Member, Outline};
@@ -303,6 +303,29 @@ pub fn between(
         l(from.0.z, to.0.z),
     );
     Ok((p, blend(from.1, to.1, n, d)?))
+}
+
+/// [`between`] for a set-down's track whose end is not straight below its start (#7270: a load set down aside): across
+/// first at its start's height, then straight down, each leg its share of the time by its length; else [`between`].
+pub fn across_then_down(
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    (t0, t1): (Micros, Micros),
+    at: Micros,
+) -> R<(Vec3, Quat)> {
+    let (a, b) = (from.0, to.0);
+    let across = (i128::from(b.x - a.x).pow(2) + i128::from(b.z - a.z).pow(2)).isqrt();
+    if across == 0 {
+        return between(from, to, (t0, t1), at);
+    }
+    let down = i128::from((a.y - b.y).abs());
+    let tm = t0 + i64::try_from(i128::from(t1 - t0) * across / (across + down)).unwrap_or(0);
+    let over = (Vec3::new(b.x, a.y, b.z), from.1);
+    if at <= tm {
+        between(from, over, (t0, tm), at)
+    } else {
+        between(over, to, (tm, t1), at)
+    }
 }
 
 /// A load as its kind's entry states it (0.135 C2), µm along and across the carry.
@@ -1147,8 +1170,8 @@ impl Fixed {
     }
 
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
-    fn near(&self, b: [i64; 4]) -> std::collections::BTreeSet<usize> {
-        let mut seen = std::collections::BTreeSet::new();
+    fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
+        let mut seen = BTreeSet::new();
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
                 seen.extend(
@@ -1873,6 +1896,27 @@ impl Carry {
         self.write(tree, at, entries)
     }
 
+    /// Leaves the board where the carry holds it now (its last sample, or `here`), on `node` and out of the crew, under
+    /// the transfer id `transfer` (#7270: a load whose carrier is gone, with no clear ground to set it down on): one
+    /// change of parent, no track, nothing under it.
+    pub fn leave_held(
+        &mut self,
+        tree: &mut Tree,
+        at: Micros,
+        node: Id,
+        here: Option<(Vec3, Quat)>,
+        transfer: Id,
+    ) -> R<()> {
+        let Some((c, q)) = self.track.last().map(|t| (t.1, t.2)).or(here) else {
+            return refuse("carry-set-down-nowhere", "no sample of the carry");
+        };
+        // Where it would rest were what is under it this high: its middle `above` the node, `rest` over that.
+        let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
+        let (position, orientation) = self.load.resting(c, q)?;
+        let entries = self.put_entries(tree, node, position, orientation, transfer)?;
+        self.write(tree, at, entries)
+    }
+
     /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the open ground's frame), `height` above
     /// its carriers' floor: the node keeps its turn and goes straight down until the held load is where it rests on
     /// `node`, its middle over `rest`'s point on the floor turned `rest`'s turn (in `node`'s frame, [`Carry::rests_on`],
@@ -1907,7 +1951,9 @@ impl Carry {
             Vec3::new(from.0.x + dx, from.0.y - drop, from.0.z + dz),
             from.1,
         );
-        let t1 = at + hoist_time(drop);
+        let across =
+            i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).unwrap_or(0);
+        let t1 = at + hoist_time(drop + across);
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
             phase,
@@ -1939,7 +1985,7 @@ impl Carry {
         else {
             return Ok(false);
         };
-        let (p, q) = self.floored(h.floor, between(h.from, h.to, (h.t0, h.t1), at)?)?;
+        let (p, q) = self.floored(h.floor, across_then_down(h.from, h.to, (h.t0, h.t1), at)?)?;
         let mut entries = vec![(
             self.activity,
             self.audience,
@@ -2353,15 +2399,18 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
-    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) that
-    /// `clear` finds clear (#7270: no body in it) and no fixed box of `fixed` overlaps, searched outward from there in
-    /// rings 100 mm apart, sixteen ways round each, out to the load's own length: the offset on the plan, µm. None when
-    /// no such place is that near, or the landing has no outline.
+    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) with
+    /// no body in it (#7270: `bodies`, those standing inside an outline, its carriers too), reached straight across at
+    /// the height it is held, each 100 mm of the way meeting no body but those already under it and no fixed box of
+    /// `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135 C7; a box lower than that is one it then
+    /// comes down onto, as any release does): searched outward from there in rings 100 mm apart, sixteen ways round
+    /// each, out to the load's own length, the offset on the plan, µm. None when no such place is that near, or the
+    /// landing has no outline.
     pub fn clear_aside(
         &self,
         here: Option<(Vec3, Quat)>,
-        fixed: Option<&Fixed>,
-        clear: impl Fn(&Quad) -> bool,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
     ) -> R<Option<Xz>> {
         let Some(landing) = self.release_landing(here)? else {
             return Ok(None);
@@ -2387,13 +2436,19 @@ impl Carry {
         ];
         const RING: i64 = 100_000;
         let most = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
+        let (_, band) = self.load.as_held()?;
+        let first = bodies(&landing);
+        let free = |q: &Quad| fixed.hit_but(q, band, &[]).is_none() && bodies(q).is_subset(&first);
         let mut r = RING;
         while r <= most {
             for [cx, sz] in ROUND {
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                let moved = landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
-                let free = fixed.is_none_or(|f| f.quads.iter().all(|q| !overlap(&moved, q)));
-                if free && clear(&moved) {
+                let way = (1..=r / RING).all(|k| {
+                    let s = RING * k;
+                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
+                });
+                if way && bodies(&shifted(d)).is_empty() {
                     return Ok(Some(d));
                 }
             }

@@ -683,7 +683,8 @@ fn waiting_words(c: &Case, first: usize) -> Vec<replica::effects::Event> {
 /// #7270: a carrier gone from the world (a retire) leaves nobody holding its end, so its load is never kept while it
 /// can come down: with a stranger standing where it would land, it is set down on the nearest clear ground beside, the
 /// world saying why on the crew (`souls:set-down-waiting`, `edit.would-bury`, `souls:partner-left`, the stranger, and how
-/// far aside). It lands clear of every body, and the stranger is not moved. Before #7270 it came down on the stranger.
+/// far aside). It goes across at the height it is held, then down: never lower while over the stranger. It lands clear
+/// of every body, and the stranger is not moved. Before #7270 it came down on the stranger.
 #[test]
 fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     let mut c = Case::new("gone-beside");
@@ -698,6 +699,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     );
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
+    let (_, _, held) = where_is(&c.w, crew);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
@@ -707,9 +709,22 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
         if parent == Some(c.w.ground) {
             break at;
         }
+        // On its way: never lower than it was held while still over the stranger.
+        let (_, _, on) = where_is(&c.w, crew);
+        assert!(
+            !under(stood, on) || on.y >= held.y - 20_000,
+            "it came down over the stranger: {on:?}, held at {held:?}"
+        );
         assert!(Instant::now() < end, "the load never came down");
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(50));
     };
+    for hand in [0, 2] {
+        assert!(
+            !under(c.at(hand), rest),
+            "the load came down on body {hand}: {:?}, load {rest:?}",
+            c.at(hand)
+        );
+    }
     std::thread::sleep(Duration::from_millis(500));
     let said = waiting_words(&c, first);
     assert_eq!(said.len(), 1, "said once: {said:?}");
@@ -739,32 +754,47 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
         "saying how far aside: {said:?}"
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
-    for hand in [0, 2] {
-        assert!(
-            !under(c.at(hand), rest),
-            "the load came down on body {hand}: {:?}, load {rest:?}",
-            c.at(hand)
-        );
-    }
 }
 
-/// #7270: with no clear ground beside within the load's own length (a low slab all round it, which bodies walk over and
-/// a load carried over passes, but which a load set aside would land on; a stranger under it), a load whose carrier is
-/// gone from the world stays where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on,
-/// another Soul's walk taken and done.
+/// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
+/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk taken
+/// and done. The crew carries the crate lengthways into a walled lane a hand wider than it each side and closed past its
+/// front carrier; the stranger comes in by a gap in one wall, a body wide, to stand under its middle. Aside is a wall
+/// each way across, its front carrier and the lane's end ahead, its back carrier behind.
 #[test]
 fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
-    // 8 m square and 100 mm high, centred where the crew carries the crate to.
-    let slab = ("slab", p(4 * M, 8 * M), [4000, 4000], 100);
-    let mut c = Case::new_with("no-clear", |d, text| with_boxes(d, text, &[slab]));
-    c.crew("crate", p(0, 8 * M), &crate_entry());
-    c.carry(Vec3::new(4 * M, 0, 0));
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places();
+    let (from, to) = (8 * M, 12 * M);
+    let r = sim::ground::HUMAN_RADIUS;
+    let mm = |v: i64| v / 1000;
+    // The lane, µm along it from the crate's middle where it is carried to: from a metre behind it to past its front
+    // carrier; its walls 150 mm off the crate's sides, 100 mm thick; the gap a body and 110 mm wide.
+    let (start, end, gap) = (-M, front + (r + 100) * 1000, (2 * r + 110) * 1000);
+    let side = |x: i64, a: i64, b: i64| (p(x, to + (a + b) / 2), [50, mm(b - a) / 2], 2000);
+    let walls = [
+        ("east", side(500_000, start, end)),
+        ("west-back", side(-500_000, start, -gap / 2)),
+        ("west-front", side(-500_000, gap / 2, end)),
+        ("end", (p(0, to + end + 50_000), [550, 50], 2000)),
+    ];
+    let mut c = Case::new_with("no-clear", |d, text| {
+        let boxes: Vec<_> = walls
+            .iter()
+            .map(|(n, (at, half, high))| (*n, *at, *half, *high))
+            .collect();
+        with_boxes(d, text, &boxes)
+    });
+    c.crew("crate", p(0, from), &crate_entry());
+    c.carry(Vec3::new(0, 0, to - from));
     let middle = middle_of(c.at(0), c.at(1));
+    c.walk(2, Vec3::new(middle.x - 2 * M, 0, middle.z));
     c.walk(2, middle);
     let stood = c.at(2);
     assert!(
         under(stood, middle),
-        "the stranger stands under the held load: {stood:?}, middle {middle:?}"
+        "the stranger stands under the held load: {stood:?}, middle {middle:?}, back {back}"
     );
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
@@ -779,8 +809,8 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(parent, Some(c.w.ground), "the load stays where it is");
     assert_eq!(c.at(2), stood, "the stranger was not moved");
-    // The world goes on: the stranger walks out from under it, and its walk is done.
-    let got = c.aim(2, Vec3::new(stood.x, 0, stood.z - 5 * M));
+    // The world goes on: the stranger walks out from under it by the gap, and its walk is done.
+    let got = c.aim(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
     assert_eq!(
         got.kind, 1,
         "the stranger's walk is taken and done: {got:?}"

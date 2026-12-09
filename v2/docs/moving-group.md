@@ -130,10 +130,11 @@ stands where the load would come down, the carry is kept, its load held where it
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
 A carrier gone from the world (a retire, a Soul whose client is gone) is not kept while its load can come down:
 nobody holds its end (#7270). With a body outside the crew where it would land, it is set down on the nearest clear
-ground beside: no body in it and no fixed box over it, searched outward from there in rings 100 mm apart out to the
-load's own length; the world says why and how far aside. With no such ground it stays where it is, unsupported, judged
-again each tick, and the world says so by name (`carry.no-clear-ground`). Each time a carry is kept, the world says why
-on the
+ground beside: no body in it (its carriers' too), reached straight across at the height it is held without meeting a
+fixed box at that height or a body not already under it, searched outward from there in rings 100 mm apart out to the
+load's own length. It goes across first, then straight down; the world says why and how far aside. With no such ground
+it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
+last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
 leave), again only when who stands there changes.
 
