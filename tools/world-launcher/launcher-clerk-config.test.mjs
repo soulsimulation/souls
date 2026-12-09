@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { defaultCommand, forkCommand } from './children.mjs';
+import { defaultCommand } from './children.mjs';
 import { authorizedPartiesOverride } from './clerk-public-env.mjs';
 import { clerkAuth } from './launcher.mjs';
 const key = 'pk_live_' + Buffer.from('clerk.example.test$').toString('base64');
@@ -44,14 +44,12 @@ test('public override passes validation and both child envs without inheriting u
   assert.equal(auth.public.clerkIssuer, 'https://clerk.example.test');
   assert.equal(auth.public.clerkPublishableKey, key);
   assert.equal(readFileSync(envFile,'utf8'), bytes);
-  const w = { slug:'proof', dataDir:dir, fork:{ accounts:join(dir,'accounts.sqlite'), descriptor:join(dir,'descriptor.json') } };
-  for (const command of [defaultCommand, forkCommand]) {
-    const spec = command(w, 5991, { auth:auth.child, publicOrigin:origin });
-    assert.equal(spec.env.CLERK_AUTHORIZED_PARTIES, parties);
-    assert.equal(spec.env.CLERK_ISSUER_URL, undefined);
-    assert.equal(spec.env.CLERK_PUBLISHABLE_KEY, undefined);
-    assert.equal(spec.env.OPENAI_API_KEY, '');
-    assert.ok(spec.args.includes('--env-file='+envFile));
-  }
+  const w = { slug:'proof', dataDir:dir };
+  const spec = defaultCommand(w, 5991, { auth:auth.child, publicOrigin:origin });
+  assert.equal(spec.env.CLERK_AUTHORIZED_PARTIES, parties);
+  assert.equal(spec.env.CLERK_ISSUER_URL, undefined);
+  assert.equal(spec.env.CLERK_PUBLISHABLE_KEY, undefined);
+  assert.equal(spec.env.OPENAI_API_KEY, '');
+  assert.ok(spec.args.includes('--env-file='+envFile));
   for (const bad of ['', '*', 'http://wrong.test', 'https://wrong.test/', 'https://user@wrong.test', 'https://wrong.test/path', 'https://wrong.test#x', 'https://wrong.test,']) assert.throws(()=>authorizedPartiesOverride(bad));
 });

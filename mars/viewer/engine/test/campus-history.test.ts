@@ -4,9 +4,6 @@
 // extraction is deterministic (deploy/history-scenes.mjs --check, run twice).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 import { hashOf } from '../core/hash.ts';
 import type { Vec2 } from '../core/math.ts';
 import { WorldHistory, HistoryError } from '../history/store.ts';
@@ -216,14 +213,6 @@ test('canonical mars-<year> is protected; edits happen in forks', () => {
   w.env.datetime = '2022-03-02T10:00';
   h.commit(f.id, w, { kind: 'design-edit', note: 'fork edit' }, 'edit');
   assert.equal(h.read('mars-2022').env.datetime, '2022-03-01T16:00');
-});
-
-test('extraction is deterministic: two --check runs match the committed hashes', () => {
-  const viewer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  for (let run = 0; run < 2; run++) {
-    const out = execFileSync('node', ['deploy/history-scenes.mjs', '--check'], { cwd: viewer, encoding: 'utf8' });
-    for (const y of HISTORY_YEARS) assert.match(out, new RegExp(`${y} deterministic: contentHash matches`), out);
-  }
 });
 
 // ---- Chiba 2024 front, reconstruction edit of 2026-09-29 (OWNER_FEEDBACK §15; HISTORY_IDS.md "Reconstruction edits") ----

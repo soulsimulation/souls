@@ -6,17 +6,20 @@
 // Explore) are gone; flags, previews and the Constitution are switched off (god-ui/features.ts) but their code stays.
 // Everyone else has no God Mode (U3: the God button is the god's only): the claim card of a godless world and the offer
 // links keep their small floating card. The approval link (#approve/<id>) is a modal on top for everyone (lane HF).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FloatRetry, lazyPart } from './optional-part.tsx';
 import { apiPath, worldKey } from './world-path.ts';
 import * as G from './god-ui/god-api.ts';
+import { pageHidden, whenVisible } from './poll-pace.ts';
 import { flyTo } from './god-ui/camera.ts';
+import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
-import { closeGod, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
+import { closeGod, godState, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
 import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
@@ -36,11 +39,11 @@ const shotMode = query.get('shot') === '1';
 const landingPreviewKey = typeof location === 'undefined' ? null : takePreviewKey({ location, history });
 const PAIRED_KEY = `sim.godPaired:${worldKey}`;
 // 0.133 item 6: loaded when the creator opens Build, not with the panel
-const BuildBar = lazy(() => import('./god-ui/BuildBar.tsx').then((m) => ({ default: m.BuildBar })));
+const BuildBar = lazyPart('Build', () => import('./god-ui/BuildBar.tsx').then((m) => m.BuildBar), FloatRetry);
 // #5006 row 14: loaded when the creator opens God Mode on a world the new engine runs
-const EditLog = lazy(() => import('./god-ui/EditLog.tsx').then((m) => ({ default: m.EditLog })));
+const EditLog = lazyPart('Edits', () => import('./god-ui/EditLog.tsx').then((m) => m.EditLog));
 // #5006: Forsake on a new-engine world is loaded when the creator opens it, not with the panel
-const V2ForsakeWorld = lazy(() => import('./god-ui/V2ForsakeWorld.tsx').then((m) => ({ default: m.V2ForsakeWorld })));
+const V2ForsakeWorld = lazyPart('Forsake', () => import('./god-ui/V2ForsakeWorld.tsx').then((m) => m.V2ForsakeWorld));
 const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN).matches;  // P6: landscape phones (coarse pointer) too
 // Phones keep their own remembered choice and start compact: the open panel covers most of a small screen.
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
@@ -108,11 +111,22 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     read();
     return () => { live = false; clearTimeout(timer); };
   }, [seq, owner, entitiesAt]);
-  // what the launcher saw (looks, an agent's calls) and the god's previews: a slower poll
+  // what the launcher saw (the world's name, its template): read once (#6359). Read again every 8 s only while its answer
+  // can be shown, the claim card of a world with no owner (a world the new engine runs always has one), and the god's
+  // previews; never while the page is hidden, and at once when it is shown again.
+  useEffect(() => { void G.launcherWorld().then(setLauncher); }, []);
+  const launcherShown = !!status && !status.hasOwner && !owner, previewsShown = owner && godFeature('previews');
   useEffect(() => {
-    const go = () => { void G.launcherWorld().then(setLauncher); if (owner && godFeature('previews')) void G.previews().then(setPreviews); };
-    go(); const t = setInterval(go, 8000); return () => clearInterval(t);
-  }, [owner]);
+    if (!launcherShown && !previewsShown) return;
+    const go = () => { if (launcherShown) void G.launcherWorld().then(setLauncher); if (previewsShown) void G.previews().then(setPreviews); };
+    if (previewsShown) void G.previews().then(setPreviews);
+    let shown: (() => void) | null = null;
+    const t = setInterval(() => {
+      if (!pageHidden()) return go();
+      shown ??= whenVisible(() => { shown = null; go(); });
+    }, 8000);
+    return () => { clearInterval(t); shown?.(); };
+  }, [launcherShown, previewsShown]);
 
   // ?preview=<id>: draw it as soon as the world's scene exists, then fly there
   const showPreview = useCallback(async (id: string, fly = true) => {
@@ -163,6 +177,8 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // the world's directory, which holds its creator (V2ForsakeWorld, #5006).
   // 0.133 item 6: Build (BuildBar.tsx) places, moves and removes things with the same socket's edits.
   const v2 = G.v2Creator();
+  // #6933: the creator's agent builds from its own chat; a fresh build the page is not showing comes into view once
+  useEffect(() => (owner && v2 ? watchFreshBuilds({ open: () => godState().open, close: closeGod }) : undefined), [owner, !!v2]);
   // #5006 row 15: a v2 world's prayers on the creator's socket (the directory's list for this creator's worlds), each
   // named as the page names its Soul
   const nameRef = useRef(soulName); nameRef.current = soulName;

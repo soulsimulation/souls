@@ -65,7 +65,9 @@
     "card": "A garden wheelbarrow with a steel tub: load it and wheel it along.",
     "garden": "garden",
     "barrow": "barrow",
-    "cart": "cart"
+    "cart": "cart",
+    "left_handle": "left handle",
+    "right_handle": "right handle"
   },
   "card": {
     "text": "card",
@@ -73,6 +75,16 @@
     "synonyms": [
       "barrow",
       "cart"
+    ],
+    "parts": [
+      {
+        "name": "left_handle",
+        "at": "handle_left"
+      },
+      {
+        "name": "right_handle",
+        "at": "handle_right"
+      }
     ]
   }
 }

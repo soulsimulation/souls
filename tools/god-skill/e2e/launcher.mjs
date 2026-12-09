@@ -53,7 +53,7 @@ async function shot(name) { const file = join(out, `${name}.png`); await page.sc
 // ---------- the launcher (own process, own data, fake minds)
 const env = { ...process.env, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', TYPESAFE_API_KEY: '', BRAIN_MODE: 'fake', SEED_NATIVES: '0' };
 const logFd = openSync(join(out, 'launcher.log'), 'a');
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', '/worlds', '--web', web, '--mars-web', marsWeb, '--dev-auth'], { cwd: root, env, stdio: ['ignore', logFd, logFd] });
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', '/worlds', '--web', web, '--mars-web', marsWeb, '--dev-auth'], { cwd: root, env, stdio: ['ignore', logFd, logFd] });
 const stopLauncher = () => { try { launcher.kill('SIGTERM'); } catch { /* gone */ } };
 process.on('exit', () => { if (!args.keep) stopLauncher(); });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { stopLauncher(); process.exit(130); });
@@ -77,7 +77,7 @@ const snapshot = async () => (await fetch(`${base}/v1/world/snapshot`)).json();
 
 // ---------- the browser (the owner)
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/chrome-lease.mjs');
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const releaseLease = await chromeLease('god-modal-e2e');
 // Real GPU (Metal) headless Chromium; swiftshader starves on this shared machine.
 const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

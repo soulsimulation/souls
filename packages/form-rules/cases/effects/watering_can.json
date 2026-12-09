@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:watering_can by the rules alone: taken into the actor's free hand, it waters a planter, which soaks the soil full.",
+ "cases": [
+  {
+   "name": "take_the_can_then_water_a_planter",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "bare"
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "take"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "c1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:taken",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": {
+         "value": 4000000,
+         "per_s": -15,
+         "set_us": 0
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:watering_can"
+    }
+   }
+  }
+ ]
+}

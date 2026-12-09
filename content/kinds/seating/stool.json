@@ -111,6 +111,6 @@
       }
     ]
   },
-  "text": { "card": "A round bar stool on four legs with one seat that spins.", "furniture": "furniture", "seat": "seat" },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["seat"] }
+  "text": { "card": "A round bar stool on four legs with one seat that spins.", "furniture": "furniture", "seat": "seat", "bar_stool": "bar stool" },
+  "card": { "text": "card", "category": "furniture", "synonyms": ["bar_stool", "seat"] }
 }

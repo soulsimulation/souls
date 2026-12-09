@@ -60,8 +60,9 @@
     "getting_around": "transport",
     "bike": "bike",
     "cycle": "cycle",
-    "howto_ride": "Get on the saddle, then steer toward where you are going."
+    "howto_ride": "Get on the saddle, then steer toward where you are going.",
+    "handlebars": "handlebars"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["bike","cycle"]},
+  "card": { "text": "card", "category": "getting_around", "synonyms": ["bike", "cycle"], "parts": [{ "name": "handlebars", "at": "handlebar" }] },
   "howtos": {"ride":{"text":"howto_ride","steps":[{"form":"ride"},{"form":"steer"}]}}
 }

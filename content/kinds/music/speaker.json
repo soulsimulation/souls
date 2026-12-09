@@ -59,8 +59,9 @@
     "sound": "sound",
     "loudspeaker": "loudspeaker",
     "music": "music",
-    "howto_play": "Play music, then stop it."
+    "howto_play": "Play music, then stop it.",
+    "switch": "switch"
   },
-  "card": {"text":"card","category":"sound","synonyms":["loudspeaker","music"]},
+  "card": { "text": "card", "category": "sound", "synonyms": ["loudspeaker"], "parts": [{ "name": "switch", "at": "switch" }] },
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_music"},{"form":"stop_music"}]}}
 }

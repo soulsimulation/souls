@@ -107,6 +107,8 @@ export type Effect = {
   into_field?: string;
   form?: string;
   after_us?: number;
+  /** A `timer`: keep a timer of this form already pending on the node instead of replacing it. */
+  keep_pending?: boolean;
   /** A `draw`: the table the world draws one outcome from (SA-F13). */
   outcomes?: DrawRow[];
   /** A set on a timed value: its new rate per second, settled at the act's time. */

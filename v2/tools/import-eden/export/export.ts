@@ -15,7 +15,7 @@
 //
 // The output is generated: it goes under the ignored .local/ and is never committed.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { WorldModel, applyBatch, coreLibrary, correctKitDefines, type Entity } from '../../../../packages/world-compiler/src/index.ts';
 import { TileSampler, mediaTile, tileOf } from '../../../../packages/ground/src/index.ts';
@@ -59,8 +59,9 @@ const kindOf = backup.kindMap(arg('--map', live ? 'content/worlds/eden/map.json'
 // thing of its entry's kind (with.ts).
 // A backup's things hold them too (Eden's live stands and pianos): its map is the one `--map` names, Eden's by default.
 const WITH = arg('--map', live ? 'content/worlds/eden/map.json' : '');
-const withOf = WITH ? withMap(WITH) : null;
-const withEntry = WITH ? backup.entryMap(WITH) : null;
+// No map file means no `with` rows, as the backup's own map reading takes it (every thing listed with no entry).
+const withOf = WITH && existsSync(WITH) ? withMap(WITH) : null;
+const withEntry = withOf ? backup.entryMap(WITH) : null;
 const entries = withOf ? entriesIn('content/kinds') : new Map();
 let tick = 1;
 const apply = (batch: unknown, what: string) => { const r = applyBatch(m, batch, 'genesis', tick++, { trusted: true }); if (!r.result.accepted) throw new Error(`${what} refused: ${JSON.stringify(r.result).slice(0, 600)}`); };

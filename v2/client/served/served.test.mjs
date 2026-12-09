@@ -54,7 +54,9 @@ test('A2: each served file\'s version, length and hash equal the manifest\'s', (
   assert.deepEqual(Object.keys(client).filter((k) => k !== 'line').slice(0, 6), ['contract', 'version', 'bytes', 'sha256', 'minVersion', 'skill']);
   assert.deepEqual({ v: client.version, b: client.bytes, s: client.sha256 }, { v: pinned, b: Buffer.byteLength(eden), s: sha(Buffer.from(eden)) });
   // Served at a world's address: /v1/config gives soulClient, a file its bytes.
-  assert.deepEqual(JSON.parse(answer(x, '/w/eden/v1/config').body).soulClient, client);
+  // (#6398: the world's window, the pin's minVersion and supported, laid over it)
+  const pin = JSON.parse(readFileSync(join(v2, 'client/release.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(answer(x, '/w/eden/v1/config').body).soulClient, { ...client, minVersion: pin.minVersion, supported: pin.supported.map((r) => r.version) });
   assert.deepEqual(answer(x, '/w/eden/eden.mjs').body, Buffer.from(eden));
   assert.equal(answer(x, '/w/eden/soul-client.json'), null);
   console.log(`A2: manifest served rows equal soul-client.json and the bytes:\n  ${rows.join('\n  ')}`);

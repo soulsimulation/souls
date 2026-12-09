@@ -171,6 +171,21 @@ fn crew_kind() -> ActivityKind {
         (5, Value::Uint(400_000)),
         (6, Value::Uint(6)),
     ])))
+    .map(|mut k| {
+        // #6373: its sides take four places and none is needed to start, as the carry's entry says; nobody is turned.
+        let side = k.roles.last_mut().expect("the side");
+        side.link = Some(replica::activity::RoleLink {
+            ty: n(SIDE),
+            soul: false,
+            on: "test:nothing".into(),
+            most: Some(4),
+        });
+        side.least = 0;
+        for r in &mut k.roles {
+            r.turns = false;
+        }
+        k
+    })
     .expect("the crew")
 }
 

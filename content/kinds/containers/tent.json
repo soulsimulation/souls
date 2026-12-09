@@ -301,7 +301,9 @@
     "card": "A two-person tent: open or close its flap at the toggle, and sleep inside.",
     "camping": "camping",
     "pup_tent": "pup tent",
-    "ridge_tent": "ridge tent"
+    "ridge_tent": "ridge tent",
+    "flap": "flap",
+    "toggle": "toggle"
   },
   "card": {
     "text": "card",
@@ -309,6 +311,15 @@
     "synonyms": [
       "pup_tent",
       "ridge_tent"
+    ],
+    "parts": [
+      {
+        "name": "flap",
+        "aka": [
+          "toggle"
+        ],
+        "at": "toggle"
+      }
     ]
   }
 }

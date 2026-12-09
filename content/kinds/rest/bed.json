@@ -165,7 +165,10 @@
   "text": {
     "card": "A double bed with two places to lie and sleep, a quilt and two pillows.",
     "furniture": "furniture",
-    "sleep": "sleep"
+    "sleep": "sleep",
+    "double_bed": "double bed",
+    "left_side": "left side",
+    "right_side": "right side"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["sleep"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["double_bed"], "parts": [{ "name": "left_side", "at": "left" }, { "name": "right_side", "at": "right" }] }
 }

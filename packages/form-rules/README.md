@@ -16,6 +16,10 @@ node packages/form-rules/bin/check-reactions.mjs     # the check gate's rule che
 node packages/form-rules/bin/browser-check.mjs       # the same verdicts, timed values and crossings in Node and in a browser build
 ```
 
+`ci` also checks every case in `cases/` and `cases/who/` on the Rust rules the worlds run (`v2/crates/replica/tests/rules.rs`
+and the who-may tests). A case in `cases/` the Rust rules do not answer yet is listed in
+`v2/crates/replica/cases/known-disagreements.json` as `{"file", "name", "issue"}`, naming the open issue that ports it.
+
 ## The answer
 
 - `{verdict: "yes", read}`: every need is met.
@@ -125,7 +129,9 @@ layers of Engine v2's contract T6:
 - `timers`: a `timer` effect is not a change to state; it is returned here with the index of its event. A timer is
   named by the form it starts: if the node already has pending timers of that form (`timers` on the node in the state,
   `{id, form, due_us}`, Engine v2 T6 rule 15), the new one carries `replaces`, their ids, which the engine clears, so
-  a crank lamp put out early and lit again goes dark at its new time and not at the earlier one.
+  a crank lamp put out early and lit again goes dark at its new time and not at the earlier one. A timer effect with
+  `keep_pending: true` keeps a pending timer of its form: it returns no timer then (its event is still written), and
+  sets one as above when none is pending. Any other value of `keep_pending` is `bad_input` (`malformed_timer`).
 
 Every value in a result is one that Engine v2's encoding profile holds (T0, `v2/docs/encoding.md`): whole numbers and
 names, never a float, a boolean or `null`. A flag is 0 or 1 (an entry may still write `true` or `false`, and the
@@ -144,7 +150,10 @@ zero the same way; `reparent` moves the actor, the thing or a `thing` argument i
 on the ground or a surface is Engine v2's set-down, E4), with the id `<receipt>.<n>` and the fields its `set` names (a value, or the
 choice a value argument made; refused as `bad_input` if the made kind has no such field or value); `link` / `unlink` join the
 actor to the thing, and `unlink` with `from: "all"` frees every end of the link on this thing, one `unlink` change
-each, sorted (none when it has none). Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
+each, sorted (none when it has none). An `unlink` of the actor's own end with none to take down changes nothing, as the
+engine's, except of the form's own `who` link (`not_linked`: the world refuses such an actor before the form). A `link`
+`from: {"next": <role>}` (#6485) links the holder of that role who joined next after the actor, wrapping to the first:
+the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
 done refuses the whole form with `{verdict: "no", reason, effect, detail}`.
 
 A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/souls/issues/2851))

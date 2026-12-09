@@ -2,7 +2,7 @@
 // (v2/web/src/history/worker.ts, V9 #2719), not imported. A seek is V4's two requests, the day's bundle index and the
 // bundle that holds the moment, inflated and validated by the replica's historyTimeline, so the page's thread
 // only turns the records into takes (history.ts). Only the WASM module, the header and the day indexes read are kept
-// between seeks. The node records are read as the stream worker reads them, the fields the bridge reads.
+// between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
@@ -11,6 +11,7 @@ import { coursePlaces, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
+import { dayKeeper, once } from './history-keep.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -28,9 +29,16 @@ const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as n
 type IdValue = [Uint8Array, number];
 const text = new TextDecoder();
 
+/** #6357: how long a read may take before it fails. A bundle is about 1.8 MB whole, 512 KB a part: a connection that
+ *  needs longer is too slow to play the past at all. */
+const READ_MS = 30_000;
+/** A file of the export, or null when it is not there (404). Any other answer that is not ok, a network error or a read
+ *  past the time limit is a failure and throws, so it is never kept as "none". */
 async function get(url: URL): Promise<Uint8Array | null> {
-  const res = await fetch(url);
-  return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  const res = await fetch(url, { signal: AbortSignal.timeout(READ_MS) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`history: ${res.status} reading ${url.pathname}`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 async function inflate(b: Uint8Array): Promise<Uint8Array> {
@@ -38,24 +46,20 @@ async function inflate(b: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-let header: Promise<Uint8Array> | null = null;
-const days = new Map<number, { p: Promise<DayIndex | null>; at: number }>();
-const ready = init();
+// #6357: kept until they fail (history-keep.ts); the next seek reads a failed one again
+const header = once((base: URL) => get(new URL(headerKey(), base)).then((b) => b ?? Promise.reject(new Error('no header'))));
+const ready = once(async () => { await init(); });
+ready().catch(() => null);
 
 /** A day's bundle index, `[[start µs, key, SHA-256], ...]`, or null when the day has none. Kept while the worker
  *  lives, but `today`'s (the day of the world's now, still being written) only five seconds (#3358): a seek reads the
  *  bundles written since, and one just after a read ahead asks nothing again. */
-function dayIndex(base: URL, day: number, today: number): Promise<DayIndex | null> {
-  const kept = days.get(day);
-  if (kept && (day < today || Date.now() - kept.at < 5000)) return kept.p;
-  const p = get(new URL(dayIndexKey(day), base)).then((b) => {
-    if (!b) return null;
-    const m = decode(b) as Map<number, unknown>;
-    return (m.get(3) as unknown[][]).map((r) => [num(r[0]), text.decode(r[1] as Uint8Array), r[2] as Uint8Array] as [number, string, Uint8Array]);
-  });
-  days.set(day, { p, at: Date.now() });
-  return p;
-}
+const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => {
+  if (!b) return null;
+  const m = decode(b) as Map<number, unknown>;
+  return (m.get(3) as unknown[][]).map((r) => [num(r[0]), text.decode(r[1] as Uint8Array), r[2] as Uint8Array] as [number, string, Uint8Array]);
+}), Date.now);
+const dayIndex = (base: URL, day: number, today: number) => days(day, today, base);
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. */
 const bundles = new Map<string, Promise<Uint8Array>>();
@@ -81,7 +85,7 @@ async function parts(url: URL, u: Under): Promise<Uint8Array> {
   let have = 0, total = Infinity;
   while (have < total) {
     if (u.stopped) throw new Error('read ahead stopped');
-    const res = await fetch(url, { headers: { Range: `bytes=${have}-${u.wanted ? '' : have + PART - 1}` } });
+    const res = await fetch(url, { headers: { Range: `bytes=${have}-${u.wanted ? '' : have + PART - 1}` }, signal: AbortSignal.timeout(READ_MS) });
     if (res.status === 200 && !have) return new Uint8Array(await res.arrayBuffer()); // no parts served: the whole
     const size = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1], b = new Uint8Array(await res.arrayBuffer());
     if (res.status !== 206 || !size || !b.length) throw new Error(`no bundle ${u.key}`);
@@ -106,7 +110,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   round++;
   if (under && under.from <= at && at < under.to) under.wanted = true;
   else if (under) under.stopped = true;
-  header ??= get(new URL(headerKey(), base)).then((b) => b ?? Promise.reject(new Error('no header')));
+  const head = header(base);
   // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
   // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
   const today = Math.floor(now / DAY_US), found = await walk(at, now, floor, (day) => dayIndex(base, day, today));
@@ -114,13 +118,13 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   if (under?.key === found.key) Object.assign(under, { stopped: false, wanted: true });
   // a read ahead stopped before the seek knew it wanted that bundle: read it again
   const stored = await bundle(base, found.key).catch(() => bundle(base, found.key));
-  await ready;
+  await ready();
   const inflated=await inflate(stored);
   // Read the extent only to request the validated API. No node/effect is exposed before it validates the entire batch.
   const extent=decode(inflated) as Map<number,unknown>,from=num(extent.get(3)),to=from+num(extent.get(4));
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<from)throw Error('history: invalid bundle extent');
   if(typeof historyTimeline!=='function')throw Error('history: served replica lacks validated node timeline');
-  const out=decode(historyTimeline(await header,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
+  const out=decode(historyTimeline(await head,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
   const nodes=(out.get(2) as Map<number,unknown>[]).map(nodeRec);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(nodeRec);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});

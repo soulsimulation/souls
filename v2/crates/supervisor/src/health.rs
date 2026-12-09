@@ -1,14 +1,16 @@
 //! The restart record and the health record, kept by the supervisor because a world that cannot start writes none.
 //!
 //! - **The restart record** (`health/<world>.log`): one line per event, `<ms> start`, `<ms> ready` (the world said it
-//!   serves), `<ms> exit <what>` (a failure) or `<ms> stop` (a planned stop, no failure). The launcher writes `start`,
-//!   the unit's `ExecStartPost` `ready` and its `ExecStopPost` the end. The last [`KEEP`] lines are kept.
+//!   serves), `<ms> exit <what>` (a failure), `<ms> asleep` (the world went to sleep, exit 75: its next start is a
+//!   wake) or `<ms> stop` (any other planned stop, no failure). The launcher writes `start`, the unit's
+//!   `ExecStartPost` `ready` and its `ExecStopPost` the end. The last [`KEEP`] lines are kept.
 //! - **The health record** (`health/<world>.json`), judged from it at each event by [`judge`]: `running`, `starting`,
-//!   `restarting`, or `restart-loop` for a world started [`LOOP_STARTS`] times in [`LOOP_WINDOW_MS`] that is not
-//!   serving, with its count, its last exit and its next try.
+//!   `restarting`, `asleep`, `stopped`, or `restart-loop` for a world started [`LOOP_STARTS`] times in
+//!   [`LOOP_WINDOW_MS`] that is not serving, with its count, its last exit and its next try.
 
 use std::path::{Path, PathBuf};
 
+use crate::sleep::EXIT_ASLEEP;
 use crate::{
     EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_PIN_MISSING, RESTART_MAX_MS, RESTART_SEC_MS,
     RESTART_STEPS,
@@ -26,6 +28,8 @@ pub enum Event {
     Ready,
     Exit(String),
     Stop,
+    /// Gone to sleep (exit [`EXIT_ASLEEP`]): no failure, and not a start.
+    Asleep,
 }
 
 /// What the health record says of one world.
@@ -77,6 +81,7 @@ pub fn judge(events: &[(i64, Event)], now: i64) -> Health {
     let state = match last.map(|(_, e)| e) {
         Some(Event::Ready) => "running",
         Some(Event::Stop) => "stopped",
+        Some(Event::Asleep) => "asleep",
         _ if count >= LOOP_STARTS => "restart-loop",
         Some(Event::Exit(_)) => "restarting",
         _ => "starting",
@@ -107,6 +112,15 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
     Some(format!("{named} ({code} {status})"))
 }
 
+/// The event for how a unit's main process ended: [`Event::Asleep`] for exit [`EXIT_ASLEEP`] (a success to systemd),
+/// else [`exit_name`]'s failure, else [`Event::Stop`].
+pub fn ended(result: &str, code: &str, status: &str) -> Event {
+    if code == "exited" && status.parse() == Ok(EXIT_ASLEEP) {
+        return Event::Asleep;
+    }
+    exit_name(result, code, status).map_or(Event::Stop, Event::Exit)
+}
+
 fn log_path(root: &Path, world: &str) -> PathBuf {
     root.join("health").join(format!("{world}.log"))
 }
@@ -126,6 +140,7 @@ pub fn read(root: &Path, world: &str) -> Vec<(i64, Event)> {
                 ("start", _) => Event::Start,
                 ("ready", _) => Event::Ready,
                 ("stop", _) => Event::Stop,
+                ("asleep", _) => Event::Asleep,
                 ("exit", Some(what)) => Event::Exit(what.to_owned()),
                 _ => return None,
             };
@@ -146,6 +161,7 @@ pub fn record(root: &Path, world: &str, now: i64, event: Event) -> std::io::Resu
             Event::Start => format!("{t} start\n"),
             Event::Ready => format!("{t} ready\n"),
             Event::Stop => format!("{t} stop\n"),
+            Event::Asleep => format!("{t} asleep\n"),
             Event::Exit(what) => format!("{t} exit {}\n", what.replace('\n', " ")),
         };
         text.push_str(&line);
@@ -264,5 +280,31 @@ mod tests {
             exit_name("exit-code", "exited", "86").as_deref(),
             Some("tick-stalled (exited 86)")
         );
+    }
+
+    /// #6377 A4: a sleep is written `asleep`, read back, and judged `asleep`: no failure, not a start.
+    #[test]
+    fn exit_75_is_asleep() {
+        assert_eq!(ended("success", "exited", "75"), Event::Asleep);
+        assert_eq!(ended("success", "exited", "0"), Event::Stop);
+        assert_eq!(ended("success", "killed", "TERM"), Event::Stop);
+        assert_eq!(
+            ended("exit-code", "exited", "86"),
+            Event::Exit("tick-stalled (exited 86)".into())
+        );
+        let root = std::env::temp_dir().join(format!("supervisor-asleep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        record(&root, "w", 0, Event::Start).unwrap();
+        record(&root, "w", 10, Event::Ready).unwrap();
+        let h = record(&root, "w", 20, Event::Asleep).unwrap();
+        assert_eq!((h.state, h.failures, h.next_try), ("asleep", 0, None));
+        assert_eq!(read(&root, "w").last(), Some(&(20, Event::Asleep)));
+        let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();
+        assert!(json.contains("\"state\":\"asleep\""), "{json}");
+        assert_eq!(
+            record(&root, "w", 30, Event::Start).unwrap().state,
+            "starting"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

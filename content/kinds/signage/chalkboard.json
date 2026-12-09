@@ -186,14 +186,29 @@
     "signs": "signs",
     "menu_board": "menu board",
     "a_board": "A-board",
-    "howto_rewrite": "Wipe the board clean, then write the new words."
+    "howto_rewrite": "Wipe the board clean, then write the new words.",
+    "writing_face": "writing face",
+    "board_face": "board face",
+    "slate": "slate",
+    "blackboard": "blackboard"
   },
   "card": {
     "text": "card",
     "category": "signs",
     "synonyms": [
+      "blackboard",
       "menu_board",
       "a_board"
+    ],
+    "parts": [
+      {
+        "name": "writing_face",
+        "aka": [
+          "board_face",
+          "slate"
+        ],
+        "at": "face"
+      }
     ]
   },
   "howtos": {

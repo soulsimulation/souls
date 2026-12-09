@@ -14,7 +14,7 @@ const ID = '[0-9a-f]{32}-\\d+';
 /** The Soul client's forms the scenes use, each as the words of one command with ids in place. */
 const FORMS = [
   `act walk:-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?( gait=(walk|jog|run))?( --wait)?`,
-  `act (sit|ride|sail|go_up|play|play_white|play_black|begin):${ID}( --wait)?`,
+  `act (sit|ride|sail|go_up|play|play_white|play_black|begin|switch_on|switch_off):${ID}( --wait)?`,
   `act (rise|wave|dance|yoga)( for=\\d+s)?`,
   `act ${ID}( --wait)?`,
   `stop`, `look`, `wait \\d+`,
@@ -38,7 +38,7 @@ test('30 to 50 scenes, numbered in order, each 20 to 45 s (indoor stairs up to 6
   assert.equal(new Set(scenes.map((s) => s.id)).size, scenes.length);
   scenes.forEach((s, k) => {
     assert.equal(s.n, k + 1, s.id);
-    if (group(s) === 'broadcast') assert.deepEqual([s.length_s, s.camera.mode], [180, 'broadcast'], s.id);
+    if (group(s) === 'broadcast') assert.deepEqual([s.length_s, s.camera.mode], [s.kind === 'broadcast.live' ? 300 : 180, 'broadcast'], s.id);
     else assert.ok(s.length_s >= 20 && s.length_s <= (s.kind === 'building.stairs-indoor' ? 60 : 45) && s.camera.mode === 'follow' && s.souls.includes(s.camera.subject), s.id);
     assert.ok(s.shape in cat.conventions.shape && ['day', 'dusk', 'night'].includes(s.light) && s.why, s.id);
   });
@@ -97,6 +97,8 @@ test('every command is a form the Soul client has, with its things, Souls and ca
       if (where !== 'setup') for (const step of s.setup) for (const v of Object.keys(step.capture ?? {})) captured.add(v);
       for (const step of list) {
         const at = `${s.id} ${where} ${step.cmd.join(' ')}`;
+        // (#6510: the world's creator places things with the creator client's `batch`, its places named in the open ground)
+        if (step.who === 'creator') { const ops = JSON.parse(step.cmd[1].replace('{ground}', FAKE_ID)); assert.ok(step.cmd[0] === 'batch' && step.cmd.length === 2 && ops.every((o) => o.op === 'place' && o.in === FAKE_ID), at); continue; }
         assert.ok(s.souls.includes(step.who), at);
         if (where === 'steps') assert.ok((typeof step.t === 'number' && step.t >= 0 && step.t < s.length_s) || step.after === 'prev', at);
         const words = step.cmd.map((w) => w

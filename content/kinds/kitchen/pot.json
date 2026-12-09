@@ -122,7 +122,9 @@
     "saucepan": "saucepan",
     "cooking_pot": "cooking pot",
     "stew_pot": "stew pot",
-    "kitchen": "kitchen"
+    "kitchen": "kitchen",
+    "left_handle": "left handle",
+    "right_handle": "right handle"
   },
   "card": {
     "text": "card",
@@ -131,6 +133,16 @@
       "saucepan",
       "cooking_pot",
       "stew_pot"
+    ],
+    "parts": [
+      {
+        "name": "left_handle",
+        "at": "left_handle"
+      },
+      {
+        "name": "right_handle",
+        "at": "right_handle"
+      }
     ]
   }
 }

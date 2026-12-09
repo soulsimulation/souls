@@ -3,9 +3,15 @@
 // (#1963; 0.135 P3). Gene: tests, proofs, promotional clips and a Soul's highlights all rest on this.
 //
 //   node tools/launch-video/scene.mjs <scene.json> [--out .local/launch-video] [--keep] [--size 1280x720] [--headed]
+//        [--realtime]
 //        [--bodies <dir>: a body catalogue, v2/tools/import-body/presets.ts --out <dir>; each Soul wears its "body"]
 //   node tools/launch-video/scene.mjs --span --page <a world's old page> --from <moment> (--to <moment> | --seconds n)
-//        --camera '<camera json>' | <file> [--speed 1|2|4|8] [--world-dir <its folder>] [--out <file.mp4>] [--size 1280x720]
+//        --camera follow:<body id> | wide:<thing id> | wide:<x>,<z> | broadcast | '<camera json>' | <file>
+//        [--speed 1|2|4|8] [--world-dir <its folder>] [--out <file.mp4>] [--size 1280x720] [--realtime]
+//
+// #6992: a take is stepped by default: the scene plays, then its span is replayed on the page with the page's clock
+// stepped one output frame at a time (capture.mjs --step), so a 60 fps clip has 60 drawn moments a second however
+// slowly the page draws. No sound. --realtime records as the scene plays, on the wall clock, with the game's sound.
 //
 // --span (0.135 P4) records a past span of a world's history instead: on its old page, from the first tick of the span
 // at ×1 or faster (the page's own ×2, ×4, ×8), uncut. A moment is world µs, a moment link (`…#t=<µs>`, the page's "Link
@@ -13,6 +19,9 @@
 // seconds from the span's start), or `{"follow": "<body id>"}` or `{"plan": {…}}` (the default), planned around the
 // world's solids: from its folder when given (--world-dir: `facts.json` and `history/`), else over the network from its
 // page, as soul.game serves a world (0.135 P7: people from its public history, solids from its public stream).
+// #6515: `follow:<body id>`, `wide:<thing id>`, `wide:<x>,<z>` and `broadcast` name a camera of the page's own in the
+// shot file instead: its Follow on that body (the planner), one fixed wide from its own framing of a thing or a point,
+// or Broadcast seeded by the span's first tick (the same span gives the same cuts). Nothing is planned outside the page.
 //
 // 1. The world: tools/playtest/arena/new-engine/old-page.mjs brings up the old page (apps/web) on a new-engine world of
 //    the scene's genesis (a committed template, or the scene's own file), with `world.add`'s things placed in it before
@@ -60,7 +69,7 @@
 //
 // Written to <out>/<name>/: the clip (<name>.mp4) and its sidecar, run.json (the scene, each Soul's body, every command
 // and its answer), the world's folder and logs. Never commit them.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
@@ -70,6 +79,7 @@ import { defOf } from '../entry/look.mjs';
 import { pairSeat } from '../playtest/arena/new-engine/seat.mjs';
 import { wear } from '../playtest/arena/new-engine/strangers-hall-seat.mjs';
 import { capture } from './capture.mjs';
+import { amendCamera, shotCameraMeta } from '../recording-meta/meta.mjs';
 import { shoot, TICK_US } from './shoot.mjs';
 import { placesIn } from './v2-history.mjs';
 
@@ -180,7 +190,7 @@ export function worldOf(w, dir) {
   return { add, facts: exportFacts(g.template, join(dir, 'facts.json'), join(dir, 'map.json')) };
 }
 
-export async function stage(scene, { out, keep = false, size = null, headed = false, bodies = null, log = (s) => console.error(`scene: ${s}`) }) {
+export async function stage(scene, { out, keep = false, size = null, headed = false, bodies = null, realtime = false, log = (s) => console.error(`scene: ${s}`) }) {
   const errs = checkScene(scene);
   if (errs.length) throw Error(`scene: ${errs.join('; ')}`);
   const dir = resolve(out, scene.name);
@@ -290,7 +300,21 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs: t0 * 1000, toUs: (t0 + scene.seconds * 1000) * 1000, log });
       planned = (await shoot({ recording: dir, from: 0, seconds: scene.seconds, aspect: w / h, subjects: p.subjects ?? null, moves: p.moves, framings: p.framings, log })).shot;
       writeFileSync(join(dir, `${scene.name}.shot.json`), JSON.stringify(planned));
-      sidecar = await capture({ ...take, shot: planned, cameraLog: true }); // its drawn frames: reshoot.mjs checks a re-shoot against them
+      sidecar = await capture({ ...take, shot: planned, cameraLog: true, step: !realtime }); // its drawn frames: reshoot.mjs checks a re-shoot against them
+    } else if (!realtime) {
+      // #6992: the scene plays, then its span is replayed on the page frame by frame with the scene's camera: a fixed
+      // or path camera as a range track, a follow as the page's own Follow, none as the page's Broadcast
+      const startAt = await late();
+      if (startAt) await sleep(Math.max(0, (startAt - Date.now()) / 1000));
+      play(); await sleep(scene.seconds); await Promise.all(beats);
+      run.take = { startedAtMs: t0, seconds: scene.seconds }; save();
+      await sleep(3);
+      const fromUs = t0 * 1000, toUs = (t0 + scene.seconds * 1000) * 1000;
+      await historyCovering({ history: join(dir, 'world/world/world/history'), fromUs, toUs, log });
+      const shot = camera?.follow ? namedShot({ follow: run.bodies[camera.follow] ?? camera.follow }, { fromUs, toUs })
+        : camera ? rangeShot(camera, { fromUs, toUs, aspect: w / h }) : namedShot({ broadcast: true }, { fromUs, toUs });
+      writeFileSync(join(dir, `${scene.name}.shot.json`), JSON.stringify(shot));
+      sidecar = await capture({ ...take, shot, step: true });
     } else {
       sidecar = await capture({ ...take, shot: camera && !camera.follow ? cameraShot(camera, scene.seconds, w / h) : null, follow: camera?.follow ? seats[camera.follow].soul : null, onReady: late, onPlay: play });
       await Promise.all(beats);
@@ -352,15 +376,33 @@ export function rangeShot(camera, { fromUs, toUs, aspect }) {
   return { ...rest, fromTick: Math.round(fromUs / TICK_US), toTick: Math.round(toUs / TICK_US), dt: TICK_US / 1e6 };
 }
 
+/** #6515: `follow:<body id>`, `wide:<thing id>`, `wide:<x>,<z>` or `broadcast`, a camera of the page's own named in the
+ *  shot file (apps/web/src/WorldShotTrack.ts `ShotCamera`); null for any other text (a camera's JSON or its file). */
+export function namedCamera(text) {
+  const m = /^(follow|wide|broadcast)(?::(.*))?$/.exec(String(text ?? '').trim());
+  if (!m) return null;
+  if (m[1] === 'broadcast') { if (m[2] !== undefined) throw Error('--camera broadcast names nothing more'); return { broadcast: true }; }
+  if (!m[2]) throw Error(`--camera ${m[1]}:<${m[1] === 'follow' ? 'body id' : 'thing id, or x,z'}>`);
+  if (m[1] === 'follow') return { follow: m[2] };
+  const at = m[2].split(',').map((x) => (x.trim() === '' ? NaN : Number(x)));
+  return { wide: at.length === 2 && at.every(Number.isFinite) ? { at } : { thing: m[2] } };
+}
+/** A named camera over [fromUs, toUs] as a `souls-shot/1` range. */
+export const namedShot = (camera, { fromUs, toUs }) => ({ schema: 'souls-shot/1', fromTick: Math.round(fromUs / TICK_US), toTick: Math.round(toUs / TICK_US), dt: TICK_US / 1e6, move: Object.keys(camera)[0], camera });
+
 /** Records [fromUs, toUs] of a world's history on its old page (`page`), from the camera's choice: fixed or a path (any
  *  world the page reaches), or planned around its solids, `plan` or `follow` (a body id; the planner's tracking move),
- *  which reads the world's folder (`worldDir`). At ×speed; the take is uncut. */
-export async function recordSpan({ page, fromUs, toUs, camera = null, speed = 1, worldDir = null, out, size = '1280x720', hour = null, log = () => {} }) {
+ *  which reads the world's folder (`worldDir`), or a camera of the page's own named in the file (`namedCamera`'s text).
+ *  At ×speed; the take is uncut. */
+export async function recordSpan({ page, fromUs, toUs, camera = null, speed = 1, worldDir = null, out, size = '1280x720', hour = null, realtime = false, log = () => {} }) {
   if (!(toUs > fromUs)) throw Error('the span ends before it starts');
   const [w, h] = size.split('x').map(Number), seconds = (toUs - fromUs) / 1e6;
   let shot;
+  const named = typeof camera === 'string' ? namedCamera(camera) : null;
+  if (typeof camera === 'string' && !named) throw Error(`--camera: not a camera: ${camera}`);
   camera ??= { plan: {} };
-  if (camera.plan || camera.follow) {
+  if (named) shot = namedShot(named, { fromUs, toUs });
+  else if (camera.plan || camera.follow) {
     // a body by its client id (`<scope>-<n>`) or the page's (`<scope>.<n>`)
     const p = camera.plan ?? { subjects: [String(camera.follow).replace(/-(\d+)$/, '.$1')], moves: ['track', 'lead'] };
     // from the world's folder when given, else over the network from its page (0.135 P7: a live world's, as soul.game's)
@@ -368,16 +410,20 @@ export async function recordSpan({ page, fromUs, toUs, camera = null, speed = 1,
   } else shot = rangeShot(camera, { fromUs, toUs, aspect: w / h });
   mkdirSync(resolve(out, '..'), { recursive: true });
   writeFileSync(`${out.replace(/\.mp4$/, '')}.shot.json`, JSON.stringify(shot));
-  return capture({ url: page, out, shot, speed, size, hour, log });
+  const r = await capture({ url: page, out, shot, speed, size, hour, log, step: !realtime, ...(named ? { meta: { camera: shotCameraMeta(shot) } } : {}) });
+  // a Follow whose body the page never drew filmed a wide of its first known place: its description says so
+  const shown = r.pacing?.cameraShot ?? null;
+  if (named && shown?.startsWith('wide:fallback:') && existsSync(`${out}.meta.json`)) { log(`follow: ${named.follow} was not drawn; filmed a wide of its first known place`); amendCamera(out, shotCameraMeta(shot, shown), { warn: log }); }
+  return r;
 }
 
 if (isMain(import.meta.url) && process.argv.includes('--span')) {
   const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : d; };
   const worldDir = arg('world-dir', null), cam = arg('camera', null);
-  const camera = cam ? JSON.parse(/^\s*\{/.test(cam) ? cam : readFileSync(resolve(cam), 'utf8')) : null;
+  const camera = !cam ? null : namedCamera(cam) ? cam : JSON.parse(/^\s*\{/.test(cam) ? cam : readFileSync(resolve(cam), 'utf8'));
   const fromUs = momentOf(arg('from'), { worldDir }), toUs = arg('to') ? momentOf(arg('to'), { worldDir }) : fromUs + Number(arg('seconds', 10)) * 1e6;
   const out = resolve(arg('out', join(REPO_ROOT, '.local/launch-video/span.mp4')));
-  const r = await recordSpan({ page: arg('page'), fromUs, toUs, camera, speed: Number(arg('speed', 1)), worldDir, out, size: arg('size', '1280x720'), log: (s) => console.error(`span: ${s}`) });
+  const r = await recordSpan({ page: arg('page'), fromUs, toUs, camera, speed: Number(arg('speed', 1)), worldDir, out, size: arg('size', '1280x720'), realtime: process.argv.includes('--realtime'), log: (s) => console.error(`span: ${s}`) });
   console.log(JSON.stringify({ clip: out, fromUs, toUs, speed: r.speed, seconds: r.seconds, move: r.shot?.move, shotTick: r.pacing?.shotTick, toTick: r.shot?.toTick, fps: r.pacing?.fps, gpu: r.gpu }));
   process.exit(0);
 }
@@ -387,7 +433,7 @@ if (isMain(import.meta.url)) {
   const file = process.argv[2];
   if (!file || file.startsWith('--')) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 40).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
   const scene = JSON.parse(readFileSync(resolve(file), 'utf8'));
-  const r = await stage(scene, { out: arg('out', join(REPO_ROOT, '.local/launch-video')), keep: process.argv.includes('--keep'), size: arg('size', null), headed: process.argv.includes('--headed'), bodies: arg('bodies', null) });
+  const r = await stage(scene, { out: arg('out', join(REPO_ROOT, '.local/launch-video')), keep: process.argv.includes('--keep'), size: arg('size', null), headed: process.argv.includes('--headed'), bodies: arg('bodies', null), realtime: process.argv.includes('--realtime') });
   console.log(JSON.stringify({ clip: r.clip, run: join(r.dir, 'run.json'), seconds: r.sidecar.seconds, fps: r.sidecar.pacing?.fps, gpu: r.sidecar.gpu, camera: r.run.take.camera, commands: r.run.commands.length, errors: r.run.commands.filter((c) => c.error).length }));
   if (!process.argv.includes('--keep')) process.exit(0);
   console.error(`scene: kept: ${r.world.page} (Ctrl-C stops it)`);

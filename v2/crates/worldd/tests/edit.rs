@@ -2203,7 +2203,8 @@ fn a5006_a_building_placed_live_brings_its_rooms_and_doorways_in_one_edit() {
         ops: vec![place(1, BTreeMap::new())],
     };
     let parts =
-        worldd::buildsafe::with_buildings(&mut edit, &entries, &w.world.kinds).expect("expanded");
+        worldd::buildsafe::with_buildings(&mut edit, &entries, &w.world.kinds, w.live.tree())
+            .expect("expanded");
     assert_eq!(
         parts.len(),
         12,
@@ -2297,7 +2298,8 @@ fn a5006_a_building_placed_live_brings_its_rooms_and_doorways_in_one_edit() {
         ops: vec![place(1, own)],
     };
     let none =
-        worldd::buildsafe::with_buildings(&mut copy_edit, &entries, &w.world.kinds).expect("left");
+        worldd::buildsafe::with_buildings(&mut copy_edit, &entries, &w.world.kinds, w.live.tree())
+            .expect("left");
     assert!(none.is_empty());
     assert_eq!(copy_edit.ops.len(), 1, "a copy's place gains nothing");
 }

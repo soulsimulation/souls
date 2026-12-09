@@ -17,7 +17,8 @@
 // `<run>/commands.jsonl`; the counts per scenario to `<run>/run.json` and `<run>/table.md`; the reads that confirm
 // the issue's four facts (`probe` rows) are not counted as an agent's. With shots (default) one browser holds a fixed
 // camera on each scenario and saves two stills while it runs (`<run>/shots/<kind>-<scenario>-<n>.png`), with the audio
-// the page fetched. `--plain`: the bodies keep the default body (no preset). `--hold` keeps the world up after the run.
+// the page fetched. `--plain`: the bodies keep the default body (no preset, and the world no body catalogue). `--hold`
+// keeps the world up after the run.
 // Fake minds only, loopback only; the run folder is `.local/activities/<time>/` (private: local addresses). Needs what
 // showcase.mjs needs, and `gh` for the pinned client.
 import { execFile } from 'node:child_process';
@@ -29,7 +30,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
-import { TEMPLATE, MAP, DRESS_AT, SIZE, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
+import { TEMPLATE, MAP, DRESS_AT, SIZE, applyPlan, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
 import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { wear } from '../arena/new-engine/strangers-hall-seat.mjs';
@@ -130,9 +131,12 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
   await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
   const release = JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8'));
   log(`client: the pinned release ${release.version ?? JSON.stringify(release).slice(0, 80)}`);
-  const bodies = join(dir, 'bodies');
-  await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
-  const presets = presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8')));
+  // Undressed seats wear the default body, so the world gets no body catalogue: each body class a catalogue brings is
+  // one more walk check per creator edit, and on Eden with the presets' three classes a plan's edit took up to 20 s,
+  // past the edit's 8 s, so its ops ended `act.timed-out` (#7058)
+  const bodies = dress ? join(dir, 'bodies') : null;
+  if (dress) await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
+  const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8'))) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);
   const { startOldPage, releaseBin } = await import('../arena/new-engine/old-page.mjs');
   const world = await startOldPage({ template: TEMPLATE, facts, dir: join(dir, 'world'), history: false, bodies, bin: releaseBin(), log });
@@ -148,8 +152,8 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
     god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plansIn()) {
-      const a = await god('apply-batch', p.file);
-      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`}`);
+      const a = await applyPlan(god, p.file);
+      log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`} ${JSON.stringify(a.each)}`);
     }
     const yard = await stageLive(god, () => {}, YARD);
     log(`rack yard: ${yard.ok ? 'placed' : `NOT PLACED ${JSON.stringify(yard.failed).slice(0, 200)}`}`);
@@ -170,7 +174,7 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
 
 /** One browser on the product page; per scenario a page with a fixed camera, loaded while the seats find and join. */
 async function browserFor(page, log) {
-  const chromium = createRequire(resolve(REPO_ROOT, 'mars/viewer/package.json'))('@playwright/test').chromium;
+  const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
   const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const open = (camera) => {

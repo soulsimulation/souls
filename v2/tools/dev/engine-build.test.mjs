@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { engineBuild, engineKey, PROGRAMS } from './engine-build.mjs';
@@ -67,4 +67,32 @@ test('a lock left by a builder that is gone is taken over', (t) => {
   mkdirSync(join(root, 'shared', `${key}.lock`), { recursive: true }); writeFileSync(join(root, 'shared', `${key}.lock`, 'pid'), String(dead));
   assert.equal(engineBuild({ checkout: a, compile: fake(calls), waitMs: 5000 }).built, true);
   assert.deepEqual(readdirSync(join(root, 'shared')), [key]);
+});
+
+// a stand-in for cargo's freshness: a target whose programs are newer than the checkout's files is left as it is,
+// whichever checkout built them (cargo judges by time alone)
+const cargoLike = (calls) => (co, target) => {
+  const built = join(target, 'release/worldd');
+  if (existsSync(built) && statSync(built).mtimeMs >= statSync(join(co, 'v2/crates/a.rs')).mtimeMs) return calls.push(`${co} fresh`);
+  fake(calls)(co, target);
+};
+
+test('#6691: a target another checkout built last is not published as this checkout\'s version', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const saved = { ...process.env }; t.after(() => { process.env = saved; });
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); process.env.CARGO_TARGET_DIR = join(root, 'one-target');
+  const main = checkout(root, 'main'), branch = checkout(root, 'branch'), calls = [];
+  // main's files are older than anything built; a branch edits v2/ and builds first, into the same target
+  const past = new Date('2026-01-01T00:00:00Z'); utimesSync(join(main, 'v2/crates/a.rs'), past, past);
+  writeFileSync(join(branch, 'v2/crates/a.rs'), 'fn branch() {}\n');
+  const b = engineBuild({ checkout: branch, compile: cargoLike(calls) });
+  assert.match(readFileSync(join(b.shared, 'bin/worldd'), 'utf8'), /fn branch/);
+  const m = engineBuild({ checkout: main, compile: cargoLike(calls) });
+  assert.notEqual(m.key, b.key); assert.equal(m.built, true);
+  assert.match(readFileSync(join(m.shared, 'bin/worldd'), 'utf8'), /fn a\(\)/, 'main\'s key holds main\'s programs, not the branch\'s');
+  assert.deepEqual(calls, [branch, main], 'main\'s build was not taken as fresh');
+  // the same checkout again, its files unchanged since its build: cargo's freshness stands
+  writeFileSync(join(main, 'content/move.json'), '{"b":1}\n');
+  assert.equal(engineBuild({ checkout: main, compile: cargoLike(calls) }).built, true);
+  assert.deepEqual(calls.at(-1), `${main} fresh`);
 });

@@ -1,7 +1,7 @@
 // Lane soul-eyes-on: Eyes settings reach each world only from the launcher's own environment (the child env is an allowlist).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultCommand, forkCommand, EYES_ENV } from './children.mjs';
+import { defaultCommand, EYES_ENV } from './children.mjs';
 import { eyesAgent } from './launcher.mjs';
 import { decorateCommand } from './production.mjs';
 import { isEyesAgent } from '../../apps/server/src/edge/eyes/browser-config.mjs';
@@ -101,13 +101,10 @@ test('scoping preserves GPU, rate, nice and browser settings and production /wor
   });
 });
 
-test('world records cannot set the launcher allowlist, and old-world fork commands remain unchanged', () => {
-  const record = { ...world('eden-2026'), EDGE_EYES_WORLDS: 'eden-2026', fork: { descriptor: '/tmp/fork.json', accounts: '/tmp/fork-accounts' } };
-  const auth = { ...options, auth: { envFile: '/tmp/fake-auth.env' } };
-  const before = withEyesEnv({}, () => forkCommand(record, 6001, auth));
+test('world records cannot set the launcher allowlist', () => {
+  const record = { ...world('eden-2026'), EDGE_EYES_WORLDS: 'eden-2026' };
   withEyesEnv({ EDGE_EYES: 'world', EDGE_EYES_WORLDS: 'scratch-a' }, () => {
     assert.equal(defaultCommand(record, 6001, options).env.EDGE_EYES, 'off');
-    assert.deepEqual(forkCommand(record, 6001, auth), before);
   });
 });
 

@@ -7,9 +7,10 @@ import {InviteAccess} from './InviteAccess.tsx';
 // agent → watch its dashboard. One column of cards, in the order a newcomer needs them.
 import {isConnectionRefusal} from './connection-response.ts';
 import { DeckPanel, HeardPanel, SentencesPanel } from './Grammar.tsx';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazyPart } from './optional-part.tsx';
 // OWNER-DAY: the "Today" timeline is its own chunk, loaded only on a Soul's home view.
-const SoulDay = lazy(() => import('./SoulDay.tsx').then((m) => ({ default: m.SoulDay })));
+const SoulDay = lazyPart('Day', () => import('./SoulDay.tsx').then((m) => m.SoulDay));   // #6356: its own boundary
 import { GOALS, type BrainCall, type MandateRule } from '@souls/protocol';
 import type { AuthCtx } from './Shell.tsx';
 import type { Api, Souls } from './useSouls.ts';

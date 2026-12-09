@@ -4,28 +4,25 @@
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import type { MoveRec } from './source/source.ts';
+import { DRAWS } from './draws.generated.ts';
 
-/** Old activity ids by content move name (`content/moves`); the rest of the moves are not gestures and draw nothing. */
-export const GESTURES: Readonly<Record<string, string>> = {
-  wave: 'wave', bow: 'bow', clap: 'clap', nod: 'nod', shake_head: 'shake-head', cheer: 'cheer', point: 'point',
-  dance: 'dance', jump: 'jump', stretch: 'stretch',
-  // 0.134 B2: each its own pose, never another move's (shrug, look-around, slump, look and touch were drawn for this).
-  shrug: 'shrug', look_around: 'look-around', slump: 'slump', look: 'look', touch: 'touch', press: 'operate',
-  jumping_jacks: 'jumping-jacks', yoga: 'yoga', push_ups: 'pushups', sit_ups: 'situps', sing: 'sing', listen: 'listen',
-  tell_story: 'tell-story', stargaze: 'stargaze',
-  // 0.134 B4: lane T's touches, aimed at the other member (the take faces it and names it the partner).
-  handshake: 'handshake', hug: 'hug', high_five: 'high-five',
-};
-/** Only named upper-body moves may overlay an authoritative seat; this adapter stays independent of scene modules. */
-const WHOLE_BODY:ReadonlySet<string>=new Set(['dance','jump','stretch','jumping-jacks','yoga','pushups','situps','stargaze']);
-export const SEATED_GESTURES:ReadonlySet<string>=new Set([...Object.values(GESTURES).filter(a=>!WHOLE_BODY.has(a)),'read']);
-/** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose. */
-const HOLDS: ReadonlySet<string> = new Set(['hold_hand']);
-/** 0.134 T3: looped activities a dance on the beat repeats, one record a cycle, the next on the next whole beat after
- *  each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops to idle between
- *  cycles; the last one, when the member leaves, plays on that much past its end. */
-export const LOOPS: ReadonlySet<string> = new Set(['dance']);
+/** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
+ *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
+const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
+export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
+/** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
+export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read']);
+/** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */
+const HOLDS: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.hold).map(([m]) => m));
+/** 0.134 T3: looped activities (a drawing's `loop`) a dance on the beat repeats, one record a cycle, the next on the next
+ *  whole beat after each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops
+ *  to idle between cycles; the last one, when the member leaves, plays on that much past its end. */
+export const LOOPS: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]));
+/** Activities of moves that touch another body (a drawing's `pair`): the director frames both. */
+export const PAIRED: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.pair).map(([m]) => GESTURES[m]));
 /** How long a looped cycle is drawn past its end: a beat and a little (beats are about half a second), µs. */
 export const LOOP_HOLD = 700_000;
 
@@ -34,7 +31,7 @@ export const LOOP_HOLD = 700_000;
  *  when it began, world x and z in mm; whether it holds that body's hand. */
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -66,25 +63,31 @@ export function gestureOf(move: string): string | null {
 }
 
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
- *  body is handed into or out of the seat), its end E, and when it was cut (its own `ended`, or its run's end), if
- *  that came before E. A sit or lie glides the root onto the seat over [S, C]; a rise glides it off over [C, C + RISE_GLIDE]. */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string };
-/** How long the world glides a risen body to its stand point after the contact, µs (P4d `STEP_OFF`). */
+ *  body is handed into or out of the seat), its end E, when it was cut (its own `ended`, or its run's end), if that
+ *  came before E, and when its step off lands L (the record again at contact, #6951). A sit or lie glides the root onto
+ *  the seat over [S, C]; a rise glides it off over [C, L]. */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number };
+/** A rise's glide to its stand point when its record names no landing (one written before #6951), µs after contact:
+ *  the world's shortest step off (P4d `STEP_OFF`). */
 export const RISE_GLIDE = 600_000;
+/** When a rise's step off lands, world µs: the world's landing, else contact + [`RISE_GLIDE`]. */
+export const riseLand = (m: SeatMove): number => m.land ?? m.contact + RISE_GLIDE;
 const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie: 'lie', rise: 'rise' };
 
 /** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
-export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string }): SeatMove | null {
+export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string; land?: { at: number } }): SeatMove | null {
   const kind = SEAT_MOVES[move.name.slice(move.name.indexOf(':') + 1).split('@')[0]], contact = move.ends[0], end = move.ends[move.ends.length - 1];
   if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
-  return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}) };
+  return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}), ...(move.land && move.land.at >= contact ? { land: move.land.at } : {}) };
 }
 
-/** Adds a seat move, or (the same move again, `ended`) its cut; a run's end cuts the moves it interrupts. */
+/** Adds a seat move, or (the same move again, `ended` or landed) its cut or its landing; a run's end cuts the moves it
+ *  interrupts. */
 export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
   const same = moves.find(x => x.kind === m.kind && x.start === m.start);
   if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
   if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
+  if (m.land !== undefined) same.land = m.land;
 }
 /** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
 export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
@@ -92,10 +95,10 @@ export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void 
 }
 
 /** The glide a seat move gives its body, world µs: [S, C] for a sit or lie; one cut before its contact glides back for
- *  as long as it had run (D1b), so [S, cut + that]; [C, C + RISE_GLIDE] for a rise (cut before contact: none). While
+ *  as long as it had run (D1b), so [S, cut + that]; [C, its landing] for a rise (cut before contact: none). While
  *  world time is inside one, the body is carried, not walking. */
 export function glideOf(m: SeatMove): [number, number] | null {
-  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, m.contact + RISE_GLIDE];
+  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, riseLand(m)];
   if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
   return m.contact > m.start ? [m.start, m.contact] : null;
 }
@@ -103,6 +106,8 @@ const TICK = 50_000;
 
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
 export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
+  const juggle = juggleFrom(move);
+  if (juggle) return juggle;
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
   const hold = HOLDS.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]);
   if (!(activity || hold) || !(last > move.start)) return null;
@@ -136,6 +141,53 @@ export function readingFrom(move: { start: number; run?: string }, heldProp: str
 /** Ends the reading running at `at`: the book left the body's hand. */
 export function endReading(gestures: Gesture[], at: number): void {
   for (const g of gestures) if (g.activity === 'read' && g.start <= at && at < g.end) g.end = at;
+}
+
+/** #5064: a repeated toss of a held thing (a move whose drawing is a `toss`, `content/draws`, at the thing the body
+ *  holds): the thing, the hand that holds it (the other hand, the one the move claims, is the free one) and the move's
+ *  planned end, world µs, which a cut (`Gesture.end`) never changes. */
+export type Juggle = { item: string; hand: 'left' | 'right'; until: number };
+/** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
+const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.toss).map(([m]) => m));
+/** A tossing move's record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
+ *  pose of its own, carrying the juggle; null for any other move. */
+export function juggleFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[] }): Gesture | null {
+  const last = move.ends[move.ends.length - 1];
+  if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
+  const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
+  const hand = hands.length === 1 && hands[0] === 'souls:hand-right' ? 'left' : 'right';
+  return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };
+}
+
+/** Ticks of the pattern that are not throws: the raise, the last flight, the gather and the lowering, less one beat
+ *  (juggle.ts `juggleTimes`: the end is RAISE + BEAT·(n − 1) + FLIGHT + GATHER + LOWER for n throws). */
+const JUGGLE_EDGES = JUGGLE.RAISE + JUGGLE.FLIGHT + JUGGLE.GATHER + JUGGLE.LOWER - JUGGLE.BEAT;
+/** The pattern's record for one juggle, in take ticks (TICK µs, the pattern's own twentieths of a second): as many
+ *  throws as end, hands down, within the move's planned length. A cut never changes it: the drawing stops there. */
+export function juggleRecord(g: Gesture): JuggleV1 | null {
+  const j = g.juggle;
+  if (!j) return null;
+  const startTick = Math.round(g.start / TICK), length = Math.round(j.until / TICK) - startTick;
+  let throws = juggleThrows(Math.max(0, length - JUGGLE_EDGES) / (1_000_000 / TICK));
+  if (JUGGLE_EDGES + JUGGLE.BEAT * throws > length) throws = 0;
+  return { item: j.item, hand: j.hand, startTick, throws };
+}
+
+/** The juggle drawn at world time t: the record of the newest begun, from its start until the world's move ends (its
+ *  planned end, or the run's end when that cuts it first) or its hands are down, whichever is sooner. Nothing is drawn
+ *  past the world's move: a gather after a cut would need a phase the world publishes. A later record of the same run
+ *  on the same thing while the first is planned (a repeated move's record again for viewers who come in late)
+ *  continues it. Null when none is drawn. */
+export function juggleAt(gestures: readonly Gesture[] | undefined, t: number): JuggleV1 | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) {
+    if (!x.juggle || x.start > t) continue;
+    if (g?.juggle && g.run === x.run && g.juggle.item === x.juggle.item && x.start < g.juggle.until) continue;
+    g = x;
+  }
+  const s = g && t < g.end ? juggleRecord(g) : null;
+  if (!s) return null;
+  return t / TICK < s.startTick + juggleTimes(s).end ? s : null;
 }
 
 /** Ends the gesture of the move that started at `start` at `at` (a held move let go, 0.134 T2). */

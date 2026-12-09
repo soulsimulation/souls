@@ -523,7 +523,8 @@
     "building": "building",
     "mill": "mill",
     "grain_mill": "grain mill",
-    "tower_mill": "tower mill"
+    "tower_mill": "tower mill",
+    "brake": "brake"
   },
   "card": {
     "text": "card",
@@ -532,6 +533,12 @@
       "mill",
       "grain_mill",
       "tower_mill"
+    ],
+    "parts": [
+      {
+        "name": "brake",
+        "at": "brake"
+      }
     ]
   }
 }

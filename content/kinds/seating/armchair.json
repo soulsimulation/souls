@@ -105,7 +105,8 @@
   "text": {
     "card": "A deep armchair with rolled arms and one seat; its back leans back.",
     "furniture": "furniture",
-    "seat": "seat"
+    "seat": "seat",
+    "easy_chair": "easy chair"
   },
-  "card": { "text": "card", "category": "furniture", "synonyms": ["seat"] }
+  "card": { "text": "card", "category": "furniture", "synonyms": ["easy_chair", "seat"] }
 }

@@ -31,7 +31,7 @@ import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'n
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, walkHome, personEnv, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
@@ -39,6 +39,16 @@ import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
 import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
+
+/** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
+ *  failed Soul path is no reason: the World path has its own stack and agent. A stopped run (`aborted`) and no home
+ *  page that makes worlds are. */
+export function worldSkipped({ world = true, aborted = null, home = null } = {}) {
+  if (!world) return null;
+  if (aborted) return `the run stopped before the World path: ${aborted}`;
+  if (!home) return 'no home page that makes worlds (locally the --create stack did not start; with --attach, give --world-home)';
+  return null;
+}
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
@@ -178,13 +188,15 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 }
 
 export async function firstDay(opts) {
-  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const log = (m) => writeLog(hideSignIn(m));
+  log(`sign-in: ${signInRoute()}`);
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
   let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
-  const transcript = (e) => appendFileSync(rep.agent.transcript, JSON.stringify(e) + '\n');
+  const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
   // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
@@ -337,10 +349,12 @@ export async function firstDay(opts) {
       await waitLive(page, 20);
     }
 
-    // The Soul path. S3b New Soul signed in: the prompt to copy
+    // The Soul path. S3b New Soul signed in: the person types the Soul's name into the dialog (#6565), then copies the
+    // prompt, which must carry the name
     const soulClicks = [], click = (list, what) => list.push({ what, at: Date.now() });
     s = def('S3b'); n = con.errors.length; t0 = Date.now();
     await page.locator('button.bring-agent-open, [data-menu="new-soul"]').first().click({ timeout: 5000 }).then(() => click(soulClicks, 'New Soul')).catch(() => {});
+    const named = await page.locator('section.bring-agent .bring-agent-name input').first().fill(SOUL_NAME, { timeout: 10_000 }).then(() => { click(soulClicks, 'Name'); return true; }, () => false);
     const prompt = (await page.locator('p.bring-agent-prompt').first().innerText({ timeout: 10_000 }).catch(() => '')).trim();
     await page.locator('section.bring-agent button.primary').first().click({ timeout: 2000 }).then(() => click(soulClicks, 'Copy')).catch(() => {});
     s.seconds = Math.round((Date.now() - t0) / 100) / 10;
@@ -348,7 +362,8 @@ export async function firstDay(opts) {
     st = await pageState(page);
     s.checks = [{ check: 'signed-in', ok: st.signedIn, detail: st.signedIn ? 'the account menu shows' : 'still signed out', severity: 'blocker' },
       { check: 'prompt-shown', ok: !!prompt, detail: prompt || 'no prompt', severity: 'blocker' },
-      { check: 'prompt-plain', ok: /instructions\.md/.test(prompt) && prompt.length < 400, detail: `${prompt.length} characters`, severity: 'minor' }];
+      { check: 'prompt-plain', ok: /instructions\.md/.test(prompt) && prompt.length < 400, detail: `${prompt.length} characters`, severity: 'minor' },
+      { check: 'prompt-named', ok: named && prompt.includes(`named ${SOUL_NAME} `), detail: named ? prompt || 'no prompt' : 'no name field in the dialog', severity: 'major' }];
     s.consoleErrors = con.since(n); steps.push(s);
     s.prompt = prompt;
     await page.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
@@ -403,7 +418,8 @@ export async function firstDay(opts) {
       { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
-    if (!s.ok) return finish();
+    // no Soul to follow: the World path still runs (#7072), on its own stack with its own agent
+    if (!s.ok) { await closeSoul?.(); await walkWorld(); return finish(); }
 
     // S5 the approval card on the open page
     s = def('S5');
@@ -600,10 +616,15 @@ export async function firstDay(opts) {
     }
     rep.videos.push(await page.video()?.path());
 
-    const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
-    if (world && !rep.aborted && !worldHome) { rep.paths.world = { skipped: 'no home page that makes worlds (locally the --create stack did not start; with --attach, give --world-home)' }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped: rep.paths.world.skipped, checks: [] }); }
-    else if (world && !rep.aborted) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
+    await walkWorld();
     return finish();
+
+    async function walkWorld() {
+      const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
+      const skipped = worldSkipped({ world, aborted: rep.aborted, home: worldHome });
+      if (skipped) { rep.paths.world = { skipped }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped, checks: [] }); }
+      else if (world) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
+    }
   } finally {
     for (const a of agents) {
       a.live?.close();
@@ -624,6 +645,8 @@ export async function firstDay(opts) {
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
     await archiveNow();
+    // a run that stopped before the World path names it skipped, with why (#7072), never a bare "-"
+    if (world && !rep.paths.world) rep.paths.world = { skipped: worldSkipped({ world, aborted: rep.aborted ?? 'the run ended early' }) };
     rep.targets = targetsOf(rep.paths);
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;
@@ -637,8 +660,8 @@ export async function firstDay(opts) {
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    writeFileSync(join(out, 'report.json'), JSON.stringify(rep, null, 1));
-    writeFileSync(join(out, 'report.md'), markdown(rep, { root: out }));
+    writeFileSync(join(out, 'report.json'), hideSignIn(JSON.stringify(rep, null, 1)));
+    writeFileSync(join(out, 'report.md'), hideSignIn(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
     return rep;
   }

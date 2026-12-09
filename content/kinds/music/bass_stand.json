@@ -42,6 +42,6 @@
       "tags": ["music","stand"]
     }
   },
-  "text": {"card":"A floor stand that holds a bass guitar: take it, or put it back.","instrument":"instrument","stand":"stand"},
-  "card": {"text":"card","category":"instrument","synonyms":["stand"]}
+  "text": { "card": "A floor stand that holds a bass guitar: take it, or put it back.", "instrument": "instrument", "stand": "stand", "guitar_stand": "guitar stand" },
+  "card": { "text": "card", "category": "instrument", "synonyms": ["guitar_stand", "stand"] }
 }

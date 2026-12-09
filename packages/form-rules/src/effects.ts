@@ -15,6 +15,10 @@
 //   place (the spot is Engine v2's set-down, E4, and is not chosen here). Its id comes from the receipt.
 // - Effects are worked out in order on a copy, so a later effect sees an earlier one, and a form whose
 //   changes would not all apply is refused with the effect that failed.
+// - A link is the actor's, or with `from: {next: <role>}` the next holder's of that role on the thing after the actor,
+//   in joining order and wrapping (#6485): a turn of `most` 1, unlinked from the actor and linked to the next, goes
+//   round a table of any size. An unlink of the actor's own end with none to take down changes nothing; with
+//   `to: {next: <role>}` the link it held passes on to that role's next holder (a turn handed on as its holder leaves).
 // - A stock's take (an entry's `stock` section names the form) is one event: the `create` into the actor's hand,
 //   marked with the stock's name, and a `set` of the count with `by: -1`. The make is the other side of that `by`,
 //   so `apply` counts it, and nothing is made from nothing. An empty stock is refused `empty`, a closed container
@@ -22,7 +26,8 @@
 // - A timer is not a change to state: it is returned beside the changes, with its event. A timer is named by the
 //   form it starts; starting one replaces the node's pending timer of that form, which it names in `replaces`, so the
 //   engine clears it (Engine v2 T6 rule 15: a clear is "fired or cancelled"). A lamp put out early and lit again is
-//   not put out by the earlier timer.
+//   not put out by the earlier timer. A timer effect with `keep_pending: true` keeps a pending timer of its form and
+//   sets none (a plant watered again does not move its next growth step); with none pending it sets one.
 // - Every value is one Engine v2's encoding profile holds (T0, v2/docs/encoding.md): whole numbers and names,
 //   never a float, a boolean or null. A flag is 0 or 1, text is a key by reference `{text: <key>}` (never
 //   words), and a value that is missing is left out: a `set` without `to` clears the field to its default.
@@ -174,6 +179,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
   };
 
   const effectList = entry.forms![act.form].effects ?? [];
+  const whoLink = (entry.forms![act.form].who as { link?: unknown } | undefined)?.link;
   for (let i = 0; i < effectList.length; i++) {
     const e = effectList[i];
     const out: Change[] = [];
@@ -230,14 +236,42 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       const def = has(entry.links, e.link ?? '') ? entry.links![e.link!] : undefined;
       if (!def) return refuse(i, 'bad_input', { what: 'no_such_link', link: e.link ?? null });
       const ends = work[self].links?.[e.link!] ?? [];
-      if (e.change === 'link' && ends.includes(actor)) return refuse(i, 'already_linked', { link: e.link });
+      // `from: {next: <role>}` links the holder of that role who joined next after the actor, wrapping to the first
+      // (a turn passed round a table): the role's ends on this thing are in joining order. A role of one gives the
+      // actor again; an actor who does not hold the role has no next.
+      const next = e.change === 'link' && has(e.from, 'next') ? (e.from as { next: unknown }).next : undefined;
+      let end = actor;
+      if (next !== undefined) {
+        const role = typeof next === 'string' && has(entry.links, next) ? ((work[self].links?.[next] ?? []) as string[]) : null;
+        if (!role) return refuse(i, 'bad_input', { what: 'no_such_link', link: (next ?? null) as unknown });
+        const at = role.indexOf(actor);
+        if (at < 0) return refuse(i, 'not_linked', { link: next });
+        end = role[(at + 1) % role.length];
+      }
+      if (e.change === 'link' && ends.includes(end)) return refuse(i, 'already_linked', { link: e.link });
       if (e.change === 'link' && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
       // `from: "all"` frees every end of the link on this thing, each its own unlink, all of them this thing's own links
       // (Engine v2 T6: a link's node is its owning end). An empty link frees nothing.
-      if (e.change === 'unlink' && e.from === 'all') for (const end of [...ends].sort() as string[]) out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end });
+      // `to: {next: <role>}` on an unlink of the actor's passes the link it held on to that role's next holder after it,
+      // wrapping, as the engine's `links::pass`: with no other holder (the actor the last) it is only taken down, the
+      // round over. One it does not hold changes nothing, so a leave that passes its turn is always taken.
+      const to = e.change === 'unlink' && has(e.to, 'next') ? (e.to as { next: unknown }).next : undefined;
+      if (to !== undefined) {
+        const role = typeof to === 'string' && has(entry.links, to) ? ((work[self].links?.[to] ?? []) as string[]) : null;
+        if (!role) return refuse(i, 'bad_input', { what: 'no_such_link', link: (to ?? null) as unknown });
+        if (ends.includes(actor)) {
+          out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end: actor });
+          const at = role.indexOf(actor);
+          const after = at < 0 ? undefined : role[(at + 1) % role.length];
+          if (after !== undefined && after !== actor && !ends.includes(after)) out.push({ change: 'link', node: self, link: e.link!, n: def.n, end: after });
+        }
+      } else if (e.change === 'unlink' && e.from === 'all') for (const end of [...ends].sort() as string[]) out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end });
       else {
-        if (e.change === 'unlink' && !ends.includes(actor)) return refuse(i, 'not_linked', { link: e.link });
-        out.push({ change: e.change, node: self, link: e.link!, n: def.n, end: actor });
+        // An unlink of the actor's own end with none to take down changes nothing, as the engine's (a leave frees the
+        // turn if the leaver holds it): its event carries no change. The form's own `who` link is the exception: the
+        // world refuses anyone who does not hold it before the form starts, and the rules here do not ask who may.
+        if (e.change === 'unlink' && !ends.includes(actor) && e.link === whoLink) return refuse(i, 'not_linked', { link: e.link });
+        if (e.change === 'link' || ends.includes(actor)) out.push({ change: e.change, node: self, link: e.link!, n: def.n, end });
       }
     } else if (e.change === 'reparent' || e.change === 'create') {
       const to = place(e.into, e.change === 'reparent' ? subject(e.what) : null);
@@ -271,9 +305,10 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
       out.push({ change: 'remove', node });
     } else if (e.change === 'timer') {
-      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0) return refuse(i, 'bad_input', { what: 'malformed_timer' });
+      if (typeof e.form !== 'string' || !Number.isSafeInteger(e.after_us) || e.after_us! <= 0 || (has(e, 'keep_pending') && e.keep_pending !== true)) return refuse(i, 'bad_input', { what: 'malformed_timer' });
       const pending = (Array.isArray(work[self].timers) ? work[self].timers! : []).filter((t) => t && t.form === e.form).map((t) => t.id);
-      done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
+      // `keep_pending`: a timer of this form already pending is kept, and none is set; the event is still written.
+      if (!(e.keep_pending && pending.length)) done.timers.push({ node: self, form: e.form, after_us: e.after_us!, event: done.events.length, ...(pending.length ? { replaces: pending } : {}) });
     } else return refuse(i, 'bad_input', { what: 'unknown_change', change: e.change ?? null });
 
     event = { event: e.event.includes(':') ? e.event : namespace + e.event, node: self, changes: [] };

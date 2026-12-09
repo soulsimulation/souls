@@ -211,21 +211,30 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
         !shown.to_json().contains(KEY),
         "the key never leaves the gateway"
     );
-    // It survives a restart.
+    // It survives a restart. #7138: one gateway writes a folder at a time, as in a real restart. A read hands its
+    // file to that gateway's kept-words writer, so each one has written all it was handed (`settled`) before the
+    // other opens or writes the same file; two writers on one file collide on its pending copy.
+    runtime.settled();
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
     assert_eq!(state(&reopened, &gw, grant), "registered");
+    reopened.settled();
+    drop(reopened);
     assert_eq!(off(&runtime, &gw, grant).get("bell"), Some(&Json::Null));
     assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
+    runtime.settled();
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
     assert_eq!(
         bell_of(&reopened, &gw, grant),
         Json::Null,
         "removal is durable"
     );
+    reopened.settled();
+    drop(reopened);
     // Removed: a kept word rings nothing.
     keep(&runtime, grant, "w1");
     runtime.ring(&gw, grant);
     assert!(runtime.ringing.lock().unwrap().is_empty());
+    runtime.settled();
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -259,6 +268,7 @@ async fn a_kept_word_rings_a_signed_notice_and_the_words_stay_kept() {
         1,
         "words stay until read"
     );
+    runtime.settled();
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -297,6 +307,7 @@ async fn an_unreachable_or_refusing_endpoint_is_a_plain_result_and_words_wait() 
     rung(&runtime).await;
     assert_eq!(state(&runtime, &gw, grant), "unreachable");
     assert_eq!(runtime.store().kept(&grant.to_text()), 3);
+    runtime.settled();
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -325,6 +336,7 @@ async fn notices_never_exceed_the_wake_budget() {
     rung(&runtime).await;
     assert!(got.try_recv().is_err());
     assert_eq!(state(&runtime, &gw, grant), "wake-budget-exhausted");
+    runtime.settled();
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -359,6 +371,8 @@ async fn off_then_on_keeps_the_spent_budget() {
     }
     assert_eq!(count, bell::HOUR, "off then on buys no more notices");
     assert_eq!(state(&reopened, &gw, grant), "wake-budget-exhausted");
+    runtime.settled();
+    reopened.settled();
     std::fs::remove_dir_all(path).unwrap();
 }
 

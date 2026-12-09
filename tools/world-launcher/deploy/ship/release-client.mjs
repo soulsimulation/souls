@@ -15,8 +15,8 @@
 //     from before eden-sync's pull request merged. Prints `client=<version> stamped=0` as its last line.
 //   node release-client.mjs feed --version <release> --origin <https origin> (--port <launcher port> [--base /] | --ssh <target>)
 //     After the health checks. Posts one `release` item through the operator route (/__sim/op/feed-post, as op.mjs
-//     feed-post): the client version, the changelog link (<origin>/changelog#v<release>, the release's id in the feed) and
-//     minClient when SOUL_CLIENT_MIN was raised since the last release. Idempotent: when the feed already holds a release
+//     feed-post): the client the worlds serve (v2/client/release.json's version and minVersion, on the `soul` line;
+//     release-item.mjs, #6352) and the changelog link (<origin>/changelog#v<release>, the release's id in the feed). Idempotent: when the feed already holds a release
 //     item with that link, it posts nothing. --port talks to a launcher on this machine; --ssh runs the same program on
 //     the production host against its live launcher (the route is loopback only). For a release already tagged, run it
 //     from a checkout of v<release> (release.yml feed_only=true).
@@ -24,10 +24,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { problems } from '../../soul/stamp.mjs';
+import { PIN_FILE, releaseItem } from './release-item.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
-const SOUL = 'tools/world-launcher/soul/', MIN_FILE = 'apps/server/src/soul-client-manifest.ts';
-const CLI_LINE = /^const VERSION = "([0-9.]+)";$/m, MIN_LINE = /^export const SOUL_CLIENT_MIN = '([0-9.]+)';$/m;
+const SOUL = 'tools/world-launcher/soul/';
+const CLI_LINE = /^const VERSION = "([0-9.]+)";$/m;
 const argv = process.argv.slice(2), cmd = argv[0];
 const flag = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
 const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -74,12 +75,9 @@ if (cmd === 'stamp' || cmd === 'check') {
 } else {
   const origin = flag('origin');
   if (!/^https:\/\/[^/\s]+$/.test(origin ?? '') || !(flag('port') || flag('ssh'))) fail('feed: --origin https://<host> and --port or --ssh');
-  const client = CLI_LINE.exec(head(`${SOUL}eden.mjs`))?.[1], minNow = MIN_LINE.exec(head(MIN_FILE))?.[1], minLast = MIN_LINE.exec(at(last, MIN_FILE) ?? '')?.[1];
-  if (!client || !minNow) fail(`feed: no client version in ${SOUL}eden.mjs or SOUL_CLIENT_MIN in ${MIN_FILE}`);
-  const raised = minLast !== minNow;
-  // #6072: the version the served client reports (release.sh stamps a minor release 0.140 as 0.140.0), so news and `version` agree.
-  const item = { kind: 'release', version: /^\d+\.\d+$/.test(version) ? `${version}.0` : version, title: `Soul ${version}`, url: `${origin}/changelog#v${version}`,
-    body: `Release ${version} is live. Soul client ${client}.${raised ? ` Clients older than ${minNow} must upgrade: eden upgrade.` : ''}`, ...(raised ? { minClient: minNow } : {}) };
+  // #6352: the client the worlds serve after this release (the pin), not the launcher's client or the release's number
+  const pinAt = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  let item; try { item = releaseItem({ version, origin, pin: pinAt(head(PIN_FILE)), lastPin: pinAt(at(last, PIN_FILE)) }); } catch (e) { fail(`feed: ${e.message}`); }
   // One program, run by node from stdin here (--port) or on the host (--ssh): read the whole feed on loopback; post only
   // when no release item carries this link. argv: <port> <base>.
   const program = `const [port, base] = process.argv.slice(2), root = 'http://127.0.0.1:' + port + base.replace(/\\/$/, ''), item = ${JSON.stringify(item)};

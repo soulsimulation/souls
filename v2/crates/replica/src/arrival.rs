@@ -19,6 +19,26 @@ use std::collections::BTreeMap;
 
 /// The arrival field, on the world's root node: a place's id, or the empty list for none.
 pub const F_ARRIVAL: u64 = 92;
+/// Where the world's host puts new Souls (#6723): `[x, z]` in whole mm on the open ground their bodies are born on
+/// (`world.json`'s arrival place's middle, else its entry), written on the root by the world itself at each start
+/// that finds it differ (`worldd`), never by an edit: a set is refused [`POINT_REFUSED`]. A creator reads it from its
+/// copy to build where Souls arrive. While [`F_ARRIVAL`] names a place, births ring round that place first.
+pub const F_POINT: u64 = 93;
+/// The refusal of an edit that writes [`F_POINT`].
+pub const POINT_REFUSED: &str = "edit.arrival-point";
+
+/// [`F_POINT`]'s value for a point on the open ground, µm: whole mm, `[x, z]`.
+pub fn point_value(at: Vec3) -> Value {
+    let int = |n: i64| {
+        if n < 0 {
+            Value::Nint((-1 - n) as u64)
+        } else {
+            Value::Uint(n as u64)
+        }
+    };
+    Value::Array(vec![int(at.x.div_euclid(1000)), int(at.z.div_euclid(1000))])
+}
+
 /// The refusal of an arrival that names no place of the world.
 pub const UNKNOWN: &str = "edit.arrival-unknown";
 /// The refusal of an arrival whose middle is on ground no walk from the world's entry reaches (a walled pen): Souls
@@ -173,5 +193,27 @@ mod tests {
     fn the_middle_of_far_ends_never_overflows() {
         let far = BTreeMap::from([(OUTLINE, pts(&[(i64::MAX, i64::MAX), (i64::MAX - 2, -1)]))]);
         assert_eq!(middle(&far), Some((i64::MAX - 1, (i64::MAX - 1) / 2)));
+    }
+}
+
+#[cfg(test)]
+mod point_tests {
+    use super::*;
+
+    #[test]
+    fn the_arrival_point_is_whole_mm_and_only_the_world_writes_it() {
+        assert_eq!(
+            point_value(Vec3::new(-40_000_400, 7, 30_000_999)),
+            Value::Array(vec![Value::Nint(40_000), Value::Uint(30_000)])
+        );
+        assert_eq!(
+            crate::fields::world_only(F_POINT).map(|r| r.0),
+            Some(POINT_REFUSED)
+        );
+        assert_eq!(
+            crate::fields::world_only(F_ARRIVAL),
+            None,
+            "the creator names its own arrival place"
+        );
     }
 }

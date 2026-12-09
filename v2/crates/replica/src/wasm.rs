@@ -1123,6 +1123,16 @@ fn held(copy: &Copy, wanted: &BTreeSet<(Id, u64)>) -> Result<BTreeMap<Id, Held>,
         let Value::Map(m) = decode(bytes).map_err(|e| e.to_string())?.value else {
             return Err("a record is a map".into());
         };
+        // A chunk's record (no id, `tree::CHUNK`) continues its node's children: its hashes are walked as theirs.
+        if !m.contains_key(&1) {
+            if let Some(Value::Array(cs)) = m.get(&10) {
+                todo.extend(cs.iter().filter_map(|c| match c {
+                    Value::Bytes(b) => Some(b.clone()),
+                    _ => None,
+                }));
+            }
+            continue;
+        }
         let id = read_id(m.get(&1).ok_or("a record's id")?).map_err(|e| e.to_string())?;
         let kind = match m.get(&2) {
             Some(Value::Text(k)) => k.as_str().to_owned(),
@@ -1372,11 +1382,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) =
+                        fields.keys().find_map(|&f| crate::fields::world_only(f))
+                    {
+                        return Err((code, words.into()));
                     }
                     if kinds
                         .as_ref()
@@ -1427,11 +1436,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     named(*node)?;
                     written = crate::edit::write_size(None, written, to)
@@ -1442,11 +1448,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ok(())
                 }
                 Op::Rows { node, field, rows } => {
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     if *field == crate::edit::DOOR_GEOMETRY || *field == 7 {
                         return Err((

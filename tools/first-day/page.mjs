@@ -10,7 +10,7 @@ export const VIEWPORT = { width: 1280, height: 800 };
 export async function openBrowser({ out, headed = false, profile = null, gpu = 'metal' }) {
   browsersPath();
   const pw = resolvePlaywright();
-  if (!pw) throw new Error('no Playwright (install mars/viewer\'s dependencies: pnpm install --frozen-lockfile)');
+  if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
   const { args } = launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };

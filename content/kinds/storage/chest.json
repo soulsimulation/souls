@@ -236,7 +236,9 @@
     "storage": "storage",
     "trunk": "trunk",
     "coffer": "coffer",
-    "howto_store": "Unlock it if it is locked, open the lid, put things inside, close it and lock it."
+    "howto_store": "Unlock it if it is locked, open the lid, put things inside, close it and lock it.",
+    "lid": "lid",
+    "lock": "lock"
   },
   "card": {
     "text": "card",
@@ -244,6 +246,16 @@
     "synonyms": [
       "trunk",
       "coffer"
+    ],
+    "parts": [
+      {
+        "name": "lid",
+        "at": "lid"
+      },
+      {
+        "name": "lock",
+        "at": "lock"
+      }
     ]
   },
   "howtos": {

@@ -291,18 +291,17 @@ fn a4_an_offer_to_a_hall_of_300_is_one_effect() {
     println!("a4: offer to 300 in the hall: 1 effect, 300 bodies addressed");
 }
 
-/// 0.135 C5: a kind of three roles is offered only when several take its third, as a crew's carry's sides do. A kind
-/// whose three roles one each take (frisbee's) is refused `offer-kind-not-a-pair`, and so is an offer in the third
-/// role. A crew's first accept makes the pair, which starts; each accept after it joins that one activity in the third
-/// role.
+/// 0.135 C5 by its entry's facts (#6373): a crew's carry is offered in its first role; its first accept makes the pair,
+/// which starts (its side needs none); each accept after it joins that one activity in the side, the role with a free
+/// place and the fewest members. A kind of three roles one each take (frisbee's) is offered too: no role is special.
 #[test]
-fn c5_three_roles_are_offered_only_when_several_take_the_third() {
+fn c5_three_roles_are_offered_by_their_entrys_counts() {
     let with = |most: usize| {
-        let mut k = super::pair();
-        let mut side = k.roles[1].clone();
-        side.name = n("test:side");
-        k.roles.push(side);
-        k.most = most;
+        let mut k = super::crew(most);
+        if most == 3 {
+            k.roles[2].link = None;
+            k.roles[2].least = 1;
+        }
         let mut w = world(4, 0xc5);
         let next = w.tree.to_state().next;
         w.acts = crate::activity::Activities::new(
@@ -331,11 +330,20 @@ fn c5_three_roles_are_offered_only_when_several_take_the_third() {
         )
     };
     let mut frisbee = with(3);
-    let r = offer_in(&mut frisbee, "test:first").expect_err("one each take its three roles");
-    assert_eq!(r.name, "offer-kind-not-a-pair");
+    let offer = offer_in(&mut frisbee, "test:first").expect("one each take its three roles");
+    assert_eq!(frisbee.accept(1, offer, 2_000).expect("accepted"), offer);
+    assert!(!frisbee.acts.started(offer), "its third role needs one");
+    assert_eq!(frisbee.accept(2, offer, 2_000).expect("accepted"), offer);
+    assert!(frisbee.acts.started(offer), "it starts with all three held");
+    let roles: Vec<&str> = frisbee
+        .acts
+        .members(offer)
+        .expect("members")
+        .iter()
+        .map(|m| m.role.as_str())
+        .collect();
+    assert_eq!(roles, ["test:first", "test:second", "test:side"]);
     let mut crew = with(6);
-    let r = offer_in(&mut crew, "test:side").expect_err("offered in the role several take");
-    assert_eq!(r.name, "offer-kind-not-a-pair");
     let offer = offer_in(&mut crew, "test:first").expect("a crew's carry offered");
     for who in 1..4 {
         let joined = crew.accept(who, offer, 2_000).expect("accepted");
@@ -363,11 +371,7 @@ fn c5_three_roles_are_offered_only_when_several_take_the_third() {
 /// met, naming the body held and what holds it (the rack trial's crew of four that joined and never started).
 #[test]
 fn c5_a_crew_whose_members_were_held_starts_when_the_last_is_free() {
-    let mut k = super::pair();
-    let mut side = k.roles[1].clone();
-    side.name = n("test:side");
-    k.roles.push(side);
-    k.most = 6;
+    let k = super::crew(6);
     let mut w = world(6, 0xc6);
     let next = w.tree.to_state().next;
     w.acts = crate::activity::Activities::new(
@@ -492,11 +496,7 @@ const S: Micros = 1_000_000;
 
 /// A world of `k` Souls whose pair kind is a crew's: a third role several take, up to `most` members (0.135 C5).
 fn crew_world(k: usize, most: usize, seed: u8) -> World {
-    let mut kind = super::pair();
-    let mut side = kind.roles[1].clone();
-    side.name = n("test:side");
-    kind.roles.push(side);
-    kind.most = most;
+    let kind = super::crew(most);
     let mut w = world(k, seed);
     let next = w.tree.to_state().next;
     w.acts = crate::activity::Activities::new(
@@ -675,4 +675,184 @@ fn nobody_is_held_by_a_lapsed_crew_offer() {
         "the crew that formed carries on"
     );
     assert!(w.acts.offers.open.is_empty() && w.due.is_empty());
+}
+
+/// The pair with a third role, `test:side`, each role taking `places` (its link's `most`, on a kind of thing none of
+/// these activities is under, so nothing is bound) and needing `least` to start (#6373).
+fn three(places: [u64; 3], least: [usize; 3]) -> replica::activity::ActivityKind {
+    let mut k = super::pair();
+    let mut side = k.roles[1].clone();
+    side.name = n("test:side");
+    k.roles.push(side);
+    for ((r, p), l) in k.roles.iter_mut().zip(places).zip(least) {
+        r.link = Some(replica::activity::RoleLink {
+            ty: r.name.clone(),
+            soul: false,
+            on: "test:book".into(),
+            most: Some(p),
+        });
+        r.least = l;
+    }
+    k.most = places.iter().sum::<u64>() as usize;
+    k
+}
+
+fn with_kind(k: replica::activity::ActivityKind, souls: usize, seed: u8) -> World {
+    let mut w = world(souls, seed);
+    let next = w.tree.to_state().next;
+    w.acts = crate::activity::Activities::new(
+        super::header(w.root),
+        super::rules(&w.souls),
+        next,
+        vec![k],
+    );
+    w
+}
+
+/// #6373 A2: a kind of three roles that takes more than three and is no carry (a host, four guests and one helper, all
+/// needed) is offered, accepted and started by its counts alone: each accept takes the role with a free place and the
+/// fewest members, so the helper's one place is taken once and the guests' four the rest; it starts when the helper
+/// is there. On main the third role was a crew's side: every accept after the first took it.
+#[test]
+fn a2_three_roles_of_more_than_three_take_their_places_by_their_counts() {
+    let mut w = with_kind(three([1, 4, 1], [1, 1, 1]), 6, 0xa2);
+    let asked = w.bodies[1..].iter().copied().collect();
+    let offer = w.offer(0, asked, 1_000);
+    assert_eq!(w.accept(1, offer, 2_000).expect("accepted"), offer);
+    assert!(!w.acts.started(offer), "its helper is needed");
+    assert_eq!(
+        w.acts
+            .unstarted_why(offer)
+            .map(|r| r.contains("roles-unfilled")),
+        Some(true)
+    );
+    for who in 2..6 {
+        assert_eq!(
+            w.accept(who, offer, 2_000 + who as Micros)
+                .expect("accepted"),
+            offer
+        );
+        assert!(w.acts.started(offer), "started once the helper came");
+    }
+    let roles: Vec<&str> = w
+        .acts
+        .members(offer)
+        .expect("members")
+        .iter()
+        .map(|m| m.role.as_str())
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            "test:first",
+            "test:second",
+            "test:side",
+            "test:second",
+            "test:second",
+            "test:second"
+        ]
+    );
+    println!("a2: first, second, side, then second three times; started at the side");
+}
+
+/// #6373 A2: a kind whose first role takes several places (the hall panel's four speakers) is only proposed: an offer
+/// of it is refused `offer-kind-proposed-only`, naming that role, and nothing is written.
+#[test]
+fn a2_a_kind_whose_first_role_takes_several_is_refused_as_an_offer() {
+    let mut w = with_kind(three([4, 120, 1], [1, 0, 1]), 3, 0xa3);
+    let before = w.acts.stream.len();
+    let ask = w.ask(0, 1_000);
+    let body = w.bodies[0];
+    let asked = w.bodies[1..].iter().copied().collect();
+    let r = w
+        .acts
+        .offer(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.due,
+            ask,
+            body,
+            &n(PAIR),
+            &n("test:first"),
+            w.root,
+            asked,
+            None,
+        )
+        .expect_err("its first role takes four");
+    assert_eq!(r.name, "offer-kind-proposed-only");
+    assert!(
+        r.detail.contains("test:first, takes 4 places"),
+        "{}",
+        r.detail
+    );
+    assert_eq!(w.acts.stream.len(), before, "nothing written");
+}
+
+/// #6373: members are turned to face the others by their role's `turns`. A pair's two turn as it starts; a crew whose
+/// roles say `turns: false` (hands on a load) turns nobody; with only its first role turning, only that member turns.
+#[test]
+fn a_role_that_does_not_turn_keeps_its_members_facing_as_they_were() {
+    let started_turns = |k: replica::activity::ActivityKind, seed: u8| {
+        let mut w = with_kind(k, 3, seed);
+        let offer = w.offer(0, BTreeSet::from([w.bodies[1]]), 1_000);
+        w.accept(1, offer, 2_000).expect("accepted");
+        assert!(w.acts.started(offer));
+        let turned: Vec<Vec<Id>> = w.acts.turns().into_iter().map(|t| t.bodies).collect();
+        (turned, w.bodies.clone())
+    };
+    let (turned, b) = started_turns(super::pair(), 0x7a);
+    assert_eq!(turned, vec![vec![b[0], b[1]]], "a pair faces each other");
+    let (turned, _) = started_turns(super::crew(6), 0x7b);
+    assert!(
+        turned.is_empty(),
+        "a crew's carriers are not turned: {turned:?}"
+    );
+    let mut k = super::crew(6);
+    k.roles[0].turns = true;
+    let (turned, b) = started_turns(k, 0x7c);
+    assert_eq!(turned, vec![vec![b[0]]], "only the role that turns");
+}
+
+/// #6373: an offer may be made in any role of a kind that is offered (as a pair's second role is on main); the accepts
+/// fill the others by their counts. A crew offered from its side: the first accept takes the first role, the pair waits
+/// for the second (needed to start), and the next accept takes it and starts the crew.
+#[test]
+fn an_offer_in_a_later_role_is_filled_by_the_accepts() {
+    let mut w = with_kind(super::crew(6), 4, 0xa4);
+    let ask = w.ask(0, 1_000);
+    let body = w.bodies[0];
+    let asked = w.bodies[1..].iter().copied().collect();
+    let offer = w
+        .acts
+        .offer(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.due,
+            ask,
+            body,
+            &n(PAIR),
+            &n("test:side"),
+            w.root,
+            asked,
+            None,
+        )
+        .expect("offered from its side");
+    assert_eq!(
+        w.acts
+            .offered_roles(offer)
+            .map(|r| r.map(|n| n.as_str().to_owned())),
+        Some(["test:side".to_owned(), "test:first".to_owned()])
+    );
+    w.accept(1, offer, 2_000).expect("accepted");
+    assert!(!w.acts.started(offer), "its second role is needed");
+    w.accept(2, offer, 2_100).expect("accepted");
+    assert!(w.acts.started(offer), "started once the second came");
+    let roles: Vec<&str> = w
+        .acts
+        .members(offer)
+        .expect("members")
+        .iter()
+        .map(|m| m.role.as_str())
+        .collect();
+    assert_eq!(roles, ["test:side", "test:first", "test:second"]);
 }

@@ -505,6 +505,8 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
           "b":{"steps":[{"step":"wait","us":1}]},
           "no_link":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"link","link":"friend","from":"actor"}]},
           "no_form":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"zz","after_us":5}]},
+          "kept":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"b","after_us":5,"keep_pending":true}]},
+          "bad_keep":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"b","after_us":5,"keep_pending":1}]},
           "over":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"level","to":101,"rate":0}]},
           "too_many":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"count","to":10}]},
           "down":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"reparent","what":"this","into":"here"}]},
@@ -533,16 +535,19 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
             Effect::Link {
                 ty: name("t:user"),
                 soul: true,
-                most: Some(2)
+                most: Some(2),
+                next: None
             },
             Effect::Unlink {
                 ty: name("souls:owns"),
                 soul: true,
-                all: true
+                all: true,
+                to: None
             },
             Effect::Timer {
                 form: name("t:b"),
-                after: 5
+                after: 5,
+                keep: false
             },
             Effect::Timed {
                 field: 1,
@@ -568,6 +573,16 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
     assert_eq!(refused("a"), "arg-missing");
     assert_eq!(refused("no_link"), "link-unknown");
     assert_eq!(refused("no_form"), "form-unknown");
+    assert_eq!(refused("bad_keep"), "effect-malformed");
+    assert_eq!(
+        bind_effects(&entry, "kept").expect("binds"),
+        vec![Effect::Timer {
+            form: name("t:b"),
+            after: 5,
+            keep: true
+        }],
+        "#6372: keep_pending keeps a pending timer"
+    );
     assert_eq!(refused("over"), "out-of-range");
     assert_eq!(refused("too_many"), "out-of-range");
     assert_eq!(refused("down"), "no-slot-here");
@@ -885,4 +900,201 @@ fn a_stocks_take_is_a_make_then_its_count_by_minus_one() {
     assert_ne!(pinned, entry, "the take's create is pinned");
     let take = bind_effects(&pinned, "take").expect("binds");
     assert_eq!(take[1], Effect::Add { field: 28, by: -1 }, "{take:?}");
+}
+
+/// #6520: a run that makes things where its body stands asks for their places when its steps are done, waits for them
+/// under its own deadline, and lands its effect with them in hand; a refusal or a passed deadline ends it with no
+/// effect.
+mod places {
+    use super::*;
+    use replica::host::{Made, MakePlan};
+    use std::cell::RefCell;
+
+    struct Placing {
+        fake: Fake,
+        plan: MakePlan,
+        asked: RefCell<Vec<(usize, Vec<Name>)>>,
+    }
+
+    impl Host for Placing {
+        fn now(&self) -> Micros {
+            self.fake.now()
+        }
+        fn body(&self) -> Id {
+            self.fake.body()
+        }
+        fn read(&self, n: Id) -> Option<Seen> {
+            self.fake.read(n)
+        }
+        fn ask(&self, q: &Ask) -> Option<Answer> {
+            self.fake.ask(q)
+        }
+        fn plan_makes(&self, step: usize, kinds: &[Name]) -> MakePlan {
+            self.asked.borrow_mut().push((step, kinds.to_vec()));
+            self.plan.clone()
+        }
+        fn set_timer(&mut self, after: Micros, n: Name) -> Id {
+            self.fake.set_timer(after, n)
+        }
+        fn clear_timer(&mut self, id: Id) {
+            self.fake.clear_timer(id);
+        }
+        fn draw(&mut self) -> u64 {
+            self.fake.draw()
+        }
+        fn control(&mut self, input: ControllerInput) {
+            self.fake.control(input);
+        }
+        fn cross(&mut self, id: Id, speed: i64) {
+            self.fake.cross(id, speed);
+        }
+        fn emit(&mut self, c: Vec<Change>, e: Option<Event>) -> Result<(), Refusal> {
+            self.fake.emit(c, e)
+        }
+    }
+
+    fn piece() -> Name {
+        Name::new("test:piece").unwrap()
+    }
+
+    /// A run of one pause that makes two pieces here, its pause over: it now waits for their places.
+    fn waiting() -> (Runner, Placing) {
+        let mut host = Placing {
+            fake: Fake::default(),
+            plan: MakePlan::Pending,
+            asked: RefCell::default(),
+        };
+        let mut runner = Runner::new(vec![Step::Wait(1_000)], node(), Limits::default());
+        runner.makes(vec![piece(), piece()]);
+        assert!(matches!(runner.wake(&mut host, Woke::Start), Next::Sleep));
+        let (pause, _, _) = host.fake.only();
+        // Fired: the world takes it off its list.
+        host.fake.timers.remove(&pause);
+        assert!(matches!(
+            runner.wake(&mut host, Woke::Timer(pause)),
+            Next::Planning
+        ));
+        assert!(!runner.take_effect(), "no effect before the places");
+        assert_eq!(runner.placing(), Some(1), "waits past its last step");
+        assert_eq!(
+            host.asked.borrow().clone(),
+            vec![(1, vec![piece(), piece()])],
+            "asked once, for both, in order"
+        );
+        let (_, due, name) = host.fake.only();
+        assert_eq!(name, "souls:form-deadline", "the wait has a deadline");
+        assert_eq!(due, Limits::default().step_move);
+        (runner, host)
+    }
+
+    /// A run whose last step is a hand step (a move, whose contact is otherwise the effect's instant) that makes pieces
+    /// here: the contact lands nothing; after the move the run waits for the places, and lands them all at once.
+    #[test]
+    fn a_hand_steps_contact_lands_nothing_when_the_run_makes_here() {
+        let mut host = Placing {
+            fake: Fake::default(),
+            plan: MakePlan::Pending,
+            asked: RefCell::default(),
+        };
+        let slide = Step::Move {
+            name: Name::new("slide").unwrap(),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        for last in [slide, Step::Hand] {
+            let hand = last == Step::Hand;
+            let mut runner = Runner::new(vec![last], node(), Limits::default());
+            runner.makes(vec![piece()]);
+            let next = runner.wake(&mut host, Woke::Start);
+            if !hand {
+                assert!(matches!(next, Next::Move { .. }), "a move");
+                runner.wake(&mut host, Woke::Contact);
+                assert!(!runner.take_effect(), "no effect at the contact");
+                let next = runner.wake(&mut host, Woke::Moved(Name::new("done").unwrap()));
+                assert!(matches!(next, Next::Planning), "waits for its places");
+            } else {
+                assert!(
+                    matches!(next, Next::Planning),
+                    "a bare hand step waits for its places"
+                );
+            }
+            assert!(!runner.take_effect(), "no effect before the places");
+            assert_eq!(runner.placing(), Some(1));
+            host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap());
+            assert_eq!(
+                ended(&runner.wake(&mut host, Woke::Planning)),
+                Some("setdown.no-room")
+            );
+            assert!(!runner.take_effect(), "refused: no effect");
+            host.plan = MakePlan::Pending;
+            host.fake.timers.clear();
+        }
+    }
+
+    #[test]
+    fn the_places_in_hand_land_the_effect() {
+        let (mut runner, mut host) = waiting();
+        assert!(matches!(
+            runner.wake(&mut host, Woke::Planning),
+            Next::Planning
+        ));
+        assert_eq!(host.fake.next, 2, "waiting again sets no second deadline");
+        let made = |n| Made {
+            node: fixture(n),
+            kind: piece(),
+            parent: fixture(0),
+            pose: replica::pose::Pose {
+                frame: replica::pose::Frame {
+                    node: fixture(0),
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: replica::pose::Quat::IDENTITY,
+                support: replica::pose::Support::Surface {
+                    surface: fixture(0),
+                    height: 0,
+                },
+            },
+            fields: BTreeMap::new(),
+        };
+        host.plan = MakePlan::Places(vec![made(50), made(51)]);
+        assert_eq!(ended(&runner.wake(&mut host, Woke::Planning)), Some("done"));
+        assert!(runner.take_effect(), "the effect lands");
+        assert_eq!(runner.take_places(), vec![made(50), made(51)]);
+        assert!(host.fake.timers.is_empty(), "the deadline is cleared");
+    }
+
+    #[test]
+    fn a_refusal_ends_the_run_by_its_name_with_no_effect() {
+        let (mut runner, mut host) = waiting();
+        host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap());
+        assert_eq!(
+            ended(&runner.wake(&mut host, Woke::Planning)),
+            Some("setdown.no-room")
+        );
+        assert!(!runner.take_effect(), "nothing lands");
+    }
+
+    #[test]
+    fn a_wait_past_its_deadline_ends_the_run_with_no_effect() {
+        let (mut runner, mut host) = waiting();
+        let (deadline, _, _) = host.fake.only();
+        assert_eq!(
+            ended(&runner.wake(&mut host, Woke::Timer(deadline))),
+            Some("deadline-passed")
+        );
+        assert!(!runner.take_effect(), "nothing lands");
+        assert!(matches!(
+            runner.wake(&mut host, Woke::Planning),
+            Next::Sleep
+        ));
+    }
+
+    #[test]
+    fn a_leave_while_waiting_ends_the_run_left_with_no_effect() {
+        let (mut runner, mut host) = waiting();
+        assert_eq!(ended(&runner.wake(&mut host, Woke::Leave)), Some("left"));
+        assert!(!runner.take_effect(), "nothing lands");
+    }
 }

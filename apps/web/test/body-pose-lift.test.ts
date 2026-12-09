@@ -75,3 +75,10 @@ test('records without a lift, and odd lifts, change nothing',()=>{
   assert.equal(out.a,e);
  }
 });
+
+test('#5979: the take\'s inSeat, not the activity\'s name, says the pose is at the seat',()=>{
+ const body={family:'floater',poseLift:1.2},at=(activity:string,inSeat:boolean)=>recorded.groundPoses({a:{p:[0,1.4,0],activity,state:{inSeat}}},{a:{body}}).a!.p[1];
+ assert.equal(at('sit',true),1.4);                          // in the seat: the pose is the seat's
+ assert.ok(Math.abs(at('sit',false)-0.2)<1e-9);            // a sit drawn before contact: the world still holds it at its hover
+ assert.equal(at('eat',true),1.4);                          // a seated gesture is still in the seat
+});

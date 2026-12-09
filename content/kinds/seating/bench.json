@@ -88,6 +88,6 @@
       "tags": ["prop", "street", "seat", "bench", "furniture", "park"]
     }
   },
-  "text": { "card": "A wooden bench with room for two to sit side by side.", "seating": "seating", "rest": "rest" },
-  "card": { "text": "card", "category": "seating", "synonyms": ["rest"] }
+  "text": { "card": "A wooden bench with room for two to sit side by side.", "seating": "seating", "rest": "rest", "park_bench": "park bench", "seat": "seat" },
+  "card": { "text": "card", "category": "seating", "synonyms": ["park_bench", "seat", "rest"] }
 }

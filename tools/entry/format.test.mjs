@@ -53,6 +53,56 @@ test('A2: a float, a duration in ticks, a field without a number or an audience,
   refused(v, 'state.water.default', 'link');
 });
 
+test('#6372: a timer effect may keep a pending timer with keep_pending: true, and nothing else', () => {
+  const planter = load('content/kinds/garden/planter.json');
+  assert.deepEqual(F.validateEntry(planter), []);
+  const i = planter.forms.water.effects.findIndex(e => e.change === 'timer');
+  for (const bad of [false, 1, 'yes']) {
+    const e = copy(planter); e.forms.water.effects[i].keep_pending = bad;
+    refused(e, `forms.water.effects.${i}.keep_pending`, 'true');
+  }
+});
+
+test('#6485: a link may go to the next holder of a role ({"next": <role>}), from the same end as the link', () => {
+  const table = load('content/kinds/games/card_table.json');
+  assert.deepEqual(F.validateEntry(table), []);
+  const i = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const p = `forms.play_card.effects.${i}.from`;
+  const e1 = copy(table); e1.forms.play_card.effects[i].from = {next: 'nobody'}; refused(e1, `${p}.next`, 'role');
+  const e2 = copy(table); e2.forms.play_card.effects[i].from = {next: 'now'}; refused(e2, `${p}.next`, 'role');
+  const e3 = copy(table); e3.forms.play_card.effects[i].from = {next: 'player', after: 1}; refused(e3, `${p}.after`, '');
+  const e4 = copy(table); e4.links.turn.from = 'body'; refused(e4, `${p}.next`, 'same end');
+  const e5 = copy(table); e5.forms.play_card.effects[i - 1].from = {next: 'player'}; refused(e5, `forms.play_card.effects.${i - 1}.from`, 'actor');
+});
+
+test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <role>}}): a turn handed on as its holder leaves', () => {
+  const table = load('content/kinds/games/card_table.json');
+  const i = table.forms.leave.effects.findIndex(e => e.to);
+  assert.deepEqual(table.forms.leave.effects[i].to, {next: 'player'});
+  const p = `forms.leave.effects.${i}`;
+  const e1 = copy(table); e1.forms.leave.effects[i].to = {next: 'nobody'}; refused(e1, `${p}.to.next`, 'role');
+  const e2 = copy(table); e2.forms.leave.effects[i].to = 'player'; refused(e2, `${p}.to`, 'next');
+  const e3 = copy(table); e3.forms.leave.effects[i].from = 'all'; refused(e3, `${p}.from`, 'actor');
+  const e4 = copy(table); e4.links.turn.from = 'body'; refused(e4, `${p}.to.next`, 'same end');
+  const j = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
+});
+
+test('#7028: a pass on (unlink with to: {next: <role>}) after the role\'s own unlink is refused: it would find no next holder', () => {
+  for (const path of ['content/kinds/games/card_table.json', 'packages/form-rules/cases/kinds/test/story_circle.json']) {
+    const entry = load(path);
+    assert.deepEqual(F.validateEntry(entry), [], path);
+    const fx = entry.forms.leave.effects;
+    const i = fx.findIndex(e => e.to);
+    const j = fx.findIndex(e => e.change === 'unlink' && e.link === fx[i].to.next);
+    assert.ok(i >= 0 && j > i, `${path}: the pass comes before the role's own unlink`);
+    const swapped = copy(entry);
+    const s = swapped.forms.leave.effects;
+    [s[i], s[j]] = [s[j], s[i]];
+    refused(swapped, `forms.leave.effects.${j}.to.next`, 'pass-after-role-unlink');
+  }
+});
+
 test('A3: reordering a file\'s keys does not change the hash; changing a form does', () => {
   const kettle = load(ENTRIES[0]);
   const reverse = v => Array.isArray(v) ? v.map(reverse) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reverse(x)])) : v;
@@ -70,18 +120,22 @@ test('A3: reordering a file\'s keys does not change the hash; changing a form do
   assert.notEqual(hash(looks).beside, hash(kettle).beside);
 });
 
+// The old engine's Soul catalog names (its verbs, place verbs and contract tag), fixed: that engine is leaving and its
+// catalog no longer changes.
+const OLD_CATALOG_NAMES = ['bow', 'cheer', 'clap', 'dance', 'east', 'gather', 'hang-out', 'jog', 'jump', 'jumping-jacks', 'lie',
+  'nap', 'nod', 'point', 'pushups', 'rest', 'run', 'shake-head', 'sit-ground', 'situps', 'soul-catalog/1', 'stand', 'stretch',
+  'stroll', 'walk', 'walk-to', 'wander', 'wave', 'yoga'];
+
 // Today's engine's own names, read from its sources so that the list cannot fall behind them.
 function todaysNames() {
-  const schemas = read('packages/world-compiler/src/schemas.ts'), catalog = read('apps/server/src/edge/catalog/catalog.ts');
+  const schemas = read('packages/world-compiler/src/schemas.ts');
   const block = (src, start) => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n});', i)); };
   const names = new Set();
   for (const m of block(schemas, 'export const defSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const componentsSchema').matchAll(/^ {2}([a-zA-Z]+):/gm)) names.add(m[1]);
   for (const m of block(schemas, 'export const actionSchema').matchAll(/^ {2}([a-zA-Z]+):|op: z\.literal\('([a-z]+)'\)/gm)) names.add(m[1] ?? m[2]);
-  for (const m of catalog.matchAll(/\['([a-z-]+)', '/g)) names.add(m[1]);
-  for (const m of /PLACE_VERBS = \[([^\]]+)\]/.exec(catalog)[1].matchAll(/'([a-z-]+)'/g)) names.add(m[1]);
+  for (const n of OLD_CATALOG_NAMES) names.add(n);
   names.add(/DEF_SCHEMA = '([^']+)'/.exec(schemas)[1]);
-  names.add(/CATALOG_CONTRACT = '([^']+)'/.exec(catalog)[1]);
   return names;
 }
 
@@ -194,6 +248,17 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
   }
 });
 
+test('#6929: a form may say it ends its activity (`ends`, the words of why, by key); a wrong key or a kind with no roles is refused', () => {
+  const floor = load('content/kinds/together/dance_floor.json');
+  assert.equal(floor.forms.stop_the_music.ends, 'the_music_stopped');
+  assert.ok(floor.text.the_music_stopped);
+  const unknown = copy(floor); unknown.forms.stop_the_music.ends = 'quiet';
+  refused(unknown, 'forms.stop_the_music.ends', 'text table');
+  const kettle = load('content/kinds/kitchen/kettle.json'), form = Object.keys(kettle.forms)[0];
+  const lone = copy(kettle); lone.forms[form].ends = 'card'; lone.text.card ??= 'A kettle.';
+  refused(lone, `forms.${form}.ends`, 'roles are its links');
+});
+
 test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {
   const floor = load('content/kinds/together/dance_floor.json'), chess = load('content/kinds/games/chess_table.json');
   assert.deepEqual(floor.roles.dancer.part, {act: 'dance', while: {field: 'playing', is: true}, on_beat: true});
@@ -216,4 +281,22 @@ test('#6592: a role may say `open` and `part`; a wrong shape of either is refuse
   refused(offBeat, 'roles.dancer.part.on_beat', 'true, or left out');
   const unknown = copy(chess); unknown.roles.white.opens = true;
   refused(unknown, 'roles.white.opens', 'unknown key');
+});
+
+test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry\'s roles do not turn', () => {
+  const carry = load('content/kinds/construction/carry.json');
+  for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].turns, false, r);
+  assert.deepEqual(F.validateEntry(carry), []);
+  const two = copy(carry); two.roles.side.least = 2;
+  assert.deepEqual(F.validateEntry(two), []);
+  const none = copy(carry); none.roles.front.least = 0; none.roles.front.turns = undefined;
+  assert.deepEqual(F.validateEntry(none), []);
+  const half = copy(carry); half.roles.side.least = 1.5;
+  refused(half, 'roles.side.least', 'a whole number');
+  const below = copy(carry); below.roles.side.least = -1;
+  refused(below, 'roles.side.least', 'a whole number');
+  const over = copy(carry); over.roles.front.least = 2;
+  refused(over, 'roles.front.least', 'at most the role\'s places');
+  const yes = copy(carry); yes.roles.side.turns = true;
+  refused(yes, 'roles.side.turns', 'false, or left out');
 });

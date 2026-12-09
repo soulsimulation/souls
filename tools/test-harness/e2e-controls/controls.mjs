@@ -11,13 +11,14 @@
 // A world fails on any failed step, any console error on the page's own origin, or any 4xx/5xx answered by the page's own
 // origin (ALLOW below is the only exception). Per world: <out>/<slug>/verdict.json and one screenshot per step;
 // <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
-// Playwright comes from mars/viewer (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
+// Playwright comes from apps/web (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
 // eyes' hardware GL launch; unset, Playwright's own Chromium, headless.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
+import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -70,12 +71,47 @@ export async function settleMisses(held, reads, { nowDay = Infinity, eventful })
   return out;
 }
 
-/** The site-level probes Sign in depends on: [{name, method, path, want}]. */
+/** #6555: what a served asset manifest must not hold: a key named sourcePath or localPath, or a string value that
+ *  starts with `/` or `~` (a folder path). Names what was found, never the value. */
+export function manifestPathFindings(value) {
+  const out = new Set();
+  const visit = (v) => {
+    if (typeof v === 'string') { if (/^[/~]/.test(v)) out.add('a string value that is a folder path'); }
+    else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (k === 'sourcePath' || k === 'localPath') out.add(`key ${k}`); visit(x); }
+  };
+  visit(value);
+  return [...out];
+}
+
+/** The site-level probes Sign in depends on: [{name, method, path, want, body?}]. `body(json)` → findings; any fails. */
 export const siteProbes = (slugs) => [
   { name: 'view-token without a token', method: 'POST', path: '/v1/account/view-token', want: 401 },
-  { name: 'static asset manifest', method: 'GET', path: '/mars-assets/static-manifest.json', want: 200 },
+  { name: 'static asset manifest', method: 'GET', path: '/mars-assets/static-manifest.json', want: 200, body: manifestPathFindings },
+  { name: 'campus asset manifest', method: 'GET', path: '/mars-assets/campus-manifest.json', want: 200, body: manifestPathFindings },
   ...slugs.map((s) => ({ name: `${s} /v1/me unauthenticated`, method: 'GET', path: `/w/${s}/v1/me`, want: 401 })),
 ];
+
+/** #6353: the feed's release items whose changelog link names no entry on the changelog page, by id and title. The net
+ *  for the feed's own rule (feed.mjs shippedFrom), so a release only warns on it. */
+export function feedGaps(items, changelogHtml) {
+  const anchors = changelogAnchors(changelogHtml), releases = items.filter((i) => i?.kind === 'release');
+  return { releases: releases.length, missing: releases.filter((i) => { const v = releaseAnchor(i); return v && !anchors.has(v); }).map((i) => `${i.id} ${i.title}`) };
+}
+export const feedLine = ({ releases, missing }) => `feed: ${releases} release items, ${missing.length} without a changelog entry${missing.length ? `: ${missing.join(', ')}` : ''}`;
+
+/** The whole feed (following `next`) and the changelog page, read from `origin`: feedGaps of the two. */
+export async function readFeedGaps(origin, get = fetch) {
+  const items = [];
+  for (let after = '', n = 0; n < 50; n++) {
+    const d = await get(`${origin}/v1/feed?limit=100${after ? `&after=${after}` : ''}`).then((r) => (r.ok ? r.json() : Promise.reject(Error(`feed ${r.status}`))));
+    items.push(...(d.items ?? []));
+    if (!d.items?.length || !d.next || d.next === after) break;
+    after = d.next;
+  }
+  const html = await get(`${origin}/changelog`, { headers: { accept: 'text/html' } }).then((r) => (r.ok ? r.text() : Promise.reject(Error(`changelog ${r.status}`))));
+  return feedGaps(items, html);
+}
 
 /** Errors as printed: numbered paths collapsed (`/bundles/N/index` once, with a count), and a console "Failed to load
  *  resource" dropped where its response is already listed. verdict.json keeps every error as seen. */
@@ -96,10 +132,34 @@ export const SKIPPED_AFTER_LOAD = 'skipped-after-load-failure';
  *  world with this one line instead, so the release owner can tell a runner fault from a code fault. */
 export const GL_LOST = 'the GPU runner lost the WebGL context';
 export const SKIPPED_AFTER_GL_LOST = 'skipped-after-webgl-context-lost';
-/** Calls `onLost` when any page of the Playwright context `ctx` loses a WebGL context on a connected canvas. */
+/** #7106: a page may release a context itself (`WEBGL_lose_context.loseContext()`, as three's forceContextLoss and the
+ *  arrival light's end do, on a canvas still in the page). Chromium then fires the same `webglcontextlost` as for a GPU
+ *  fault, so from the day this check began watching (#6319) every world "lost" its context as its arrival light ended. An init script (runs in the page, so
+ *  self-contained): it notes each canvas whose context the page released, and calls `__controlsGlLost` only for a loss
+ *  the page did not ask for on a connected canvas. `g` is the page's global (a stand-in in the tests). */
+export function glLossWatch(g = globalThis) {
+  const released = new WeakSet(), wrapped = new WeakSet();
+  for (const P of [g.WebGLRenderingContext?.prototype, g.WebGL2RenderingContext?.prototype]) {
+    if (!P) continue;
+    const get = P.getExtension;
+    P.getExtension = function (name) {
+      const ext = get.call(this, name), canvas = this.canvas;
+      if (ext && String(name).toLowerCase() === 'webgl_lose_context' && !wrapped.has(ext)) {
+        wrapped.add(ext);
+        const lose = ext.loseContext;
+        ext.loseContext = function () { released.add(canvas); return lose.call(this); };
+      }
+      return ext;
+    };
+  }
+  g.addEventListener('webglcontextrestored', (e) => released.delete(e.target), true);
+  g.addEventListener('webglcontextlost', (e) => { if (e.target?.isConnected && !released.has(e.target)) g.__controlsGlLost?.(); }, true);
+}
+/** Calls `onLost` when any page of the Playwright context `ctx` loses a WebGL context on a connected canvas that the page
+ *  did not release itself (glLossWatch). */
 export async function watchGlLoss(ctx, onLost) {
   await ctx.exposeBinding('__controlsGlLost', () => onLost());
-  await ctx.addInitScript(() => addEventListener('webglcontextlost', (e) => { if (e.target?.isConnected) globalThis.__controlsGlLost?.(); }, true));
+  await ctx.addInitScript(glLossWatch);
 }
 
 /** A world's verdict from its steps and the errors seen on its own origin. Steps skipped after a failed load are named
@@ -157,12 +217,14 @@ async function movedSlugs(origin) {
   return out;
 }
 
-async function probeSite(origin, slugs) {
+export async function probeSite(origin, slugs) {
   const res = [];
   for (const p of siteProbes(slugs)) {
-    const status = await fetch(origin + p.path, { method: p.method, headers: p.method === 'POST' ? { 'content-type': 'application/json' } : {}, body: p.method === 'POST' ? '{}' : undefined })
-      .then((r) => r.status).catch(() => 0);
-    res.push({ ...p, status, ok: status === p.want });
+    const { status, findings } = await fetch(origin + p.path, { method: p.method, headers: p.method === 'POST' ? { 'content-type': 'application/json' } : {}, body: p.method === 'POST' ? '{}' : undefined })
+      .then(async (r) => ({ status: r.status, findings: p.body && r.status === p.want ? await r.json().then(p.body, () => ['not JSON']) : [] }))
+      .catch(() => ({ status: 0, findings: [] }));
+    const { body: _, ...row } = p;
+    res.push({ ...row, status, ...(findings.length ? { findings } : {}), ok: status === p.want && !findings.length });
   }
   return res;
 }
@@ -424,7 +486,11 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(out, { recursive: true });
   console.log(`controls: ${origin}, ${slugs.length} world(s): ${slugs.join(' ')}; out ${out}`);
   const site = await probeSite(origin, slugs);
-  for (const p of site) console.log(`[site] ${p.ok ? 'ok  ' : 'FAIL'} ${p.method} ${p.path} -> ${p.status} (want ${p.want})`);
+  for (const p of site) console.log(`[site] ${p.ok ? 'ok  ' : 'FAIL'} ${p.method} ${p.path} -> ${p.status} (want ${p.want})${p.findings ? `: ${p.findings.join(', ')}` : ''}`);
+  // #6353: a warning, never a failure: a served release item without a changelog entry announces a release that never shipped
+  const feed = await readFeedGaps(origin).catch((e) => ({ error: String(e?.message ?? e) }));
+  console.log(feed.error ? `feed: not read (${feed.error})` : feedLine(feed));
+  if (process.env.GITHUB_ACTIONS && feed.missing?.length) console.log(`::warning::${feedLine(feed)}`);
   const browser = await chromium().launch(process.env.SHIP_GPU ? launchOptions([]) : { headless: true });
   const worlds = [], queue = [...slugs];
   await Promise.all(Array.from({ length: Math.min(concurrency, slugs.length) }, async () => {
@@ -436,7 +502,7 @@ export async function main(argv = process.argv.slice(2)) {
   await browser.close().catch(() => {});
   worlds.sort((a, b) => slugs.indexOf(a.slug) - slugs.indexOf(b.slug));
   const ok = site.every((p) => p.ok) && worlds.every((w) => w.ok);
-  const summary = { origin, at: new Date().toISOString(), ok, site, worlds: worlds.map(({ slug, ok: wok, failures }) => ({ slug, ok: wok, failures })) };
+  const summary = { origin, at: new Date().toISOString(), ok, site, feed, worlds: worlds.map(({ slug, ok: wok, failures }) => ({ slug, ok: wok, failures })) };
   writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1) + '\n');
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);

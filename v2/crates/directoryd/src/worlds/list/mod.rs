@@ -29,7 +29,9 @@
 //!    folders. The files are read at most every [`SOULS_EVERY`] seconds, outside the directory's lock, so the list
 //!    still asks no world anything. A world with no such file here (on another machine, never started, or the
 //!    variable unset), or one written more than [`SOULS_FRESH`] seconds ago (not running here now), lists
-//!    `souls: null`. The home page's card shows it.
+//!    `souls: null`. The home page's card shows it. `activities` beside it (#6808) is read from the same file under the
+//!    same rule: the started joint activities with two or more members in the world's public copy (worldd's stream
+//!    writer counts them every 10 s of world time); `activities: null` when the file does not say or is not fresh.
 //! 10. **A create ends** (27 Nov). A create the placement has not finished within [`PLACE_WITHIN`] of its `made` is
 //!     asked of the placement once more ([`Start::probe`]): placed, its row is ready; not placed, it ends, its row
 //!     taken off the list and its name record removed, and its click is answered `create-failed`. Every create checks
@@ -39,8 +41,11 @@
 //!     the row itself was removed and a second probe still finds no placement. The probe reads this machine's placement
 //!     folder: rule 10 assumes the one directory, on the machine that places (today's production). A directory on
 //!     another machine over a shared store ends other machines' unplaced creates.
+//! 11. **The machine's room** (#5491). A new create the machine cannot hold is refused `world-limit-machine`, for
+//!     every account, site owners too: the directory reads its own slice's live numbers at that moment ([`fit`]).
 
 pub mod archive;
+pub mod fit;
 pub mod handoff;
 pub mod http;
 mod placement;
@@ -262,7 +267,10 @@ pub struct Worlds<S: Store> {
     starter: Starter,
     /// Rule 9: the folder of this machine's world folders, and the counts read from it: when (seconds) and by folder.
     pub souls_root: Option<PathBuf>,
-    souls_read: Mutex<(u64, BTreeMap<String, Option<u64>>)>,
+    counts_read: Mutex<(u64, BTreeMap<String, Counts>)>,
+    /// Rule 11: what one more world is counted at, and the slice whose numbers are read (`None`: not checked).
+    pub fit: fit::Fit,
+    pub slice: Option<PathBuf>,
 }
 
 /// A world's folder name from its row: `<lineage hex>-<zone scope hex>-<zone counter>` (`worldd serve`'s).
@@ -272,17 +280,31 @@ fn folder_of(row: &Json) -> Option<String> {
     Some(format!("{lineage}-{scope}-{counter}"))
 }
 
-/// The Souls a world's `health.json` says are embodied in it (rule 9), if it says and was written within
-/// [`SOULS_FRESH`] seconds of `now`: an older file is a world not running here (asleep, stopped or moved away), whose
-/// count may no longer hold.
-fn souls_in(root: &Path, folder: &str, now: u64) -> Option<u64> {
-    let text = std::fs::read(root.join(folder).join("health.json")).ok()?;
-    let health = serde_json::from_slice::<Json>(&text).ok()?;
-    let at = health.get("at_unix_ms")?.as_u64()? / 1000;
-    if at.saturating_add(SOULS_FRESH) < now {
-        return None;
-    }
-    health.get("souls")?.as_u64()
+/// What a world's `health.json` counts (rule 9): the Souls embodied in it and its started joint activities, each
+/// none when the file does not say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub souls: Option<u64>,
+    pub activities: Option<u64>,
+}
+
+/// What a world's `health.json` counts (rule 9), if it was written within [`SOULS_FRESH`] seconds of `now`: an older
+/// file is a world not running here (asleep, stopped or moved away), whose counts may no longer hold.
+fn counts_in(root: &Path, folder: &str, now: u64) -> Counts {
+    (|| {
+        let text = std::fs::read(root.join(folder).join("health.json")).ok()?;
+        let health = serde_json::from_slice::<Json>(&text).ok()?;
+        let at = health.get("at_unix_ms")?.as_u64()? / 1000;
+        if at.saturating_add(SOULS_FRESH) < now {
+            return None;
+        }
+        let n = |k: &str| health.get(k).and_then(Json::as_u64);
+        Some(Counts {
+            souls: n("souls"),
+            activities: n("activities"),
+        })
+    })()
+    .unwrap_or_default()
 }
 
 fn row_creator(row: &Json) -> Option<&str> {
@@ -304,28 +326,30 @@ impl<S: Store> Worlds<S> {
             site_owners: Default::default(),
             starter,
             souls_root: None,
-            souls_read: Mutex::new((0, BTreeMap::new())),
+            counts_read: Mutex::new((0, BTreeMap::new())),
+            fit: fit::Fit::default(),
+            slice: None,
         }
     }
 
-    /// Rule 9: each folder's Souls, read again once [`SOULS_EVERY`] seconds have passed since the last read, or the
+    /// Rule 9: each folder's counts, read again once [`SOULS_EVERY`] seconds have passed since the last read, or the
     /// clock went back past it (a folder not read before is read now).
-    fn souls_of(&self, folders: &[String], now: u64) -> BTreeMap<String, Option<u64>> {
+    fn counts_of(&self, folders: &[String], now: u64) -> BTreeMap<String, Counts> {
         let Some(root) = &self.souls_root else {
             return BTreeMap::new();
         };
-        let mut read = self.souls_read.lock().unwrap_or_else(|e| e.into_inner());
+        let mut read = self.counts_read.lock().unwrap_or_else(|e| e.into_inner());
         if now < read.0 || now - read.0 >= SOULS_EVERY {
             *read = (now, BTreeMap::new());
         }
         for f in folders {
             if !read.1.contains_key(f) {
-                read.1.insert(f.clone(), souls_in(root, f, now));
+                read.1.insert(f.clone(), counts_in(root, f, now));
             }
         }
         folders
             .iter()
-            .map(|f| (f.clone(), read.1.get(f).copied().flatten()))
+            .map(|f| (f.clone(), read.1.get(f).copied().unwrap_or_default()))
             .collect()
     }
 
@@ -532,12 +556,15 @@ impl<S: Store> Worlds<S> {
             }
         }
         drop(inner);
-        // Rule 9: the Souls in each world now, read outside the directory's lock.
+        // Rule 9: the Souls and the joint activities in each world now, read outside the directory's lock.
         let folders: Vec<String> = rows.iter().filter_map(folder_of).collect();
-        let souls = self.souls_of(&folders, crate::accounts::serve::now());
+        let counts = self.counts_of(&folders, crate::accounts::serve::now());
         for row in &mut rows {
-            let n = folder_of(row).and_then(|f| souls.get(&f).copied().flatten());
-            row["souls"] = json!(n);
+            let c = folder_of(row)
+                .and_then(|f| counts.get(&f).copied())
+                .unwrap_or_default();
+            row["souls"] = json!(c.souls);
+            row["activities"] = json!(c.activities);
         }
         Ok(json!({"worlds": rows, "templates": self.templates.keys().collect::<Vec<_>>()}))
     }
@@ -633,6 +660,19 @@ impl<S: Store> Worlds<S> {
                     .filter_map(|r| r.get("made").and_then(Json::as_u64))
                     .collect();
                 if limited && let Err(o) = self.limits.check(account_made, &made, now) {
+                    return Err(Refusal {
+                        name: o.name,
+                        detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
+                    });
+                }
+                // Rule 11: every account's creates still being placed count, and the machine is read now.
+                let pending = rows
+                    .iter()
+                    .filter(|r| r.get("ready") == Some(&Json::Bool(false)))
+                    .count();
+                if let Some(m) = self.slice.as_deref().and_then(fit::read)
+                    && let Err(o) = self.fit.check(&m, pending)
+                {
                     return Err(Refusal {
                         name: o.name,
                         detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
@@ -1015,6 +1055,13 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
             placement::starter(var("DIRECTORYD_PLACEMENT", "placement")),
         );
         worlds.souls_root = std::env::var_os(SOULS_ROOT_ENV).map(PathBuf::from);
+        worlds.fit = fit::Fit::from_env();
+        let slice = var(fit::SLICE_ENV, fit::SLICE_DEFAULT);
+        eprintln!(
+            "directoryd: worlds: {}",
+            fit::describe(fit::read(&slice).as_ref())
+        );
+        worlds.slice = Some(slice);
         // Rule 10 at the start: a create left unplaced by an earlier run ends now, not at the next create.
         match worlds.end_stale_creates(crate::accounts::serve::now()) {
             Ok(0) => {}

@@ -8,7 +8,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::{Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
-use skills::form_runner::{Arg, Args};
+use skills::form_runner::{Arg, Args, Step};
 
 /// `[x, z]` µm across x and z from `a` to `b`.
 pub fn flat(a: [i64; 2], b: [i64; 2]) -> i64 {
@@ -71,8 +71,8 @@ pub fn with_height(h: i64, v: i64) -> i64 {
 }
 
 /// How far a body of build `build` with feet at `from` is from the thing whose entry is `entry`, µm: across x and z
-/// from the body's edge (a standard body's radius from its feet, [`crate::ground::HUMAN_RADIUS`]: a hand reaches from
-/// the shoulder, not the feet) to the nearer of the thing's point `point` its entry names and its nearest surface,
+/// from the body's edge (its class's radius from its feet: a hand reaches from the shoulder, not the feet; #6521 grows
+/// no move's reach for it) to the nearer of the thing's point `point` its entry names and its nearest surface,
 /// the box its entry's `geometry.bounds_mm` gives (centred on its place); and in height, how far the point or the box
 /// lies outside the body's reach above and below its feet ([`off_height`]). `on` carries a point of the thing's frame
 /// into the body's; `None` when the entry gives neither or `on` carries none.
@@ -250,9 +250,63 @@ pub fn targets(entry: &Json, form: &str, args: &Args) -> Result<(Json, Option<Id
     Ok((e, thing))
 }
 
+/// The approach the binding puts before a first move at [`AT_ARG`] (`form_runner::approach`, #3688) walks to that
+/// thing argument, `thing` as [`targets`] returns it, not to the form's own thing (#6980): it is aimed at the argument's
+/// place, read when the walk starts, and ends within the move's reach of it, as a `walk_to` a thing argument does
+/// (F14). The move then judges its reach from there. A body the move already reaches from where it stands does not
+/// walk (sim's `forms`, #5796); one with no way to the argument makes the move from where it stands, which judges its
+/// own reach.
+pub fn approach_argument(steps: &mut [Step], thing: Id) {
+    for k in 1..steps.len() {
+        let at_arg =
+            matches!(&steps[k], Step::Move { at: Some(p), on: None, .. } if p.as_str() == AT_ARG);
+        if let Step::WalkTo {
+            point,
+            at,
+            on: on @ None,
+            approach: true,
+            ..
+        } = &mut steps[k - 1]
+            && at_arg
+            && point.as_str() == AT_ARG
+        {
+            *at = Vec3::ZERO;
+            *on = Some(thing);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6980: a form whose first move is toward a thing argument is bound with its approach aimed at that thing, not at
+    /// the form's own: `targets` returns the argument, and the walk the binder puts before the move is on it.
+    #[test]
+    fn i6980_the_approach_to_a_move_toward_an_argument_is_on_that_argument() {
+        use skills::form_runner::bind_with;
+        let entry = replica::rules::json::parse(
+            r#"{ "format": "souls-entry/1", "kind": "test:post", "owner": "thing",
+              "forms": { "push": { "who": "anyone", "takes": { "who": { "type": "thing" } },
+                "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }] } } }"#,
+        )
+        .expect("JSON");
+        let other = Id::new(replica::ids::Scope([7; 16]), 9).expect("an id");
+        let args = Args::from([("who".to_owned(), Arg::Node(other))]);
+        let (e, thing) = targets(&entry, "push", &args).expect("targets");
+        assert_eq!(thing, Some(other));
+        let mut steps = bind_with(&e, "push", &args).expect("binds");
+        approach_argument(&mut steps, other);
+        println!("#6980 bound: {steps:?}");
+        assert!(
+            matches!(
+                &steps[..],
+                [Step::WalkTo { on: Some(t), approach: true, .. }, Step::Move { at: Some(p), .. }]
+                    if *t == other && p.as_str() == AT_ARG
+            ),
+            "an approach on the argument, then the move at it"
+        );
+    }
     use replica::pose::{Frame, Quat};
 
     /// 0.135 E21: a seated body is at its slot's point of the thing it is in, carried onto the floor, not at its slot

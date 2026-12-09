@@ -44,7 +44,7 @@ export async function startV7ClerkFixture({origin, out, web, marsWeb}) {
     `CLERK_AUTHORIZED_PARTIES=${origin}`, `SIM_TEST_JWKS_FILE=${jwks}`,
     `NODE_OPTIONS=--import=${resolve(root, 'tools/lib/clerk-jwks-preload.mjs')}`, ''].join('\n'), {mode: 0o600});
   const fd = openSync(join(out, 'launcher.log'), 'wx');
-  const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', '5873', '--range', '5874-5876',
+  const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', '5873', '--range', '5874-5876',
     '--data', join(out, 'launcher-data'), '--base', '/worlds', '--web', resolve(web),
     ...(marsWeb ? ['--mars-web', resolve(marsWeb)] : []), '--auth-env', envFile, '--public-origin', origin],
     {cwd: root, stdio: ['ignore', fd, fd]});

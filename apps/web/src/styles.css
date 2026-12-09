@@ -60,9 +60,39 @@ tr.click { cursor: pointer; }
 .lh-list-head .lh-h { margin: 0; min-width: 0; }
 .lh-count { font-size: 14px; font-weight: 400; color: var(--dim); }
 .lh-loading { margin: 0; color: var(--dim); }
+/* #6422, #7073: the block above the worlds (god-ui/HomeHero.tsx): the heading, its line, the line for an agent and the two
+   choices beside a short film. The film's box has a fixed shape and the choices' row a fixed height, so nothing moves
+   when the still or the list comes. */
+.lh-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 56px; align-items: center; margin: 0 0 44px; padding: 0; border: 0; border-radius: 0; background: none; }
+.lh-hero-h { margin: 0 0 14px; font-size: clamp(26px, 2.7vw, 40px); line-height: 1.15; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+.lh-hero-text { margin: 0 0 10px; font-size: 17px; line-height: 1.45; color: var(--dim); text-wrap: pretty; }
+.lh-hero-more { display: inline-block; margin: 0 0 18px; font-size: 15px; color: var(--fg); text-decoration: none; }
+.lh-hero-more:hover { text-decoration: underline; }
+.lh-hero-prompt { display: flex; gap: 12px; align-items: center; margin: 0 0 20px; padding: 12px 12px 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.lh-hero-prompt-line { flex: 1; min-width: 0; margin: 0; font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
+.lh-hero-copy { flex: none; height: 34px; padding: 0 16px; border-radius: 17px; border: 0; background: var(--fg); color: var(--bg); font: 600 14px/1 system-ui, -apple-system, sans-serif; cursor: pointer; }
+.lh-hero-copy:hover { opacity: .88; }
+.lh-hero-more:focus-visible, .lh-hero-copy:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.lh-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; min-height: 44px; }
+.lh-hero-actions > a, .lh-hero-actions > button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 44px; padding: 0 20px; border: 1px solid var(--line); border-radius: 22px; background: transparent; color: inherit; font: 600 15px/1 system-ui, -apple-system, sans-serif; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.lh-hero-actions > a:hover, .lh-hero-actions > button:hover { border-color: var(--dim); }
+.lh-hero-actions > .lh-hero-first { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.lh-hero-actions > .lh-hero-first:hover { border-color: var(--fg); opacity: .88; }
+.lh-hero-actions > :focus-visible, .lh-hero-pause:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.lh-hero-film { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 14px; background: var(--line); }
+.lh-hero-film > img, .lh-hero-film > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lh-hero-film > video { opacity: 0; transition: opacity .4s ease; }
+.lh-hero-film[data-film="playing"] > video, .lh-hero-film[data-film="paused"] > video { opacity: 1; }
+.lh-hero-pause { position: absolute; right: 12px; bottom: 12px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .5); color: #fff; cursor: pointer; }
+@media (max-width: 860px) { .lh-hero { grid-template-columns: minmax(0, 1fr); margin-bottom: 32px; } }
 @media (max-width: 640px) {
   .world-list.lh { padding: max(12px, var(--sa-t)) 16px 24px; }
   .lh-bar { margin-bottom: 24px; }
+  .lh-hero-h { font-size: 26px; }
+  .lh-hero-text { font-size: 16px; }
+  .lh-hero-prompt { flex-direction: column; align-items: stretch; }
+  .lh-hero-actions { display: grid; grid-template-columns: 1fr; min-height: 98px; align-content: start; }
+  .lh-hero-actions > a, .lh-hero-actions > button { padding: 0 12px; }
 }
 
 /* Game's outer frame; LiveWorld and camera mechanics remain World's. */
@@ -140,3 +170,6 @@ tr.click { cursor: pointer; }
 .soul-list .soul-choice-character { color: var(--fg); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .soul-list .soul-choice-doing { font-size: 12px; overflow-wrap: anywhere; }
 .soul-list .soul-choice-link { flex: 0 0 auto; white-space: nowrap; padding-top: 2px; }
+/* #6356: an optional part that did not load (optional-part.tsx): one quiet retry in its place */
+.part-retry { font-size: 12px; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.part-retry-float { position: fixed; left: 50%; bottom: calc(16px + var(--sa-b)); transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 32px); }

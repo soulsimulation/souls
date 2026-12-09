@@ -20,6 +20,8 @@ export const FORMAT = 'souls-entry/1';
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24});
 export const BESIDE_FROM = 20;
+/** The key naming the short file an entry is written from (#6478): no section, never hashed. */
+export const FROM = 'from';
 /** Sections a later task defines. Until it lands, an entry that carries one is refused with that task's name. */
 export const RESERVED = Object.freeze({reactions: 'SA-F15'});
 
@@ -44,6 +46,8 @@ export const RECORD_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration']);
 /** The largest bound a list may declare: it is set whole on every change, so it stays in tens (Engine v2 F11, #2774). */
 export const LIST_MOST = 100;
 export const RECORD_FIELDS_MOST = 8;
+/** A card names at most this many of its kind's parts (#6449). */
+export const CARD_PARTS_MOST = 12;
 /** Whole-number units for an `int` field; a rate is `<unit>/s`. Durations are their own type, in microseconds. */
 export const UNITS = Object.freeze(['count', 'mm', 'g', 'mg', 'mC', 'permille']);
 /** The audience rules a field may declare: the one closed list (SA-F8, #2849). A rule names a link type, never a Soul;
@@ -149,6 +153,8 @@ export function validateEntry(entry) {
     if (key === 'hatch') err(key, 'a hatch is declared by the form that uses it, under its "hatch" key; there is no section of this name');
     else if (key in RESERVED) err(key, `section "${key}" is not defined yet; ${RESERVED[key]} adds it`);
     else if (key === 'extends') err(key, 'a published kind is written out in full; it extends nothing');
+    // #6478: an entry written by tools/entry/activity.mjs names its short file first. A comment, in no section and no hash.
+    else if (key === FROM) { if (!(typeof entry.from === 'string' && /^content\/activities\/[a-z0-9_/-]+\.json$/.test(entry.from))) err(key, 'the short file this entry is written from, "content/activities/<name>.json"'); }
     else if (!(key in SECTIONS)) err(key, `unknown section "${key}"`);
   }
   if (entry.format !== FORMAT) err('format', `must be "${FORMAT}"`);
@@ -202,7 +208,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -216,6 +222,7 @@ export function validateEntry(entry) {
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
+    if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -233,14 +240,14 @@ export function validateEntry(entry) {
     }
   }
 
-  const ctx = {state, links, points, slots, forms, text, areas: isObj(entry.areas) ? entry.areas : {}};
+  const ctx = {state, links, points, slots, forms, text, roles: isObj(entry.roles) ? entry.roles : {}, areas: isObj(entry.areas) ? entry.areas : {}};
   for (const [name, f] of Object.entries(forms)) {
     if (!IDENT.test(name)) err(`forms.${name}`, 'a form name is lower_snake_case');
     form(f, `forms.${name}`, ctx, err);
   }
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
-  if (entry.card !== undefined) card(entry.card, text, err);
+  if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
     const p = `howtos.${name}`;
     if (!isObj(h)) { err(p, 'a how-to is an object'); continue; }
@@ -250,6 +257,22 @@ export function validateEntry(entry) {
     else h.steps.forEach((s, i) => { if (!isObj(s) || !(s.form in forms)) err(`${p}.steps.${i}.form`, 'names a form of this kind'); });
   }
   return errors;
+}
+
+// #6479: how a body slot's several places stand (replica::arrange): a shape, its spacing, and which way each faces.
+const ARRANGE_SHAPES = Object.freeze(['grid', 'rows', 'line', 'pairs']);
+const ARRANGE_FACINGS = Object.freeze(['front', 'centre', 'partner']);
+function arrange(s, points, p, err) {
+  const a = s.arrange;
+  if (!isObj(a)) { err(p, 'an object: {shape, apart_mm, row_mm, facing}'); return; }
+  only(a, ['shape', 'apart_mm', 'row_mm', 'facing'], p, err);
+  if (!(s.admits === 'body' && isInt(s.most) && s.most > 1)) err(p, "a body's slot of several places only");
+  if (a.shape !== undefined && !ARRANGE_SHAPES.includes(a.shape)) err(`${p}.shape`, `one of ${ARRANGE_SHAPES.join(', ')}`);
+  for (const k of ['apart_mm', 'row_mm']) if (a[k] !== undefined && !(isInt(a[k]) && a[k] > 0)) err(`${p}.${k}`, 'whole millimetres above zero');
+  const f = a.facing;
+  if (f === undefined) return;
+  if (f === 'partner' && a.shape !== 'pairs') err(`${p}.facing`, 'partner is for pairs: the two of a pair face each other');
+  else if (!(ARRANGE_FACINGS.includes(f) || (typeof f === 'string' && Object.hasOwn(points, f)))) err(`${p}.facing`, `one of ${ARRANGE_FACINGS.join(', ')}, or a point of this entry each place faces`);
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
@@ -275,11 +298,11 @@ function section(entry, key, err) {
   return v;
 }
 
-// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word and
-// synonyms. All are words, so all are named by reference to the text table.
-function card(c, text, err) {
+// A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word,
+// synonyms, and its named parts (#6449). All are words, so all are named by reference to the text table.
+function card(c, text, points, slots, err) {
   if (!isObj(c)) { err('card', 'an object'); return; }
-  only(c, ['text', 'category', 'synonyms'], 'card', err);
+  only(c, ['text', 'category', 'synonyms', 'parts'], 'card', err);
   if (!(typeof c.text === 'string' && c.text in text)) err('card.text', 'names an entry of the text table');
   if (c.category !== undefined) {
     if (!(typeof c.category === 'string' && c.category in text)) err('card.category', 'names an entry of the text table (one word)');
@@ -288,6 +311,25 @@ function card(c, text, err) {
   if (c.synonyms !== undefined) {
     if (!Array.isArray(c.synonyms) || c.synonyms.length === 0) err('card.synonyms', 'a list of names of the text table');
     else c.synonyms.forEach((k, i) => { if (!(typeof k === 'string' && k in text)) err(`card.synonyms.${i}`, 'names an entry of the text table (the words themselves are not written here)'); });
+  }
+  // A named part ("the pool table's break end") is words for one point or slot of the kind, never a node.
+  if (c.parts !== undefined) {
+    if (!Array.isArray(c.parts) || c.parts.length === 0 || c.parts.length > CARD_PARTS_MOST) { err('card.parts', `a list of one to ${CARD_PARTS_MOST} named parts`); return; }
+    c.parts.forEach((part, i) => {
+      const p = `card.parts.${i}`;
+      if (!isObj(part)) { err(p, 'a part is an object, {"name", "aka", "at"}'); return; }
+      only(part, ['name', 'aka', 'at'], p, err);
+      const words = (k, at) => {
+        if (!(typeof k === 'string' && k in text)) err(at, 'names an entry of the text table (the words themselves are not written here)');
+        else { const n = text[k].trim().split(/\s+/).length; if (n > 3) err(at, `one to three words: its text entry has ${n}`); }
+      };
+      words(part.name, `${p}.name`);
+      if (part.aka !== undefined) {
+        if (!Array.isArray(part.aka) || part.aka.length === 0) err(`${p}.aka`, 'a list of names of the text table');
+        else part.aka.forEach((k, j) => words(k, `${p}.aka.${j}`));
+      }
+      if (!(typeof part.at === 'string' && (Object.hasOwn(points, part.at) || Object.hasOwn(slots, part.at)))) err(`${p}.at`, 'names a point or a slot of this entry');
+    });
   }
 }
 
@@ -734,15 +776,25 @@ function bounds(f, path, err) {
 
 /** An activity's roles (SA-G1a): each role is one of the kind's link types to a body or a Soul, with how much it is needed
  *  and where its members may be: the activity's own body slots (`this`), or body slots near it (`here`, within_mm; with
- *  `slots`, 0.135 G3, the activity's own slots its members are walked to when it starts). */
+ *  `slots`, 0.135 G3, the activity's own slots its members are walked to when it starts; with `shape`, #6481, a shape
+ *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
+      if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
+      continue;
+    }
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
+    // `turns: false` when its members are never turned to face the others (hands on a load).
+    if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
+    else if (isInt(r.least) && r.least > (isInt(links[name]?.most) ? links[name].most : 1)) err(`${p}.least`, 'at most the role\'s places (its link\'s most)');
+    if (r.turns !== undefined && r.turns !== false) err(`${p}.turns`, 'false, or left out');
     // #6592: a plain join may take this role (left out: only when the role is optional).
     if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
     rolePart(entry, r.part, `${p}.part`, err);
@@ -761,12 +813,32 @@ function roles(entry, err) {
       if (!(Array.isArray(pl.slots) && pl.slots.length)) err(`${pp}.slots`, 'a list of this kind\'s own slots, never empty');
       else pl.slots.forEach((n, i) => { if (slots[n]?.admits !== 'body') err(`${pp}.slots.${i}`, 'names a slot of this kind that admits a body'); });
     } else {
-      only(pl, ['in', 'within_mm', 'posture', 'slots'], pp, err);
+      only(pl, ['in', 'within_mm', 'posture', 'slots', ...SHAPE_KEYS], pp, err);
       if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${pp}.within_mm`, 'how near the activity, whole millimetres above zero');
       if (pl.slots !== undefined && !(Array.isArray(pl.slots) && pl.slots.length && pl.slots.every((n) => slots[n]?.admits === 'body'))) err(`${pp}.slots`, 'a list of this kind\'s own slots that admit a body, or left out');
+      roleShape(pl, pp, err);
     }
     if (pl.posture !== undefined && !POSTURES.includes(pl.posture)) err(`${pp}.posture`, `one of ${POSTURES.join(', ')}`);
   }
+}
+
+/** #6481: a role standing on open ground in a shape sized by its members' count, in place of a list of slots: `shape`
+ *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are), `row_mm` (rows, and the two of a pair: #6491) and `facing` (front, centre, or partner for
+ *  pairs; left out, a ring faces its middle and pairs each other). The engine works the places out
+ *  (`replica::arrange::around`). A role with no slots and no shape in such an activity stands in it too. */
+export const ROLE_SHAPES = Object.freeze(['ring', 'rows', 'line', 'pairs']);
+const SHAPE_KEYS = ['shape', 'apart_mm', 'row_mm', 'facing'];
+function roleShape(pl, pp, err) {
+  if (pl.shape === undefined) {
+    for (const k of ['apart_mm', 'row_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
+    return;
+  }
+  if (!ROLE_SHAPES.includes(pl.shape)) err(`${pp}.shape`, `one of ${ROLE_SHAPES.join(', ')}`);
+  if (pl.slots !== undefined) err(`${pp}.slots`, 'a shape or a list of slots, not both');
+  if (pl.posture !== undefined) err(`${pp}.posture`, 'a shape stands its members: no posture');
+  if (pl.apart_mm !== undefined && !(isInt(pl.apart_mm) && pl.apart_mm > 0)) err(`${pp}.apart_mm`, 'how far apart its places are, whole millimetres above zero');
+  if (pl.row_mm !== undefined && !(isInt(pl.row_mm) && pl.row_mm > 0)) err(`${pp}.row_mm`, 'how far apart its rows, or the two of a pair, are, whole millimetres above zero');
+  if (pl.facing !== undefined && !(['front', 'centre'].includes(pl.facing) || (pl.facing === 'partner' && pl.shape === 'pairs'))) err(`${pp}.facing`, 'front, centre, or partner for pairs');
 }
 
 /** #6592: a role's part, what a member does while it holds the role: an act of the body's own kind (check.mjs looks it
@@ -844,8 +916,15 @@ const isArg = v => isObj(v) && Object.keys(v).length === 1 && typeof v.arg === '
 
 function form(f, path, ctx, err) {
   if (!isObj(f)) { err(path, 'a form is an object'); return; }
-  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch'], path, err);
+  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends'], path, err);
   if (f.hatch !== undefined) hatch(f, path, ctx, err);
+  // #6929: `ends` says this form ends the thing's activity: the world tells every holder of a role why (these words, by
+  // key) and that its next command is its leave. Only an entry whose roles are its links has members to tell.
+  if (f.ends !== undefined) {
+    if (!(typeof f.ends === 'string' && f.ends in ctx.text)) err(`${path}.ends`, 'names an entry of the text table: why the activity is over');
+    const roles = Object.keys(ctx.roles).filter((r) => r !== 'now' && r in ctx.links);
+    if (!roles.length) err(`${path}.ends`, 'only a kind whose roles are its links has members to tell its activity is over');
+  }
   const takes = isObj(f.takes) ? f.takes : {};
   if (f.takes !== undefined && !isObj(f.takes)) err(`${path}.takes`, 'a table of argument name to type');
   for (const [name, a] of Object.entries(takes)) {
@@ -1045,11 +1124,33 @@ function form(f, path, ctx, err) {
       subject(e.what, `${p}.what`);
       if (e.into !== 'actor_hand' && e.into !== 'here') slot(e.into, `${p}.into`);
     } else if (e.change === 'link' || e.change === 'unlink') {
-      only(e, ['change', 'link', 'from', 'event'], p, err);
+      only(e, ['change', 'link', 'from', ...(e.change === 'unlink' ? ['to'] : []), 'event'], p, err);
       linkName(e.link, `${p}.link`);
+      // An unlink of the actor's may pass the link it held on (`to: {next: <role>}`, #6485): to that role's next holder,
+      // or to nobody when it was the last (a turn handed on as its holder leaves).
+      const nextRole = (r, at) => {
+        if (!(typeof r === 'string' && r !== 'now' && r in ctx.roles && isObj(ctx.links[r]))) err(at, 'names a role of this kind (one of its links)');
+        else if (isObj(ctx.links[e.link]) && ctx.links[r].from !== ctx.links[e.link].from) err(at, `a role from the same end as the link (${ctx.links[e.link].from}): the link goes to that holder's ${ctx.links[r].from}`);
+      };
+      if ('to' in e) {
+        if (!isObj(e.to)) err(`${p}.to`, '{"next": <a role of this kind>}');
+        else {
+          only(e.to, ['next'], `${p}.to`, err); nextRole(e.to.next, `${p}.to.next`);
+          // The pass reads the actor's place in the role (#7028): after the actor's own unlink of that role it holds
+          // none, so the pass finds no next holder and only takes the link down, ending the round.
+          const at = f.effects.indexOf(e);
+          const first = f.effects.findIndex((o, j) => j < at && isObj(o) && o.change === 'unlink' && o.link === e.to.next && (o.from === 'actor' || o.from === 'all'));
+          if (first >= 0) err(`${p}.to.next`, `pass-after-role-unlink: passed on after effects.${first} unlinks the actor's ${e.to.next}, so it finds no next holder and the round ends; put it first`);
+        }
+        if (e.from !== 'actor') err(`${p}.from`, 'actor: only the actor\'s own link is passed on');
+      }
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
-      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is always the actor's.
-      if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor');
+      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is the actor's, or
+      // (`{next: <role>}`, #6485) the role's holder who joined next after the actor, wrapping: a turn passed round.
+      if (e.change === 'link' && isObj(e.from)) {
+        only(e.from, ['next'], `${p}.from`, err);
+        nextRole(e.from.next, `${p}.from.next`);
+      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, or {"next": <a role of this kind>}');
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');
@@ -1090,9 +1191,10 @@ function form(f, path, ctx, err) {
       else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
     } else if (e.change === 'timer') {
-      only(e, ['change', 'form', 'after_us', 'event'], p, err);
+      only(e, ['change', 'form', 'after_us', 'keep_pending', 'event'], p, err);
       if (ctx.forms[e.form]?.starts !== 'timer') err(`${p}.form`, 'names a form of this kind that a timer starts');
       if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero');
+      if ('keep_pending' in e && e.keep_pending !== true) err(`${p}.keep_pending`, 'true, or left out to replace a pending timer');
     }
   });
 }
@@ -1264,7 +1366,7 @@ export function kindRefs(entry) {
 
 function split(entry, resolve) {
   const meaning = {}, beside = {};
-  for (const [k, v] of Object.entries(entry)) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
+  for (const [k, v] of Object.entries(entry)) if (k !== FROM) (SECTIONS[k] >= BESIDE_FROM ? beside : meaning)[SECTIONS[k]] = v;
   // A referenced kind is covered by its own hash, so a change of meaning there renames this kind too.
   meaning.refs = kindRefs(entry).map(resolve);
   return {meaning, beside};
