@@ -401,6 +401,8 @@ impl Pairing {
         let _ = self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
         });
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
         Ok(())
     }
 
@@ -529,7 +531,10 @@ impl Pairing {
         let worlds = Self::worlds_of(&db, grant)?;
         self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
+        Ok(())
     }
 
     /// The owner of the unretired Soul `grant`, if it is `account`'s; refused by name otherwise.
@@ -544,20 +549,22 @@ impl Pairing {
 
     /// Every placed world's Souls file.
     pub(super) fn all_world_souls(
+        &self,
         db: &rusqlite::Connection,
         rows: &std::collections::BTreeMap<String, super::authority::Authority>,
     ) -> std::io::Result<()> {
         for (key, authority) in rows {
             if key == &authority.world {
-                Self::world_souls(db, rows, authority)?;
+                self.world_souls(db, rows, authority)?;
             }
         }
         Ok(())
     }
 
-    /// One placed world's Souls file, beside its tokens file: its Souls' notices only. `rows` (the registry) tells
-    /// which world a Soul's world name, alias or instance is.
+    /// One placed world's Souls file (`tokens.souls`, beside its tokens file, written by its machine's host agent):
+    /// its Souls' notices only. `rows` (the registry) tells which world a Soul's world name, alias or instance is.
     pub(super) fn world_souls(
+        &self,
         db: &rusqlite::Connection,
         rows: &std::collections::BTreeMap<String, super::authority::Authority>,
         authority: &super::authority::Authority,
@@ -597,23 +604,14 @@ impl Pairing {
                 ));
             }
         }
-        let name = format!(
-            "{}.souls",
-            authority
-                .tokens
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-        );
-        let file = authority.tokens.with_file_name(name);
-        let temporary = file.with_extension("souls-tmp");
-        crate::durable::replace(&file, &temporary, text.as_bytes())
+        self.queue(authority, "tokens.souls", text, None);
+        Ok(())
     }
 
     /// Writes the Souls file beside the gateway's tokens file (W11b), when there is one.
     pub(super) fn write_souls(&self, db: &rusqlite::Connection) -> std::io::Result<()> {
         if let Some(authorities) = self.authorities().map_err(std::io::Error::other)? {
-            return Self::all_world_souls(db, &authorities);
+            return self.all_world_souls(db, &authorities);
         }
         let Some(tokens) = &self.tokens_file else {
             return Ok(());
@@ -705,7 +703,10 @@ impl Pairing {
         let worlds = Self::worlds_of(&db, grant)?;
         self.publish(&db, &worlds, || {
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
+        Ok(())
     }
 
     /// `account` sets its Soul's picture: G6's check with a portrait's limits, then the hold point. The stripped
@@ -867,7 +868,10 @@ impl Pairing {
         self.publish_removal(&db, &worlds, true, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")?;
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, true);
+        Ok(())
     }
 
     /// Retires each of `grants` as [`Pairing::retire`] does, in one transaction, then writes each world's files once
@@ -888,7 +892,10 @@ impl Pairing {
         self.publish_removal(&db, &worlds, true, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")?;
             self.write_souls(&db).map_err(|_| "souls-file")
-        })
+        })?;
+        drop(db);
+        let _ = self.flush_worlds(&worlds, true);
+        Ok(())
     }
 
     /// The store's half of a retire: the token's hash and world tokens go, the profile is marked retired. The worlds

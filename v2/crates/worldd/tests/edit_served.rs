@@ -1742,6 +1742,96 @@ async fn a_placed_bench_on_a_standing_soul_is_refused_and_beside_it_commits() {
     assert_eq!(rose.kind, 1, "the Soul rises from it: {rose:?}");
 }
 
+/// #6371 (A1, A3): a creator's place of a thing whose kind has timed fields writes them at the commit's tick. World
+/// time is real time (µs from the Unix epoch), so a world's clock is decades past time zero: on main a potted plant
+/// placed now read `water` 0 at once (its entry's default counted from time zero). Here the served log holds the
+/// placed plant's `water` (field 28) as `[4000000, -15, t]` with `t` the commit's time, so it reads full at once and
+/// 3,910,000 a hundred minutes later; every reader of the stream (needs, effects, the page) reads that stored field.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_placed_thing_reads_its_timed_fields_from_its_place_not_from_time_zero() {
+    use replica::timed::{Bounds, Timed};
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("timed-place");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/garden/potted_plant.json"),
+        entries.join("potted_plant.json"),
+    )
+    .unwrap();
+    let w = seed_entries(&d, &f, 1, (-40, 30), Some(&entries));
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc6);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (_, rules) = served_copy(&w);
+    let plant = rules
+        .kinds
+        .keys()
+        .find(|k| replica::world_model::plain(k) == "eden:potted_plant")
+        .expect("the world pins eden:potted_plant")
+        .clone();
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(&plant).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(-30 * M, 0, 30 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let before = answers::now();
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, place)).await;
+    let after = answers::now();
+    assert_eq!(got.kind, 1, "the plant's place commits: {got:?}");
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let placed = t.node(t.handle(got.names[&1]).unwrap()).unwrap();
+    let water = Timed::from_value(placed.fields().get(&28).expect("water is stored"))
+        .expect("three numbers");
+    let ripening = Timed::from_value(placed.fields().get(&30).expect("ripening is stored"))
+        .expect("three numbers");
+    println!("the placed plant's water {water:?}, ripening {ripening:?}");
+    assert_eq!((water.value, water.per_s), (4_000_000, -15));
+    assert_eq!((ripening.value, ripening.per_s), (0, 1));
+    // The commit's tick, by the world's clock (real time carried on by the monotonic clock): within a second's slack.
+    assert!(
+        (before - 1_000_000..=after).contains(&water.set_us),
+        "set at the commit's tick, {} not in {before}..{after}",
+        water.set_us
+    );
+    assert_eq!(ripening.set_us, water.set_us);
+    let bounds = Bounds {
+        min: Some(0),
+        max: Some(4_000_000),
+    };
+    assert_eq!(
+        water.at(bounds, water.set_us),
+        Ok(4_000_000),
+        "full at once"
+    );
+    assert_eq!(
+        water.at(bounds, water.set_us + 6_000_000_000),
+        Ok(3_910_000),
+        "a hundred minutes later"
+    );
+    // The entry's default as written (set at time zero), as main read an unwritten field: dry.
+    let zero = Timed { set_us: 0, ..water };
+    assert_eq!(zero.at(bounds, water.set_us), Ok(0), "main's reading");
+}
+
 /// #6732: a thing placed along a line (`god place <kind> --path …`) sits at the open ground's origin with its line and
 /// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. With
 /// the only Soul at the origin, one placed 30 m away commits. One placed along a line through the Soul is refused

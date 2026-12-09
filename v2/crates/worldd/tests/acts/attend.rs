@@ -2556,3 +2556,7 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
     assert_eq!(gone[1], (1, Some(Value::Uint(1))), "the round is over");
     world.stop();
 }
+
+/// #6482: a role's part, kept running by the world on the dance floor.
+#[path = "role_part.rs"]
+mod role_part;

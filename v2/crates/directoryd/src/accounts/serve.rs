@@ -1559,10 +1559,6 @@ mod w16_current_account_tests {
             encode::{Name, to_hex},
             ids::{Id, Scope},
         };
-        assert!(
-            std::env::var_os("DIRECTORYD_PLACEMENT").is_none(),
-            "this test is of a directory with no archive initializer"
-        );
         let memory: &'static (dyn ObjectStore + Send + Sync) =
             Box::leak(Box::new(Memory::default()));
         let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
