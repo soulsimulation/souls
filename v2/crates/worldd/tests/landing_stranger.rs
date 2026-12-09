@@ -306,6 +306,10 @@ fn restarts_after_a_set_down_move_nobody() {
     );
     let middle = c.aim(2, at);
     println!("sent on to the load's middle: {middle:?}");
+    assert!(
+        middle.kind == 2 && middle.why.starts_with("walk.no-ground-there"),
+        "the load's middle is not ground to stand on: {middle:?}"
+    );
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
     let saved: BTreeMap<_, _> =
         c.w.souls
@@ -314,8 +318,8 @@ fn restarts_after_a_set_down_move_nobody() {
             .map(|(soul, position)| (body_of(&c.w, *soul), *position))
             .collect();
     let inside = under(before[2], at);
-    // #7128: the walkers' map holds a crew's landing now, so a walker sent on to the load's middle stays outside it (before,
-    // it stood inside, and each restart reported the overlap and its own walk took it out). No walk reaches inside a
+    // #7128: the walkers' map holds a crew's landing now, so a walker sent on to the load's middle stays outside it
+    // (before, it stood inside, and each restart reported the overlap and its own walk took it out). No walk reaches inside a
     // resting load any more; what is left to check is that a restart moves nobody.
     assert!(
         !inside,
