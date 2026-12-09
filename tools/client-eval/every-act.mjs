@@ -3,15 +3,17 @@
 // Souls paired through the pinned client (`v2/client/release.json`, served as a world serves it: `/v1/config`,
 // `soul.mjs`) try each act every kind of thing offers, by the words an agent would use: `catalog` lists the kinds and
 // their offers, `find <kind words>` names the nearest one, `find <its name>` must name it again, the Soul walks there
-// (`walk:<id> gait=run`), then `act <offer>:<id> --wait`. An act refused while another of the same thing's acts is
+// (`walk:<id> gait=run`), then `act <offer>:<id> --wait`, a text argument filled with a word and a part with the
+// thing's first part, each read to its end from its receipt (`finish`). An act refused while another of the same thing's acts is
 // still to come is tried once more after them (`lie` before `get_up`, `take` before `eat`). Between kinds the Soul is
 // put back to standing, empty-handed.
 //
 // Each row is one of:
-//   done      the world took it (`done`, or `running`: an act that goes on, then stopped)
+//   done      the world took it and ended it, or took it and it goes on (`ongoing`: a nap), then stopped
 //   refused   refused by a rule the world states: a code in RULES, with its reason
-//   defect    refused with no usable reason, a code not in RULES, a hang, a walk that never arrives, a thing `find`
-//             cannot name, a kind with things but none the catalog can point to
+//   defect    refused with no usable reason, a code not in RULES, an act offered to nobody, an argument the offer
+//             cannot be given (`argDefect`), a hang, a walk that never arrives, a thing `find` cannot name, a kind
+//             with things but none the catalog can point to
 //
 //   node tools/client-eval/every-act.mjs run --dir .local/<fresh> [--template worlds/templates/eden-2026.json]
 //     [--seats 6] [--kinds eden:bed,eden:sofa] [--out <table.json>] [--md <table.md>]
