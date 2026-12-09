@@ -8,7 +8,8 @@
 //!   9 s it passes with a shoulder turn; at 15 s its order ends by name, `goal-unreachable`, naming what it waited for.
 //!   The walk's receipt is that refusal by name.
 //! - **The last rung.** A body the runner found off the ground after an edit (`Runner::off_ground`, G3) walks out to
-//!   the nearest point it may stand on, at walking speed, collision off.
+//!   the nearest point it may stand on, at walking speed, collision off. One a restart found inside a thing's boxes
+//!   ([`Unstuck::found`], #7129) is never moved for the overlap: it walks out only when its own walk runs.
 //! - **Recorded.** Every rung climbed is one entry of the world's own, actor and cause the world, on the walker (on
 //!   the body moved for a step aside): an event named for the rung ([`event`]), with the walker and its order, and
 //!   what the rung names.

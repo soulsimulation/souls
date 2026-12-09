@@ -5,7 +5,7 @@
 //!   step; the crew keeps holding, the stranger stands where it stood, and the load comes down once it steps clear.
 //! - **A restart moves nobody.** A body found inside a resting load's outline (here: a walker that reached the middle
 //!   of a set-down load, which the walkers' map does not yet hold) stays where it stands across restarts, with no
-//!   transient move published, and the overlap is reported by the world.
+//!   transient move published, and the overlap is reported by the world; its own next walk takes it out.
 //!
 //! The load is a plain two-grip crate with no assembly roles: the rule is the general one. Adapted from the #5735
 //! walk-map cases (b3, b5) on the V1 integration branch.
@@ -340,4 +340,13 @@ fn restarts_after_a_set_down_move_nobody() {
             );
         }
     }
+    // Never stuck: its own next walk takes it out and on.
+    let goal = Vec3::new(before[2].x + 3 * M, 0, before[2].z);
+    c.walk(2, goal);
+    c.settle();
+    assert!(
+        !under(c.at(2), at),
+        "its own walk took it out of the load: {:?}",
+        c.at(2)
+    );
 }
