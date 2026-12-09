@@ -1179,6 +1179,18 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         let size = class_of(k);
         let stop = o.answered.as_ref().map_or(end, |(t, _)| *t);
         // Bar 1: an answer within 20 s of the walk's expected end.
+        if matches!(o.verb, Verb::Walk)
+            && std::env::var("CROWD_GATE_PACE").is_ok()
+            && let (Some((t, Ok(()))), Some(us)) = (&o.answered, o.expected_us)
+        {
+            eprintln!(
+                "pace {} body {k} {} expected {} ms took {} ms",
+                o.place,
+                size.name(),
+                us / 1000,
+                (t - o.sent) * TICK_US / 1000
+            );
+        }
         if matches!(o.verb, Verb::Walk) {
             let due =
                 o.sent + o.expected_us.map_or(120 * TPS, |us| us / TICK_US) + ANSWER_GRACE_TICKS;
