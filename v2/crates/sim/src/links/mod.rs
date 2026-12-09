@@ -503,13 +503,21 @@ fn across(a: Vec3, b: Vec3, m: &Meet) -> bool {
 
 /// End `e` cut to the part of it across from the segment `a` to `b` (µm, the same frame), #7342.
 fn clip_across(e: End, a: Vec3, b: Vec3) -> End {
-    let mm = |v: Vec3| [(v.x.div_euclid(1000)) as i32, (v.y.div_euclid(1000)) as i32, (v.z.div_euclid(1000)) as i32];
+    let mm = |v: Vec3| {
+        [
+            (v.x.div_euclid(1000)) as i32,
+            (v.y.div_euclid(1000)) as i32,
+            (v.z.div_euclid(1000)) as i32,
+        ]
+    };
     let (s, t, len) = spans(a, b, [mm(e.a), mm(e.b)]);
     if s == t {
         return e;
     }
     let at = |u: i64| {
-        let f = |p: i64, q: i64| p + ((i128::from(q - p) * i128::from(u - s)) / i128::from(t - s)) as i64;
+        let f = |p: i64, q: i64| {
+            p + ((i128::from(q - p) * i128::from(u - s)) / i128::from(t - s)) as i64
+        };
         Vec3::new(f(e.a.x, e.b.x), f(e.a.y, e.b.y), f(e.a.z, e.b.z))
     };
     let (lo, hi) = (s.min(t).max(0), s.max(t).min(len));
@@ -846,12 +854,9 @@ impl Building {
                                 b: um(m.b),
                             };
                             let floors: Vec<End> = std::iter::once(first)
-                                .chain(
-                                    ms.iter()
-                                        .filter(|m| m.side == -s)
-                                        .map(end)
-                                        .filter(|e| *e != first && on_patch(patch, e.middle(), MEET_ON)),
-                                )
+                                .chain(ms.iter().filter(|m| m.side == -s).map(|m| end(m)).filter(|e| {
+                                    *e != first && on_patch(patch, e.middle(), MEET_ON)
+                                }))
                                 .collect();
                             let there: Vec<Option<[Vec3; 2]>> = floors
                                 .iter()
