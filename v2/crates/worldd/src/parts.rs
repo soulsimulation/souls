@@ -156,14 +156,14 @@ impl Parts {
         out
     }
 
-    /// Takes the parts of `more` too (#7309: an activity a creator defined after the start), each once.
+    /// Takes the parts of `more` too (#7309: an activity a creator defined after the start): each in place of the
+    /// part its link had on things of the same kind, so a kind's newer revision is the one its things run.
     pub fn extend(&mut self, more: Parts) {
         for (link, roles) in more.by_link {
             let have = self.by_link.entry(link).or_default();
             for r in roles {
-                if !have.contains(&r) {
-                    have.push(r);
-                }
+                have.retain(|h| h.kind != r.kind);
+                have.push(r);
             }
         }
         self.souls |= more.souls;
@@ -393,6 +393,27 @@ mod tests {
         assert!(
             !waits(1_000_000, 3_000_000, false, tick),
             "cut after a while"
+        );
+    }
+
+    /// #7309: a creator's later definition of a kind takes its parts in place of the ones its kind had; another
+    /// kind's under the same link are kept.
+    #[test]
+    fn a_later_definitions_parts_replace_its_kinds() {
+        let mut p = parts();
+        let later = r#"{"test:ring": {
+          "links": {"watcher": {"n": 1, "from": "body"}},
+          "roles": {"watcher": {"need": "optional", "part": {"act": "wave"}, "places": {"in": "here"}}}
+        }}"#;
+        p.extend(Parts::read(&parse(later).unwrap()));
+        let acts: Vec<(&str, &str)> = p.by_link["test:watcher"]
+            .iter()
+            .map(|r| (r.kind.as_str(), r.act.as_str()))
+            .collect();
+        assert_eq!(acts, [("test:ring", "wave")]);
+        assert_eq!(
+            p.by_link["test:member"][0].act, "sway",
+            "another link's part is kept"
         );
     }
 

@@ -34,7 +34,7 @@
 //!   as its own leave would, a membership change only; a part that would fall stays held, the world naming who is
 //!   missing. An activity whose last member goes ends.
 //!
-//! A served world reads its activity kinds from its entries (`crate::serve::activity_kinds`) and births its Souls'
+//! A served world reads its activity kinds from its entries (`crate::activity_kinds`) and births its Souls'
 //! bodies as tree nodes (C3), so these acts run there as in a world given them (0.135 A2's served test,
 //! `tests/edit_served.rs`).
 //!

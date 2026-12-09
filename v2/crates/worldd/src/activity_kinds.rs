@@ -252,16 +252,20 @@ pub fn thing_slots(
         .collect()
 }
 
-/// The creator's definitions in `tree` (#3697) as entries, each under its plain name, in the order their nodes are
-/// found; a kind a start defined (its record left empty, its entry the world's own) is not one.
+/// The creator's definitions in `tree` (#3697) as entries, each under its plain name, as a start's entries are: one
+/// for each kind, its newest revision (the last its world made, in id order). The older revisions keep their bytes and
+/// their things; the activity, its served card and its role parts are the newest one's. A kind a start defined (its
+/// record left empty, its entry the world's own) is not one.
 pub fn definitions(tree: &replica::tree::Tree) -> Vec<(String, Json)> {
-    replica::kinds::defined::nodes(tree)
-        .into_iter()
-        .filter_map(|(_, full, bytes)| {
-            let d = replica::kinds::defined::stored(&full, &bytes)?;
-            Some((plain(&full).to_owned(), d.entry.clone()))
-        })
-        .collect()
+    let mut out: Vec<(String, Json)> = Vec::new();
+    for (_, full, bytes) in replica::kinds::defined::nodes(tree) {
+        let Some(d) = replica::kinds::defined::stored(&full, &bytes) else {
+            continue;
+        };
+        out.retain(|(k, _)| k != plain(&full));
+        out.push((plain(&full).to_owned(), d.entry.clone()));
+    }
+    out
 }
 
 /// The activity kinds of `definitions` (#7309): each read alone, as a start reads its entries, so each revision keeps

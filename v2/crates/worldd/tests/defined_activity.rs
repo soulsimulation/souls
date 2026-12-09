@@ -1,9 +1,11 @@
 //! #7309: an activity a creator defines in a running world gets its activity kind as a starting entry's does. On a
 //! served world with three Souls, a god defines the toast (content's entry, in its own namespace) after the start; the
-//! world serves its activity at once (`activities.json`). Soul 1 offers it to the other two, both accept, the toast
-//! starts, and all three leave. The world is started again, and the same activity is offered and taken again. A
-//! definition whose roles the world cannot make an activity of is refused at its commit, by name.
+//! world serves its activity at once (`activities.json`). Soul 1 proposes it (a guest role takes five places, so it is
+//! proposed, not offered), the three join it, it starts, each is given its role's move, and all three leave. A revised
+//! definition's activity is served in place of the first and taken the same way; the world is started again, and the
+//! revision's activity is taken again. A definition whose roles do not read is refused at its commit, by path.
 #![allow(clippy::disallowed_methods, dead_code)]
+use std::collections::BTreeSet;
 include!("creator_restart/support.rs");
 include!("creator_geometry/actor.rs");
 
@@ -50,26 +52,32 @@ fn define(w: &Seeded, record: &str) -> Op {
     }
 }
 
-/// The served activity of kind `plain` (`activities.json`), its full name; waited for, as the world writes it after
-/// the commit.
-fn served(w: &Seeded, plain: &str) -> String {
+/// The served activity of kind `plain` (`activities.json`), its full name, once it is the only one served for that
+/// kind and not `not`; waited for, as the world writes it after the commit.
+fn served(w: &Seeded, plain: &str, not: Option<&str>) -> String {
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         let text = std::fs::read_to_string(w.dir.join("activities.json")).unwrap_or_default();
-        if let Ok(v) = json::parse(&text)
-            && let Some(name) = v
-                .get("activities")
-                .and_then(json::Value::arr)
-                .unwrap_or(&[])
-                .iter()
-                .find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
-                .and_then(|a| a.get("name")?.str().map(str::to_owned))
+        let names: Vec<String> = json::parse(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("activities")
+                    .and_then(json::Value::arr)
+                    .map(<[_]>::to_vec)
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
+            .filter_map(|a| a.get("name")?.str().map(str::to_owned))
+            .collect();
+        if let [name] = names.as_slice()
+            && Some(name.as_str()) != not
         {
-            return name;
+            return name.clone();
         }
         assert!(
             Instant::now() < end,
-            "the world serves {plain}'s activity: {text}"
+            "the world serves {plain}'s activity once: {names:?}"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -149,15 +157,23 @@ fn toast_round(w: &Seeded, hands: &mut [Hand], activity: &str, round: &str) {
         assert_eq!(got.kind, 1, "{round}: started: {got:?}");
     }
     wait("started with three", || members(w, a) == (3, true));
-    // Its members are given its move, the role's form: the world's log names it.
-    let raised = || {
-        let log = std::fs::read(w.dir.join("log")).unwrap();
-        log.windows(b"raise_glass".len())
-            .filter(|b| b == b"raise_glass")
-            .count()
+    // Each member is given the role's move (`souls:form-move` on this activity, by the world's activity rule), each
+    // effect caused by an intent: a join or the start.
+    let given = || -> BTreeSet<Id> {
+        all_parts(w)
+            .into_iter()
+            .flat_map(|p| p.effects)
+            .filter(|e| matches!(e.envelope.cause, replica::effects::Cause::Intent(_)))
+            .flat_map(|e| e.events.into_iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:form-move"
+                    && replica::effects::read_id(&ev.fields[&1]).ok() == Some(a)
+            })
+            .filter_map(|ev| replica::effects::read_id(&ev.fields[&2]).ok())
+            .collect()
     };
-    let before_moves = raised();
-    wait("the toast's move given", || raised() > before_moves);
+    let bodies: BTreeSet<Id> = hands.iter().map(|h| body_of(w, h.soul)).collect();
+    wait("each member's move given", || given() == bodies);
     println!("{round}: the defined toast started with three members, and its move was given");
     for h in hands.iter_mut() {
         h.send("activity:leave", a, BTreeMap::new());
@@ -168,7 +184,7 @@ fn toast_round(w: &Seeded, hands: &mut [Hand], activity: &str, round: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_toast_defined_after_start_is_offered_taken_and_left_and_again_after_a_restart() {
+async fn a_toast_defined_after_start_is_proposed_joined_and_left_and_again_after_a_restart() {
     let d = scratch("dact");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -212,7 +228,7 @@ async fn a_toast_defined_after_start_is_offered_taken_and_left_and_again_after_a
     )
     .await;
     assert_eq!(got.kind, 1, "the toast is defined: {got:?}");
-    let activity = served(&w, "party:raise_a_toast");
+    let first = served(&w, "party:raise_a_toast", None);
     process.line(
         "activities defined in the world: party:raise_a_toast_activity",
         30,
@@ -227,7 +243,27 @@ async fn a_toast_defined_after_start_is_offered_taken_and_left_and_again_after_a
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {n} steps: {got:?}");
     }
-    toast_round(&w, &mut hands, &activity, "after the definition");
+    toast_round(&w, &mut hands, &first, "after the definition");
+
+    // A changed definition is a new revision: its activity is made and served in place of the first, whose
+    // definition keeps its bytes.
+    let (copy, _) = served_copy(&w);
+    let revised = toast().replacen("\"within_mm\":3000", "\"within_mm\":2500", 1);
+    assert_ne!(revised, toast(), "the revision is written");
+    let (got, _) = send(
+        &mut ws,
+        edit_batch_intent(&w, actor, 3, copy.version(), vec![define(&w, &revised)]),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the toast is revised: {got:?}");
+    let activity = served(&w, "party:raise_a_toast", Some(&first));
+    let fulls: Vec<String> = replica::kinds::defined::nodes(served_copy(&w).0.tree())
+        .into_iter()
+        .map(|(_, full, _)| full)
+        .filter(|f| f.starts_with("party:raise_a_toast@"))
+        .collect();
+    assert_eq!(fulls.len(), 2, "both revisions are kept: {fulls:?}");
+    toast_round(&w, &mut hands, &activity, "after the revision");
 
     // Started again: the definition's activity is made as the start's own are, by the same pin.
     // A Soul's intents go on numbering where they were: the world answers a sequence it has seen with its receipt.
@@ -242,9 +278,9 @@ async fn a_toast_defined_after_start_is_offered_taken_and_left_and_again_after_a
     );
     process.line("listening ", 120);
     assert_eq!(
-        served(&w, "party:raise_a_toast"),
+        served(&w, "party:raise_a_toast", None),
         activity,
-        "the same activity, by the same pin"
+        "the revision's activity, by the same pin"
     );
     let mut hands: Vec<Hand> = (1..=3)
         .map(|n| Hand::new(&socket, &w, Id::new(Scope(scope), n).unwrap()))
