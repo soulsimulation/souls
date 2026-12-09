@@ -6438,9 +6438,18 @@ impl Engine {
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
         plan(&mut copy, &mut tree)?;
-        let Some(h) = copy.hoist else {
-            // Set down at once (no track): nothing goes down to judge.
-            return Ok(Judged::Clear);
+        // Where it would rest: its track's end, or (set down at once, as a carry found after a restart with no sample
+        // is) where its last sample has it.
+        let rest = match copy.hoist {
+            Some(h) => h.rest,
+            None => {
+                let (_, at, turn) = copy.track.last().copied().unwrap_or((
+                    now,
+                    Vec3::ZERO,
+                    replica::pose::Quat::IDENTITY,
+                ));
+                (copy.ground, at, turn)
+            }
         };
         let probes = self.probes.entry(activity).or_default();
         probes.retain(|p| {
@@ -6448,7 +6457,7 @@ impl Engine {
                 .as_ref()
                 .is_none_or(|(at, _)| now < at + PROBE_KEPT)
         });
-        if let Some(p) = probes.iter().find(|p| p.rest == h.rest) {
+        if let Some(p) = probes.iter().find(|p| p.rest == rest) {
             return Ok(match &p.answer {
                 None => Judged::Pending,
                 Some((_, Ok(()))) => Judged::Clear,
@@ -6470,10 +6479,13 @@ impl Engine {
         // Its set-down and landing as they would be written: the track run to its end on the copy, ids minted from a
         // copy of the engine's counter, so nothing of it is the world's.
         let mut mint = self.mint.clone();
-        let landed = copy.lower(&mut tree, h.t1.max(now), || {
-            mint.mint()
-                .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
-        })?;
+        let landed = match copy.hoist {
+            Some(h) => copy.lower(&mut tree, h.t1.max(now), || {
+                mint.mint()
+                    .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
+            })?,
+            None => true,
+        };
         if !landed {
             return Err(refusal(
                 "carry.landing-state",
@@ -6485,10 +6497,10 @@ impl Engine {
             "worldd: carry.landing-judged: {}'s landing is judged before it goes down",
             show(carry.board)
         );
-        self.probes.entry(activity).or_default().push(Probe {
-            rest: h.rest,
-            answer: None,
-        });
+        self.probes
+            .entry(activity)
+            .or_default()
+            .push(Probe { rest, answer: None });
         self.carry_ready.push(crate::assembly::Ready {
             by: None,
             activity,
