@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 
 use replica::effects::{Change, Event, Refusal, read_id};
 use replica::encode::{Name, Value};
-use replica::host::{Answer, Ask, F_GIVES_WAY, Host, Near, Progress, Seen, Skill};
+use replica::host::{
+    Answer, Ask, F_GIVES_WAY, F_TURNS, F_WAITING, Host, Near, Progress, Seen, Skill,
+};
 use replica::ids::{Id, Scope};
 use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
-use skills::route::{GIVE, GIVE_MOST, Leg, ROOM, Route, SLACK};
+use skills::route::{GIVE, GIVE_MOST, KEEP, Leg, QUEUE, ROOM, Route, SLACK};
 
 const TICK: Micros = 50_000;
 const SPEED: i64 = 1_400_000;
@@ -37,11 +39,15 @@ struct Was {
     fields: BTreeMap<u64, Value>,
 }
 
-/// One body's view of the strip for one tick: itself now, the others as they were.
+/// No link on the strip.
+const NO_LINKS: BTreeMap<Id, BTreeMap<u64, Value>> = BTreeMap::new();
+
+/// One body's view of the strip for one tick: itself now, the others as they were, and the links' fields.
 struct Strip<'a> {
     body: Id,
     now: Micros,
     was: &'a BTreeMap<Id, Was>,
+    links: &'a BTreeMap<Id, BTreeMap<u64, Value>>,
     input: Option<ControllerInput>,
     set: Vec<(u64, Value)>,
 }
@@ -54,6 +60,15 @@ impl Host for Strip<'_> {
         self.body
     }
     fn read(&self, node: Id) -> Option<Seen> {
+        if let Some(fields) = self.links.get(&node) {
+            return Some(Seen {
+                id: node,
+                kind: Name::new("souls:link").expect("a name"),
+                parent: None,
+                position: Vec3::ZERO,
+                fields: fields.clone(),
+            });
+        }
         let w = self.was.get(&node)?;
         Some(Seen {
             id: node,
@@ -155,6 +170,7 @@ fn c6775_the_one_named_passes_one_radius_and_slack_off_and_one_not_named_is_held
                 body: a,
                 now,
                 was: &was,
+                links: &NO_LINKS,
                 input: None,
                 set: Vec::new(),
             };
@@ -235,6 +251,7 @@ fn held_by_one_that_never_passes(shuffles: bool) -> (i64, i64, i64, bool) {
             body: b,
             now,
             was: &was,
+            links: &NO_LINKS,
             input: None,
             set: Vec::new(),
         };
@@ -314,4 +331,167 @@ fn c6775_one_that_stands_still_holds_the_giver_give_ticks_and_once() {
         "it gives way {GIVE} ticks, and once: from {first} to {last}, {count} ticks"
     );
     assert!(!named, "the mark is off at the end");
+}
+
+/// What one run of [`head_on_by_a_link`] shows.
+struct ByLink {
+    /// The tick the one coming out arrived, if it did.
+    out: Option<i64>,
+    /// Each body that named another on itself as given way to, with that other, in order (repeats folded).
+    gave: Vec<(Id, Id)>,
+    /// Whether the one going in marked itself waiting for the link before the two met.
+    marked: bool,
+    /// The one going in at the end: its distance to the link's end, µm, and whether it still walks.
+    left: i64,
+    going: bool,
+}
+
+/// #7122: a link taken in turns (a stair, a narrow door) ends on the strip at x 3 m and lets nobody in. One walker
+/// (`out`) has just come out of it, walking away along the strip; the other (`into`) walks to it to wait its turn,
+/// marked waiting from its first step (within `MARK` of the link's end, not yet in its queue). They meet head-on along
+/// the strip's two sides, 218 mm apart across it: no way round, alone. Both walkers run the walk skill, each stepped as the world would.
+fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
+    let (a, b, link) = (id(out), id(into), id(99));
+    let end = Vec3::new(3_000_000, 0, -HALF);
+    let links = BTreeMap::from([(link, BTreeMap::from([(F_TURNS, Value::Uint(1))]))]);
+    let mut was: BTreeMap<Id, Was> = [
+        (a, Vec3::new(2_600_000, 0, HALF)),
+        (b, Vec3::new(0, 0, -HALF)),
+    ]
+    .into_iter()
+    .map(|(i, at)| {
+        (
+            i,
+            Was {
+                at,
+                velocity: Vec3::ZERO,
+                fields: BTreeMap::new(),
+            },
+        )
+    })
+    .collect();
+    let to = Vec3::new(-4_000_000, 0, HALF);
+    let mut runs = [
+        (a, Route::new(vec![Leg { to, link: None }], SPEED, TICK)),
+        (
+            b,
+            Route::new(
+                vec![
+                    Leg {
+                        to: end,
+                        link: Some(link),
+                    },
+                    Leg {
+                        to: Vec3::new(6_000_000, 0, -HALF),
+                        link: None,
+                    },
+                ],
+                SPEED,
+                TICK,
+            ),
+        ),
+    ];
+    let (mut out_at, mut gave, mut marked, mut going, mut now) = (None, Vec::new(), false, true, 0);
+    for tick in 0..400i64 {
+        let mut next = was.clone();
+        for (me, run) in &mut runs {
+            if *me == a && out_at.is_some() {
+                continue;
+            }
+            let mut host = Strip {
+                body: *me,
+                now,
+                was: &was,
+                links: &links,
+                input: None,
+                set: Vec::new(),
+            };
+            let end = run.step(&mut host);
+            let body = next.get_mut(me).expect("a body");
+            for (f, to) in host.set {
+                body.fields.insert(f, to);
+            }
+            let v = host.input.map_or(Vec3::ZERO, |i| i.velocity);
+            let at = Vec3::new(
+                body.at.x + v.x * TICK / 1_000_000,
+                0,
+                body.at.z + v.z * TICK / 1_000_000,
+            );
+            if at.z.abs() <= HALF && at != body.at {
+                (body.at, body.velocity) = (at, v);
+            } else {
+                body.velocity = Vec3::ZERO;
+            }
+            if *me == a && end != Progress::Going {
+                out_at = (end == Progress::Done && apart(body.at, to) < 300_000).then_some(tick);
+            }
+            if *me == b {
+                going = end == Progress::Going;
+            }
+        }
+        was = next;
+        now += TICK;
+        for w in [a, b] {
+            let named = was[&w]
+                .fields
+                .get(&F_GIVES_WAY)
+                .and_then(|v| read_id(v).ok());
+            if let Some(n) = named
+                && gave.last() != Some(&(w, n))
+            {
+                gave.push((w, n));
+            }
+        }
+        marked |= gave.is_empty()
+            && matches!(was[&b].fields.get(&F_WAITING), Some(Value::Array(m)) if !m.is_empty());
+    }
+    ByLink {
+        out: out_at,
+        gave,
+        marked,
+        left: apart(was[&b].at, end),
+        going,
+    }
+}
+
+/// #7122: head-on by a link taken in turns, the higher id gives way, whichever it is: the one on its way to wait its
+/// turn or the one coming out. The one coming out arrives; the one going in then walks on to the link and waits there
+/// for its turn, out of its mouth: the link's turns are its own.
+#[test]
+fn c7122_head_on_by_a_link_taken_in_turns_the_higher_id_gives_way() {
+    for (out, into) in [(1, 2), (2, 1)] {
+        let s = head_on_by_a_link(out, into);
+        println!(
+            "#7122 strip by a link, out {out}, in {into}: out arrived at tick {:?}; gave way {:?}; the one going in \
+             marked {}, {} mm from the link's end, walking {}",
+            s.out,
+            s.gave
+                .iter()
+                .map(|(w, n)| (w.counter(), n.counter()))
+                .collect::<Vec<_>>(),
+            s.marked,
+            s.left / 1000,
+            s.going
+        );
+        let (high, low) = (id(out.max(into)), id(out.min(into)));
+        assert!(
+            s.marked,
+            "out {out}, in {into}: the one going in is marked waiting as they meet"
+        );
+        assert_eq!(
+            s.gave,
+            vec![(high, low)],
+            "out {out}, in {into}: the higher id gives way to the lower, once"
+        );
+        assert!(
+            s.out.is_some(),
+            "out {out}, in {into}: the one coming out arrives"
+        );
+        assert!(
+            s.going && (KEEP..=QUEUE).contains(&s.left),
+            "out {out}, in {into}: the one going in waits its turn by the link, out of its mouth: {} mm, walking {}",
+            s.left / 1000,
+            s.going
+        );
+    }
 }
