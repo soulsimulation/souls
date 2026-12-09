@@ -1313,7 +1313,7 @@ fn a_seed_whose_stand_point_is_moved_serves() {
 /// (`S3::for_world`) it serves. Two seeds of the same facts stand for the scratch copy and the world's own folder.
 /// Needs Eden's exported facts (`v2/tools/import-eden/export`): the test world tops out at 4.3 MB, under the cap.
 #[test]
-#[ignore = "needs .local/import-eden/eden-2026.facts.json"]
+#[ignore = "needs Eden's facts file, exported to .local/import-eden"]
 fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
     use directoryd::directory::stand_in::{KEY_ID, StandIn};
     use std::ffi::OsStr;
@@ -1357,9 +1357,16 @@ fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
         OsStr::new("--machine"),
         OsStr::new("test-machine"),
     ];
-    // The first start, on the scratch copy: a stream with nothing to recover writes its recovery objects.
+    // The first start, on the scratch copy: a stream with nothing to recover writes its recovery objects. Since R15
+    // (#4469) they reach the store on the backup's own thread, after the world listens: wait for them (#7116).
     let w = serve_env(&scratch_copy, &d.join("s1"), &args, &env);
     w.line("listening");
+    for _ in 0..600 {
+        if s.paths().iter().any(|p| p.contains("/stream-recovery/")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     w.kill();
     assert!(
         s.paths().iter().any(|p| p.contains("/stream-recovery/")),

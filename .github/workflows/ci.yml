@@ -136,6 +136,8 @@ jobs:
           tools/speed/texture-storage.test.mjs
           tools/speed/profile-arrival.test.mjs
           tools/first-day/first-day.test.mjs
+          tools/first-day/break.test.mjs
+          tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
@@ -190,9 +192,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install.
+      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.kind != 'v2'
+        if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       # The v2 job too: its web steps run TypeScript, which needs Node 22.18 or later.
@@ -204,7 +207,7 @@ jobs:
       # registry; a PR or merge-queue ref restores main's entry.
       - name: Locate the pnpm store
         id: pnpm-store
-        if: matrix.kind != 'v2' && runner.environment == 'github-hosted'
+        if: (matrix.kind != 'v2' || matrix.pnpm) && runner.environment == 'github-hosted'
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - name: Restore pnpm store
         id: pnpm-cache
@@ -213,7 +216,7 @@ jobs:
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - if: matrix.kind != 'v2'
+      - if: matrix.kind != 'v2' || matrix.pnpm
         run: pnpm install --frozen-lockfile
       - name: Save pnpm store
         if: steps.pnpm-store.outputs.path && github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
@@ -290,7 +293,8 @@ jobs:
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
           # (contents: read on it) is what reads it.
-          GH_TOKEN: ${{ (matrix.kind == 'pickup' || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient).
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast"]'), matrix.kind) || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -481,8 +485,11 @@ jobs:
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
+    # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
@@ -574,6 +581,12 @@ jobs:
       - name: Start failures
         timeout-minutes: 8
         run: node apps/web/test/boot-failure.browser.mjs --dist apps/web/dist --out .local/e2e/ci/boot-failure
+      # #6560: the other browser checks in apps/web/test (web-checks.json `browser`), nightly and on a manual full run
+      # only: together they take minutes. One line per script; a failure, a `skip:` or a script past three minutes fails.
+      - name: Browser checks (nightly)
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == '')
+        timeout-minutes: 30
+        run: node tools/test-harness/web-browser-checks.mjs --except boot-failure.browser.mjs --out .local/e2e/ci/browser-checks
       - name: Upload the summary and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -586,6 +599,7 @@ jobs:
             .local/e2e/ci/data/logs/
             .local/e2e/ci/data/world/logs/
             .local/e2e/ci/boot-failure/results.json
+            .local/e2e/ci/browser-checks/
           if-no-files-found: warn
           retention-days: 14
 

@@ -62,7 +62,7 @@ use crate::ground::{
 use crate::host::Links;
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
+    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, ground_doors, steps_from,
 };
 use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
@@ -438,6 +438,64 @@ fn bare(b: &Building) -> bool {
         && b.floors
             .values()
             .all(|(_, p)| p.pieces.iter().all(|pc| pc.vertices.is_empty()))
+}
+
+/// Buildings read again together ([`Town::read_again`]), each with its floors' surfaces, and the class's `joined` as
+/// they leave it.
+type Group = (Vec<(Building, BTreeMap<Id, Surface>)>, BTreeSet<Id>);
+
+/// The most buildings an edit reads again together for a class (#7076: a building and those it shares a step with,
+/// [`Town::read_again`]); a group larger than this builds the class's whole ground.
+const GROUP: usize = 64;
+
+/// The buildings on the open ground `gh` of `tree` in the order a whole build reads them (`Map::build_cut`): depth
+/// first, a thing carried and what it holds left out, each thing with a floor among its children.
+fn tree_order(tree: &Tree, gh: replica::tree::Handle) -> BTreeMap<Id, usize> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![gh];
+    while let Some(h) = stack.pop() {
+        if crate::ground::scene::carried(tree, h) {
+            continue;
+        }
+        let Some(kids) = tree.children(h) else {
+            continue;
+        };
+        if kids.iter().any(|&c| {
+            tree.node(c)
+                .is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
+        }) && let Some(n) = tree.node(h)
+        {
+            let k = out.len();
+            out.insert(n.id(), k);
+        }
+        stack.extend(kids.iter().rev().copied());
+    }
+    out
+}
+
+/// The buildings of `bs` that hold an end of the step `l` that `bs[i]` owns (`crate::links::floor_joins`): `bs[i]`
+/// and the one whose floor it steps onto, as a whole build lists them `joined`.
+fn step_owners(bs: &[&Building], i: usize, l: &crate::links::Link) -> Vec<Id> {
+    let mut out = vec![bs[i].thing];
+    for e in l.ends.iter().flatten() {
+        if let Some(b) = bs.iter().find(|b| b.floors.contains_key(&e.floor)) {
+            out.push(b.thing);
+        }
+    }
+    out
+}
+
+/// The links building `b` holds as read, before a step from its floor onto another's is joined to it (#3227): what a
+/// whole build lists it `known` with.
+fn own_links(b: &Building) -> BTreeSet<Id> {
+    let stepped = |l: &crate::links::Link| {
+        l.kind == Kind::Step && b.loose.iter().any(|s| s.link == l.id && s.stair.is_none())
+    };
+    b.links
+        .iter()
+        .filter(|l| !stepped(l))
+        .map(|l| l.id)
+        .collect()
 }
 
 /// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
@@ -853,9 +911,10 @@ fn put_buildings(
     bs: Vec<(Building, BTreeMap<Id, Surface>)>,
     versions: &Versions,
 ) {
-    // The basis's `known` and `reach` for them are the rebuild's (`Rebuilt::after`), installed with it.
+    // The basis's `known` and `reach` for them are the rebuild's (`Rebuilt::after`), installed with it. They are put
+    // on the map together: a step from one's floor may end on another's (#7076).
+    map.replace_all(bs.iter().map(|(b, _)| b), &|n| versions.of(n));
     for (b, floors) in bs {
-        map.replace(&b, &|n| versions.of(n));
         surfaces.extend(floors);
         let at = buildings.iter().position(|o| o.thing == b.thing);
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
@@ -1316,7 +1375,7 @@ impl Town {
         // One class's ground on its own basis: the standard class's, and each prepared class's with the same cut of
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
-            let mut why = None;
+            let (mut why, mut joined) = (None, None);
             let fresh = if ways {
                 why = Some("a part that holds a floor, a stair or a ladder moved");
                 Fresh::Whole(Box::new(Town::assemble_for(
@@ -1345,7 +1404,10 @@ impl Town {
                 }
             } else {
                 match Town::reread(&parents, base, ground, &touched, basis) {
-                    Some(bs) => Fresh::Buildings(bs),
+                    Some((bs, j)) => {
+                        joined = Some(j);
+                        Fresh::Buildings(bs)
+                    }
                     None => Fresh::Whole(Box::new(Town::assemble_for(
                         base, ground, &versions, basis.size, 1,
                     )?)),
@@ -1356,6 +1418,9 @@ impl Town {
                 Fresh::Squares(_, next, _) => next.clone(),
                 Fresh::Buildings(_) => basis.clone(),
             };
+            if let Some(j) = joined {
+                after.joined = Arc::new(j);
+            }
             if !matches!(&fresh, Fresh::Whole(_)) {
                 let mut layout = (*basis.layout).clone();
                 let mut flags = (*basis.flags).clone();
@@ -1389,10 +1454,7 @@ impl Town {
                         known.remove(&building.thing);
                         reaches.remove(&building.thing);
                     } else if building.thing != ground {
-                        known.insert(
-                            building.thing,
-                            building.links.iter().map(|l| l.id).collect(),
-                        );
+                        known.insert(building.thing, own_links(building));
                         match reach(building) {
                             Some(r) => reaches.insert(building.thing, r),
                             None => reaches.remove(&building.thing),
@@ -1609,11 +1671,14 @@ impl Town {
                 }
             }
         }
+        let mut basis = basis;
         let mut buildings = if things.is_empty() {
             Vec::new()
         } else {
-            Town::read_again(after, ground, &things, &basis, Some(&cut))
-                .ok_or("a building that cannot be read alone")?
+            let (bs, joined) = Town::read_again(after, ground, &things, &basis, Some(&cut))
+                .ok_or("a building that cannot be read alone")?;
+            basis.joined = Arc::new(joined);
+            bs
         };
         // A link whose meets changed that no building holds, before the change or as read now, is the open ground's
         // own: a gate. The gates are read again, as a whole build reads them (without the links the buildings hold
@@ -1625,15 +1690,14 @@ impl Town {
                 .any(|(b, _)| b.links.iter().any(|k| k.id == *l))
         };
         let none = BTreeSet::new();
-        let changed_links = buildings.iter().any(|(b, _)| {
-            let now: BTreeSet<Id> = b.links.iter().map(|l| l.id).collect();
-            now != *basis.known.get(&b.thing).unwrap_or(&none)
-        });
+        let changed_links = buildings
+            .iter()
+            .any(|(b, _)| own_links(b) != *basis.known.get(&b.thing).unwrap_or(&none));
         // New tops move the gates' ends on the open ground too (#6817): they are read again on them.
         if gates_moved || changed_links || tops_moved || unowned.iter().any(|l| !held(l)) {
             let mut known = (*basis.known).clone();
             for (b, _) in &buildings {
-                known.insert(b.thing, b.links.iter().map(|l| l.id).collect());
+                known.insert(b.thing, own_links(b));
             }
             buildings.push(
                 Town::gates(after, ground, &basis, &known).ok_or("the gates cannot be read")?,
@@ -1643,16 +1707,18 @@ impl Town {
     }
 
     /// Each building whose floors are in `touched`, read again from `after` on the open ground of `basis`, with its
-    /// floors' surfaces; `None` when the whole ground must be built: the open ground is touched, a building is new,
-    /// gone or cannot be read, shares a step with another building's floor before the edit or after, or a link of the open ground's meets
-    /// joins or leaves a building (the gates change).
+    /// floors' surfaces, those it shares a step with read again with it ([`Town::read_again`]), and the open ground's
+    /// gates read again when a link joins or leaves one (#7076: a thing set by a doorway may take its way from the
+    /// building, and the doorway is then the open ground's own); with the class's `joined` as they leave it. `None`
+    /// when the whole ground must be built: the open ground is touched, a building is new, gone or cannot be read, or
+    /// its group is too large.
     fn reread(
         before: &BTreeMap<Id, Id>,
         after: &Tree,
         ground: Id,
         touched: &BTreeSet<Id>,
         basis: &Basis,
-    ) -> Option<Vec<(Building, BTreeMap<Id, Surface>)>> {
+    ) -> Option<Group> {
         if touched.contains(&ground) {
             return None;
         }
@@ -1661,7 +1727,19 @@ impl Town {
         for &f in touched {
             things.insert(parent(after, f).or_else(|| before.get(&f).copied())?);
         }
-        Town::read_again(after, ground, &things, basis, None)
+        let (mut bs, joined) = Town::read_again(after, ground, &things, basis, None)?;
+        let none = BTreeSet::new();
+        if bs
+            .iter()
+            .any(|(b, _)| own_links(b) != *basis.known.get(&b.thing).unwrap_or(&none))
+        {
+            let mut known = (*basis.known).clone();
+            for (b, _) in &bs {
+                known.insert(b.thing, own_links(b));
+            }
+            bs.push(Town::gates(after, ground, basis, &known)?);
+        }
+        Some((bs, joined))
     }
 
     /// The open ground's own links (its gates) read again from `after` on the open ground of `basis` (G3b): the
@@ -1694,17 +1772,24 @@ impl Town {
         Some((Building::of_ground(after, o, &all).ok()?, BTreeMap::new()))
     }
 
-    /// Each building of `things` read again from `after` on the open ground of `basis`, with its floors' surfaces;
-    /// `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13): a building may
-    /// be new, and its links may join or leave it where they meet the open ground on those squares only (their meets
-    /// are cut again); more than one new building is built whole (neither's reach is known to the other).
+    /// Each building of `things` read again from `after` on the open ground of `basis`, with its floors' surfaces, and
+    /// the buildings that share a step with one of them (#3227) read again with them; with the class's `joined` as
+    /// they leave it. `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13): a
+    /// building may be new; more than one new building is built whole (neither's reach is known to the other).
+    ///
+    /// A step from one building's floor onto another's (`crate::links::floor_joins`) is the first's link with an end on
+    /// the second's floor, so neither can be put on the map without the other (#7076). The group is every building of
+    /// `things` and, in turn, each building within the reach of one of the group that shares a step with it after the
+    /// change or may have before it (both were `joined`); they are read again and put on together
+    /// ([`Map::replace_all`]), their steps found among them and every building within their reach, in the order a
+    /// whole build reads them. A group larger than [`GROUP`] is built whole.
     fn read_again(
         after: &Tree,
         ground: Id,
         things: &BTreeSet<Id>,
         basis: &Basis,
         cut: Option<&BTreeSet<(i32, i32)>>,
-    ) -> Option<Vec<(Building, BTreeMap<Id, Surface>)>> {
+    ) -> Option<Group> {
         let gh = after.handle(ground)?;
         let open = &basis.open;
         let on =
@@ -1723,8 +1808,8 @@ impl Town {
             };
             Building::read_sized(after, thing, Some(o), basis.size.radius_mm()).ok()
         };
-        let none = BTreeSet::new();
-        let mut out = Vec::new();
+        // Each building of the group as read now, none for one gone.
+        let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
         let mut new_ones = 0;
         for &thing in things {
             let old = match (basis.known.get(&thing), cut) {
@@ -1734,14 +1819,11 @@ impl Town {
                     if new_ones > 1 {
                         return None;
                     }
-                    &none
+                    group.insert(thing, Some(read(thing)?));
+                    continue;
                 }
                 (None, None) => return None,
             };
-            // A building that shared a step with another's floor (#3227) before the edit: the whole.
-            if basis.joined.contains(&thing) {
-                return None;
-            }
             // A building removed with the squares it stood on cut again (S13): a building of nothing, whose floors
             // and links leave the map, when its links met the open ground on those squares only. So is a thing left
             // with no floor (#5216: a deck whose one floor was removed): a whole build lists it no longer.
@@ -1754,6 +1836,149 @@ impl Town {
                 if old.iter().any(elsewhere) {
                     return None;
                 }
+                group.insert(thing, None);
+                continue;
+            }
+            group.insert(thing, Some(read(thing)?));
+        }
+        // A building with no reach whose floors hold something for this class to stand on is built whole; one with
+        // nothing for this class to stand on shares no step (#7076): a whole build gives it no reach either.
+        if group
+            .values()
+            .flatten()
+            .any(|b| reach(b).is_none() && !bare(b))
+        {
+            return None;
+        }
+        // A step carried across an edge reaches further than `JOIN_REACH` for a wide body, and lands within
+        // `MEET_ON` of the far floor: the boxes are grown by the rest, so a building whose floor such a step may land
+        // on is within reach.
+        let carried = 2 * (basis.size.radius_mm() + crate::ground::MARGIN + 1) * 1000
+            + 2 * (crate::links::MEET_ON + 1) * 1000;
+        let grow = (carried - 2 * JOIN_REACH).max(0);
+        let boxes = |m: Id, b: Option<&Building>| -> Vec<[i64; 4]> {
+            basis
+                .reach
+                .get(&m)
+                .copied()
+                .into_iter()
+                .chain(b.and_then(reach))
+                .map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
+                .collect()
+        };
+        // The buildings within reach of each one of the group, read, and the order a whole build reads buildings in.
+        let mut others: BTreeMap<Id, Building> = BTreeMap::new();
+        let mut close_of: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        let order = tree_order(after, gh);
+        let in_order = |ids: &mut Vec<Id>| ids.sort_by_key(|id| order.get(id).copied());
+        let mut queue: Vec<Id> = group.keys().copied().collect();
+        while let Some(m) = queue.pop() {
+            let mine = boxes(m, group.get(&m).and_then(Option::as_ref));
+            let close: Vec<Id> = basis
+                .reach
+                .iter()
+                .filter(|(o, r)| **o != m && mine.iter().any(|b| overlap(*b, **r)))
+                .map(|(o, _)| *o)
+                .collect();
+            for &o in &close {
+                if !group.contains_key(&o) && !others.contains_key(&o) {
+                    others.insert(o, read(o)?);
+                }
+            }
+            // Before the change: one that shared a step with a building within its reach that shared one too.
+            let mut with: BTreeSet<Id> = BTreeSet::new();
+            if basis.joined.contains(&m) {
+                with.extend(close.iter().filter(|o| basis.joined.contains(o)));
+            }
+            // After it: a step from it onto one within its reach, or from one within its reach not yet of the group
+            // onto it.
+            if group.get(&m).is_some_and(Option::is_some) {
+                let mut ids: Vec<Id> = std::iter::once(m)
+                    .chain(close.iter().filter(|o| !group.contains_key(o)).copied())
+                    .collect();
+                in_order(&mut ids);
+                let bs: Vec<&Building> = ids
+                    .iter()
+                    .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
+                    .collect();
+                for (i, b) in bs.iter().enumerate() {
+                    if b.thing != m && b.loose.is_empty() {
+                        continue;
+                    }
+                    for l in steps_from(&bs, i) {
+                        let ends = step_owners(&bs, i, &l);
+                        if ends.contains(&m) {
+                            with.extend(ends);
+                        }
+                    }
+                }
+            }
+            close_of.insert(m, close);
+            for o in with {
+                if group.contains_key(&o) {
+                    continue;
+                }
+                let b = match others.remove(&o) {
+                    Some(b) => b,
+                    None => read(o)?,
+                };
+                group.insert(o, Some(b));
+                if group.len() > GROUP {
+                    return None;
+                }
+                queue.push(o);
+            }
+        }
+        // Each one's steps, found among it, the buildings within its reach and those of the group whose reach meets
+        // its own as they are now, in a whole build's order.
+        let reaches: BTreeMap<Id, Vec<[i64; 4]>> = group
+            .iter()
+            .map(|(&id, b)| (id, boxes(id, b.as_ref())))
+            .collect();
+        let mut joins: Vec<(Id, crate::links::Link)> = Vec::new();
+        let mut joined: BTreeSet<Id> = basis
+            .joined
+            .iter()
+            .filter(|t| !group.contains_key(t))
+            .copied()
+            .collect();
+        for (&m, b) in &group {
+            if b.is_none() {
+                continue;
+            }
+            let meets = |o: &Id| {
+                reaches[&m]
+                    .iter()
+                    .any(|a| reaches[o].iter().any(|r| overlap(*a, *r)))
+            };
+            let mut ids: Vec<Id> = std::iter::once(m)
+                .chain(
+                    close_of[&m]
+                        .iter()
+                        .filter(|o| !group.contains_key(o))
+                        .copied(),
+                )
+                .chain(
+                    group
+                        .iter()
+                        .filter(|(o, b)| **o != m && b.is_some() && meets(o))
+                        .map(|(o, _)| *o),
+                )
+                .collect();
+            in_order(&mut ids);
+            let bs: Vec<&Building> = ids
+                .iter()
+                .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
+                .collect();
+            let i = ids.iter().position(|id| *id == m)?;
+            for l in steps_from(&bs, i) {
+                joined.extend(step_owners(&bs, i, &l));
+                joins.push((m, l));
+            }
+        }
+        let mut out = Vec::new();
+        for (thing, b) in group {
+            let Some(mut b) = b else {
                 let gone = Building {
                     thing,
                     links: Vec::new(),
@@ -1763,40 +1988,9 @@ impl Town {
                 };
                 out.push((gone, BTreeMap::new()));
                 continue;
-            }
-            let b = read(thing)?;
-            // Or after it: the buildings within its reach are read again, and none may share a step with it.
-            // One with nothing for this class to stand on shares none (#7076): a whole build gives it no reach either.
-            let near = match reach(&b) {
-                Some(new) => basis
-                    .reach
-                    .iter()
-                    .filter(|(o, r)| **o != thing && overlap(new, **r))
-                    .map(|(o, _)| read(*o))
-                    .collect::<Option<Vec<_>>>()?,
-                None if bare(&b) => Vec::new(),
-                None => return None,
             };
-            if !near.is_empty() {
-                let bs: Vec<&Building> = std::iter::once(&b).chain(&near).collect();
-                let joins = floor_joins(&bs);
-                if joins.iter().any(|(i, l)| {
-                    *i == 0
-                        || l.ends
-                            .iter()
-                            .flatten()
-                            .any(|e| b.floors.contains_key(&e.floor))
-                }) {
-                    return None;
-                }
-            }
-            let now: BTreeSet<Id> = b.links.iter().map(|l| l.id).collect();
-            if old.symmetric_difference(&now).any(|l| {
-                open.meets
-                    .iter()
-                    .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
-            }) {
-                return None;
+            for (_, l) in joins.iter().filter(|(o, _)| *o == thing) {
+                b.join(l.clone());
             }
             let surfaces = b
                 .floors
@@ -1805,7 +1999,7 @@ impl Town {
                 .collect();
             out.push((b, surfaces));
         }
-        Some(out)
+        Some((out, joined))
     }
 
     /// The `souls:kind` node at the root of `tree` that defines `kind`, if one does.
@@ -2025,9 +2219,15 @@ impl Town {
         self.spots.invalidate_geometry();
         // A change that cuts squares again changes the open ground there only (and the buildings read again): the
         // squares any class cut again (S13b: a larger body's cut reaches further); all of it when a class was built whole.
-        let cut: Option<BTreeSet<(i32, i32)>> = match &fresh {
-            Fresh::Squares(sq, _, bs) => {
+        // The floors of every building read again are changed ground, those read again only with one that shares a step
+        // with them as well (#7076): they are put on the map again.
+        for f in std::iter::once(&fresh).chain(classes.values().map(|(f, _)| f)) {
+            if let Fresh::Buildings(bs) | Fresh::Squares(_, _, bs) = f {
                 touched.extend(bs.iter().flat_map(|(b, _)| b.floors.keys().copied()));
+            }
+        }
+        let cut: Option<BTreeSet<(i32, i32)>> = match &fresh {
+            Fresh::Squares(sq, _, _) => {
                 let mut cut: BTreeSet<_> = sq.iter().map(|(k, ..)| *k).collect();
                 let mut whole = false;
                 for (f, _) in classes.values() {
@@ -2573,6 +2773,14 @@ impl Town {
             .map(|b| b.place)
     }
 
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: &self.tree,
+            surfaces: &self.surfaces,
+        }
+    }
+
     /// The town as the host's questions read it in a tick: the map shared, a route search's scratch behind a cell
     /// (what it finds is cached), the rest shared.
     pub fn view(&mut self) -> View<'_> {
@@ -2704,6 +2912,11 @@ fn wet_on(map: &Map, node: Id, at: Vec3) -> bool {
 }
 
 impl<'a> Shared<'a> {
+    /// A link taken in turns as the walk reads it ([`Town::read_link`]): a form's walk reads it so too (#7273).
+    pub fn read_link(&self, link: Id) -> Option<Seen> {
+        link_seen(self.turns, self.link_at, self.buildings, self.tree, link)
+    }
+
     /// The town as one thread's questions read it: its own scratch, the lines of the walkers it steps, and the costs
     /// it counts.
     pub fn view<'b>(
@@ -3953,6 +4166,14 @@ fn plan_on(
 }
 
 impl<'a> View<'a> {
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: self.tree,
+            surfaces: self.surfaces,
+        }
+    }
+
     /// `body`'s abilities, and its own wet piece when it stands in the water (#3225).
     fn wet(&self, body: &Body) -> (Mask, Option<Spot>) {
         self.water.map_or((super::water::WALKER, None), |w| {

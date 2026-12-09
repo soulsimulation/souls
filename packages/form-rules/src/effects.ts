@@ -34,7 +34,7 @@
 // - An event's name is `namespace:name`, the declaring kind's namespace before the name its entry writes.
 // No float decides anything; nothing here imports more than the rules.
 
-import { chosenSlots, decide, measure, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
+import { chosenSlots, decide, heldAsAsked, measure, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
 
 export type Place = { node: string; slot: string } | { node: string; hand: string } | { node: string };
 export type Change =
@@ -180,6 +180,17 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
 
   const effectList = entry.forms![act.form].effects ?? [];
   const whoLink = (entry.forms![act.form].who as { link?: unknown } | undefined)?.link;
+  // The slot the actor already sits or lies in, when it is the one this form puts it in (a sleep asked by a Soul lying
+  // in the bed, #7193): the form is done where it is, so that reparent and a link of the actor's own it already holds
+  // here change nothing, as the engine's (its sit is not made again), and their events carry no change.
+  const inOwn = (e: (typeof effectList)[number]): boolean => {
+    if (!e || e.change !== 'reparent' || e.what !== 'actor') return false;
+    const p = slotPlace(e.into, actor);
+    if (typeof p === 'string' || !('slot' in p) || p.node !== self) return false;
+    const def = kinds[work[p.node]?.kind ?? '']?.slots?.[p.slot];
+    return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
+  };
+  const there = effectList.some(inOwn);
   for (let i = 0; i < effectList.length; i++) {
     const e = effectList[i];
     const out: Change[] = [];
@@ -248,8 +259,10 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         if (at < 0) return refuse(i, 'not_linked', { link: next });
         end = role[(at + 1) % role.length];
       }
-      if (e.change === 'link' && ends.includes(end)) return refuse(i, 'already_linked', { link: e.link });
-      if (e.change === 'link' && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
+      // done where it is (`there`, above): a link of the actor's own it already holds is kept, never made twice
+      const kept = e.change === 'link' && ends.includes(end) && there && next === undefined;
+      if (e.change === 'link' && ends.includes(end) && !kept) return refuse(i, 'already_linked', { link: e.link });
+      if (e.change === 'link' && !kept && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
       // `from: "all"` frees every end of the link on this thing, each its own unlink, all of them this thing's own links
       // (Engine v2 T6: a link's node is its owning end). An empty link frees nothing.
       // `to: {next: <role>}` on an unlink of the actor's passes the link it held on to that role's next holder after it,
@@ -271,7 +284,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         // turn if the leaver holds it): its event carries no change. The form's own `who` link is the exception: the
         // world refuses anyone who does not hold it before the form starts, and the rules here do not ask who may.
         if (e.change === 'unlink' && !ends.includes(actor) && e.link === whoLink) return refuse(i, 'not_linked', { link: e.link });
-        if (e.change === 'link' || ends.includes(actor)) out.push({ change: e.change, node: self, link: e.link!, n: def.n, end });
+        if ((e.change === 'link' && !kept) || (e.change === 'unlink' && ends.includes(actor))) out.push({ change: e.change, node: self, link: e.link!, n: def.n, end });
       }
     } else if (e.change === 'reparent' || e.change === 'create') {
       const to = place(e.into, e.change === 'reparent' ? subject(e.what) : null);
@@ -298,7 +311,8 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       } else {
         const node = subject(e.what);
         if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
-        out.push({ change: 'reparent', node, to });
+        // the actor put where it already sits or lies (`inOwn`, above) is not moved
+        if (!inOwn(e)) out.push({ change: 'reparent', node, to });
       }
     } else if (e.change === 'remove') {
       const node = subject(e.what);

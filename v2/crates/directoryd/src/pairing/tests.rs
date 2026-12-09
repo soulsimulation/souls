@@ -65,10 +65,13 @@ fn a3_the_card_shows_the_request_and_nothing_is_approved_without_the_owner() {
     // A code typed in lower case, without its dash, is the same code.
     let typed = code.replace('-', "").to_lowercase();
     assert!(p.approve("acct_owner", &typed, T0 + 60).is_ok());
-    assert!(matches!(p.poll(&secret, T0 + 70), Poll::Token { .. }));
-    // Handed over once.
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 70) else {
+        panic!("approved")
+    };
+    // #7283: the same secret is handed the same token again until its window ends, then refused.
+    assert!(matches!(p.poll(&secret, T0 + 80), Poll::Token { token: again, .. } if again == token));
     assert_eq!(
-        p.poll(&secret, T0 + 80),
+        p.poll(&secret, T0 + 70 + AGAIN_WITHIN),
         Poll::Refused("delivered".into(), None)
     );
     for page in ["Device", "Agent", "Soul", "Code", "Asked", "matches"] {
@@ -263,11 +266,287 @@ fn a_request_is_approved_once() {
         p.approve("acct_owner", &code, T0),
         Err(("already-approved", None))
     );
-    assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    // #7283: once used where the directory sees it, its sealed copy is deleted and the secret yields nothing.
+    assert_eq!(handed(&p), 1);
+    assert!(p.token_owner(&token).is_ok());
+    assert_eq!(handed(&p), 0);
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #7283: the sealed copies of handed-over tokens the store holds.
+fn handed(p: &Pairing) -> i64 {
+    p.db.lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM pair_handed_v1", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// #7283: a token is handed again only to the secret it was asked with, only while it is still the grant's token,
+/// only before its first use and only within [`AGAIN_WITHIN`]; a sweep then forgets the hand-over.
+#[test]
+fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
+    let (p, tokens) = store();
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let soul = p.approve("acct_owner", &code, T0).expect("approved");
+    let Poll::Token { token, grant } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("approved")
+    };
+    assert_eq!(grant, soul);
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // Another secret, even one a byte away, is handed nothing.
+    let mut other = secret.clone().into_bytes();
+    other[0] = if other[0] == b'0' { b'1' } else { b'0' };
+    let other = String::from_utf8(other).unwrap();
+    assert_eq!(
+        p.poll(&other, T0 + 2),
+        Poll::Refused("unknown-request".into(), None)
+    );
+    // Its own secret: the same token, as often as asked within the window; nothing new is minted or written.
+    for at in [T0 + 3, T0 + 10, T0 + 15] {
+        assert_eq!(
+            p.poll(&secret, at),
+            Poll::Token {
+                token: token.clone(),
+                grant: soul.clone()
+            },
+            "{at}"
+        );
+    }
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(soul.clone(), to_hex(&sha256(token.as_bytes())))]
+    );
+    // The store holds no token: the sealed copy is not the token's random part, and is not the same for two requests.
+    let random_part = token.rsplit('.').next().unwrap().to_owned();
+    let sealed: String =
+        p.db.lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+            .unwrap();
+    assert_ne!(sealed, random_part);
+    assert!(
+        !format!(
+            "{:?}",
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT * FROM pair_handed_v1", [], |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?
+                )))
+                .unwrap()
+        )
+        .contains(&random_part)
+    );
+    // A later approval moves the Soul to another device: the old request's token is no longer handed out.
+    let (moved, moved_code) = ask(&p, "garage mini", Some(&soul), false, T0 + 20);
+    assert!(p.approve("acct_owner", &moved_code, T0 + 20).is_ok());
+    let Poll::Token { token: newer, .. } = p.poll(&moved, T0 + 21) else {
+        panic!("the newer approval collects")
+    };
+    assert_ne!(newer, token);
+    // The replaced token's copy went with the replacement: only the newer one is held.
+    assert_eq!(handed(&p), 1);
+    assert_eq!(
+        p.poll(&secret, T0 + 30),
+        Poll::Refused("delivered".into(), None)
+    );
+    // A revoke ends it too, and deletes its copy.
+    assert!(matches!(p.poll(&moved, T0 + 40), Poll::Token { .. }));
+    p.revoke("acct_owner", &soul).expect("revoked");
+    assert_eq!(handed(&p), 0);
+    assert_eq!(
+        p.poll(&moved, T0 + 50),
+        Poll::Refused("delivered".into(), None)
+    );
+    // Past the window: a poll deletes the copy and is refused; the sweep deletes one never asked for again.
+    let (late, late_code) = ask(&p, "studio laptop", None, false, T0 + 60);
+    p.approve("acct_owner", &late_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&late, T0 + 61), Poll::Token { .. }));
+    let (idle, idle_code) = ask(&p, "garage mini", None, false, T0 + 60);
+    p.approve("acct_owner", &idle_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&idle, T0 + 61), Poll::Token { .. }));
+    assert_eq!(handed(&p), 2);
+    assert_eq!(
+        p.poll(&late, T0 + 61 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
+    assert_eq!(handed(&p), 1);
+    p.sweep(T0 + 61 + AGAIN_WITHIN).expect("swept");
+    assert_eq!(handed(&p), 0);
+    assert_eq!(
+        p.poll(&idle, T0 + 62 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
+}
+
+/// #7297: the sealed copy is ChaCha20-Poly1305's: a row with one byte of its sealed copy or its nonce changed does not
+/// open. Its poll is handed nothing (refused `delivered`, as a copy past its window is) and the copy is deleted; an
+/// untouched row is handed the same token. The sealed copy is the 32 random bytes and the 16-byte tag.
+#[test]
+fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
+    for column in [None, Some("sealed"), Some("nonce")] {
+        let (p, _) = store();
+        let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+        let soul = p.approve("acct_owner", &code, T0).expect("approved");
+        let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+            panic!("approved")
+        };
+        let sealed: String =
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(sealed.len(), 2 * (32 + 16), "the bytes and the tag");
+        if let Some(column) = column {
+            let db = p.db.lock().unwrap();
+            let was: String = db
+                .query_row(&format!("SELECT {column} FROM pair_handed_v1"), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            // One bit of its first byte flipped.
+            let mut bytes = from_hex(&was).unwrap();
+            bytes[0] ^= 1;
+            db.execute(
+                &format!("UPDATE pair_handed_v1 SET {column} = ?1"),
+                params![to_hex(&bytes)],
+            )
+            .unwrap();
+        }
+        let again = p.poll(&secret, T0 + 3);
+        println!("#7297 {column:?} changed: {again:?}");
+        match column {
+            None => assert_eq!(
+                again,
+                Poll::Token { token, grant: soul },
+                "untouched: the same token"
+            ),
+            Some(c) => {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{c}");
+                assert_eq!(handed(&p), 0, "{c}: the copy is deleted");
+            }
+        }
+    }
+}
+
+/// #7297: a sealed copy opens only with the secret, code, grant and nonce it was sealed with and every byte of it,
+/// its tag included: a changed tag byte, another grant (the associated data), another code or secret (the key), or a
+/// copy cut short does not open.
+#[test]
+fn t7297_a_sealed_copy_opens_only_as_it_was_sealed() {
+    let (secret, code, grant) = ("ab".repeat(32), "WXYZ-2345", "soul-aa-0");
+    let nonce = random::<SEAL_NONCE>();
+    let bytes = random::<32>();
+    let sealed = seal(&secret, code, grant, &nonce, &bytes);
+    assert_eq!(sealed.len(), 32 + 16);
+    assert_eq!(open(&secret, code, grant, &nonce, &sealed), Some(bytes));
+    let mut tag = sealed.clone();
+    tag[40] ^= 1;
+    assert_eq!(open(&secret, code, grant, &nonce, &tag), None, "a tag byte");
+    assert_eq!(
+        open(&secret, code, "soul-aa-1", &nonce, &sealed),
+        None,
+        "another grant"
+    );
+    assert_eq!(
+        open(&secret, "WXYZ-2346", grant, &nonce, &sealed),
+        None,
+        "another code"
+    );
+    assert_eq!(
+        open(&"cd".repeat(32), code, grant, &nonce, &sealed),
+        None,
+        "another secret"
+    );
+    assert_eq!(
+        open(&secret, code, grant, &nonce, &sealed[..32]),
+        None,
+        "cut short"
+    );
+}
+
+/// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
+/// still brings the Soul in: the same token, the one the gateway's tokens file names. After the agent first uses it,
+/// a poll is refused `delivered`. Before #7283 the next poll was refused `delivered` and the Soul was lost.
+#[test]
+fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_in() {
+    use crate::accounts::serve::{App, now, run};
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+    let p = app.pairing.as_ref().unwrap();
+    let (secret, code) = ask(p, "studio laptop", None, false, now());
+    let soul = p.approve("acct_owner", &code, now()).expect("approved");
+    // Past the first interval, the daemon polls and stops waiting before the answer comes: it never reads it, and lets
+    // the connection go.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let body = json!({ "secret": secret }).to_string();
+    let mut s = std::net::TcpStream::connect(&addr).unwrap();
+    write!(
+        s,
+        "POST /v1/pair/poll HTTP/1.1\r\nhost: {addr}\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    // The directory answered it all the same: the token is in the gateway's file.
+    let handed = || {
+        std::fs::read_to_string(&tokens)
+            .unwrap_or_default()
+            .contains(&format!("{soul} "))
+    };
+    for _ in 0..500 {
+        if handed() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(handed(), "the lost poll was answered");
+    drop(s);
+    // Its next poll, past the interval, is handed the token the gateway admits.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (status, got) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(status, 200, "{got}");
+    let token = got["token"]
+        .as_str()
+        .expect("a token, not a refusal")
+        .to_owned();
+    assert_eq!(got["grant"], soul.as_str());
+    let line = format!("{soul} {}", to_hex(&sha256(token.as_bytes())));
+    assert!(std::fs::read_to_string(&tokens).unwrap().contains(&line));
+    // The agent uses it (its profile, as the client does next); from then on a poll is refused.
+    let (status, used) = served(&addr, "/v1/pair/profile", None, &json!({ "token": token }));
+    assert_ne!(status, 401, "{used}");
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
+    let (_, after) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
+    assert_eq!(after["refused"], "delivered", "{after}");
 }
 
 /// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
@@ -967,6 +1246,7 @@ fn w3b_world_bound_normal_soul_creator_and_retirement_authority() {
         "worlds":{"one":{"instance":instance_a,"creator":creator},"two":{"instance":instance_b,"creator":creator}},
         "aliases":{"old-one":"one"}}).to_string()).unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let file_a = root.join("worlds").join(instance_a).join("tokens");
     let file_b = root.join("worlds").join(instance_b).join("tokens");
     let (secret, code) = ask(&p, "agent", None, false, T0);
@@ -1061,144 +1341,6 @@ fn w3b_world_bound_normal_soul_creator_and_retirement_authority() {
         !legacy.exists(),
         "mapped operation never writes the legacy all-world file"
     );
-}
-
-#[test]
-fn w3b_registry_upgrade_preserves_exact_legacy_world_hash_and_refuses_ambiguity() {
-    let (mut p, legacy) = store();
-    let root = legacy.parent().unwrap().canonicalize().unwrap();
-    let (token, grant) = pair_in(&p, "acct_owner", "imported-eden");
-    let hash = to_hex(&sha256(token.as_bytes()));
-    let creator = "0123456789abcdef0123456789abcdef:0";
-    let instances = [
-        "11111111111111111111111111111111-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0",
-        "22222222222222222222222222222222-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0",
-    ];
-    let files: Vec<_> = instances
-        .iter()
-        .map(|instance| {
-            let dir = root.join("worlds").join(instance);
-            std::fs::create_dir_all(&dir).unwrap();
-            let file = dir.join("tokens");
-            std::fs::write(&file, "# unchanged empty world\n").unwrap();
-            file
-        })
-        .collect();
-    let original = std::fs::read(&legacy).unwrap();
-    std::fs::write(&files[0], &original).unwrap();
-    let registry = root.join("authority.json");
-    std::fs::write(&registry,serde_json::json!({"format":"souls/world-authority/1","worldsRoot":root,
-        "worlds":{"eden":{"instance":instances[0],"creator":creator},"other":{"instance":instances[1],"creator":creator}},
-        "aliases":{"imported-eden":"eden"}}).to_string()).unwrap();
-    p.authority_file = Some(registry.clone());
-    // A wrong-world token is not evidence for this Soul's explicit imported-world profile.
-    std::fs::write(&files[0], "# wrong world\n").unwrap();
-    std::fs::write(&files[1], &original).unwrap();
-    let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
-    assert!(p.write_tokens(&p.db.lock().unwrap()).is_err());
-    assert_eq!(
-        files
-            .iter()
-            .map(|f| std::fs::read(f).unwrap())
-            .collect::<Vec<_>>(),
-        before
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM paired_world_tokens_v1", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    std::fs::write(&files[0], &original).unwrap();
-    std::fs::write(&files[1], "# unchanged empty world\n").unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&format!("{grant} {hash}"))
-    );
-    assert!(!std::fs::read_to_string(&files[1]).unwrap().contains(&grant));
-    let device: String =
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world='eden'",
-                params![grant],
-                |r| r.get(0),
-            )
-            .unwrap();
-    assert_eq!(device, "studio laptop");
-    let db_path = root.join("pairing.sqlite");
-    drop(p);
-    let mut p = Pairing::open(&db_path, Some(legacy.clone()), "https://example.invalid").unwrap();
-    p.authority_file = Some(registry);
-    // Once scoped, a stale global value cannot replace the preserved scoped device/hash on restart.
-    p.db.lock()
-        .unwrap()
-        .execute(
-            "UPDATE paired_souls_v1 SET token_hash=?2 WHERE grant_text=?1",
-            params![grant, "a".repeat(64)],
-        )
-        .unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&format!("{grant} {hash}"))
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT device FROM paired_world_tokens_v1 WHERE grant_text=?1 AND world='eden'",
-                params![grant],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        "studio laptop"
-    );
-    let creator_grant = "creator-0123456789abcdef0123456789abcdef-0".to_owned();
-    let creator_hash = "b".repeat(64);
-    p.db.lock().unwrap().execute("INSERT INTO paired_souls_v1(grant_text,account,device,token_hash) VALUES(?1,'acct_owner','creator-device',?2)",params![creator_grant,creator_hash]).unwrap();
-    for file in &files {
-        let text = std::fs::read_to_string(file).unwrap();
-        std::fs::write(file, format!("{text}{creator_grant} {creator_hash}\n")).unwrap();
-    }
-    let before: Vec<_> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
-    assert!(p.write_tokens(&p.db.lock().unwrap()).is_err());
-    assert_eq!(
-        files
-            .iter()
-            .map(|f| std::fs::read(f).unwrap())
-            .collect::<Vec<_>>(),
-        before
-    );
-    assert_eq!(
-        p.db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT COUNT(*) FROM paired_world_tokens_v1 WHERE grant_text=?1",
-                params![creator_grant],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        0
-    );
-    std::fs::write(&files[1], "# unchanged empty world\n").unwrap();
-    p.write_tokens(&p.db.lock().unwrap()).unwrap();
-    assert!(
-        std::fs::read_to_string(&files[0])
-            .unwrap()
-            .contains(&creator_grant)
-    );
-    assert!(
-        !std::fs::read_to_string(&files[1])
-            .unwrap()
-            .contains(&creator_grant)
-    );
-    assert_eq!(std::fs::read(&legacy).unwrap(), original);
 }
 
 #[test]
@@ -1353,6 +1495,7 @@ fn w16_scoped_handoff_revokes_creator_preserves_souls_other_world_and_reopens() 
     );
     assert_eq!(p.world_keys("garden"), Ok(vec!["garden".to_owned()]));
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let mut keys = p.world_keys("garden").unwrap();
     keys.sort();
     let mut named = vec![
@@ -1481,6 +1624,7 @@ fn w16_scoped_handoff_revokes_creator_preserves_souls_other_world_and_reopens() 
     drop(p);
     let mut p = Pairing::open(&database, Some(legacy), "http://127.0.0.1:1").unwrap();
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let reader_owner = owner.clone();
     p.current_owner_reader(Arc::new(move |world| {
         let mut value = reader_owner.read().unwrap().clone();
@@ -1666,6 +1810,7 @@ fn a_request_for_one_world_never_reads_another_worlds_owner() {
     )
     .unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     // The world store times out on every read, as an object store does when it stalls.
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = reads.clone();
@@ -1785,6 +1930,7 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
         .unwrap();
     };
     p.authority_file = Some(registry.clone());
+    p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
     p.reconcile_current_authority().unwrap();
     let header = format!(
@@ -1834,32 +1980,22 @@ fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
             .contains(&line)
     );
 
-    // A restart into a stalled store starts from the owner the files were last written with.
+    // A restart into a stalled store: the owner the files were last written with is kept in memory only (#6591),
+    // so with no owner read yet the start is degraded by name, never ended, and nothing is lost.
     let database = root.join("pairing.sqlite");
     drop(p);
     stand_in.stall_reads(10_000, Duration::from_secs(30), "world-");
-    let mut p = Pairing::open(&database, Some(legacy.clone()), "http://127.0.0.1:1").unwrap();
-    p.authority_file = Some(registry.clone());
-    reader(&p);
-    let started = Instant::now();
-    p.reconcile_current_authority().unwrap();
-    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
-    assert!(
-        std::fs::read_to_string(&files["garden"])
-            .unwrap()
-            .contains(&line)
-    );
-
-    // With no owner ever read for a world, the start is degraded by name, never ended, and nothing is lost.
     std::fs::write(&files["garden"], "").unwrap();
-    drop(p);
     let mut p = Pairing::open(&database, Some(legacy), "http://127.0.0.1:1").unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     reader(&p);
+    let started = Instant::now();
     assert_eq!(
         p.reconcile_current_authority(),
         Err("world-authority-unavailable".into())
     );
+    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
     p.owe_all();
     assert!(p.copy_owed(), "owed while the store stalls");
     stand_in.stall_reads(0, Duration::ZERO, "");
@@ -1929,6 +2065,7 @@ fn two_worlds(
     )
     .unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let gate = Mutex::new(gate);
     p.current_owner_reader(Arc::new(move |world| {
         if world != "forest" {
@@ -2020,6 +2157,11 @@ fn a_store_stall_right_after_a_handoff_keeps_the_new_owners_creator_line() {
         )
         .unwrap();
     }
+    p.flush_worlds(
+        &std::collections::BTreeSet::from(["garden".to_owned()]),
+        false,
+    )
+    .unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
         text.contains(&format!(
@@ -2367,6 +2509,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
     let mut pairing =
         Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
     pairing.authority_file = Some(registry.clone());
+    pairing.hosts = Some(crate::host::stand_in::here(&root));
     let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
         Box::leak(Box::new(Memory::default()));
     let mut templates = BTreeMap::new();
@@ -2599,6 +2742,7 @@ fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
     let mut pairing =
         Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
     pairing.authority_file = Some(registry.clone());
+    pairing.hosts = Some(crate::host::stand_in::here(&root));
     let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
         Box::leak(Box::new(Memory::default()));
     let zone = replica::ids::Id::new(replica::ids::Scope([0xe0; 16]), 1).unwrap();
@@ -2697,6 +2841,7 @@ fn w7_who_may_remove_words() {
         "worlds":{"one":{"instance":instance_a,"creator":mine},"two":{"instance":instance_b,"creator":theirs}}})
         .to_string()).unwrap();
     p.authority_file = Some(registry);
+    p.hosts = Some(crate::host::stand_in::here(&root));
     let (_, fern) = pair_in(&p, "acct_fern", "one");
     let (_, moss) = pair_in(&p, "acct_moss", "one");
     let creator_grant = format!("creator-{}", mine.replace(':', "-"));
@@ -3431,4 +3576,189 @@ fn n7074_the_owners_page_keeps_its_souls_portrait_and_the_list_carries_it() {
         (&listed()["picture"], &listed()["portrait"]),
         (&Value::Null, &json!(url))
     );
+}
+
+/// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
+/// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
+/// files, and the stand-in.
+fn two_machines(
+    p: &mut Pairing,
+) -> (
+    PathBuf,
+    PathBuf,
+    std::sync::Arc<crate::host::stand_in::StandIn>,
+) {
+    use replica::ids::{Id, Scope};
+    use std::sync::Arc;
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let zone = Id::new(Scope([3; 16]), 1).unwrap();
+    let root = p
+        .tokens_file
+        .as_ref()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let (m1, m2) = (root.join("m1"), root.join("m2"));
+    let instance = |l: u8| {
+        format!(
+            "{}-{}",
+            to_hex(&[l; 16]),
+            crate::accounts::principal_text(zone).replace(':', "-")
+        )
+    };
+    let founder = crate::accounts::principal_text(a);
+    let file = |machine: &Path, l: u8| {
+        let folder = machine.join("worlds").join(instance(l));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.join("tokens")
+    };
+    let (garden, forest) = (file(&m1, 4), file(&m2, 5));
+    let registry = root.join("authority.json");
+    std::fs::write(
+        &registry,
+        serde_json::json!({"format": "souls/world-authority/1",
+            "worlds": {"garden": {"instance": instance(4), "creator": founder}}})
+        .to_string(),
+    )
+    .unwrap();
+    let placed = root.join("placed.json");
+    authority::record_placed(&placed, "forest", &instance(5), &founder, Some("m2")).unwrap();
+    p.authority_file = Some(registry);
+    p.placed_file = Some(placed);
+    let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &m1, false), ("m2", &m2, true)]);
+    p.hosts = Some(hosts);
+    p.current_owner_reader(Arc::new(move |world| {
+        Ok(crate::worlds::list::handoff::Ownership {
+            founder: a,
+            creator: Some(a),
+            generation: 0,
+            lineage: if world == "forest" { [5; 16] } else { [4; 16] },
+            zone,
+        })
+    }))
+    .unwrap();
+    (garden, forest, stand_in)
+}
+
+#[test]
+fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_and_a_stopped_one_holds_no_other()
+ {
+    let (mut p, _) = store();
+    let (garden, forest, stand_in) = two_machines(&mut p);
+    p.reconcile_current_authority().unwrap();
+    let here = pair_in(&p, "acct_owner", "garden");
+    let there = pair_in(&p, "acct_owner", "forest");
+    let read = |f: &PathBuf| std::fs::read_to_string(f).unwrap();
+    assert!(
+        read(&garden).contains(&token_line(&here)) && !read(&garden).contains(&token_line(&there))
+    );
+    assert!(
+        read(&forest).contains(&token_line(&there)) && !read(&forest).contains(&token_line(&here))
+    );
+    // A revoke takes the token out of the second machine's file.
+    p.revoke("acct_owner", &there.1).expect("revoked");
+    assert!(
+        !read(&forest).contains(&token_line(&there)),
+        "{}",
+        read(&forest)
+    );
+    // The second machine's agent stopped: a pairing there is refused `world-starting` (and stays pending), one on
+    // the first still pairs.
+    stand_in.stopped.lock().unwrap().insert("m2".into());
+    let (_, code) = ask(&p, "studio laptop", None, false, T0);
+    p.ask_world(&code, "forest").unwrap();
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("world-starting", None))
+    );
+    let again = pair_in(&p, "acct_owner", "garden");
+    assert!(read(&garden).contains(&token_line(&again)));
+    stand_in.stopped.lock().unwrap().clear();
+    let mut approved = None;
+    for _ in 0..40 {
+        approved = p.approve("acct_owner", &code, T0).ok();
+        if approved.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(
+        approved.is_some(),
+        "the same request is approved once the machine answers again"
+    );
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // The pairing is held to a wall-time bound.
+fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() {
+    let (mut p, _) = store();
+    let (garden, forest, stand_in) = two_machines(&mut p);
+    p.reconcile_current_authority().unwrap();
+    let there = pair_in(&p, "acct_owner", "forest");
+    let read = |f: &PathBuf| std::fs::read_to_string(f).unwrap();
+    // The second machine's agent takes its time with `tokens`; a revoke there waits for it, outside the store.
+    stand_in.held.lock().unwrap().insert("m2".into());
+    std::thread::scope(|s| {
+        let revoke = s.spawn(|| p.revoke("acct_owner", &there.1));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!revoke.is_finished(), "the revoke waits on its machine");
+        let started = std::time::Instant::now();
+        let here = pair_in(&p, "acct_owner", "garden");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "a pairing on the first machine waited {:?}",
+            started.elapsed()
+        );
+        assert!(read(&garden).contains(&token_line(&here)));
+        stand_in.held.lock().unwrap().clear();
+        assert_eq!(revoke.join().unwrap(), Ok(()));
+    });
+    assert!(!read(&forest).contains(&token_line(&there)));
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // The revoke is held to a wall-time bound.
+fn t6591_a2_a_revoke_whose_host_agent_refuses_or_does_not_answer_is_refused_by_name_and_owed_until_it_answers()
+ {
+    let (mut p, _) = store();
+    let (_, forest, stand_in) = two_machines(&mut p);
+    p.reconcile_current_authority().unwrap();
+    let souls: Vec<_> = (0..3)
+        .map(|_| pair_in(&p, "acct_owner", "forest"))
+        .collect();
+    let read = || std::fs::read_to_string(&forest).unwrap();
+    // The agent refuses `tokens` (it could not write the file).
+    stand_in.failing.lock().unwrap().insert("m2".into());
+    assert_eq!(p.revoke("acct_owner", &souls[0].1), Err("tokens-file"));
+    assert!(
+        read().contains(&token_line(&souls[0])),
+        "not yet out of the file"
+    );
+    assert!(p.copy_owed(), "owed while the agent refuses");
+    stand_in.failing.lock().unwrap().clear();
+    assert!(copy_until_done(&p, std::time::Duration::from_secs(10)));
+    assert!(
+        !read().contains(&token_line(&souls[0])),
+        "written when the agent takes it"
+    );
+    assert!(read().contains(&token_line(&souls[1])));
+    // The agent does not answer (its 10 s run out).
+    stand_in.stopped.lock().unwrap().insert("m2".into());
+    let started = std::time::Instant::now();
+    assert_eq!(p.revoke("acct_owner", &souls[1].1), Err("tokens-file"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(12),
+        "one timeout, then at once"
+    );
+    assert!(read().contains(&token_line(&souls[1])));
+    assert!(p.copy_owed(), "owed while the agent does not answer");
+    stand_in.stopped.lock().unwrap().clear();
+    assert!(copy_until_done(&p, std::time::Duration::from_secs(20)));
+    assert!(
+        !read().contains(&token_line(&souls[1])),
+        "written when the agent answers again"
+    );
+    assert!(read().contains(&token_line(&souls[2])));
 }

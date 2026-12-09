@@ -66,7 +66,7 @@ use replica::host::{
     F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
-use replica::pose::{ControllerInput, Support, Vec3};
+use replica::pose::{ControllerInput, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
@@ -99,7 +99,10 @@ pub trait Geometry {
     /// Places for the things of `kinds` `body`'s form step `step` makes where it stands ([`Host::plan_makes`], #6520);
     /// refused by default.
     fn plan_makes(&self, _body: Id, _step: usize, _kinds: &[Name]) -> MakePlan {
-        MakePlan::Refused(Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")))
+        MakePlan::Refused(
+            Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")),
+            String::new(),
+        )
     }
     /// A node the world holds outside the tree for now (a body's pose in the controller, a link's turn state, T9b
     /// A3), as of the tick's start; `None` reads the tree.
@@ -169,6 +172,19 @@ pub struct Emit {
     pub body: Id,
     pub changes: Vec<Change>,
     pub meaning: Option<Event>,
+}
+
+/// The marks a walk sets on its own body, which other walks read (#7273): waiting for a link ([`F_WAITING`]), the
+/// body it gives way to ([`F_GIVES_WAY`]) and its end short of its goal ([`F_SHORT`]).
+pub const WALK_MARKS: [u64; 3] = [F_WAITING, F_GIVES_WAY, F_SHORT];
+
+/// What a walk the forms step did to its body's marks (#7273), in order: it began, it set its own fields (an entry it
+/// emitted), or it is over (ended, or its run let it go). [`Runner::form_walk_marks`] sets them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalkMarks {
+    Began(Id),
+    Set(Emit),
+    Over(Id),
 }
 
 /// A timer a skill set on its body.
@@ -1095,6 +1111,7 @@ impl Geometry for Here<'_> {
                 self.carried,
                 body,
                 *radius,
+                &self.town.across(),
             ))),
         }
     }
@@ -1146,12 +1163,25 @@ impl Geometry for Here<'_> {
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
 /// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
-fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> Vec<Near> {
+fn near(
+    controller: &Controller,
+    carried: &[Carried],
+    body: Id,
+    radius: i64,
+    across: &Across,
+) -> Vec<Near> {
     let Some(me) = controller.body(body) else {
         return Vec::new();
     };
     let (node, p) = crate::index::place_of(me);
     let mut out = near_bodies(controller, body, node, p, radius);
+    // #6719: and the bodies on the other walked surfaces within `radius` (a room and the ground outside its door,
+    // two floors' frames), brought into this body's frame, so neither walks into the other unseen across the edge
+    let others = across.bodies(controller, body, node, me.pose.position, radius);
+    if !others.is_empty() {
+        out.extend(others);
+        out.sort_by_key(|n| n.id);
+    }
     let r = i128::from(radius).pow(2);
     for c in carried {
         if c.node != node || c.carriers.contains(&body) {
@@ -1168,6 +1198,91 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
         }
     }
     out
+}
+
+/// What [`near`] reads to see the bodies on other nodes (#6719): the tree, whose places carry a point between two
+/// nodes' frames, and the walked surfaces (the open ground and each floor), the only nodes looked across.
+pub struct Across<'a> {
+    pub tree: &'a Tree,
+    pub surfaces: &'a BTreeMap<Id, crate::mover::Surface>,
+}
+
+impl Across<'_> {
+    /// Node `node`'s frame in the tree's topmost frame: where its origin is, and the turn from its axes.
+    fn frame(&self, node: Id) -> Option<(Vec3, Quat)> {
+        let (mut on, mut origin, mut turn) = (node, Vec3::ZERO, Quat::IDENTITY);
+        for _ in 0..64 {
+            let n = self.tree.node(self.tree.handle(on)?)?;
+            let Some(parent) = n.parent() else {
+                return Some((origin, turn));
+            };
+            // a node under a parent with no place (one moving) has no frame to carry a point by
+            let place = n.place()?;
+            origin = place
+                .position
+                .plus(place.orientation.rotate(origin).ok()?)
+                .ok()?;
+            turn = place.orientation.then(turn).ok()?;
+            on = parent;
+        }
+        None
+    }
+
+    /// The bodies on the walked surfaces other than `node` within `radius` (x and z) of `at` on `node`, each with its
+    /// position and velocity in `node`'s frame (its velocity turned only: the surfaces are taken as still), in id order of their nodes, then of bodies. None when `node` is not
+    /// a walked surface (a seat, a bed, a body being carried): only a walker on a surface looks across.
+    fn bodies(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
+        let index = controller.near();
+        if !self.surfaces.contains_key(&node) || index.peopled().all(|n| n == node) {
+            return Vec::new();
+        }
+        let Some((o, q)) = self.frame(node) else {
+            return Vec::new();
+        };
+        let Some(top) = q.rotate(at).ok().and_then(|r| o.plus(r).ok()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for n in index.peopled() {
+            if n == node || !self.surfaces.contains_key(&n) {
+                continue;
+            }
+            let Some((on, qn)) = self.frame(n) else {
+                continue;
+            };
+            let Some(here) = top.minus(on).ok().and_then(|d| qn.unrotate(d).ok()) else {
+                continue;
+            };
+            for (id, _) in index.bodies_within(n, [here.x, here.z], radius) {
+                let Some(b) = controller.body(id).filter(|_| id != body) else {
+                    continue;
+                };
+                // its point and velocity carried up from its node's frame and down into this one
+                let position = qn
+                    .rotate(b.pose.position)
+                    .ok()
+                    .and_then(|r| on.plus(r).ok())
+                    .and_then(|t| t.minus(o).ok())
+                    .and_then(|d| q.unrotate(d).ok());
+                let velocity = qn.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
+                if let (Some(position), Some(velocity)) = (position, velocity) {
+                    out.push(Near {
+                        id,
+                        position,
+                        velocity,
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
@@ -1269,13 +1384,7 @@ impl Runner {
     /// end short of its goal (`F_SHORT`, A2-4).
     pub fn start(&mut self, body: Id, skill: Box<dyn Skill>) -> Result<(), Refusal> {
         let driver = self.controller.claim(body, &skill.shape())?;
-        if let Some(f) = self.fields.get_mut(&body) {
-            f.remove(&F_ROUTE);
-            f.remove(&F_WAITING);
-            f.remove(&F_GIVES_WAY);
-            f.remove(&F_SHOULDER);
-            f.remove(&F_SHORT);
-        }
+        self.clear_marks(body);
         self.ended.remove(&body);
         self.asks.remove(&body);
         self.granted.remove(&body);
@@ -1518,10 +1627,103 @@ impl Runner {
         self.staying.insert(body);
     }
 
-    /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
-    /// they stood at the end of the last tick.
-    pub fn near(&self, body: Id, radius: i64) -> Vec<Near> {
-        near(&self.controller, &self.carried, body, radius)
+    /// The marks a run before it left on `body` go (#3168), when a new walk starts on it: a route the world gave it
+    /// (`F_ROUTE`; a new walk would take it for its own and walk the old route's legs from wherever it stands now), its
+    /// waiting mark, the body it gave way to, the shoulder turn and a last walk's end short of its goal (`F_SHORT`,
+    /// A2-4).
+    fn clear_marks(&mut self, body: Id) {
+        if let Some(f) = self.fields.get_mut(&body) {
+            f.remove(&F_ROUTE);
+            f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
+            f.remove(&F_SHOULDER);
+            f.remove(&F_SHORT);
+        }
+    }
+
+    /// Each walk's own entries set its body's fields (its marks: waiting for a link, giving way, ended short).
+    fn set_marks(&mut self, emits: &[Emit]) {
+        for e in emits {
+            for c in &e.changes {
+                if let Change::Set {
+                    node, field, to, ..
+                } = c
+                {
+                    self.fields
+                        .entry(*node)
+                        .or_default()
+                        .insert(*field, to.clone());
+                }
+            }
+        }
+    }
+
+    /// The marks of the walks the forms step (a form's `walk_to`, #7273), set on their bodies as a body's own walk's
+    /// are, in the order the forms made them: a walk begun clears what a run before it left ([`Runner::start`]'s
+    /// rule), its own entries set its body's fields (the tick's end), and a walk over waits for no link and gives way
+    /// to nobody ([`Runner::end`]'s rule). So the turns, the spot tables and every other walk read a form's walker's
+    /// marks as they read any walker's.
+    pub fn form_walk_marks(&mut self, marks: Vec<WalkMarks>) {
+        for m in marks {
+            match m {
+                WalkMarks::Began(body) => self.clear_marks(body),
+                WalkMarks::Set(e) => self.set_marks(std::slice::from_ref(&e)),
+                // A body's own walk that took over from the form's keeps the marks it set.
+                WalkMarks::Over(body) if self.running(body) => {}
+                WalkMarks::Over(body) => {
+                    if let Some(f) = self.fields.get_mut(&body) {
+                        f.remove(&F_WAITING);
+                        f.remove(&F_GIVES_WAY);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bodies a crossing is carried past where it lands ([`carry_past`]): those waiting at a narrow place, in its
+    /// queue (N8), whoever's walk marked them, and those staying by their own order (N10).
+    pub fn queued(&self) -> BTreeSet<Id> {
+        let mut queued: BTreeSet<Id> = self
+            .fields
+            .iter()
+            .filter(|(_, f)| waiting(Some(f)).is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        queued.extend(&self.staying);
+        queued
+    }
+
+    /// The marks a walker reads on `body` (#7273), as [`Here`]'s read shows them to a body's own walk: the marks its
+    /// walk set ([`WALK_MARKS`]) and [`F_SETTLED`] while it stands on its granted spot. The world's marks for the
+    /// runner's own walk of that body ([`F_ROUTE`], [`F_HELD`], [`F_SHOULDER`]) are not among them: they speak to that
+    /// walk alone.
+    pub fn marks_of(&self, body: Id) -> BTreeMap<u64, Value> {
+        let mut out: BTreeMap<u64, Value> = self
+            .fields
+            .get(&body)
+            .map(|f| {
+                WALK_MARKS
+                    .iter()
+                    .filter_map(|k| Some((*k, f.get(k)?.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if self.settled(body) {
+            out.insert(F_SETTLED, Value::Uint(1));
+        }
+        out
+    }
+
+    /// The other bodies not carried across a link within `radius` of `body` (x and z), on its node and on the walked
+    /// surfaces beside it (#6719, in its frame), in id order, as they stood at the end of the last tick.
+    pub fn near(&self, body: Id, radius: i64, town: &Town) -> Vec<Near> {
+        near(
+            &self.controller,
+            &self.carried,
+            body,
+            radius,
+            &town.across(),
+        )
     }
 
     /// The loads being carried now, as the world sampled them at the end of the last tick ([`Carried`]): what the
@@ -1850,28 +2052,10 @@ impl Runner {
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
-        let mut queued: BTreeSet<Id> = self
-            .fields
-            .iter()
-            .filter(|(_, f)| crate::host::waiting(Some(f)).is_some())
-            .map(|(id, _)| *id)
-            .collect();
-        queued.extend(&self.staying);
+        let queued = self.queued();
         refused.extend(carry_past(&staged, &mut self.controller, town, at, &queued));
         // The tick's end: each skill's own entries set its body's fields.
-        for e in &staged.emits {
-            for c in &e.changes {
-                if let Change::Set {
-                    node, field, to, ..
-                } = c
-                {
-                    self.fields
-                        .entry(*node)
-                        .or_default()
-                        .insert(*field, to.clone());
-                }
-            }
-        }
+        self.set_marks(&staged.emits);
         for (who, p) in &staged.ended {
             if let Some(&d) = drivers.get(who) {
                 let _ = self.controller.release(*who, d);

@@ -1,8 +1,16 @@
 //! Pairing a Soul to an agent (Engine v2 W2, #2705), in the shape of the OAuth device grant (RFC 8628). The agent's
 //! daemon keeps a secret and sends only its hash; it is given a short code and a link; the signed-in owner approves
-//! once, with a POST from the card; the daemon polls with its secret and is handed the Soul's token once, minted at
-//! that poll. The directory keeps the token's SHA-256 alone, here and in the gateway's tokens file (I1's
+//! once, with a POST from the card; the daemon polls with its secret and is handed the Soul's token, minted at that
+//! poll. The directory keeps the token's SHA-256 alone, here and in the gateway's tokens file (I1's
 //! `<grant> <sha-256 hex>` lines), never the token.
+//! - #7283: an answer the daemon never read (its poll timed out while the directory was slow) does not lose the Soul.
+//!   The token is random, as before. For [`AGAIN_WITHIN`] seconds after the hand-over the store keeps a sealed copy
+//!   (`pair_handed_v1`): its random part sealed with ChaCha20-Poly1305 (`ring::aead`) under a key derived from the
+//!   daemon's poll secret, which the directory never keeps, so only a poll with that secret opens it, and that poll is
+//!   handed the same token again (#7297). The copy is deleted
+//!   at the token's first use where the directory sees it (the agent's profile, retire or creator calls), at the end of
+//!   the window, and when the grant's token is replaced, revoked or retired; then the poll is refused `delivered`, as
+//!   before, and the secret yields nothing.
 //!
 //! - A request names a Soul (its grant, `soul-<scope hex>-<counter>`) or asks for a new one; its `scope` is `soul`.
 //!   A creator's request (G7, #2796) has `scope` `creator` and names a world's creator grant,
@@ -33,6 +41,7 @@
 
 mod account;
 mod authority;
+pub use authority::{PLACED_ENV, record_placed};
 pub mod operator;
 pub mod removal;
 pub mod route;
@@ -62,6 +71,9 @@ pub const PENDING_FOR: u64 = 7 * 86_400;
 /// The most unanswered requests kept (#6584); past it the oldest are deleted first, so a flood pushes out its own rows
 /// and a person's fresh request, the newest, stays. New requests are never refused for it.
 pub const PENDING_MOST: usize = 20_000;
+/// #7283: the seconds after a token is handed over during which a poll with the same secret is handed it again, until
+/// its first use.
+pub const AGAIN_WITHIN: u64 = 600;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -93,7 +105,7 @@ pub enum Poll {
     SlowDown(u64),
     /// Refused by name, and for `soul-connected` the device the Soul is connected to.
     Refused(String, Option<String>),
-    /// Approved: the token, handed over this once, and the Soul's grant.
+    /// Approved: the token and the Soul's grant (handed again only as [`AGAIN_WITHIN`] says).
     Token {
         token: String,
         grant: String,
@@ -181,12 +193,18 @@ pub struct Pairing {
     /// The gateway's tokens file, rewritten from the stored hashes after each pairing.
     tokens_file: Option<PathBuf>,
     authority_file: Option<PathBuf>,
+    /// The directory's own copy of the map of placed worlds ([`authority::PLACED_ENV`]).
+    placed_file: Option<PathBuf>,
+    /// Every world machine's host agent, the only way to a world's files and its gateway ([`crate::host`]).
+    hosts: Option<crate::host::Hosts>,
     owner_reader: std::sync::OnceLock<OwnerReader>,
     /// Each placed world's owner as last read from the world store, by instance, and the reads in flight: a request
     /// waits at most [`authority::OWNER_WITHIN`] for a read, then uses this (local-first, as R15's stream).
     owners: std::sync::Arc<Mutex<authority::Owners>>,
     /// The world files a slow store kept back, for the copier ([`Pairing::copy_owed`]) to write.
     owed: Mutex<authority::Owed>,
+    /// World files built under the store's lock, waiting to be sent to their machines once it is released.
+    outbox: Mutex<authority::Outbox>,
     /// Per account, the times of its wrong short codes.
     guesses: Mutex<BTreeMap<String, Vec<u64>>>,
     /// Per secret hash, the last poll and the interval.
@@ -231,6 +249,67 @@ pub fn is_soul_grant(text: &str) -> bool {
 /// A grant's text is a creator's: `creator-<32 hex>-<counter>`.
 pub fn is_creator_grant(text: &str) -> bool {
     is_grant("creator-", text)
+}
+
+/// The nonce of a sealed copy: ChaCha20-Poly1305's, 96 bits, fresh for each seal.
+const SEAL_NONCE: usize = ring::aead::NONCE_LEN;
+
+/// #7283, #7297: the AEAD key of the sealed copies for one request: an HMAC-SHA256, keyed by the daemon's poll secret,
+/// of the request's code. Without the secret there is no key; each request has its own.
+fn seal_key(secret: &str, code: &str) -> ring::aead::LessSafeKey {
+    use ring::{aead, hmac};
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let derived = hmac::sign(&key, format!("soul-pair-seal/2\n{code}").as_bytes());
+    // An HMAC-SHA256 is 32 bytes, ChaCha20-Poly1305's key length: never refused.
+    aead::LessSafeKey::new(
+        aead::UnboundKey::new(&aead::CHACHA20_POLY1305, derived.as_ref()).expect("a 32-byte key"),
+    )
+}
+
+/// What a sealed copy is bound to besides its key: its grant, so a copy moved to another grant's row is refused.
+fn seal_aad(grant: &str) -> ring::aead::Aad<Vec<u8>> {
+    ring::aead::Aad::from(format!("soul-pair-seal/2\n{grant}").into_bytes())
+}
+
+/// #7297: seals a token's 32 random bytes for its request with ChaCha20-Poly1305 under [`seal_key`] and `nonce`, bound
+/// to `grant`: the 32 bytes encrypted and the 16-byte tag after them.
+fn seal(
+    secret: &str,
+    code: &str,
+    grant: &str,
+    nonce: &[u8; SEAL_NONCE],
+    bytes: &[u8; 32],
+) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    // ChaCha20-Poly1305 refuses only an input past its 256 GiB limit: 32 bytes never are.
+    seal_key(secret, code)
+        .seal_in_place_append_tag(
+            ring::aead::Nonce::assume_unique_for_key(*nonce),
+            seal_aad(grant),
+            &mut out,
+        )
+        .expect("32 bytes seal");
+    out
+}
+
+/// #7297: opens what [`seal`] sealed: the 32 random bytes, or `None` when the secret, the code, the grant, the nonce or
+/// any byte of the copy is not the one it was sealed with (its tag does not hold).
+fn open(
+    secret: &str,
+    code: &str,
+    grant: &str,
+    nonce: &[u8; SEAL_NONCE],
+    sealed: &[u8],
+) -> Option<[u8; 32]> {
+    let mut buf = sealed.to_vec();
+    let plain = seal_key(secret, code)
+        .open_in_place(
+            ring::aead::Nonce::assume_unique_for_key(*nonce),
+            seal_aad(grant),
+            &mut buf,
+        )
+        .ok()?;
+    <[u8; 32]>::try_from(&plain[..]).ok()
 }
 
 fn is_grant(prefix: &str, text: &str) -> bool {
@@ -307,6 +386,10 @@ impl Pairing {
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
                device TEXT, token_hash TEXT);
              CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS pair_handed_v1(secret_hash TEXT PRIMARY KEY, grant_text TEXT NOT NULL,
+               token_hash TEXT NOT NULL, nonce TEXT NOT NULL, sealed TEXT NOT NULL, at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS pair_handed_v1_grant ON pair_handed_v1(grant_text);
+             CREATE INDEX IF NOT EXISTS pair_handed_v1_token ON pair_handed_v1(token_hash);
              CREATE INDEX IF NOT EXISTS pair_requests_v1_state ON pair_requests_v1(state, created_at);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
@@ -318,9 +401,12 @@ impl Pairing {
             db: Mutex::new(db),
             tokens_file,
             authority_file: std::env::var_os("DIRECTORYD_AUTHORITY_MAP").map(PathBuf::from),
+            placed_file: std::env::var_os(authority::PLACED_ENV).map(PathBuf::from),
+            hosts: None,
             owner_reader: std::sync::OnceLock::new(),
             owners: std::sync::Arc::default(),
             owed: Mutex::default(),
+            outbox: Mutex::default(),
             guesses: Mutex::default(),
             polls: Mutex::default(),
             askers: Mutex::default(),
@@ -337,7 +423,13 @@ impl Pairing {
         c.pairing
             .as_ref()
             .map(|path| {
-                let pairing = Pairing::open(path, c.gateway_tokens.clone(), &c.public_url)?;
+                let mut pairing = Pairing::open(path, c.gateway_tokens.clone(), &c.public_url)?;
+                if pairing.authority_file.is_some() {
+                    // The host keys are read once, here; a listed machine with no key refuses the start.
+                    let hosts = crate::host::configured()
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+                    pairing.hosts = Some(hosts.clone());
+                }
                 if pairing.authority_file.is_none() {
                     let db = pairing.db.lock().expect("the store");
                     pairing
@@ -446,6 +538,12 @@ impl Pairing {
         );
         let over = Self::trim(&tx, self.pending_most).map_err(|_| "store")?;
         let logins = account::sweep_logins(&tx, pending_before).map_err(|_| "store")?;
+        // #7283: a hand-over past its window is never handed again; its row is no longer needed.
+        tx.execute(
+            "DELETE FROM pair_handed_v1 WHERE at <= ?1",
+            params![now.saturating_sub(AGAIN_WITHIN) as i64],
+        )
+        .map_err(|_| "store")?;
         tx.commit().map_err(|_| "store")?;
         let swept = Swept {
             unanswered: unanswered.len(),
@@ -992,6 +1090,13 @@ impl Pairing {
         match (state.as_str(), grant) {
             ("pending", _) => Poll::Pending,
             ("refused", _) => Poll::Refused(refusal.unwrap_or_default(), refusal_device),
+            ("delivered", Some(grant)) => {
+                match Self::again(&db, secret, &to_hex(&hash), &grant, now) {
+                    Ok(Some(token)) => Poll::Token { token, grant },
+                    Ok(None) => refused("delivered"),
+                    Err(_) => refused("store"),
+                }
+            }
             ("approved", Some(grant)) => {
                 let code: String = match db.query_row(
                     "SELECT code FROM pair_requests_v1 WHERE secret_hash=?1",
@@ -1019,8 +1124,11 @@ impl Pairing {
                 {
                     return refused("not-the-creator");
                 }
-                let token = format!("{grant}.{}", to_hex(&random::<32>()));
+                let minted = random::<32>();
+                let token = format!("{grant}.{}", to_hex(&minted));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
+                let nonce = random::<SEAL_NONCE>();
+                let sealed = seal(secret, &code, &grant, &nonce, &minted);
                 let stored = (|| -> Result<(), rusqlite::Error> {
                     let tx = db.transaction()?;
                     // #6304 G2: the owner approved this device, so its token replaces whichever device held the seat
@@ -1040,17 +1148,6 @@ impl Pairing {
                         tx.execute("INSERT INTO paired_world_tokens_v1(grant_text,world,device,token_hash) VALUES(?1,?2,?3,?4)
                             ON CONFLICT(grant_text,world) DO UPDATE SET device=excluded.device,token_hash=excluded.token_hash", params![grant, authority.world, device, token_hash])?;
                     }
-                    // Publish the exact world's authority before the request can become delivered. A failed file
-                    // write rolls back the SQL approval transition and the same request remains recoverable: the
-                    // daemon is told to keep polling. Only that world's files are written.
-                    match &authority {
-                        Some(authority) => self.publish_world(&tx, authority),
-                        None => self.write_tokens(&tx),
-                    }
-                    .map_err(|e| {
-                        unpublished.set(true);
-                        rusqlite::Error::ToSqlConversionFailure(Box::new(e))
-                    })?;
                     // Of two polls at once, one delivers.
                     if tx.execute(
                         "UPDATE pair_requests_v1 SET state = 'delivered' WHERE secret_hash = ?1 AND state = 'approved'",
@@ -1059,6 +1156,17 @@ impl Pairing {
                     {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
+                    // #7283: this grant's other sealed copies name a token it no longer holds; this one is sealed, so a
+                    // poll whose answer was lost is handed it again for a while.
+                    tx.execute(
+                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2",
+                        params![grant, to_hex(&hash)],
+                    )?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO pair_handed_v1(secret_hash, grant_text, token_hash, nonce, sealed, at)
+                         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![to_hex(&hash), grant, token_hash, to_hex(&nonce), to_hex(&sealed), now as i64],
+                    )?;
                     // #6304 G2: an approval of the same grant given before this one and not yet collected is
                     // superseded, so a device that comes back days later never takes the seat from a newer one.
                     tx.execute(
@@ -1068,9 +1176,23 @@ impl Pairing {
                              < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
                         params![grant, code, now as i64],
                     )?;
+                    // The exact world's files are built from this transaction (only that world's) and sent once the
+                    // store is released, before the token is handed over: a failed write puts the request back to
+                    // approved, and the daemon is told to keep polling for the same request. Built last, so only a
+                    // failed commit leaves a text waiting that the store does not hold: it names a token never handed
+                    // out, and the world's next text replaces it.
+                    match &authority {
+                        Some(authority) => self.publish_world(&tx, authority),
+                        None => self.write_tokens(&tx),
+                    }
+                    .map_err(|e| {
+                        unpublished.set(true);
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                    })?;
                     tx.commit()?;
                     Ok(())
                 })();
+                drop(db);
                 if let Some(authority) = authority.as_ref().filter(|a| !a.fresh) {
                     self.owe(Some(&authority.world));
                 }
@@ -1085,10 +1207,102 @@ impl Pairing {
                     Err(_) => return refused("store"),
                     Ok(()) => {}
                 }
+                if let Some(authority) = &authority
+                    && self.flush(&authority.instance, false).is_err()
+                {
+                    self.owe(Some(&authority.world));
+                    let db = self.db.lock().expect("the store");
+                    if let Err(e) = db.execute(
+                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'",
+                        params![to_hex(&hash)],
+                    ) {
+                        // Its token is in no file its world reads, so the request is lost, not unsafe: asked again.
+                        eprintln!("directoryd: degraded: pair-request not put back to approved: {e}");
+                    }
+                    return Poll::Pending;
+                }
                 Poll::Token { token, grant }
             }
             _ => refused("delivered"),
         }
+    }
+
+    /// #7283: the token a delivered request's daemon is handed again: its sealed copy, opened with the daemon's
+    /// `secret`, while it was handed over less than [`AGAIN_WITHIN`] seconds ago and is still its grant's token. A copy
+    /// past its window, or of a token the grant no longer holds, is deleted. None otherwise.
+    fn again(
+        db: &Connection,
+        secret: &str,
+        secret_hash: &str,
+        grant: &str,
+        now: u64,
+    ) -> Result<Option<String>, rusqlite::Error> {
+        let found: Option<(String, String, String, String, i64)> = db
+            .query_row(
+                "SELECT r.code, h.token_hash, h.nonce, h.sealed, h.at FROM pair_requests_v1 r
+                   JOIN pair_handed_v1 h ON h.secret_hash = r.secret_hash AND h.grant_text = r.grant_text
+                  WHERE r.secret_hash = ?1 AND r.state = 'delivered' AND r.grant_text = ?2",
+                params![secret_hash, grant],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let Some((code, token_hash, nonce, sealed, at)) = found else {
+            return Ok(None);
+        };
+        let forget = || {
+            db.execute(
+                "DELETE FROM pair_handed_v1 WHERE secret_hash = ?1",
+                params![secret_hash],
+            )
+        };
+        if now >= (at.max(0) as u64).saturating_add(AGAIN_WITHIN) {
+            forget()?;
+            return Ok(None);
+        }
+        let current: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM paired_souls_v1 WHERE grant_text = ?1 AND token_hash = ?2)
+                 OR EXISTS(SELECT 1 FROM paired_world_tokens_v1 WHERE grant_text = ?1 AND token_hash = ?2)",
+            params![grant, token_hash],
+            |r| r.get(0),
+        )?;
+        let (Ok(nonce), Ok(sealed)) = (from_hex(&nonce), from_hex(&sealed)) else {
+            forget()?;
+            return Ok(None);
+        };
+        // #7297: a copy that does not open (a wrong secret, or any byte of the row changed) is deleted, as one past
+        // its window is; one that opens is still checked against the token's stored hash.
+        let Some(opened) = <[u8; SEAL_NONCE]>::try_from(nonce)
+            .ok()
+            .and_then(|nonce| open(secret, &code, grant, &nonce, &sealed))
+        else {
+            forget()?;
+            return Ok(None);
+        };
+        let token = format!("{grant}.{}", to_hex(&opened));
+        if !current || to_hex(&sha256(token.as_bytes())) != token_hash {
+            forget()?;
+            return Ok(None);
+        }
+        Ok(Some(token))
+    }
+
+    /// #7283: a token was used where the directory sees it: its sealed copy is deleted, and no poll is handed it again.
+    pub(crate) fn token_used(db: &Connection, token_hash: &str) {
+        if let Err(e) = db.execute(
+            "DELETE FROM pair_handed_v1 WHERE token_hash = ?1",
+            params![token_hash],
+        ) {
+            eprintln!("directoryd: degraded: pair-handed copy not deleted at first use: {e}");
+        }
+    }
+
+    /// #7283: a grant's token was revoked, retired or replaced: its sealed copies go with it.
+    pub(crate) fn forget_handed(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
+        db.execute(
+            "DELETE FROM pair_handed_v1 WHERE grant_text = ?1",
+            params![grant],
+        )
+        .map(|_| ())
     }
 
     /// Rewrites the gateway's tokens file from the stored hashes: written whole, then renamed into place.
@@ -1153,9 +1367,12 @@ impl Pairing {
             params![grant],
         )
         .map_err(|_| "store")?;
+        Self::forget_handed(&db, grant).map_err(|_| "store")?;
         self.publish_removal(&db, &worlds, false, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")
-        })
+        })?;
+        drop(db);
+        self.flush_worlds(&worlds, true).map_err(|_| "tokens-file")
     }
 
     /// Every hash the store holds for a Soul's token, for a test to read.

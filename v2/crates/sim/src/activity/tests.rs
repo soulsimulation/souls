@@ -1125,9 +1125,12 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
     // On one node: both have a place there, 0.5 m apart about where they stood (1 m apart).
     let (mut w, act) = fresh(None);
     let root = w.root;
-    let todo = w
-        .acts
-        .pending_places(|b| w.c.body(b).map(|m| (root, m.pose.position)));
+    let todo = w.acts.pending_places(
+        |b| w.c.body(b).map(|m| (root, m.pose.position)),
+        |_| replica::kinds::sizes::Size::Standard,
+        |_, _| Vec::new(),
+        |_, _, _| true,
+    );
     assert_eq!(todo.len(), 2, "{todo:?}");
     assert!(todo.iter().all(|t| t.0 == act && t.3 == root));
     let apart = (todo[0].4.x - todo[1].4.x).abs() + (todo[0].4.z - todo[1].4.z).abs();
@@ -1135,21 +1138,32 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
     // One seated: its node is its seat's. Nobody walks, and both are placed.
     let (mut w, _) = fresh(None);
     let (root, b1, chair_node) = (w.root, w.bodies[1], w.mint.mint().expect("an id"));
-    let todo = w.acts.pending_places(|b| {
-        w.c.body(b)
-            .map(|m| (if b == b1 { chair_node } else { root }, m.pose.position))
-    });
+    let todo = w.acts.pending_places(
+        |b| {
+            w.c.body(b)
+                .map(|m| (if b == b1 { chair_node } else { root }, m.pose.position))
+        },
+        |_| replica::kinds::sizes::Size::Standard,
+        |_, _| Vec::new(),
+        |_, _, _| true,
+    );
     assert!(todo.is_empty(), "{todo:?}");
-    let again = w
-        .acts
-        .pending_places(|b| w.c.body(b).map(|m| (root, m.pose.position)));
+    let again = w.acts.pending_places(
+        |b| w.c.body(b).map(|m| (root, m.pose.position)),
+        |_| replica::kinds::sizes::Size::Standard,
+        |_, _| Vec::new(),
+        |_, _, _| true,
+    );
     assert!(again.is_empty(), "placed where they stand: {again:?}");
     // Each 0.5 m from the middle, farther than its role's 0.1 m: placed where it stands.
     let (mut w, _) = fresh(Some(100_000));
     let root = w.root;
-    let todo = w
-        .acts
-        .pending_places(|b| w.c.body(b).map(|m| (root, m.pose.position)));
+    let todo = w.acts.pending_places(
+        |b| w.c.body(b).map(|m| (root, m.pose.position)),
+        |_| replica::kinds::sizes::Size::Standard,
+        |_, _| Vec::new(),
+        |_, _, _| true,
+    );
     assert!(todo.is_empty(), "never walked from far away: {todo:?}");
     println!("g3: one node, two places 0.5 m apart; seated or far away, placed where they stand");
 }

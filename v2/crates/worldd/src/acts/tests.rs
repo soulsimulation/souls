@@ -265,7 +265,6 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([(id, body)])),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -282,6 +281,8 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -341,7 +342,10 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     )]));
     assert_eq!(
         sight.plan_walk(id, 0, ground, goal, 0),
-        WalkPlan::Refused(Name::new(sim::planner::GROUND_CHANGED).unwrap())
+        WalkPlan::Refused(
+            Name::new(sim::planner::GROUND_CHANGED).unwrap(),
+            String::new()
+        )
     );
     planning.borrow_mut().keep(&BTreeMap::new());
     assert!(
@@ -702,7 +706,6 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
     let makes = RefCell::new(Makes::default());
     let sight = |point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -719,6 +722,8 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -815,7 +820,6 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -832,6 +836,8 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let reach = skills::form_runner::REACH;
@@ -881,7 +887,6 @@ fn a_point_upstairs_is_on_the_upper_floor() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::new()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -898,6 +903,8 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         sit_walks: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -1078,7 +1085,6 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
     let makes = RefCell::new(Makes::default());
     let sight = |thing: Id, point: &str| Sight {
         bodies: Arc::new(BTreeMap::new()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -1095,6 +1101,8 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1346,7 +1354,6 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -1368,6 +1375,8 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1449,7 +1458,6 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
         let kinds = Json::Obj(vec![(plain(b.kind()).to_owned(), entry.clone())]);
         Sight {
             bodies: Arc::new(BTreeMap::new()),
-            near: Arc::new(BTreeMap::new()),
             carrying: Arc::new(BTreeSet::new()),
             tree,
             split: None,
@@ -1466,6 +1474,8 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
+            near: BTreeMap::new(),
+            marks: BTreeMap::new(),
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1573,7 +1583,6 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree,
         split: None,
@@ -1590,6 +1599,8 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1723,7 +1734,6 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     let makes = RefCell::new(Makes::default());
     let sight = Sight {
         bodies: Arc::new(bodies.clone()),
-        near: Arc::new(BTreeMap::new()),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
@@ -1740,6 +1750,8 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {
@@ -2394,88 +2406,137 @@ fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down()
     assert!(passes(&mut acts));
 }
 
-/// #6185: a walk in a form (a sit's approach) asks who is near as any walk does, and is told: each body on its node
-/// within the radius, a seated one at its place's point on the floor (where the near index holds it), not at its slot
-/// frame's origin; one on another node, one farther out and the walker itself are not told. Before, it was told of
-/// none, so it walked into a Soul standing at the seat it walked to.
+/// A slot argument that lists its choices (a role's own places, #7036) leaves the world only those to pick, by the
+/// entry's slot order; one that lists none leaves every slot.
 #[test]
-fn a_walk_in_a_form_is_told_who_is_near() {
-    use replica::pose::{Pose, Support};
-    let id = |n: u64| Id::new(Scope([0xd1; 16]), n).unwrap();
-    let (floor, other_floor, thing) = (id(100), id(101), id(102));
-    let standing = |n: u64, node: Id, x: i64, z: i64| Moved {
-        id: id(n),
-        pose: Pose {
-            frame: Frame { node, slot: None },
-            position: Vec3::new(x, 100_000, z),
-            orientation: Quat::IDENTITY,
-            support: Support::Surface {
-                surface: node,
-                height: 0,
-            },
-        },
-        linear: Vec3::new(0, 0, 0),
-        piece: 0,
-        tri: 0,
+fn a_slot_argument_with_choices_picks_only_among_them() {
+    let entry = replica::rules::json::parse(
+        r#"{"slots": {"a_1": {}, "a_2": {}, "b_1": {}},
+            "forms": {"join": {"takes": {"place": {"type": "slot", "of": ["a_1", "a_2"]}}},
+                      "join_any": {"takes": {"place": {"type": "slot"}}}}}"#,
+    )
+    .unwrap();
+    let names = entry.get("slots").and_then(Json::obj).unwrap();
+    let take = |f: &str| {
+        entry
+            .get("forms")
+            .and_then(|x| x.get(f))
+            .and_then(|x| x.get("takes"))
+            .and_then(|x| x.get("place"))
+            .unwrap()
     };
-    let walker = standing(1, floor, 0, 0);
-    let near_one = standing(2, floor, 400_000, 0);
-    let far_one = standing(3, floor, 2_000_000, 0);
-    let upstairs = standing(4, other_floor, 100_000, 0);
-    // Seated: its pose is in the frame of what it sits on (at that origin), its point among the near on the floor.
-    let seated = Moved {
-        pose: Pose {
-            frame: Frame {
-                node: thing,
-                slot: Some(0),
-            },
-            position: Vec3::new(0, 450_000, 0),
-            orientation: Quat::IDENTITY,
-            support: Support::Slot,
-        },
-        ..standing(5, thing, 0, 0)
+    let picks = |f: &str| {
+        (1..=4)
+            .filter(|s| a_choice(take(f), names, *s))
+            .collect::<Vec<u64>>()
     };
-    let all = [walker, near_one, far_one, upstairs, seated];
-    let at = |b: &Moved| match b.pose.support {
-        Support::Slot => (floor, [0, 600_000]),
-        _ => (b.pose.frame.node, [b.pose.position.x, b.pose.position.z]),
-    };
-    let kinds = Json::Obj(Vec::new());
-    let tree = Tree::start(id(99), Name::new("souls:world").unwrap());
-    let toward = BTreeMap::new();
-    let planning = RefCell::new(Planning::default());
-    let makes = RefCell::new(Makes::default());
-    let sight = Sight {
-        bodies: Arc::new(all.iter().map(|b| (b.id, *b)).collect()),
-        near: Arc::new(all.iter().map(|b| (b.id, at(b))).collect()),
-        carrying: Arc::new(BTreeSet::new()),
-        tree: &tree,
-        split: None,
-        builds: Arc::new(BTreeMap::new()),
-        kind: Name::new("souls:body").unwrap(),
-        kinds: &kinds,
-        toward: &toward,
-        asked: RefCell::new(BTreeMap::new()),
-        context: BTreeMap::new(),
-        walks: BTreeMap::new(),
-        approaches: Default::default(),
-        sit_walks: BTreeMap::new(),
-        goals: BTreeSet::new(),
-        walk_moves: BTreeMap::new(),
-        planning: &planning,
-        makes: &makes,
-        map: Arc::new(Versions::default()),
-    };
-    let Some(Answer::Near(told)) = sight.ask(walker.id, &Ask::Near { radius: 1_200_000 }) else {
-        panic!("a walk in a form is answered who is near");
-    };
-    let told: Vec<(Id, i64, i64)> = told
-        .iter()
-        .map(|n| (n.id, n.position.x, n.position.z))
-        .collect();
     assert_eq!(
-        told,
-        vec![(near_one.id, 400_000, 0), (seated.id, 0, 600_000)],
-        "the near one, and the seated one where it sits on the floor"
+        picks("join"),
+        vec![1, 2],
+        "its own two, never the other's, never a slot past the entry's"
     );
+    assert_eq!(
+        picks("join_any"),
+        vec![1, 2, 3, 4],
+        "no choices listed: the world's pick is as before"
+    );
+}
+
+/// #7196: a thing's place a form selects from its own free slots (the bike rack's `park` stand), left out by the act,
+/// is the free one nearest the anchor, by the slot's own point (the stands share one stand point); a stand already
+/// holding a bicycle is never given, and with none free there is none. A slot of a body is never a thing's place.
+#[test]
+fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
+    let entry = content_entry("vehicles/bike_rack");
+    let take = entry
+        .get("forms")
+        .and_then(|f| f.get("park"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("stand"))
+        .unwrap();
+    assert!(selects_thing_slot(take), "park's stand is a thing's place");
+    let form = |f: &str| entry.get("forms").and_then(|x| x.get(f)).unwrap();
+    assert!(
+        puts_in_place(form("park"), "bike"),
+        "park puts the bicycle in a stand with no take first: it must be held or within reach"
+    );
+    assert!(
+        !puts_in_place(form("take_out"), "bike"),
+        "take_out takes it into a hand, walking to it first"
+    );
+    // Measured across x from 1 m right of the rack: stand_3 (x 800 mm) is nearest, then stand_2, then stand_1.
+    let far = |p: [i64; 3]| Some(i128::from(p[0] - 1000).pow(2));
+    let none_full = |_: u64| false;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &far).as_deref(),
+        Some("stand_3")
+    );
+    let third_full = |s: u64| s == 3;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &third_full, &far).as_deref(),
+        Some("stand_2"),
+        "a stand holding a bicycle is not given"
+    );
+    let all_full = |_: u64| true;
+    assert_eq!(thing_slot_pick(&entry, take, &all_full, &far), None);
+    let unmeasured = |_: [i64; 3]| None;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &unmeasured).as_deref(),
+        Some("stand_1"),
+        "unmeasured: the first in the entry's order"
+    );
+    let bed = content_entry("rest/bed");
+    let side = bed
+        .get("forms")
+        .and_then(|f| f.get("lie"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("side"))
+        .unwrap();
+    assert_eq!(
+        thing_slot_pick(&bed, side, &none_full, &far),
+        None,
+        "a bed's sides are bodies' places"
+    );
+}
+
+/// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
+/// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
+/// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
+/// off. One beside the rack's stand point is within reach. With no place bound there is no put point.
+#[test]
+fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
+    let rack = content_entry("vehicles/bike_rack");
+    let bike = content_entry("vehicles/bicycle");
+    let park = rack.get("forms").and_then(|f| f.get("park")).unwrap();
+    let all = skills::form_runner::Args::from([(
+        "stand".to_owned(),
+        skills::form_runner::Arg::Name("stand_3".to_owned()),
+    )]);
+    assert_eq!(
+        put_point(&rack, park, "bike", &all),
+        Some([0, 0, 1200]),
+        "the stand's own stand point, where the body puts it from"
+    );
+    assert_eq!(
+        put_point(&rack, park, "bike", &skills::form_runner::Args::new()),
+        None
+    );
+    // The rack at the zone's origin, unturned: its put point at 1.2 m south.
+    let put_at = Vec3::new(0, 0, 1_200_000);
+    let far_bike = Vec3::new(0, 0, 15_000_000);
+    let beside_it = Vec3::new(500_000, 0, 15_000_000);
+    assert!(
+        reach_between(&bike, beside_it, far_bike, 0),
+        "the old rule, from the body before its walk, accepted it"
+    );
+    assert!(
+        !reach_between(&bike, put_at, far_bike, 0),
+        "from where it is put it is 13.8 m off: refused, never moved into the stand from afar"
+    );
+    assert!(reach_between(
+        &bike,
+        put_at,
+        Vec3::new(500_000, 0, 2_500_000),
+        0
+    ));
 }
