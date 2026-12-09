@@ -21,10 +21,13 @@ export const PROP_SLOTS = ['hat', 'glasses', 'bag'] as const;
 /** Looks v2 accessories (facial hair, scarf, gloves, mask, jewellery), drawn by props.ts. */
 export const ACCESSORY_SLOTS = ['facialHair', 'scarf', 'gloves', 'mask', 'jewellery'] as const;
 export const COLOR_KEYS = ['skin', 'hair1', 'brows', 'eyes', 'top1', 'top2', 'bottom1', 'shoes1', 'soles', 'accent', 'gear', 'accessory'] as const;
-/** Params added after looks v1: a look with all of them at their defaults keeps its v1 template key (lookKey). */
 /** Looks v2 body shape: shoulder width, chest and hip girth, weight (belly and limbs); 1 = today's body. */
 export const SHAPE_KEYS = ['shoulders', 'chest', 'hips', 'weight'] as const;
-export const V2_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS] as const;
+/** Params added after looks v1, in the order they were added. lookKey drops each one at its default, so a look that
+ *  leaves them all at their defaults keeps its earlier template key. Every new param is appended here. */
+export const ADDED_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS] as const;
+/** At most this many keys in a look (checkLook). */
+export const LOOK_KEYS_MOST = 64;
 export type Look = {
   preset: 'none' | 'casual' | 'punk' | 'woman'; frame: 'masc' | 'fem';
   face: string; hair: string; top: string; bottom: string; shoes: string;
@@ -59,7 +62,7 @@ export class LookError extends Error {}
 /** Validate a (partial) params object against the def; unknown keys and bad values are refused. */
 export function checkLook(params: unknown): Partial<Look> {
   if (!params || typeof params !== 'object' || Array.isArray(params)) throw new LookError('look must be an object');
-  if (Object.keys(params).length > 48) throw new LookError('look has at most 48 keys');
+  if (Object.keys(params).length > LOOK_KEYS_MOST) throw new LookError(`look has at most ${LOOK_KEYS_MOST} keys`);
   const r = checkFields(HUMANOID_PARAMS as Record<string, Field>, params as Record<string, Value>, false);
   if (!r.ok) throw new LookError(r.detail);
   return r.values as Partial<Look>;
@@ -73,20 +76,20 @@ export function resolveLook(params: unknown): Look {
   const v = filled.values as unknown as Look;
   const size = {...Object.fromEntries(SIZE_KEYS.map(k => [k, round(v[k], SIZE_STEP[k])])), ...Object.fromEntries(SHAPE_KEYS.map(k => [k, round(v[k], 0.01)]))} as Record<SizeKey | typeof SHAPE_KEYS[number], number>;
   // a preset keeps its exact parts and colours; sizes and the v2 accessories still apply
-  if (v.preset !== 'none') return {preset: v.preset, ...PRESET_LOOKS[v.preset], ...Object.fromEntries(V2_KEYS.map(k => [k, v[k]])), ...size};
+  if (v.preset !== 'none') return {preset: v.preset, ...PRESET_LOOKS[v.preset], ...Object.fromEntries(ADDED_KEYS.map(k => [k, v[k]])), ...size};
   return {...v, ...size};
 }
 /** The minimal stored form: only keys that differ from the def defaults (a preset look stores just `preset`). */
 export function compactLook(look: Look): Partial<Look> {
   const out: Record<string, Value> = {};
-  if (look.preset !== 'none') { out.preset = look.preset; for (const k of [...SIZE_KEYS, ...V2_KEYS]) if (look[k] !== HUMANOID_PARAMS[k].default) out[k] = look[k]; return out as Partial<Look>; }
+  if (look.preset !== 'none') { out.preset = look.preset; for (const k of [...SIZE_KEYS, ...ADDED_KEYS]) if (look[k] !== HUMANOID_PARAMS[k].default) out[k] = look[k]; return out as Partial<Look>; }
   for (const [k, f] of Object.entries(HUMANOID_PARAMS)) if ((look as Record<string, unknown>)[k] !== f.default) out[k] = (look as Record<string, Value>)[k];
   return out as Partial<Look>;
 }
 /** Template key: equal looks share one composed template. */
 export function lookKey(params: unknown): string {
   const look: Record<string, unknown> = {...resolveLook(params)};
-  for (const k of V2_KEYS) if (look[k] === HUMANOID_PARAMS[k].default) delete look[k]; // v1 looks keep their keys
+  for (const k of ADDED_KEYS) if (look[k] === HUMANOID_PARAMS[k].default) delete look[k]; // v1 looks keep their keys
   return LOOK_KEY_PREFIX + sha256Hex(stableStringify(look)).slice(0, 16);
 }
 /** Apply owner edits on top of a current look: a preset is expanded first, so editing one part keeps the rest.
@@ -95,9 +98,9 @@ export function lookKey(params: unknown): string {
 export function editLook(current: unknown, edits: unknown): Look {
   const base = resolveLook(current ?? {}), e = checkLook(expandOutfit(edits));
   const sizes = Object.fromEntries(SIZE_KEYS.map(k => [k, base[k]]));
-  const keepsPreset = (k: string) => (SIZE_KEYS as readonly string[]).includes(k) || (V2_KEYS as readonly string[]).includes(k);
+  const keepsPreset = (k: string) => (SIZE_KEYS as readonly string[]).includes(k) || (ADDED_KEYS as readonly string[]).includes(k);
   if (e.preset && e.preset !== 'none') return resolveLook({...pickSizes(e), preset: e.preset});
-  if (base.preset !== 'none' && Object.keys(e).every(keepsPreset)) return resolveLook({...pickV2(base), preset: base.preset, ...sizes, ...e});
+  if (base.preset !== 'none' && Object.keys(e).every(keepsPreset)) return resolveLook({...pickAdded(base), preset: base.preset, ...sizes, ...e});
   return resolveLook({...base, preset: 'none', ...e});
 }
 // ---------- outfits ----------
@@ -127,7 +130,7 @@ export function expandOutfit(edits: unknown): unknown {
   if (typeof outfit !== 'string' || !Object.hasOwn(OUTFITS, outfit)) throw new LookError(`outfit must be one of: ${Object.keys(OUTFITS).join(', ')}`);
   return {...OUTFITS[outfit], ...rest};
 }
-const pickV2 = (l: Look) => Object.fromEntries(V2_KEYS.map(k => [k, l[k]]));
+const pickAdded = (l: Look) => Object.fromEntries(ADDED_KEYS.map(k => [k, l[k]]));
 const pickSizes = (e: Partial<Look>) => Object.fromEntries(SIZE_KEYS.filter(k => e[k] !== undefined).map(k => [k, e[k]]));
 
 // ---------- seeded looks ----------
