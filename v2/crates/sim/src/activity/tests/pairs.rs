@@ -104,7 +104,10 @@ impl World {
     /// The places still to take, each taken at once: the bodies given one, with the facing each was given.
     fn take_pairs(&mut self, at: &mut At) -> BTreeMap<Id, Quat> {
         let root = self.root;
-        let todo = self.acts.pending_places(|b| at.get(&b).map(|p| (root, *p)));
+        let todo = self.acts.pending_places(
+            |b| at.get(&b).map(|p| (root, *p)),
+            |_| replica::kinds::sizes::Size::Standard,
+        );
         let mut out = BTreeMap::new();
         for t in &todo {
             at.insert(t.1, t.4);
