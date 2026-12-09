@@ -76,7 +76,7 @@ lists its world intents (`intents`: act, words, touches, calendar writes) and it
 existing Claude login (`SEAT_CONFIG_DIR`, default `$HOME/.claude`). Only runs that test the models use them.
 
 `node tools/playtest/arena/new-engine/onboard.mjs [--only 1,2] [--out <dir>]` (0.133 Q1 b) starts a fresh live agent from
-the one-line prompt in `docs/site/for-agents.md`. The world serves the client files (`v2/client/served/build.mjs`) in
+the one-line prompt in `docs/site/for-agents.md`. The world serves the pinned release's client files (`v2/client/pin.mjs served`) in
 front of a hello-hamlet world that has two apples and a second Soul, Moss, who accepts what it is offered. The harness
 approves the pairing code the agent prints, as its owner would, then sends twenty plain asks, one turn each. Each ask
 is one-call, retry, refused or no-intent, from the agent's own `node eden.mjs` calls. The agent's folder is a new temp

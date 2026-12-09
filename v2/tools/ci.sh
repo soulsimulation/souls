@@ -404,9 +404,15 @@ client_steps() {
 # The pinned client walks this checkout's world (#6399): the pinned release (and each one it lists as supported), from
 # its served set in an empty folder, pairs, looks, finds, acts and answers its owner, in the shape its served skill.md
 # gives, and gets words kept for it while it was stopped (#6535).
+# #7175: on Eden's district, an owner's "sit on the bench by the pond" comes with a first meant act that is done. Its
+# world is exported from the template, which reads packages/ground, generators and world-compiler: they find zod and
+# each other in packages/node_modules, as for showcase-plans below (this leg runs no pnpm install).
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
-step client-pinned-walk bash -c 'cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/test/compat/pinned/walk.test.mjs'
+step client-pinned-walk bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
+  cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
+  node --test client/test/compat/pinned/walk.test.mjs client/test/compat/pinned/meant.test.mjs'
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
 # gateway and its own origin, behind one front origin and one relay.
 step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
