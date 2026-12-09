@@ -708,7 +708,8 @@ impl Skill for Route {
                     let l = len(o).max(1);
                     let half = self.speed / 2;
                     // Straight back, else square to it either way: a step that keeps the waiter out of the mouth
-                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), else it stands.
+                    // (KEEP) and in the queue (QUEUE, or where it is when already past it) and brings it nearer to
+                    // no body it is already nearer than their distance apart, else it stands.
                     let side = if body < n.id { 1 } else { -1 };
                     let ways = [
                         [o[0], o[1]],
@@ -734,7 +735,15 @@ impl Skill for Route {
                                 p.z + s[1] * self.tick / 1_000_000,
                             ];
                             let g = len([leg.to.x - q[0], leg.to.z - q[1]]);
-                            *s != [0, 0] && g >= KEEP && g <= most
+                            // Never nearer to a body it already stands too near to.
+                            let closes = near.iter().any(|m| {
+                                let (was, will) = (
+                                    len([m.position.x - p.x, m.position.z - p.z]),
+                                    len([m.position.x - q[0], m.position.z - q[1]]),
+                                );
+                                will < was && host.apart(m.id).is_some_and(|a| will < a)
+                            });
+                            *s != [0, 0] && g >= KEEP && g <= most && !closes
                         })
                         .unwrap_or([0, 0]);
                     walk(host, step);
