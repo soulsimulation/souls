@@ -10,6 +10,7 @@ use replica::bodies::{Class, Family};
 use replica::effects::fixture_bytes;
 use replica::encode::{Name, Value, decode};
 use replica::ids::{Id, Minter, Scope};
+use replica::kinds::sizes::Size;
 use replica::moves::{Effector, Move, Place};
 use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
@@ -2078,6 +2079,81 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     step_until_landed(&mut w, b, contact + 1);
     let p = w.c.body(b).unwrap().pose.position;
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
+}
+
+/// Where a body handed off its seat comes to stand: the end of its step off, or of its climb out, else where it is.
+fn landing(w: &mut World, b: Id) -> Vec3 {
+    let climbed = w.slots.climbs().into_iter().find(|cl| cl.body == b).map(|cl| cl.to);
+    w.c.gliding_to(b)
+        .or(climbed)
+        .unwrap_or_else(|| w.c.body(b).unwrap().pose.position)
+}
+
+/// #6718: another body standing 400 mm from the chair's stand point, past LANDING_ROOM but nearer than two standard
+/// bodies keep apart ([`Size::apart_mm`]): the rise lands at least that far from it. Before: on the stand point,
+/// 400 mm from it, two bodies at rest nearer than the crowd gate's 540 mm.
+#[test]
+fn a_rise_keeps_the_classes_distance_from_a_body_standing_near_the_stand_point() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let at = Vec3::new(stand.x + 400_000, stand.y, stand.z);
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let o = w.c.body(other).unwrap().pose.position;
+    let p = landing(&mut w, b);
+    let apart = (i128::from(p.x - o.x).pow(2) + i128::from(p.z - o.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
+        "lands {apart} µm from the other"
+    );
+}
+
+/// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
+/// keeps it: the rise lands at least two standard bodies apart from where that one is going. Before: on the stand
+/// point, where the other came to rest a moment later (two bodies at rest 50 mm apart in the crowd gate).
+#[test]
+fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, Vec3::new(stand.x + 2_000_000, stand.y, stand.z), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let glide = crate::controller::Glide {
+        to: stand,
+        from_at: 2_000_000,
+        by: 3_000_000,
+        land: Some(fixture(1)),
+    };
+    w.c.glide(other, glide).expect("gliding");
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let p = landing(&mut w, b);
+    let apart = (i128::from(p.x - stand.x).pow(2) + i128::from(p.z - stand.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
+        "lands {apart} µm from where the other is going"
+    );
 }
 
 /// #6995: a body is marked among the near where it is held, its place's point on the floor, whether it sat there or a

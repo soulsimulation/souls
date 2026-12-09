@@ -588,10 +588,6 @@ pub fn placed_off(
     Ok(b)
 }
 
-/// How far from its seat's point a body stepping off another seat may be gliding to a point a rise must keep its room
-/// from, µm (#6718): a seat's stand point and a rise's bound beyond it.
-const STEP_OFF_REACH: i64 = 1_500_000;
-
 /// A rise's step off its seat, µm, below which the body is stood at the stand point at once (less than a tick's walk).
 pub const STEP_OFF_MIN: i64 = 50_000;
 
@@ -2735,26 +2731,27 @@ impl Slots {
         }
         // A rise never lands on a body (P4e R2): a point within LANDING_ROOM of one held in a seat is taken, and within
         // the two classes' distance apart ([`Size::apart_mm`], as make-way and a restart's placing keep it, #6718) of
-        // one standing on the floor or gliding there (one that rose before it this tick steps off toward its own
-        // point), for the rise as for the climb out. So is one another stands on within LANDING_ROOM while held
-        // standing in this seat (#5883 review: a dancer on its place, in the slot's frame, which the floor's index
-        // does not hold).
+        // one standing on the floor, or of where the world is moving one to (a step off or a climb out begun before it,
+        // this tick or earlier: [`Controller::landings`]), for the rise as for the climb out. So is one another stands
+        // on within LANDING_ROOM while held standing in this seat (#5883 review: a dancer on its place, in the slot's
+        // frame, which the floor's index does not hold).
         let near = c.near();
-        let reach = Size::Giant.apart_mm(build.size) * 1000 + STEP_OFF_REACH;
-        let kept: Vec<(Id, i64, Option<Vec3>)> = near
-            .bodies_within(at.floor, [from.point.x, from.point.z], reach + rise_bound(build))
+        let apart = |o: Id| build.size.apart_mm(c.build(o).map_or(Size::Standard, |b| b.size)) * 1000;
+        // Every point a rise or a climb out may land on lies within CLIMB_BOUND of the seat's point.
+        let reach = Size::Giant.apart_mm(build.size) * 1000 + CLIMB_BOUND;
+        let kept: Vec<(Id, i64)> = near
+            .bodies_within(at.floor, [from.point.x, from.point.z], reach)
             .into_iter()
             .filter(|(o, _)| *o != body)
             .map(|(o, _)| {
-                let size = c.build(o).map_or(Size::Standard, |b| b.size);
                 let seated = c.body(o).is_some_and(|m| m.pose.frame.slot.is_some());
-                let r = if seated {
-                    crate::controller::LANDING_ROOM
-                } else {
-                    build.size.apart_mm(size) * 1000
-                };
-                (o, r, c.gliding_to(o))
+                (o, if seated { crate::controller::LANDING_ROOM } else { apart(o) })
             })
+            .collect();
+        let going: Vec<(Vec3, i64)> = c
+            .landings()
+            .filter(|(o, node, _)| *o != body && *node == at.floor)
+            .map(|(o, _, p)| (p, apart(o)))
             .collect();
         let others: Vec<Vec3> = self
             .held
@@ -2765,18 +2762,17 @@ impl Slots {
                 Some(Vec3::new(at.point.x + d.x, 0, at.point.z + d.z))
             })
             .collect();
-        let room = i128::from(crate::controller::LANDING_ROOM);
-        let within = |p: Vec3, q: Vec3, r: i128| {
+        let within = |p: Vec3, q: Vec3, r: i64| {
             let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
-            dx * dx + dz * dz < r * r
+            dx * dx + dz * dz < i128::from(r) * i128::from(r)
         };
         let taken = |p: Vec3| {
             let most = kept.iter().map(|k| k.1).max().unwrap_or(0);
             let standing = near.bodies_within(at.floor, [p.x, p.z], most);
-            kept.iter().any(|(o, r, to)| {
-                standing.iter().any(|(s, d)| s == o && d < r)
-                    || to.is_some_and(|q| within(p, q, i128::from(*r)))
-            }) || others.iter().any(|q| within(p, *q, room))
+            kept.iter()
+                .any(|(o, r)| standing.iter().any(|(s, d)| s == o && d < r))
+                || going.iter().any(|(q, r)| within(p, *q, *r))
+                || others.iter().any(|q| within(p, *q, crate::controller::LANDING_ROOM))
         };
         if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
