@@ -142,6 +142,9 @@ fn run(form: bool) -> (BTreeMap<Id, Vec<usize>>, Answered, Answered) {
         let p = Part::read(rec).unwrap();
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if std::env::var("DEBUG7273").is_ok() {
+                    println!("row {k} {body:?} {:?} {:?} {:?}", pose.frame.node, pose.position, pose.support);
+                }
                 if matches!(pose.support, Support::Track) {
                     carried.entry(body).or_default().push(k);
                 }

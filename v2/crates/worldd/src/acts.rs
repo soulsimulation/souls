@@ -4059,13 +4059,21 @@ impl Acts {
         for t in fired {
             self.timer_fired(tree, bodies.as_deref_mut(), &t, tick);
         }
-        // The walks' crossings, carried by the town's links as the bodies' own walks are (C17).
+        // The walks' crossings, carried by the town's links as the bodies' own walks are (C17), past the same queue
+        // (#7273).
         let mut staged = Staged::default();
         staged.crossings.append(&mut self.forms.crossings);
         if let Some(b) = bodies
             && !staged.crossings.is_empty()
         {
-            let _ = sim::host::carry(&staged, &mut b.runner.controller, &mut b.town, now);
+            let queued = b.runner.queued();
+            let _ = sim::host::carry_past(
+                &staged,
+                &mut b.runner.controller,
+                &mut b.town,
+                now,
+                &queued,
+            );
         }
     }
 

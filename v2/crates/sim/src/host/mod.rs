@@ -1567,6 +1567,19 @@ impl Runner {
         }
     }
 
+    /// The bodies a crossing is carried past where it lands ([`carry_past`]): those waiting at a narrow place, in its
+    /// queue (N8), whoever's walk marked them, and those staying by their own order (N10).
+    pub fn queued(&self) -> BTreeSet<Id> {
+        let mut queued: BTreeSet<Id> = self
+            .fields
+            .iter()
+            .filter(|(_, f)| waiting(Some(f)).is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        queued.extend(&self.staying);
+        queued
+    }
+
     /// The marks a walker reads on `body` (#7273), as [`Here`]'s read shows them to a body's own walk: the marks its
     /// walk set ([`WALK_MARKS`]) and [`F_SETTLED`] while it stands on its granted spot. The world's marks for the
     /// runner's own walk of that body ([`F_ROUTE`], [`F_HELD`], [`F_SHOULDER`]) are not among them: they speak to that
@@ -1920,13 +1933,7 @@ impl Runner {
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
-        let mut queued: BTreeSet<Id> = self
-            .fields
-            .iter()
-            .filter(|(_, f)| crate::host::waiting(Some(f)).is_some())
-            .map(|(id, _)| *id)
-            .collect();
-        queued.extend(&self.staying);
+        let queued = self.queued();
         refused.extend(carry_past(&staged, &mut self.controller, town, at, &queued));
         // The tick's end: each skill's own entries set its body's fields.
         self.set_marks(&staged.emits);
