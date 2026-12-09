@@ -16,6 +16,10 @@ struct Case {
 }
 impl Case {
     async fn new(tag: &str) -> Self {
+        Self::seeded(tag, false).await
+    }
+    /// With `low`, the fixture's beam stays seated on its supports at 400 mm, with no recorded geometry.
+    async fn seeded(tag: &str, low: bool) -> Self {
         let d = scratch(tag);
         let mut f = json::parse(&facts(&d, false)).unwrap();
         let json::Value::Obj(top) = &mut f else {
@@ -25,7 +29,7 @@ impl Case {
         let json::Value::Arr(things) = &mut things.1 else {
             panic!("things")
         };
-        things.retain(|t| t.get("id").and_then(json::Value::str) != Some("low"));
+        things.retain(|t| low || t.get("id").and_then(json::Value::str) != Some("low"));
         let text = f.to_json();
         let support = import_eden::load(&text).unwrap().nodes["supports"];
         let w = seed_entries(&d, &text, 1, (-40, 35), Some(&d.join("entries")));
@@ -143,6 +147,111 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
             "body crossed the newly placed beam: {row:?}"
         );
     }
+}
+/// #5735 B1 at start-up: a world seeded with a load that has no recorded geometry (the crate, `facts(_, false)`)
+/// records the load's admitted geometry in the canonical tree once, before any body row or intent is logged, and a
+/// walker goes round it. Without it the walkers' map and the tree disagree until the load is moved.
+impl Case {
+    /// The Soul walks from 2 m west of `at` to 2 m east of it; none of its body rows on the way (every logged part,
+    /// `all_parts`) comes within a body's radius of the box of half sides `half` there.
+    fn walked_round(&mut self, at: Vec3, half: [i64; 2], what: &str) {
+        self.walk(v3(at.x - 2 * M, 0, at.z));
+        let before = all_parts(&self.w).len();
+        self.walk(v3(at.x + 2 * M, 0, at.z));
+        let body = body_of(&self.w, self.hand.soul);
+        let rows: Vec<_> = all_parts(&self.w)[before..]
+            .iter()
+            .flat_map(|r| match r.rest.get(&answers::BODIES) {
+                Some(Value::Array(rows)) => rows
+                    .iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .filter(|(b, _, _)| *b == body)
+                    .map(|(_, p, _)| p.position)
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert!(rows.len() > 5, "the walk was observed");
+        let radius = sim::ground::HUMAN_RADIUS * 1000;
+        for row in rows {
+            let dx = ((row.x - at.x).abs() - half[0]).max(0);
+            let dz = ((row.z - at.z).abs() - half[1]).max(0);
+            assert!(
+                i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(radius).pow(2),
+                "body crossed {what}: {row:?}"
+            );
+        }
+    }
+}
+/// #5735 B1 (the walk map's b1, #7101): a beam seated at 400 mm on its supports, seeded with no recorded geometry,
+/// gets its entry's box at start-up, and a walker across it goes round it rather than through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_records_a_seated_beams_geometry_and_walkers_go_round_it() {
+    let mut c = Case::seeded("cg-start-beam", true).await;
+    // The beam (51 by 2,743 mm) lies along z on the supports at (-36, 30) m.
+    c.walked_round(
+        v3(-36 * M, 0, 30 * M),
+        [25_500, 1_371_500],
+        "the seated beam",
+    );
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_records_a_loads_geometry_first_and_walkers_go_round_it() {
+    use replica::effects::{Body, Change};
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+    let mut c = Case::new("cg-start").await;
+    let text = std::fs::read_to_string(c.w.dir.parent().unwrap().join("facts.json")).unwrap();
+    let load = import_eden::load(&text).unwrap().nodes["crate"];
+    let expected = solids_for_entry(&crate_entry())
+        .unwrap()
+        .expect("the crate's admitted geometry");
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(
+        copy.tree()
+            .node(copy.tree().handle(load).unwrap())
+            .unwrap()
+            .fields()
+            .get(&F_SOLIDS),
+        Some(&expected),
+        "start-up records the exact admitted geometry in the canonical tree"
+    );
+    // The crate stands at (-36, 38) m, 600 by 2,000 mm: a walk across its long side goes round it.
+    c.walked_round(v3(-36 * M, 0, 38 * M), [300_000, 1_000_000], "the crate");
+    let records = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let (mut recorded, mut first_observed) = (None, None);
+    for (index, bytes) in records.iter().enumerate() {
+        if sim::recorder::is_input(bytes) {
+            first_observed.get_or_insert(index);
+            continue;
+        }
+        let part = replica::effects::Part::read(bytes).unwrap();
+        if matches!(part.rest.get(&answers::BODIES), Some(Value::Array(rows)) if !rows.is_empty()) {
+            first_observed.get_or_insert(index);
+        }
+        for effect in part.effects {
+            let Body::Changes(changes) = effect.body else {
+                continue;
+            };
+            for record in changes {
+                if let Change::Set {
+                    node, field, to, ..
+                } = record.change
+                    && node == load
+                    && field == F_SOLIDS
+                {
+                    assert_eq!(to, expected, "the recorded field is the admitted geometry");
+                    assert!(recorded.replace(index).is_none(), "start-up writes it once");
+                }
+            }
+        }
+    }
+    assert!(
+        recorded.expect("a start-up geometry record")
+            < first_observed.expect("a body row or an intent"),
+        "the geometry is recorded before the first body row or intent"
+    );
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn creator_thin_beam_bury_refusal_preserves_tree_and_body() {

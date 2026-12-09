@@ -52,8 +52,8 @@ pub enum Answer {
     Near(Vec<Near>),
 }
 
-/// A body near the asker (rule 7, `Ask::Near`): its id, position in the shared node's frame and velocity, in T4's
-/// units, as of the previous tick.
+/// A body near the asker (rule 7, `Ask::Near`): its id, position and velocity in the asker's node's frame (a body on
+/// another walked surface brought into it, #6719), in T4's units, as of the previous tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Near {
     pub id: Id,

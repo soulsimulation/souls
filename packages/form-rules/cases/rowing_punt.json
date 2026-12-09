@@ -1,0 +1,130 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:rowing_punt: a punt two ride, boarded at either seat from its plank; whoever rows takes the nearest free seat (#3603).",
+  "cases": [
+    {
+      "name": "rowing_punt_row_free_seat",
+      "act": {
+        "this": "t1",
+        "form": "row",
+        "args": {
+          "seat": "rider_a"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:rowing_punt"
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "rowing_punt_row_seat_taken_names_the_other",
+      "act": {
+        "this": "t1",
+        "form": "row",
+        "args": {
+          "seat": "rider_a"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:rowing_punt",
+            "slots": {
+              "rider_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "t1",
+          "slot": "rider_a"
+        },
+        "fix": {
+          "form": "row",
+          "args": {
+            "seat": "rider_b"
+          }
+        }
+      }
+    }
+  ]
+}

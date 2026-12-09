@@ -2975,6 +2975,21 @@ impl Acts {
             .and_then(|n| entry_in(&self.kinds, tree, &n))
             .is_some_and(|entry| fixture_seat(&entry, form).is_some())
     }
+
+    /// The set-down form `form` of `node` asks when its put names a place, not a slot (#7246,
+    /// [`crate::setdown::of_form`]): the thing, the word and the anchor, read from `args`. `None` for any other form.
+    pub(crate) fn set_down_of(
+        &self,
+        tree: &Tree,
+        node: Id,
+        form: &str,
+        args: &Args,
+    ) -> Option<Result<crate::setdown::PutDown, &'static str>> {
+        let n = tree.node(tree.handle(node)?)?;
+        let entry = entry_in(&self.kinds, tree, &n)?;
+        let f = entry.get("forms").and_then(|f| f.get(form))?;
+        crate::setdown::of_form(f, &args.things, &args.values)
+    }
 }
 
 impl Acts {
@@ -3457,7 +3472,7 @@ impl Acts {
                 // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        let n = b.runner.near(*body, skills::route::RANGE);
+                        let n = b.runner.near(*body, skills::route::RANGE, &b.town);
                         for id in n.iter().map(|n| n.id).chain([*body]) {
                             marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
                         }
