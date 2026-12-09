@@ -175,7 +175,11 @@ impl Activities {
                 format!("{} holds no {}", show(body), show(thing)),
             );
         }
-        let Some(k) = self.kinds.get(kind) else {
+        let Some(k) = self
+            .kinds
+            .get(kind)
+            .filter(|_| !self.withdrawn.contains(kind))
+        else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
         if k.offerer().is_none() {

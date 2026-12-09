@@ -4220,8 +4220,18 @@ fn serve(args: &[String]) -> R<()> {
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
     // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
     // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
+    // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
+    // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
-    let made = worldd::activity_kinds::of_definitions(&defined);
+    let made =
+        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    let older: Vec<Name> = {
+        let newest = worldd::activity_kinds::of_definitions(&defined);
+        made.iter()
+            .filter(|a| !newest.iter().any(|n| n.name == a.name))
+            .map(|a| a.name.clone())
+            .collect()
+    };
     worldd::activity_kinds::admit(
         &mut built.rules.kinds,
         Some(&town.tree),
@@ -4374,9 +4384,15 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    let served_kinds: Vec<_> = built
+        .activities
+        .iter()
+        .filter(|a| !older.contains(&a.name))
+        .cloned()
+        .collect();
     let served = served_activities(
         &[kinds.as_slice(), defined.as_slice()].concat(),
-        &built.activities,
+        &served_kinds,
         &worldd::moves::library().map_err(refusal)?,
     );
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each

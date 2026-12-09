@@ -1557,9 +1557,84 @@ impl Engine {
         }
         for k in &new {
             self.activities.add_kind(k.clone());
-            self.kinds.push(k.clone());
+            if !self.kinds.iter().any(|x| x.name == k.name) {
+                self.kinds.push(k.clone());
+            }
         }
         new
+    }
+
+    /// #7320: the activity kinds of definitions a creator undid, withdrawn at the commit that undid them: none is
+    /// proposed, offered or joined again (`activity-kind-unknown`, as after a restart), and each live one is let go at
+    /// the clock's next step ([`Engine::withdraw_members`]). A kind's revision still defined is not withdrawn.
+    pub fn withdraw(&mut self, kinds: &[Name]) {
+        for k in kinds {
+            self.activities.withdraw_kind(k);
+        }
+    }
+
+    /// Whether an activity of `kind` can be made: known, and not withdrawn (#7320).
+    pub fn knows(&self, kind: &Name) -> bool {
+        self.activities.has_kind(kind)
+    }
+
+    /// Whether a live activity of a withdrawn kind is still to be let go ([`Engine::withdraw_members`]).
+    pub fn withdrawing(&self) -> bool {
+        !self.activities.withdrawing().is_empty()
+    }
+
+    /// #7320: each live activity of a withdrawn kind ends. Each member leaves it as its own leave would (leave is
+    /// always accepted: its claims and moves let go, a hold's partner let go with it), all on one copy of the tree;
+    /// then what is left of it goes and each member is told at its body, `souls:activity-ended` why
+    /// `souls:kind-withdrawn`. A membership change only: the world never moves a body. The entries are the world's, in
+    /// [`Engine::out`]. A leave refused (a part only it holds up) is named, and the activity is let go again at the
+    /// next step.
+    pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
+        let first = self.out.len();
+        let mut tree = live.frozen();
+        for (activity, members) in self.activities.withdrawing() {
+            let mut all_left = true;
+            for m in &members {
+                let ask = Ask {
+                    soul: m.soul,
+                    intent: m.intent,
+                    at: now,
+                };
+                self.activities.next = tree.next();
+                if let Err(r) = self.activities.leave(
+                    &mut tree,
+                    c,
+                    &mut self.moves,
+                    &mut self.due,
+                    &mut self.mint,
+                    ask,
+                    m.body,
+                    activity,
+                ) {
+                    eprintln!(
+                        "worldd: {} did not leave withdrawn {}: {r}",
+                        show(m.soul),
+                        show(activity)
+                    );
+                    all_left = false;
+                }
+            }
+            if !all_left {
+                continue;
+            }
+            self.activities.next = tree.next();
+            let bodies: Vec<Id> = members.iter().map(|m| m.body).collect();
+            self.activities
+                .end_withdrawn(&mut tree, c, activity, &bodies, now);
+            self.carries.remove(&activity);
+            self.raising.remove(&activity);
+            self.unhold(activity);
+        }
+        self.collect(None);
+        for e in &mut self.out[first..] {
+            e.envelope.cause = Cause::World;
+            e.envelope.actor = Actor::World;
+        }
     }
 
     /// The activities `live` holds after a restart (their nodes and membership links are in the log), so a member can

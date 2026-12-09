@@ -268,6 +268,19 @@ pub fn definitions(tree: &replica::tree::Tree) -> Vec<(String, Json)> {
     out
 }
 
+/// #7320: every revision of the creator's definitions in `tree`, oldest first (in id order), each under its plain name:
+/// each revision's activity is known (one started under an older revision runs on, and after a restart), though only
+/// the newest is served ([`definitions`]).
+pub fn revisions(tree: &replica::tree::Tree) -> Vec<(String, Json)> {
+    replica::kinds::defined::nodes(tree)
+        .into_iter()
+        .filter_map(|(_, full, bytes)| {
+            let d = replica::kinds::defined::stored(&full, &bytes)?;
+            Some((plain(&full).to_owned(), d.entry.clone()))
+        })
+        .collect()
+}
+
 /// The activity kinds of `definitions` (#7309): each read alone, as a start reads its entries, so each revision keeps
 /// the activity its own roles make; one named twice is taken once. A definition whose roles do not read is left out,
 /// and named: the check at its commit refuses such roles, so only a world older than that check holds one.
