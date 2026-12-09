@@ -108,7 +108,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
    named passes it one radius and 15 mm off, and the one standing walks on once that one is past, or has stood 20
    ticks without passing, or after 100 ticks in all, and does not give way to that body again while it stays near.
-   The world takes the field off when the walk ends, however it ends. A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   The world takes the field off when the walk ends, however it ends. A walk held near its goal by a body at rest nearer it (or sliding round one at rest on its goal) sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit only where the sit still reaches its stand point, before a move or a hand's
    contact only within 0.3 m of its goal; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
