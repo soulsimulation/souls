@@ -463,6 +463,9 @@ pub struct Engine {
     held: BTreeMap<Id, Vec<Act>>,
     /// Held acts whose track has ended, to be run again.
     rerun: Vec<Act>,
+    /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
+    /// down (#7250), by intent: the crew, and the bodies the world last said were in the way.
+    leave_waits: BTreeMap<Id, (Id, BTreeSet<Id>)>,
     /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
     /// tick's acts read. Cleared as each tick begins.
     landed: BTreeSet<Id>,
@@ -1377,6 +1380,7 @@ impl Engine {
             stances: BTreeSet::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
+            leave_waits: BTreeMap::new(),
             rerun: Vec::new(),
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
@@ -1404,6 +1408,23 @@ impl Engine {
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
     /// (#5067), in order: each to be run again and answered then.
     pub fn reruns(&mut self) -> Vec<Act> {
+        // #7250: a leave waiting for bodies to clear where its load would rest is asked again each tick; one no longer
+        // held (answered, or its crew gone) waits no more.
+        let held = &mut self.held;
+        let rerun = &mut self.rerun;
+        self.leave_waits.retain(|intent, (activity, _)| {
+            let Some(acts) = held.get_mut(activity) else {
+                return false;
+            };
+            let Some(i) = acts.iter().position(|a| a.id == *intent) else {
+                return false;
+            };
+            rerun.push(acts.remove(i));
+            if acts.is_empty() {
+                held.remove(activity);
+            }
+            true
+        });
         std::mem::take(&mut self.rerun)
     }
 
@@ -1952,24 +1973,25 @@ impl Engine {
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).
                 // A leave the world refuses (`support.holders`: a frame its crew holds) changes nothing: the holds a
                 // carrier's leave would say without it are taken back with it (#5067).
-                // #7250: a leave that breaks a carry off never sets its load down on a body that does not hold it.
-                // Refused by the safety rule's name before anything moves, as an asked set-down is (#7129), naming who
-                // stands there and the next step; the crew keeps holding.
-                let in_way = self.leave_lands_on(c, activity, a.body)?;
+                // #7250: a leave that breaks a carry off never sets its load down on a body that does not hold it. It is
+                // taken and waits, as the last member's leave waits above: the crew keeps holding, the world says why on
+                // the crew (`souls:leave-waiting`, naming who stands there and the leaver) whenever that changes, and the
+                // leave is asked again each tick ([`Engine::reruns`]) until the place is clear. A landing that cannot be
+                // worked out is not judged.
+                let in_way = self.leave_lands_on(c, activity, a.body).unwrap_or_default();
                 if !in_way.is_empty() {
-                    return Err(refusal(
-                        replica::edit::BURIES,
-                        format!(
-                            "{}: {} stand{} where its load would rest if {} let go; next: ask them to stand clear, or \
-                             carry it elsewhere and carry:set-down {}, then leave",
-                            show(activity),
-                            named(&tree, &in_way),
-                            if in_way.len() == 1 { "s" } else { "" },
-                            show(a.body),
-                            show(activity)
-                        ),
-                    ));
+                    let said = self.leave_waits.get(&a.id).map(|w| &w.1) == Some(&in_way);
+                    if !said && let Some(load) = self.carries.get(&activity).map(|c| c.board) {
+                        let e = &mut self.activities;
+                        e.next = tree.next();
+                        let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
+                        e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w)?;
+                    }
+                    self.leave_waits.insert(a.id, (activity, in_way));
+                    self.hold(activity, a);
+                    return Ok(());
                 }
+                self.leave_waits.remove(&a.id);
                 let said = self.activities.stream.len();
                 self.carrier_leaves(&mut tree, activity, a.body, now, (a.id, a.soul))?;
                 // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).

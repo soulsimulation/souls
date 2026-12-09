@@ -121,11 +121,12 @@ was set down by the world, with `try: activity:leave <crew>`; the crew's own nex
 A crew's set-down whose load would rest on a body outside the crew (its outline where it would lie, each body by its
 own class's radius) is refused `edit.would-bury` before the load moves (#7129): the crew keeps holding, and the refusal
 names who stands there and the next step (ask them to stand clear, or carry it elsewhere, then `carry:set-down` again).
-A member's leave that would break the carry off is judged the same way (#7250): where the load would come straight
-down, a body outside the crew gets the leave refused `edit.would-bury` before anything moves, naming who stands there
-and the next step (ask them to stand clear, or carry it elsewhere and `carry:set-down`, then leave). A side carrier the
-carry goes on without is not judged. The world's own break-offs (a body gone from the world, carriers apart, a blocked
-step, a restart) are not judged yet.
+A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
+where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding, and the
+world says why on the crew (`souls:leave-waiting`, `edit.would-bury`, the leaver and who stands there; said again only
+when that changes). The leave is asked again each tick and goes through once the place is clear. A side carrier the
+carry goes on without does not wait. The world's own break-offs (carriers apart, a blocked step, a body gone from the
+world, a restart) are not judged yet.
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
