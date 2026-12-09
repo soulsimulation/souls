@@ -41,6 +41,15 @@ room, the hotel lobby). With #7200's command, coverage goes from 69.6 % to 94.5 
   trail-sign sites and the trail sign, and the rowing punt (water).
 - The bass guitar: the music room has no free floor; the music family has its other 21 entries placed.
 
+Each placed kind is tried by one act in the local walk (each plan's `acts.json`, medium bodies, fake minds). Three are
+placed but their act is not seen done, each refused by a stated rule:
+
+- The camp tent's `mend` needs a torn tent (`field_differs`); it starts whole and nothing in Eden tears it.
+- The talk poster's `put_up` is out of reach (`out-of-reach`, 794 mm to the sheet from the poster wall's stand point,
+  a body reaches 600 mm): the poster wall's stand point is 0.8 m from its face.
+- The harvest basket's `pick` is for a Soul that holds its role `one`; `join` answers `activity-missing`, so no Soul
+  can take the role yet.
+
 ## Bodies
 
 What the local walk of all seven plans together found (#6234), by body size (#6276):
