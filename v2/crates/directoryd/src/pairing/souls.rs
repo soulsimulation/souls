@@ -915,6 +915,7 @@ impl Pairing {
             "UPDATE paired_souls_v1 SET device = NULL, token_hash = NULL WHERE grant_text = ?1 AND account = ?2",
             params![grant, account],
         ))?;
+        store(Pairing::forget_handed(db, grant))?;
         store(db.execute(
             "INSERT INTO soul_profiles_v1(grant_text, retired_at) VALUES (?1, ?2)
              ON CONFLICT(grant_text) DO UPDATE SET retired_at = ?2",

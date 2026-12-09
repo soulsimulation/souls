@@ -269,12 +269,22 @@ fn a_request_is_approved_once() {
     let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
         panic!("approved")
     };
-    // #7283: once used where the directory sees it, it is never handed again.
+    // #7283: once used where the directory sees it, its sealed copy is deleted and the secret yields nothing.
+    assert_eq!(handed(&p), 1);
     assert!(p.token_owner(&token).is_ok());
+    assert_eq!(handed(&p), 0);
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #7283: the sealed copies of handed-over tokens the store holds.
+fn handed(p: &Pairing) -> i64 {
+    p.db.lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM pair_handed_v1", [], |r| r.get(0))
+        .unwrap()
 }
 
 /// #7283: a token is handed again only to the secret it was asked with, only while it is still the grant's token,
@@ -313,6 +323,30 @@ fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
         p.stored_hashes(),
         vec![(soul.clone(), to_hex(&sha256(token.as_bytes())))]
     );
+    // The store holds no token: the sealed copy is not the token's random part, and is not the same for two requests.
+    let random_part = token.rsplit('.').next().unwrap().to_owned();
+    let sealed: String =
+        p.db.lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM pair_handed_v1", [], |r| r.get(0))
+            .unwrap();
+    assert_ne!(sealed, random_part);
+    assert!(
+        !format!(
+            "{:?}",
+            p.db.lock()
+                .unwrap()
+                .query_row("SELECT * FROM pair_handed_v1", [], |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?
+                )))
+                .unwrap()
+        )
+        .contains(&random_part)
+    );
     // A later approval moves the Soul to another device: the old request's token is no longer handed out.
     let (moved, moved_code) = ask(&p, "garage mini", Some(&soul), false, T0 + 20);
     assert!(p.approve("acct_owner", &moved_code, T0 + 20).is_ok());
@@ -320,25 +354,41 @@ fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
         panic!("the newer approval collects")
     };
     assert_ne!(newer, token);
+    // The replaced token's copy went with the replacement: only the newer one is held.
+    assert_eq!(handed(&p), 1);
     assert_eq!(
         p.poll(&secret, T0 + 30),
         Poll::Refused("delivered".into(), None)
     );
-    // A revoke ends it too.
+    // A revoke ends it too, and deletes its copy.
     assert!(matches!(p.poll(&moved, T0 + 40), Poll::Token { .. }));
     p.revoke("acct_owner", &soul).expect("revoked");
+    assert_eq!(handed(&p), 0);
     assert_eq!(
         p.poll(&moved, T0 + 50),
         Poll::Refused("delivered".into(), None)
     );
-    // Past the window the sweep forgets the hand-overs.
-    p.sweep(T0 + 22 + AGAIN_WITHIN).expect("swept");
-    let left: i64 =
-        p.db.lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM pair_handed_v1", [], |r| r.get(0))
-            .unwrap();
-    assert_eq!(left, 0);
+    // Past the window: a poll deletes the copy and is refused; the sweep deletes one never asked for again.
+    let (late, late_code) = ask(&p, "studio laptop", None, false, T0 + 60);
+    p.approve("acct_owner", &late_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&late, T0 + 61), Poll::Token { .. }));
+    let (idle, idle_code) = ask(&p, "garage mini", None, false, T0 + 60);
+    p.approve("acct_owner", &idle_code, T0 + 60)
+        .expect("approved");
+    assert!(matches!(p.poll(&idle, T0 + 61), Poll::Token { .. }));
+    assert_eq!(handed(&p), 2);
+    assert_eq!(
+        p.poll(&late, T0 + 61 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
+    assert_eq!(handed(&p), 1);
+    p.sweep(T0 + 61 + AGAIN_WITHIN).expect("swept");
+    assert_eq!(handed(&p), 0);
+    assert_eq!(
+        p.poll(&idle, T0 + 62 + AGAIN_WITHIN),
+        Poll::Refused("delivered".into(), None)
+    );
 }
 
 /// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
