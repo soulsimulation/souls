@@ -8232,7 +8232,7 @@ fn diag_7122(dir: &Path, name_of: &dyn Fn(Id) -> String) {
                     pose.position.z as f64 / 1e6
                 );
                 let moved = last.get(&id).is_none_or(|l| *l != at);
-                if moved && k % 5 == 0 {
+                if moved && k % 5 == 0 && n.ends_with("floor-1") {
                     println!("DIAG7122 rec {k}: body {} at {at}", id.counter());
                 }
                 last.insert(id, at);
@@ -8338,6 +8338,7 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
             .map(|r| r.join().expect("a walk answered"))
             .collect::<Vec<_>>()
     });
+    diag_7122(&dir, &name_of);
     let rows = body_places(&dir);
     let m = |v: i64| v as f64 / 1e6;
     let mut failed = Vec::new();
@@ -8363,8 +8364,6 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
         match back {
             Some((Ok(_), _)) if on == floor && end_on == ground && gap <= 10.0 => {}
             _ => failed.push({
-                // DIAG #7122: every body's places and walk marks (41 waiting, 51 gives way) by record, deduplicated.
-                diag_7122(&dir, &name_of);
                 format!(
                 "{target}: there {:?} on {} (sent to {}), back {back:?}, ends on {} {gap:.1} m from the fountain",
                 there.0,
