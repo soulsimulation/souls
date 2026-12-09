@@ -3381,11 +3381,12 @@ function decide(input       )          {
   // a far act is never a way to learn what a hiding place holds.
   const noneSelected = 'none' in chosen ? chosen.none : null;
   const args = 'args' in chosen ? chosen.args : { ...(act.args ?? {}) };
-  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name; a
+  // slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
   const takes        = form.takes && typeof form.takes === 'object' ? form.takes : {};
   for (const name of sorted(takes)) {
     const t = takes[name];
-    if (!t || (t.type !== 'field' && t.type !== 'value') || !has(args, name)) continue;
+    if (!t || !(t.type === 'field' || t.type === 'value' || (t.type === 'slot' && t.of !== undefined)) || !has(args, name)) continue;
     if (!Array.isArray(t.of) || !t.of.includes(args[name]          )) return bad(-1, 'not_a_choice', { arg: name, value: (args[name] ?? null)            });
   }
   // The asker's `sees` lists the audiences it belongs to: `owner`, `creator`, and `linked:<link type>` for each link
@@ -3500,9 +3501,11 @@ function decide(input       )          {
       if (taken < def.most) return { ok: true };
       let fix             = null;
       if (argName) {
+        // Another of the argument's own choices only, when it lists them (#7036).
+        const of = typeof ref === 'string' ? takes[argName]?.of : undefined;
         for (const other of sorted(kind .slots)) {
           const d = kind .slots [other];
-          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most) continue;
+          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most || (Array.isArray(of) && !of.includes(other))) continue;
           read.push([`${at.node}/slot/${other}`, count(other)]);
           fix = { form: act.form, args: { ...args, [argName]: typeof ref === 'string' ? other : { node: at.node, slot: other } } };
           break;
@@ -3954,9 +3957,11 @@ function chosenSlots(kinds                       , act              , state     
   const sq = (a          , b          ) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   for (const key of sorted(form.takes)) {
     if (has(args, key) || !selectsBodySlot(form, key)) continue;
+    // Only the argument's own choices, when it lists them (a role's own places, #7036).
+    const of = form.takes[key]?.of;
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
       const d = entry.slots [name], list = self.slots?.[name];
-      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most;
+      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
     });
     if (!free.length) return { none: key };
     const origin = self.at_mm, me = actor?.at_mm;
@@ -5093,7 +5098,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.7";
+const VERSION = "2.36.8";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

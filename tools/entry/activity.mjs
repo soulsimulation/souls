@@ -9,7 +9,7 @@
 //   node tools/entry/activity.mjs --check                        every short file against its entry; exit 1 on a difference
 //
 // For each role the short file writes the link (`most`), the places and their stands, and two forms: `join_<role>`
-// (take a free own slot, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
+// (take a free slot of its own places, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
@@ -137,6 +137,8 @@ export function expand(s, {from} = {}) {
   const roles = Object.entries(s.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
   const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
+  // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
+  const shares = roles.filter(([, r]) => r.places.slots !== undefined).length > 1;
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
@@ -167,7 +169,8 @@ export function expand(s, {from} = {}) {
     forms[`join_${name}`] = {
       who: 'anyone',
       starts: 'act',
-      ...(!stays && {takes: {[arg]: {type: 'slot', select: seated ? {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1} : {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
+      // Where another role has places of the activity's own too, this role's are its only choices (#7036).
+      ...(!stays && {takes: {[arg]: seated ? {type: 'slot', select: {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1}} : {type: 'slot', ...(shares && {of: Object.keys(r.places.slots)}), select: {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
       needs: [...(stays ? [] : [{need: 'slot_free', slot: {arg}}]), ...(join.needs ?? [])],
       steps: [...(stays ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
       effects: [
@@ -235,8 +238,8 @@ export function expandFile(file, {activities = ACTIVITIES_DIR} = {}) {
 
 // ---- cases ----------------------------------------------------------------------------------------------------------
 
-/** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, and each `unlinked`
- *  need unmet), full (the link at its most), and left. Needs of other kinds get no case here; prove names them. */
+/** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, another role's place,
+ *  and each `unlinked` need unmet), full (the link at its most), and left. Needs of other kinds get no case here; prove names them. */
 export function casesOf(entry) {
   const ns = entry.kind.split(':')[0], local = entry.kind.split(':')[1];
   const body = () => ({hands: {left: null, right: null}});
@@ -255,6 +258,18 @@ export function casesOf(entry) {
     const linked = (nodes, link = name) => { nodes.t1.links = {...nodes.t1.links, [link]: ['b1']}; return nodes; };
     rule(`${join}_every_need_met`, join, base(seated), {verdict: 'yes'});
     if (!stays) rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
+    // #7036: another role's own place is not this role's choice.
+    const other = seated || stays ? undefined : roles.find(([n, o]) => n !== name && Array.isArray(o.places.slots))?.[1].places.slots[0];
+    if (other) {
+      rule(`${join}_refused_another_role_s_place`, join, base(false), {verdict: 'no', reason: 'bad_input', need: -1, detail: {what: 'not_a_choice', arg: 'place', value: other}, fix: null}, {this: 't1', form: join, args: {place: other}});
+      // Its own places all held and its place left out: none is chosen for it, though another role's are free.
+      const held = base(false), own = role.places.slots;
+      held.t1.slots = Object.fromEntries(own.map((s, k) => [s, [`h${k + 1}`]]));
+      own.forEach((_, k) => { held[`h${k + 1}`] = body(); });
+      rule(`${join}_refused_when_its_own_places_are_held`, join, held, {verdict: 'no', reason: 'slot_taken', need: -1, detail: {node: 't1', arg: 'place', free: 0}, fix: null}, {this: 't1', form: join});
+      // Its place named and held, and every other own place held too: no fix, though another role's place is free.
+      rule(`${join}_its_place_is_taken_and_no_own_place_is_free`, join, held, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: 't1', slot}, fix: null});
+    }
     for (const [form, needs] of [[join, entry.forms[join].needs], [leave, entry.forms[leave].needs]]) {
       needs.forEach((n, i) => {
         if (n.need !== 'unlinked' || n.end !== 'actor') return;
@@ -298,7 +313,7 @@ export function casesOf(entry) {
       do: [{act: {this: 't1', form: join, ...(args && {args})}, receipt: `${local}_${name}_full`, expect: {verdict: 'no', reason: 'link_full'}}],
     });
   }
-  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken or the role is full, and left.`;
+  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken, another role's or the role is full, and left.`;
   return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}};
 }
 
