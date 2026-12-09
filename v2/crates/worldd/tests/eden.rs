@@ -123,7 +123,6 @@ impl Client {
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
             (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
-                println!("{verb} refused: {a:?}");
                 Err(t.as_str().to_owned())
             }
             other => panic!("an answer: {other:?}"),
@@ -8617,10 +8616,10 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) names the entry `eden:round_carpet` and its
-/// def declares no slots of its own: it takes the entry's seats as the entry places them, so a Soul outside the tent's
-/// south door walks in and sits on it, and another lies down on it, each by the entry's own form. (A body born inside
-/// the tent's footprint is born on the ground outside its walls, not on its floor.)
+/// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) is `core/round-carpet-pack@2`, whose slots
+/// match its entry `eden:round_carpet`'s (@1 had none, so no seat was registered): a Soul outside the tent's south door
+/// walks in and sits on it, and another lies down on it, each by the entry's own form. (A body born inside the tent's
+/// footprint is born on the ground outside its walls, not on its floor.)
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {

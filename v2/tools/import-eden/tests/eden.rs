@@ -655,25 +655,20 @@ fn a_thing_borrowing_an_entry_sits_at_its_own_slots() {
         &[("eden:sofa".into(), sofa.clone())],
     );
     assert_eq!(one, seats);
-    // A thing that names the entry and declares no slots of its own has no shape of its own to fit (#7321: a round
-    // carpet named for its entry): it takes the entry's seats as the entry places them, seat and stand point.
+    // A thing that names the entry and declares no slots of its own is offered none, unless it is a ride on its course
+    // (Eden's launch balloon, a `core/balloon` by another name): with no shape of its own to fit, it takes the entry's
+    // seats as the entry places them.
     let bare = SMALL.replace(
         r#""pose": [1000, 0, 500, 0], "world": [10500, 100, 21000, 90000], "scale_ppm": 1000000},"#,
         r#""pose": [1000, 0, 500, 0], "world": [10500, 100, 21000, 90000], "scale_ppm": 1000000, "entry": "eden:sofa"},"#,
     );
     assert_ne!(bare, SMALL);
     let im = load(&bare).expect("loads");
-    let (seats, all) = import_eden::body_slots(&im.tree, &[("eden:sofa".into(), sofa.clone())]);
-    let got: Vec<_> = seats.iter().map(|s| (s.slot, s.at, s.stand)).collect();
-    assert_eq!(all, 3);
+    let (none, all) = import_eden::body_slots(&im.tree, &[("eden:sofa".into(), sofa.clone())]);
     assert_eq!(
-        got,
-        vec![
-            (1, v(-600, 520, 100), v(-600, 0, 740)),
-            (2, v(0, 520, 100), v(0, 0, 740)),
-            (3, v(600, 520, 100), v(600, 0, 740)),
-        ],
-        "no slots of its own: the entry's seats where the entry places them"
+        (none.len(), all),
+        (0, 3),
+        "no slots of its own, no course: no seats"
     );
     // An entry that flies a loop from its stop (a balloon's) gives its seats to such a thing on the open ground with no
     // course yet too: a world seeded before its rides flew, which `worldd serve` gives the course at its start. In a

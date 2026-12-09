@@ -2814,19 +2814,16 @@ fn slots_on(
     let Some((aloft, bounds, found)) = by_kind.get(entry) else {
         return 0;
     };
-    // A thing that borrows another kind's entry (field 27: a Mars chair names `eden:chair`) and has slots of its own
-    // has its own shape: each seat is at the thing's own slot of that number (field 13, its def's geometry), its stand
-    // point kept at the entry's offset from the seat, on the floor. An entry seat the thing has no slot for is not
-    // offered. A thing that declares no slots at all has no shape of its own to fit (#7321: a round carpet named for
-    // its entry): it takes the entry's seats as the entry places them, as a ride on its course does. A ride whose entry
-    // flies a loop aloft gets its seats only on its course, or on the open ground with no course yet (a world seeded
-    // before its rides flew): `worldd serve` gives it its course at its start (`worldd::places::rides_given`, the
-    // ground's rides only); in a room it is given no course, so no seats.
+    // A thing that borrows another kind's entry (field 27: a Mars chair names `eden:chair`) has its own shape: each
+    // seat is at the thing's own slot of that number (field 13, its def's geometry), its stand point kept at the
+    // entry's offset from the seat, on the floor. An entry seat the thing has no slot for is not offered. A ride on its
+    // course whose kind declares no slots at all (Eden's launch balloon, a `core/balloon` by another name, flying the
+    // balloon's loop) has no shape of its own to fit: it takes the entry's seats as they are. So does one on the open
+    // ground whose entry flies a loop aloft and that has no course yet (a world seeded before its rides flew): `worldd
+    // serve` gives it its course at its start (`worldd::places::rides_given`, the ground's rides only).
     let has_slots = matches!(fields.get(&F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
     let course = fields.contains_key(&replica::schedule::F_COURSE);
-    if entry != plain(kind) && !has_slots && *aloft && !course && !on_ground {
-        return found.len();
-    }
+    let bare_ride = !has_slots && (course || (*aloft && on_ground));
     // A thing drawn by its outline (an area placed at its parent's origin: Eden's tennis courts, a god's `place --rect`
     // or `--size`) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it; a
     // slot of several places has them laid out again in its box stretched to the outline (#6480). Not a thing that
@@ -2836,7 +2833,7 @@ fn slots_on(
     } else {
         bounds.and_then(|b| OnOutline::of(fields, b))
     };
-    let borrowed = entry != plain(kind) && has_slots;
+    let borrowed = entry != plain(kind) && !bare_ride && laid.is_none();
     out.extend(
         found
             .iter()
