@@ -105,6 +105,351 @@ fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
 }
 
+/// The sections an activity is written with, checked by the format's rules (`tools/entry/format.mjs`: `from`, `roles`
+/// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
+/// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
+/// own body slots (`this`) or near it (`here`, `within_mm`, with slots of its own or a shape).
+fn activity_checked(entry: &Json) -> Result<(), Why> {
+    let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
+    let name = |v: Option<&Json>| {
+        v.and_then(Json::str).is_some_and(|n| {
+            let mut c = n.chars();
+            c.next().is_some_and(|f| f.is_ascii_lowercase())
+                && c.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+    };
+    let whole = |v: Option<&Json>, least: i128| matches!(v, Some(Json::Int(n)) if *n >= least);
+    let only = |o: &[(String, Json)], keys: &[&str], p: &str| match o
+        .iter()
+        .find(|(k, _)| !keys.contains(&k.as_str()))
+    {
+        Some((k, _)) => at(format!("{p}.{k}"), "not a key it holds"),
+        None => Ok(()),
+    };
+    if let Some(f) = entry.get("from") {
+        let ok = f
+            .str()
+            .and_then(|t| t.strip_prefix("content/activities/")?.strip_suffix(".json"))
+            .is_some_and(|n| {
+                !n.is_empty()
+                    && n.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_/-".contains(c))
+            });
+        if !ok {
+            return at(
+                "from".into(),
+                "the short file it is written from, \"content/activities/<name>.json\"",
+            );
+        }
+    }
+    let links = entry.get("links");
+    let slots = entry.get("slots");
+    let state = entry.get("state");
+    let body_slot = |n: &Json| {
+        slots
+            .and_then(|s| s.get(n.str()?))
+            .and_then(|s| s.get("admits"))
+            .and_then(Json::str)
+            == Some("body")
+    };
+    if let Some(r) = entry.get("roles") {
+        let Some(table) = r.obj() else {
+            return at("roles".into(), "an object of roles");
+        };
+        for (role, v) in table {
+            let p = format!("roles.{role}");
+            match role.as_str() {
+                "lasts_s" => {
+                    if !whole(Some(v), 1) {
+                        return at(
+                            p,
+                            "how long a proposal lasts: a whole number of seconds above zero",
+                        );
+                    }
+                    continue;
+                }
+                "now" => {
+                    let Some(o) = v.obj() else {
+                        return at(p, "an object: {\"floor\", \"stage\", \"ends\"}");
+                    };
+                    only(o, &["floor", "stage", "ends"], &p)?;
+                    if let Some(f) = v.get("floor") {
+                        let n = f.str().unwrap_or("now");
+                        if n == "now"
+                            || (r.get(n).is_none()
+                                && links.and_then(|l| l.get(n)).and_then(Json::obj).is_none())
+                        {
+                            return at(format!("{p}.floor"), "names a role or a link of this kind");
+                        }
+                    }
+                    for (k, ty, why) in [
+                        ("stage", "enum", "names an enum field of this kind"),
+                        (
+                            "ends",
+                            "timed",
+                            "names a timed field of this kind, counting down",
+                        ),
+                    ] {
+                        if let Some(f) = v.get(k)
+                            && f.str().and_then(|n| state?.get(n)?.get("type")?.str()) != Some(ty)
+                        {
+                            return at(format!("{p}.{k}"), why);
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let link = links.and_then(|l| l.get(role));
+            if !matches!(
+                link.and_then(|l| l.get("from")).and_then(Json::str),
+                Some("body" | "soul")
+            ) {
+                return at(
+                    p,
+                    "a role is a link type of this kind whose from end is a body or a Soul",
+                );
+            }
+            let Some(o) = v.obj() else {
+                return at(p, "a role is an object: {\"need\", \"places\"}");
+            };
+            only(
+                o,
+                &[
+                    "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
+                    "part",
+                ],
+                &p,
+            )?;
+            if let Some(l) = v.get("least") {
+                let most = match link.and_then(|l| l.get("most")) {
+                    Some(Json::Int(n)) => *n,
+                    _ => 1,
+                };
+                if !whole(Some(l), 0) {
+                    return at(
+                        format!("{p}.least"),
+                        "a whole number, zero or more, or left out",
+                    );
+                }
+                if matches!(l, Json::Int(n) if *n > most) {
+                    return at(
+                        format!("{p}.least"),
+                        "at most the role's places (its link's most)",
+                    );
+                }
+            }
+            for (k, why) in [
+                ("turns", "false, or left out"),
+                ("follows", "true, or left out"),
+                ("on_beat", "true, or left out"),
+            ] {
+                let want = k != "turns";
+                if v.get(k).is_some_and(|b| *b != Json::Bool(want)) {
+                    return at(format!("{p}.{k}"), why);
+                }
+            }
+            if v.get("open").is_some_and(|b| !matches!(b, Json::Bool(_))) {
+                return at(format!("{p}.open"), "true or false, or left out");
+            }
+            if !matches!(
+                v.get("need").and_then(Json::str),
+                Some("required" | "replaceable" | "optional")
+            ) {
+                return at(
+                    format!("{p}.need"),
+                    "one of required, replaceable, optional",
+                );
+            }
+            if v.get("move").is_some() && !name(v.get("move")) {
+                return at(format!("{p}.move"), "a move of content/moves, by name");
+            }
+            if let Some(part) = v.get("part") {
+                let pp = format!("{p}.part");
+                let Some(o) = part.obj() else {
+                    return at(pp, "an object: {\"act\", \"while\", \"on_beat\"}");
+                };
+                only(o, &["act", "while", "on_beat"], &pp)?;
+                if !name(part.get("act")) {
+                    return at(
+                        format!("{pp}.act"),
+                        "a form of the body's own kind, by name",
+                    );
+                }
+                if part.get("on_beat").is_some_and(|b| *b != Json::Bool(true)) {
+                    return at(format!("{pp}.on_beat"), "true, or left out");
+                }
+                if let Some(w) = part.get("while") {
+                    let Some(o) = w.obj() else {
+                        return at(format!("{pp}.while"), "an object: {\"field\", \"is\"}");
+                    };
+                    only(o, &["field", "is"], &format!("{pp}.while"))?;
+                    let Some(fd) = w
+                        .get("field")
+                        .and_then(Json::str)
+                        .and_then(|f| state?.get(f))
+                    else {
+                        return at(
+                            format!("{pp}.while.field"),
+                            "names a state field of this kind",
+                        );
+                    };
+                    let is = w.get("is");
+                    let ok = match fd.get("type").and_then(Json::str) {
+                        Some("bool") => matches!(is, Some(Json::Bool(_))),
+                        Some("enum") => is.is_some_and(|x| {
+                            fd.get("values")
+                                .and_then(Json::arr)
+                                .is_some_and(|vs| vs.contains(x))
+                        }),
+                        Some("int") => matches!(is, Some(Json::Int(_))),
+                        _ => false,
+                    };
+                    if !ok {
+                        return at(
+                            format!("{pp}.while.is"),
+                            "a value of its field (a bool, enum or int field)",
+                        );
+                    }
+                }
+            }
+            let pp = format!("{p}.places");
+            let Some(pl) = v.get("places").filter(|p| p.obj().is_some()) else {
+                return at(pp, "an object: {\"in\", ...}");
+            };
+            let pobj = pl.obj().unwrap_or(&[]);
+            let listed = pl.get("slots").and_then(Json::arr);
+            match pl.get("in").and_then(Json::str) {
+                Some("this") => {
+                    only(pobj, &["in", "slots", "posture"], &pp)?;
+                    let Some(list) = listed.filter(|l| !l.is_empty()) else {
+                        return at(
+                            format!("{pp}.slots"),
+                            "a list of this kind's own slots, never empty",
+                        );
+                    };
+                    if let Some(i) = list.iter().position(|n| !body_slot(n)) {
+                        return at(
+                            format!("{pp}.slots.{i}"),
+                            "names a slot of this kind that admits a body",
+                        );
+                    }
+                }
+                Some("here") => {
+                    only(
+                        pobj,
+                        &[
+                            "in",
+                            "within_mm",
+                            "posture",
+                            "slots",
+                            "shape",
+                            "apart_mm",
+                            "row_mm",
+                            "facing",
+                        ],
+                        &pp,
+                    )?;
+                    if !whole(pl.get("within_mm"), 1) {
+                        return at(
+                            format!("{pp}.within_mm"),
+                            "how near the activity, whole millimetres above zero",
+                        );
+                    }
+                    if pl.get("slots").is_some()
+                        && !listed.is_some_and(|l| !l.is_empty() && l.iter().all(body_slot))
+                    {
+                        return at(
+                            format!("{pp}.slots"),
+                            "a list of this kind's own slots that admit a body, or left out",
+                        );
+                    }
+                    match pl.get("shape").and_then(|s| s.str().or(Some(""))) {
+                        None => {
+                            if let Some(k) = ["apart_mm", "row_mm", "facing"]
+                                .into_iter()
+                                .find(|k| pl.get(k).is_some())
+                            {
+                                return at(format!("{pp}.{k}"), "a shape's, with \"shape\"");
+                            }
+                        }
+                        Some(shape) => {
+                            if !["ring", "rows", "line", "pairs"].contains(&shape) {
+                                return at(format!("{pp}.shape"), "one of ring, rows, line, pairs");
+                            }
+                            if pl.get("slots").is_some() {
+                                return at(
+                                    format!("{pp}.slots"),
+                                    "a shape or a list of slots, not both",
+                                );
+                            }
+                            if pl.get("posture").is_some() {
+                                return at(
+                                    format!("{pp}.posture"),
+                                    "a shape stands its members: no posture",
+                                );
+                            }
+                            for k in ["apart_mm", "row_mm"] {
+                                if pl.get(k).is_some() && !whole(pl.get(k), 1) {
+                                    return at(format!("{pp}.{k}"), "whole millimetres above zero");
+                                }
+                            }
+                            if let Some(f) = pl.get("facing")
+                                && !matches!(f.str(), Some("front" | "centre"))
+                                && !(f.str() == Some("partner") && shape == "pairs")
+                            {
+                                return at(
+                                    format!("{pp}.facing"),
+                                    "front, centre, or partner for pairs",
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => return at(format!("{pp}.in"), "one of this, here"),
+            }
+            if pl
+                .get("posture")
+                .is_some_and(|x| !matches!(x.str(), Some("sit" | "lie")))
+            {
+                return at(format!("{pp}.posture"), "one of sit, lie");
+            }
+        }
+    }
+    if let Some(h) = entry.get("howtos") {
+        let Some(table) = h.obj() else {
+            return at("howtos".into(), "an object of how-tos");
+        };
+        let forms = entry.get("forms");
+        for (n, h) in table {
+            let p = format!("howtos.{n}");
+            let Some(o) = h.obj() else {
+                return at(p, "a how-to is an object");
+            };
+            only(o, &["text", "steps"], &p)?;
+            if h.get("text")
+                .and_then(Json::str)
+                .and_then(|t| entry.get("text")?.get(t))
+                .is_none()
+            {
+                return at(format!("{p}.text"), "names an entry of the text table");
+            }
+            let Some(steps) = h.get("steps").and_then(Json::arr).filter(|s| !s.is_empty()) else {
+                return at(format!("{p}.steps"), "a list of forms");
+            };
+            if let Some(i) = steps.iter().position(|s| {
+                s.get("form")
+                    .and_then(Json::str)
+                    .and_then(|f| forms?.get(f))
+                    .is_none()
+            }) {
+                return at(format!("{p}.steps.{i}.form"), "names a form of this kind");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The record with its objects' keys in order, recursively; a number that is not whole is refused.
 fn canonical(v: &Json) -> Result<Json, Why> {
     Ok(match v {
@@ -225,6 +570,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
         own_solids(v)?;
     }
+    activity_checked(&entry)?;
     let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
         return Err((
@@ -987,6 +1333,142 @@ mod tests {
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
+    }
+
+    /// #7307: a record's `from`, `roles` and `howtos` are checked by the format's rules, each fault named by its path.
+    #[test]
+    fn an_activitys_sections_are_checked_by_path() {
+        let toast = |roles: &str, more: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:toast", "owner": "thing",
+                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
+                    "slots": {{"head": {{"admits": "body", "most": 1, "at_mm": [0, 0, -900]}}}},
+                    "geometry": {{"bounds_mm": [3000, 100, 3000]}},
+                    "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
+                    "text": {{"how": "wave"}},
+                    "roles": {roles}{more}}}"#
+            )
+        };
+        let good = r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["head"]}},
+            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90}"#;
+        assert!(
+            read(toast(good, "").as_bytes(), &|_| false).is_ok(),
+            "{:?}",
+            read(toast(good, "").as_bytes(), &|_| false).err()
+        );
+        let refused = |text: String| {
+            read(text.as_bytes(), &|_| false)
+                .err()
+                .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()))
+        };
+        let why = |path: &str| Some(("kind.invalid", path.to_owned()));
+        for (roles, path) in [
+            (r#"[]"#, "roles"),
+            (
+                r#"{"cook": {"need": "required", "places": {"in": "here", "within_mm": 1}}}"#,
+                "roles.cook",
+            ),
+            (
+                r#"{"host": {"need": "always", "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.need",
+            ),
+            (
+                r#"{"host": {"need": "required", "colour": 1, "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.colour",
+            ),
+            (
+                r#"{"host": {"need": "required", "least": 2, "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.least",
+            ),
+            (
+                r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["tail"]}}}"#,
+                "roles.host.places.slots.0",
+            ),
+            (
+                r#"{"host": {"need": "required", "places": {"in": "there"}}}"#,
+                "roles.host.places.in",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "places": {"in": "here", "within_mm": 0}}}"#,
+                "roles.guest.places.within_mm",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "places": {"in": "here", "within_mm": 9, "shape": "star"}}}"#,
+                "roles.guest.places.shape",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "move": "Wave!", "places": {"in": "here", "within_mm": 9}}}"#,
+                "roles.guest.move",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "part": {"act": "sip", "while": {"field": "lit", "is": 1}}, "places": {"in": "here", "within_mm": 9}}}"#,
+                "roles.guest.part.while.field",
+            ),
+            (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
+            (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
+        ] {
+            assert_eq!(refused(toast(roles, "")), why(path), "{roles}");
+        }
+        assert_eq!(
+            refused(toast(good, r#", "from": "somewhere/x.json""#)),
+            why("from")
+        );
+        assert!(
+            read(
+                toast(good, r#", "from": "content/activities/toast.json""#).as_bytes(),
+                &|_| false
+            )
+            .is_ok()
+        );
+        for (howtos, path) in [
+            (
+                r#"{"wave": {"text": "gone", "steps": [{"form": "wave"}]}}"#,
+                "howtos.wave.text",
+            ),
+            (
+                r#"{"wave": {"text": "how", "steps": []}}"#,
+                "howtos.wave.steps",
+            ),
+            (
+                r#"{"wave": {"text": "how", "steps": [{"form": "bow"}]}}"#,
+                "howtos.wave.steps.0.form",
+            ),
+        ] {
+            assert_eq!(
+                refused(toast(good, &format!(r#", "howtos": {howtos}"#))),
+                why(path),
+                "{howtos}"
+            );
+        }
+        assert!(
+            read(
+                toast(
+                    good,
+                    r#", "howtos": {"wave": {"text": "how", "steps": [{"form": "wave"}]}}"#
+                )
+                .as_bytes(),
+                &|_| false
+            )
+            .is_ok()
+        );
+        // Every written entry the format's checker passes passes these rules too.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let mut seen = 0;
+        for group in std::fs::read_dir(dir).unwrap() {
+            for f in std::fs::read_dir(group.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
+                let path = f.unwrap().path();
+                let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                if entry.get("roles").is_some() || entry.get("howtos").is_some() {
+                    activity_checked(&entry)
+                        .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 10, "{seen}");
     }
 
     #[test]
