@@ -19,6 +19,8 @@
 //     [--seats 6] [--kinds eden:bed,eden:sofa] [--out <table.json>] [--md <table.md>]
 //   node tools/client-eval/every-act.mjs table <table.json> --dir <its run dir> [--out <t.json>] [--md <t.md>]
 //     (judge a finished run again from its seats' command logs, after RULES changed)
+//   SOUL_CLIENT_RELEASE=<dist>/release.json serves a client built from soulsimulation/soul (`node tools/release.mjs
+//     build --version <v> --out <dist>`) in place of the pinned one (#7282)
 //
 // The engine comes from the shared build (v2/tools/dev/engine-build.mjs); everything is on loopback under --dir.
 // `--out` keeps no addresses or ids beyond the world's own thing ids; run tools/proof/publication.mjs on it before it
@@ -205,6 +207,9 @@ export function argsFor(offer, parts = []) {
   for (const [name, p] of Object.entries(offer?.params ?? {})) {
     if (optional.includes(name)) continue;
     if (p?.type === 'text') out.push(`${name}=hello`);
+    // A part takes one of the names its offer lists (`params.<name>.of`, soul#158); an older client lists none, and
+    // the thing's first part id is sent (refused arg-type: #7195).
+    else if (p?.type === 'part' && p.of?.length) out.push(`${name}=${p.of[0]}`);
     else if (p?.type === 'part' && parts[0]?.id) out.push(`${name}=${parts[0].id}`);
   }
   return out;
@@ -328,7 +333,12 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
   const clientDir = join(dir, 'client');
-  await served({ out: clientDir });
+  // A client built from soul main (#7282): SOUL_CLIENT_RELEASE names its release.json, the tar beside it.
+  const rel = process.env.SOUL_CLIENT_RELEASE ? JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE, 'utf8')) : null;
+  if (rel) {
+    const pin = { ...JSON.parse(readFileSync(join(REPO_ROOT, 'v2/client/release.json'), 'utf8')), version: rel.version, sha256: rel.sha256, bytes: rel.bytes };
+    await served({ out: clientDir, pin, from: join(process.env.SOUL_CLIENT_RELEASE, '..', `soul-client-${rel.version}.tar`) });
+  } else await served({ out: clientDir });
   const env = {};
   if (!process.env.V2_BIN) {
     for (const line of execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/dev/engine-build.mjs'), '--env'], { encoding: 'utf8' }).split('\n')) {
@@ -393,7 +403,7 @@ if (isMain(import.meta.url)) {
     console.log(JSON.stringify(s, null, 2));
     console.log(`ran in ${Math.round(ms / 1000)} s`);
     const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
-    const client = JSON.parse(readFileSync(join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
+    const client = JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE ?? join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
     write(rows, s, { commit, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, client, ran_s: Math.round(ms / 1000) });
   } else {
     console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
