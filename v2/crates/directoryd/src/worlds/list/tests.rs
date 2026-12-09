@@ -1753,9 +1753,14 @@ fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
         );
     }
     assert_eq!(
-        w.create(&click, person(1), 0, t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR)
-            .unwrap_err()
-            .name,
+        w.create(
+            &click,
+            person(1),
+            0,
+            t + PLACE_WITHIN - 2 * crate::host::RECORDS_FOR
+        )
+        .unwrap_err()
+        .name,
         "world-starting"
     );
     let sent = sent.lock().unwrap().clone();
@@ -1763,7 +1768,10 @@ fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
     let records = sent[0].clone().expect("records with the first click");
     let intent: Json = serde_json::from_slice(
         &store
-            .get(&format!("world-create/{}", records["intent"]["request"].as_str().unwrap()))
+            .get(&format!(
+                "world-create/{}",
+                records["intent"]["request"].as_str().unwrap()
+            ))
             .unwrap()
             .expect("the stored create")
             .bytes,
@@ -1772,7 +1780,13 @@ fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
     assert_eq!(records["intent"], intent, "the create as stored");
     assert_eq!(
         records["name"],
-        to_hex(&store.get(&NameRecord::key("my-mars-lab")).unwrap().unwrap().bytes),
+        to_hex(
+            &store
+                .get(&NameRecord::key("my-mars-lab"))
+                .unwrap()
+                .unwrap()
+                .bytes
+        ),
         "the name's record as stored"
     );
     let row = &intent["row"];
@@ -1780,6 +1794,13 @@ fn t7105_a_create_sends_its_records_with_the_request_and_none_near_its_end() {
         records["row"],
         json!({"name": "my-mars-lab", "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]})
     );
-    assert_eq!(sent[1].as_ref(), Some(&records), "the same click, still in time");
-    assert_eq!(sent[2], None, "too near rule 10's end: nothing to place from");
+    assert_eq!(
+        sent[1].as_ref(),
+        Some(&records),
+        "the same click, still in time"
+    );
+    assert_eq!(
+        sent[2], None,
+        "too near rule 10's end: nothing to place from"
+    );
 }

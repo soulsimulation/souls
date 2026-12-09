@@ -131,7 +131,8 @@ mod tests {
         let placed = root.join("placed.json");
         let start = starter(hosts, Some(placed.clone()));
         let creator = Id::new(Scope([1; 16]), 0).unwrap();
-        let records = json!({"intent": {"request": "a".repeat(64)}, "name": "a1", "row": {"name": "lab"}});
+        let records =
+            json!({"intent": {"request": "a".repeat(64)}, "name": "a1", "row": {"name": "lab"}});
         let ask_with = |name: &str, probe: bool, records: Option<&serde_json::Value>| {
             start(&Start {
                 name,
@@ -161,7 +162,10 @@ mod tests {
             [("m2".to_owned(), "a".repeat(64))]
         );
         // #7105: the request carries what the machine places the world from; it reads no store of its own.
-        assert_eq!(*stand_in.records.lock().unwrap(), [records.clone()]);
+        assert_eq!(
+            *stand_in.records.lock().unwrap(),
+            std::slice::from_ref(&records)
+        );
         let instance = format!("{lineage}-{}-0", "01".repeat(16));
         let founder = crate::accounts::principal_text(creator);
         stand_in.place("m2", "lab", &lineage, &"a".repeat(64), &instance, &founder);
