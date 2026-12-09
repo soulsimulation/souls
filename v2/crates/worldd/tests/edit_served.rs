@@ -5422,13 +5422,6 @@ fn body_at(w: &Seeded, body: Id) -> Vec3 {
     last_row_in(&logged_all(w), body).expect("a body row").0
 }
 
-/// The old reader of [`body_at`], kept to show what it missed (#5620): `body`'s last row among the log's entries with
-/// effects only ([`logged`]), with its tick. A walk's last rows can sit in entries with none, so it can be short of
-/// where the body rests.
-fn body_at_last_effect(w: &Seeded, body: Id) -> (Vec3, u64) {
-    last_row_in(&logged(w), body).expect("a body row")
-}
-
 /// `body`'s last body row in `parts`: its place and the tick of the part that holds it.
 fn last_row_in(parts: &[replica::effects::Part], body: Id) -> Option<(Vec3, u64)> {
     let mut at = None;
@@ -6885,10 +6878,36 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
-    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+    stand_crew_env(tag, souls, bay_at, entries, build, &[], false)
 }
 
-/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+/// The one preset of the Small class a world offers when its crew is small ([`stand_crew_env`]): a body of a Small
+/// class's radius and a standard height, so it reaches a frame's grips as a standard body does.
+const SMALL: &str = "small";
+
+/// The Soul of `hand`, standing, puts on the world's Small body ([`SMALL`]), asked again while its last change is stale.
+fn wear_small(hand: &mut Hand) {
+    let words = BTreeMap::from([(
+        worldd::words::WORDS,
+        Value::Bytes(SMALL.as_bytes().to_vec()),
+    )]);
+    let worn = (0..10)
+        .map(|_| {
+            hand.send_to(
+                skills::wear::VERB,
+                None,
+                BTreeMap::from([(1, Value::Map(words.clone()))]),
+            );
+            socket_end(&mut hand.s)
+        })
+        .find(|got| got.reason != "body-change-stale")
+        .unwrap();
+    assert_eq!(worn.kind, 1, "SETUP: in a small body: {worn:?}");
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). With `small`, the crew's two put
+/// on a body of the Small class ([`SMALL`]) at the frame's edges, before the crew is made (#7221): a walker stops at
+/// its own class's cut, inside the standard body's cut a put judges, so such a crew can take a part short.
 fn stand_crew_env(
     tag: &str,
     souls: u64,
@@ -6896,11 +6915,23 @@ fn stand_crew_env(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
     envs: &[(&str, &str)],
+    small: bool,
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
+    if small {
+        // A catalogue of the one preset (the world prepares its class's ground at its start).
+        std::fs::write(
+            w.dir.join("bodies.json"),
+            format!(
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
+                "53".repeat(32)
+            ),
+        )
+        .unwrap();
+    }
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -7010,6 +7041,9 @@ fn stand_crew_env(
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
     assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
+    for hand in hands.iter_mut().take(2).filter(|_| small) {
+        wear_small(hand);
+    }
     let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
     let got = hands[0].act(
         "activity:offer",
@@ -7104,9 +7138,9 @@ impl StandCrew {
 #[test]
 fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand: a take
-    // is on the walkers' map now, so that place no longer holds anyone up. The refusal still names the stand: frame B's
-    // column in it is in the box ahead of the back that `in_the_way` reads, and the stand is the first thing found there.
-    let (mut c, _) = stand_crew_held("e311st", 2, None);
+    // is on the walkers' map now, so that place no longer holds anyone up. The post and frame B's column in the stand
+    // hold it together, so the refusal may name either.
+    let (mut c, post) = stand_crew_held("e311st", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
@@ -7131,10 +7165,15 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     // Held up within a second of world time: 20 ticks of 50 ms, each with a row for the front.
     assert!(ticks.len() <= 40, "held up at once: {} rows", ticks.len());
     let who = replica::world_model::show(c.bb);
-    let stand = replica::world_model::show(c.stand);
+    let (stand, post) = (
+        replica::world_model::show(c.stand),
+        replica::world_model::show(post),
+    );
     assert!(
-        end.detail.starts_with(&who) && end.detail.contains(&format!("in its way: {stand}")),
-        "the refusal names the back ({who}) and the stand: {}",
+        end.detail.starts_with(&who)
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {post}"))),
+        "the refusal names the back ({who}) and the stand or the post: {}",
         end.detail
     );
     let most = ticks
@@ -7185,8 +7224,9 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
 #[test]
 fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
     // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand, which a
-    // take now clears from the walkers' map. The refusal and the set-down (field 6) still name the stand, as above.
-    let (mut c, _) = stand_crew_held("e311ap", 2, None);
+    // take now clears from the walkers' map. The refusal and the set-down (field 6) name the stand or the post, which
+    // hold it together.
+    let (mut c, post) = stand_crew_held("e311ap", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let mut ends = Vec::new();
@@ -7211,20 +7251,22 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
             .all(|e| e.reason == "souls:crew-held-up"),
         "held up till then: {ends:?}"
     );
-    let (who, stand) = (
+    let (who, stand, by) = (
         replica::world_model::show(c.bb),
         replica::world_model::show(c.stand),
+        replica::world_model::show(post),
     );
     assert!(
         end.detail.starts_with(&who)
-            && end.detail.contains(&format!("in its way: {stand}"))
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {by}")))
             && end.detail.contains("set down at ")
             && end.detail.contains(&format!(
                 "next: part take {} {}",
                 replica::world_model::show(c.crew),
                 replica::world_model::show(c.fa)
             )),
-        "the refusal names the back, the stand, the set-down and the next step: {}",
+        "the refusal names the back, the stand or the post, the set-down and the next step: {}",
         end.detail
     );
     let downs = c.set_downs();
@@ -7234,13 +7276,19 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
         other => panic!("field 5: {other:?}"),
     };
     assert_eq!(
-        (downs[0].get(&3), downs[0].get(&4), downs[0].get(&6)),
+        (downs[0].get(&3), downs[0].get(&4)),
         (
             Some(&Value::Text(Name::new("souls:carriers-apart").unwrap())),
             Some(&c.bb.to_value()),
-            Some(&c.stand.to_value())
         ),
         "{:?}",
+        downs[0]
+    );
+    assert!(
+        [c.stand.to_value(), post.to_value()]
+            .iter()
+            .any(|v| downs[0].get(&6) == Some(v)),
+        "field 6 names the stand or the post: {:?}",
         downs[0]
     );
     assert!(over > 1_000_000, "over 1 m off its span: {over} µm");
