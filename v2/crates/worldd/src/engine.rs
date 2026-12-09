@@ -4451,6 +4451,9 @@ impl Engine {
                 Ok(())
             }
             Err(r) => {
+                // #7343: no input reaches a leave refused, other than for support, after its carry broke off (only the
+                // structure check or the commit could refuse its unlink); what it wrote stays, so nothing is rolled back.
+                debug_assert!(!carried, "a leave refused after its carry broke off: {r}");
                 again = true;
                 Err(r)
             }
