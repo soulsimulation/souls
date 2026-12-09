@@ -485,6 +485,17 @@ fn own_part(on: &dyn Fn((i32, i32), [i64; 2]) -> bool, (sq, m): &SquareMeet) -> 
     })
 }
 
+/// Whether meet `m` (mm) lies across from the segment `a` to `b` (µm, the same frame): their spans along the segment
+/// overlap (#7342).
+fn across(a: Vec3, b: Vec3, m: &Meet) -> bool {
+    let (ax, az) = (a.x.div_euclid(1000), a.z.div_euclid(1000));
+    let (dx, dz) = (b.x.div_euclid(1000) - ax, b.z.div_euclid(1000) - az);
+    let len = (sq(dx) + sq(dz)).isqrt().max(1) as i64;
+    let along = |p: [i32; 3]| ((i64::from(p[0]) - ax) * dx + (i64::from(p[2]) - az) * dz) / len;
+    let (s, t) = (along(m.a), along(m.b));
+    s.max(t) > 0 && s.min(t) < len
+}
+
 /// One segment for the meets in `ms` (on one line), on `node`'s patch: the longest unbroken stretch of them (meets
 /// that touch or overlap, within [`MEET_ON`]), from its two farthest points. A mouth broken by ground of another
 /// height (Eden's pond jetty, a deck 200 mm up, between the outer ends of the kerb's two gates, #3187) is never
@@ -783,7 +794,24 @@ impl Building {
                         .filter(|(_, m)| m.link == id && m.side == s)
                         .filter_map(|sm| own_part(o.on, sm))
                         .collect();
-                    if let Some(e) = joined(&gm.iter().collect::<Vec<_>>(), o.ground) {
+                    // The two ends face each other (#7342): the ground's end is the stretch across from the floor's
+                    // end, of the meets that lie across from it, when any do. A long open edge broken by its posts
+                    // meets the ground in several stretches; the longest may lie metres along the edge, and a
+                    // crossing between ends that do not face each other carries a body that far along the edge, off
+                    // every surface.
+                    let floor_end = ends[1 - k].and_then(|f| {
+                        Some([o.place.point(f.a).ok()?, o.place.point(f.b).ok()?])
+                    });
+                    let facing: Vec<&Meet> = gm
+                        .iter()
+                        .filter(|m| floor_end.is_some_and(|[a, b]| across(a, b, m)))
+                        .collect();
+                    let pick = if facing.is_empty() {
+                        gm.iter().collect()
+                    } else {
+                        facing
+                    };
+                    if let Some(e) = joined(&pick, o.ground) {
                         // At the height of the open ground beside the floor's end, in the ground's frame.
                         let y = ends[1 - k]
                             .and_then(|f| o.place.point(f.middle()).ok())
