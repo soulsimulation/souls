@@ -1699,6 +1699,7 @@ mod each_step {
         use std::cell::RefCell;
         use std::collections::BTreeSet;
 
+        use replica::pose::{Quat, Vec3};
         use replica::world_model::Audience;
 
         use super::super::{Carry, Fixed, HEIGHT};

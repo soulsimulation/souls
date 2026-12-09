@@ -2452,7 +2452,7 @@ impl Carry {
         };
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side.
-        let band = |d: Xz| -> R<[i64; 2]> {
+        let resting = |d: Xz| -> R<[i64; 2]> {
             let c = Vec3::new(under.x + d[0], under.y, under.z + d[1]);
             let low = under.y + self.up_on(fixed, &[], c, turn)?;
             Ok([low, low + 2 * self.load.rest])
@@ -2490,7 +2490,7 @@ impl Carry {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if way && rests(&shifted(d), band(d)?) {
+                if way && rests(&shifted(d), resting(d)?) {
                     return Ok(Some(d));
                 }
             }
