@@ -283,7 +283,7 @@ fn each_check_at_commit_refuses_by_name() {
     for bad in [
         "not json",
         r#"{"format":"souls-entry/2","kind":"gene:x","owner":"thing"}"#,
-        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","roles":{}}"#,
+        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","stock":{}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","geometry":{"bounds_mm":[0.5,1,1]}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","state":{"on":{"n":28,"type":"nonsense"}}}"#,
         r#"{"format":"souls-entry/1","kind":"x","owner":"thing"}"#,
