@@ -174,6 +174,19 @@ pub struct Emit {
     pub meaning: Option<Event>,
 }
 
+/// The marks a walk sets on its own body, which other walks read (#7273): waiting for a link ([`F_WAITING`]), the
+/// body it gives way to ([`F_GIVES_WAY`]) and its end short of its goal ([`F_SHORT`]).
+pub const WALK_MARKS: [u64; 3] = [F_WAITING, F_GIVES_WAY, F_SHORT];
+
+/// What a walk the forms step did to its body's marks (#7273), in order: it began, it set its own fields (an entry it
+/// emitted), or it is over (ended, or its run let it go). [`Runner::form_walk_marks`] sets them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalkMarks {
+    Began(Id),
+    Set(Emit),
+    Over(Id),
+}
+
 /// A timer a skill set on its body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
@@ -1260,13 +1273,7 @@ impl Runner {
     /// end short of its goal (`F_SHORT`, A2-4).
     pub fn start(&mut self, body: Id, skill: Box<dyn Skill>) -> Result<(), Refusal> {
         let driver = self.controller.claim(body, &skill.shape())?;
-        if let Some(f) = self.fields.get_mut(&body) {
-            f.remove(&F_ROUTE);
-            f.remove(&F_WAITING);
-            f.remove(&F_GIVES_WAY);
-            f.remove(&F_SHOULDER);
-            f.remove(&F_SHORT);
-        }
+        self.clear_marks(body);
         self.ended.remove(&body);
         self.asks.remove(&body);
         self.granted.remove(&body);
@@ -1507,6 +1514,78 @@ impl Runner {
         self.gives_way_no_more(body);
         self.route_metrics.remove(&body);
         self.staying.insert(body);
+    }
+
+    /// The marks a run before it left on `body` go (#3168), when a new walk starts on it: a route the world gave it
+    /// (`F_ROUTE`; a new walk would take it for its own and walk the old route's legs from wherever it stands now), its
+    /// waiting mark, the body it gave way to, the shoulder turn and a last walk's end short of its goal (`F_SHORT`,
+    /// A2-4).
+    fn clear_marks(&mut self, body: Id) {
+        if let Some(f) = self.fields.get_mut(&body) {
+            f.remove(&F_ROUTE);
+            f.remove(&F_WAITING);
+            f.remove(&F_GIVES_WAY);
+            f.remove(&F_SHOULDER);
+            f.remove(&F_SHORT);
+        }
+    }
+
+    /// Each walk's own entries set its body's fields (its marks: waiting for a link, giving way, ended short).
+    fn set_marks(&mut self, emits: &[Emit]) {
+        for e in emits {
+            for c in &e.changes {
+                if let Change::Set {
+                    node, field, to, ..
+                } = c
+                {
+                    self.fields
+                        .entry(*node)
+                        .or_default()
+                        .insert(*field, to.clone());
+                }
+            }
+        }
+    }
+
+    /// The marks of the walks the forms step (a form's `walk_to`, #7273), set on their bodies as a body's own walk's
+    /// are, in the order the forms made them: a walk begun clears what a run before it left ([`Runner::start`]'s
+    /// rule), its own entries set its body's fields (the tick's end), and a walk over waits for no link and gives way
+    /// to nobody ([`Runner::end`]'s rule). So the turns, the spot tables and every other walk read a form's walker's
+    /// marks as they read any walker's.
+    pub fn form_walk_marks(&mut self, marks: Vec<WalkMarks>) {
+        for m in marks {
+            match m {
+                WalkMarks::Began(body) => self.clear_marks(body),
+                WalkMarks::Set(e) => self.set_marks(std::slice::from_ref(&e)),
+                WalkMarks::Over(body) => {
+                    if let Some(f) = self.fields.get_mut(&body) {
+                        f.remove(&F_WAITING);
+                        f.remove(&F_GIVES_WAY);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The marks a walker reads on `body` (#7273), as [`Here`]'s read shows them to a body's own walk: the marks its
+    /// walk set ([`WALK_MARKS`]) and [`F_SETTLED`] while it stands on its granted spot. The world's marks for the
+    /// runner's own walk of that body ([`F_ROUTE`], [`F_HELD`], [`F_SHOULDER`]) are not among them: they speak to that
+    /// walk alone.
+    pub fn marks_of(&self, body: Id) -> BTreeMap<u64, Value> {
+        let mut out: BTreeMap<u64, Value> = self
+            .fields
+            .get(&body)
+            .map(|f| {
+                WALK_MARKS
+                    .iter()
+                    .filter_map(|k| Some((*k, f.get(k)?.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if self.settled(body) {
+            out.insert(F_SETTLED, Value::Uint(1));
+        }
+        out
     }
 
     /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
@@ -1850,19 +1929,7 @@ impl Runner {
         queued.extend(&self.staying);
         refused.extend(carry_past(&staged, &mut self.controller, town, at, &queued));
         // The tick's end: each skill's own entries set its body's fields.
-        for e in &staged.emits {
-            for c in &e.changes {
-                if let Change::Set {
-                    node, field, to, ..
-                } = c
-                {
-                    self.fields
-                        .entry(*node)
-                        .or_default()
-                        .insert(*field, to.clone());
-                }
-            }
-        }
+        self.set_marks(&staged.emits);
         for (who, p) in &staged.ended {
             if let Some(&d) = drivers.get(who) {
                 let _ = self.controller.release(*who, d);

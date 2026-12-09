@@ -560,6 +560,9 @@ struct Sight<'a> {
     /// Each form walker's near bodies and carried loads, as the bodies' own walks see them (`Runner::near`, within
     /// the walk's [`skills::route::RANGE`]): a form's walk keeps apart from them on the same terms (#7261).
     near: BTreeMap<Id, Vec<replica::host::Near>>,
+    /// The marks of each form walker and the bodies near it, as a body's own walk reads them (`Runner::marks_of`,
+    /// #7273): waiting for a link, giving way, standing on a granted spot.
+    marks: BTreeMap<Id, BTreeMap<u64, replica::encode::Value>>,
 }
 
 impl Sight<'_> {
@@ -1385,6 +1388,14 @@ impl Geometry for Sight<'_> {
     /// bench's slot goes to the slot); any other thing is read from the tree by the host.
     fn read(&self, node: Id) -> Option<Seen> {
         let Some(b) = self.bodies.get(&node) else {
+            // #7273: a link taken in turns reads as it reads to a body's own walk (its turns, the walker let in).
+            if let Some(seen) = self
+                .split
+                .as_ref()
+                .and_then(|s| s.try_borrow().ok()?.shared.read_link(node))
+            {
+                return Some(seen);
+            }
             let n = self.tree.node(self.tree.handle(node)?)?;
             let slot = slot_at(self.tree, &n)?;
             let at = n.place().map_or(Vec3::ZERO, |p| p.position);
@@ -1396,7 +1407,7 @@ impl Geometry for Sight<'_> {
                 fields: n.fields().clone(),
             });
         };
-        let mut fields = BTreeMap::new();
+        let mut fields = self.marks.get(&node).cloned().unwrap_or_default();
         if self.carrying.contains(&node) {
             fields.insert(F_CROSSING, replica::encode::Value::Uint(1));
         }
@@ -3280,13 +3291,20 @@ impl Acts {
         self.planning.borrow_mut().keep(&context);
         let mut sit_walks = BTreeMap::new();
         let mut near = BTreeMap::new();
-        let (controller, split, slots, map, questions) = match bodies {
+        let mut marks = BTreeMap::new();
+        let mut lent = bodies;
+        let (controller, split, slots, map, questions) = match lent.as_deref_mut() {
             Some(b) => {
                 // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
                 // before the controller is lent to the forms; none in a batch of starts, which steps no walk.
+                // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        near.insert(*body, b.runner.near(*body, skills::route::RANGE));
+                        let n = b.runner.near(*body, skills::route::RANGE);
+                        for id in n.iter().map(|n| n.id).chain([*body]) {
+                            marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
+                        }
+                        near.insert(*body, n);
                     }
                 }
                 // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place,
@@ -3401,6 +3419,7 @@ impl Acts {
             map,
             makes: &self.makes,
             near,
+            marks,
         };
         let mut w = World {
             tree,
@@ -3415,11 +3434,19 @@ impl Acts {
             places,
         };
         let result = f(&mut self.forms, &mut w);
+        drop(w);
+        drop(sight);
         let context = self.forms.planning_context();
         self.planning.borrow_mut().keep(&context);
         if let Some(out) = questions {
             out.retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
             out.extend(std::mem::take(&mut self.planning.borrow_mut().queued));
+        }
+        // #7273: the marks the forms' walks set go on their bodies as a body's own walk's do, for the runner's walks,
+        // its turns and spot tables, and the next forms call to read.
+        let walk_marks = self.forms.take_marks();
+        if let Some(b) = lent {
+            b.runner.form_walk_marks(walk_marks);
         }
         result
     }

@@ -282,6 +282,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -722,6 +723,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -835,6 +837,7 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let reach = skills::form_runner::REACH;
@@ -901,6 +904,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -1098,6 +1102,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1371,6 +1376,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1469,6 +1475,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             planning: &planning,
             makes: &makes,
             near: BTreeMap::new(),
+            marks: BTreeMap::new(),
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1593,6 +1600,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1743,6 +1751,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         planning: &planning,
         makes: &makes,
         near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {

@@ -123,7 +123,7 @@ use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
-use crate::host::{Geometry, Run, Staged, hand_on, lend, step};
+use crate::host::{Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
@@ -705,6 +705,8 @@ pub struct Forms {
     by_timer: BTreeMap<Id, RunId>,
     by_intent: BTreeMap<Id, RunId>,
     walks: Vec<Run>,
+    /// What the walks did to their bodies' marks since the caller last took them (#7273, [`Forms::take_marks`]).
+    marks: Vec<WalkMarks>,
     planning: BTreeSet<RunId>,
     last: RunId,
     /// Runs that ended, in order; the caller drains it.
@@ -890,6 +892,21 @@ impl Forms {
     /// Walks in progress, stepped each tick by [`Forms::tick`].
     pub fn walking(&self) -> usize {
         self.walks.len()
+    }
+
+    /// What the walks did to their bodies' marks since the last call, in order (#7273): the world sets them on the
+    /// bodies as it sets a body's own walk's ([`crate::host::Runner::form_walk_marks`]).
+    pub fn take_marks(&mut self) -> Vec<WalkMarks> {
+        std::mem::take(&mut self.marks)
+    }
+
+    /// Lets go of `body`'s walk, if one runs: it is over, and its marks with it.
+    fn drop_walk(walks: &mut Vec<Run>, marks: &mut Vec<WalkMarks>, body: Id) {
+        let before = walks.len();
+        walks.retain(|r| r.body != body);
+        if walks.len() != before {
+            marks.push(WalkMarks::Over(body));
+        }
     }
 
     /// When run `run` is due to have ended, world time (C20): its start plus its steps' [`span`]. `None` once it
@@ -1319,7 +1336,7 @@ impl Forms {
         let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) else {
             return false;
         };
-        self.walks.retain(|r| r.body != body);
+        Self::drop_walk(&mut self.walks, &mut self.marks, body);
         let _ = w.controller.release(body, d);
         self.wake(w, run, Woke::Walked(Progress::Failed(name(how))), now);
         true
@@ -2633,6 +2650,7 @@ impl Forms {
             {
                 Ok(driver) => {
                     fr.walk = Some(driver);
+                    self.marks.push(WalkMarks::Began(body));
                     self.walks.push(Run {
                         body,
                         driver,
@@ -3008,7 +3026,7 @@ impl Forms {
         };
         let body = fr.body;
         if let Some(d) = fr.walk.take() {
-            self.walks.retain(|r| r.body != body);
+            Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);
         }
         // A seat's move ends through the places (E11b), as a cancel under it does in `Slots::fire`: a sit not yet in
@@ -3188,6 +3206,11 @@ impl Forms {
             return;
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
+        // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.
+        self.marks
+            .extend(staged.emits.iter().cloned().map(WalkMarks::Set));
+        self.marks
+            .extend(staged.ended.iter().map(|(b, _)| WalkMarks::Over(*b)));
         let _ = hand_on(&staged, w.controller);
         self.crossings.extend(staged.crossings.iter().copied());
         let _ = w.due.apply(&staged);
