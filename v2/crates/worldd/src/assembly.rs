@@ -65,7 +65,7 @@
 //!     reach; one off its place in the crew but in reach from it is walked there by the world as the part is set in,
 //!     and one that would stand where the part goes is walked to its place (#5528), or, when that will not do, stepped
 //!     just clear of the part on the open ground ([`clear_out`], #5612). One whose place beside the part where the
-//!     track ends is no ground it may walk (a body's room from a part already in the assembly) walks instead to the
+//!     track ends is no ground it may walk (a body's room from a post beside the part's place, say) walks instead to the
 //!     nearest place beyond it on its own line from its hold, within reach ([`step_beyond`], #7181), so the end places
 //!     the world publishes for a part are good at its slot. A seating refused at its track's end or its
 //!     commit takes its walkers back with the part.
@@ -555,8 +555,8 @@ pub fn ways_turning(
                 continue;
             }
             // #7181: its place beside the part where the track ends is no ground it can walk (a body's room from a
-            // part already in the assembly, beside the place this one goes): it walks instead to the nearest place
-            // beyond it on its own line from its hold, still within reach.
+            // post beside the place the part goes, say): it walks instead to the nearest place beyond it on its own
+            // line from its hold, still within reach at every tick.
             if let Some(p) = step_beyond(c, (to, turn), beside, &|p| walkable(c.body, c.feet, p)) {
                 walks.push(Walk {
                     body: c.body,
@@ -608,13 +608,22 @@ fn step_in(c: &Carrier, node: (Vec3, Quat)) -> Option<Vec3> {
         .then_some(p)
 }
 
+/// How far a part's hold moves on a set-in while a carrier who walks beside it has arrived and stands, µm: the track's
+/// pace over [`WALK_EARLY`] (#7181).
+const STEP_LEAD: i64 = SET_IN_PACE * WALK_EARLY / 1_000_000;
+
 /// Where carrier `c` walks on a set-in when its place `beside` the part where the track ends (its place from the part
 /// kept, the crew's node at `node`) is no ground it may walk to (#7181): the first point beyond `beside` on the line
 /// from its hold through it, every [`STEP_OUT_BY`] up to [`STEP_IN`] farther, that it may walk to straight from its
-/// feet (`walked`) and from which it still reaches its hold ([`STEP_MARGIN`] inside its reach). The line from its hold
-/// is the line it already stands on from the part (an end carrier's along the part, a side carrier's across it), so
-/// it keeps its hold and its side, and stands only farther from what the part goes beside. None when there is no such
-/// point, or its hold is above its standing reach.
+/// feet (`walked`) and from which it still reaches its hold ([`STEP_MARGIN`] and [`STEP_LEAD`] inside its reach). The
+/// line from its hold is the line it already stands on from the part (an end carrier's along the part, a side
+/// carrier's across it), so it keeps its hold and its side, and stands only farther from what it may not walk on.
+/// None when there is no such point, or its hold is above its standing reach.
+///
+/// In reach at every tick of the set-in: it starts in reach (the put checks every carrier where the track starts),
+/// its walk and its hold's track are both straight, so how far apart they are is largest at an end of the walk; it
+/// arrives [`WALK_EARLY`] before the track ends, and its hold comes at most [`STEP_LEAD`] nearer in that time, which
+/// its place keeps in hand.
 fn step_beyond(
     c: &Carrier,
     node: (Vec3, Quat),
@@ -634,7 +643,7 @@ fn step_beyond(
     if off == 0 {
         return None;
     }
-    let most = i128::from(GRIP_REACH - STEP_MARGIN).min(off + i128::from(STEP_IN));
+    let most = i128::from(GRIP_REACH - STEP_MARGIN - STEP_LEAD).min(off + i128::from(STEP_IN));
     let mut r = off + i128::from(STEP_OUT_BY);
     while r <= most {
         let p = Vec3::new(
@@ -3897,6 +3906,18 @@ mod tests {
             )
             .is_ok()
         );
+        // Its place keeps the hold's last 40 mm in hand: 400 mm from its hold where the track ends, ground only from
+        // 1.74 m out (a place 650 mm from the hold) it is walked; ground only from 1.75 m (660 mm: within 700 mm of
+        // the hold at the track's end, but not while the hold still comes on as it stands) it is not. Its 0.3 m step
+        // would allow either: here the reach binds.
+        let hold = (far, turn);
+        let beside = Vec3::new(900_000, 0, 1_497_000);
+        let from = |z: i64| move |p: Vec3| p.z >= z;
+        assert_eq!(
+            step_beyond(&crew[0], hold, beside, &from(1_740_000)),
+            Some(Vec3::new(900_000, 0, 1_747_000))
+        );
+        assert_eq!(step_beyond(&crew[0], hold, beside, &from(1_750_000)), None);
         // A room deeper than its reach from its hold allows: refused by name, as before.
         let deep = |_: Id, _: Vec3, b: Vec3| !(1_300_000..1_800_000).contains(&b.z.abs());
         let r = ways(&crew, ends, from, far, turn, &deep).expect_err("no place in reach");
