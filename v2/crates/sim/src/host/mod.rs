@@ -1161,8 +1161,8 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
         let close = other.and_then(|o| controller.body(o)).is_some_and(|b| {
             crate::index::place_of(b).0 == node && (b.pose.position.x - p[0]).abs() < 500_000 && (b.pose.position.z - p[1]).abs() < 500_000
         });
-        if close && !seen {
-        eprintln!("NEARPROBE me node {node:?} p {:?} support {:?} out {} other entry {entry:?} pose {pose:?}", [p[0] / 1000, p[1] / 1000], me.pose.support, out.len());
+        if close {
+        eprintln!("NEARPROBE me node {node:?} p {:?} support {:?} my y {} out {} seen {seen} other entry {entry:?} pose {pose:?}", [p[0] / 1000, p[1] / 1000], me.pose.support, me.pose.position.y, out.len());
         }
     }
     let r = i128::from(radius).pow(2);
