@@ -36,6 +36,9 @@ export const SHARE = [
   'v2/tools/origin',
   'v2/tools/teardown/stop.mjs',
   'v2/client/served/serve.mjs',
+  'tools/entry/format.mjs',     // the client's define-activity carries these three and checks its copies (#7307)
+  'tools/entry/activity.mjs',
+  'packages/form-rules/placements.json',   // format.mjs reads it
 ];
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

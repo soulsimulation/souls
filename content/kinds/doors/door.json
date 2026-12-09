@@ -8,7 +8,8 @@
   },
   "links": {
     "owner": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } },
-    "doorway": { "n": 7, "from": "thing", "most": 1, "most_per": 1, "audience": { "rule": "everyone" } }
+    "doorway": { "n": 7, "from": "thing", "most": 1, "most_per": 1, "audience": { "rule": "everyone" } },
+    "holder": { "n": 8, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
     "handle": { "role": "grip", "at_mm": [380, 1040, 70] },
@@ -34,7 +35,8 @@
       "starts": "act",
       "needs": [
         { "need": "state", "field": "open", "is": true },
-        { "need": "within_reach", "point": "leaf" }
+        { "need": "within_reach", "point": "leaf" },
+        { "need": "unlinked", "link": "holder", "says": "held_open" }
       ],
       "steps": [{ "step": "move", "move": "swing", "at": "leaf" }],
       "effects": [{ "change": "set", "field": "open", "to": false, "event": "door_closed" }]
@@ -69,6 +71,24 @@
       ],
       "steps": [{ "step": "move", "move": "lock", "at": "keyhole" }],
       "effects": [{ "change": "set", "field": "locked", "to": false, "event": "door_unlocked" }]
+    },
+    "hold_open": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "open", "is": true, "says": "open_first" },
+        { "need": "unlinked", "link": "holder", "says": "already_held" },
+        { "need": "within_reach", "point": "leaf" }
+      ],
+      "steps": [{ "step": "move", "move": "press", "at": "leaf" }],
+      "effects": [{ "change": "link", "link": "holder", "from": "actor", "event": "held_open" }]
+    },
+    "let_go": {
+      "who": { "link": "holder" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "unlink", "link": "holder", "from": "actor", "event": "let_go" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -93,7 +113,11 @@
     ],"palette":{"frame":"#f2ead8","leaf":"#3f6b5c","trim":"#36594d","brass":"#b8913f","keyhole":"#17140f"},"tags":["component","opening","door"]}
   },
   "text": {
-    "card": "A hinged door in its frame: open it, close it, knock; its owner locks it.",
+    "card": "A hinged door: open, close, knock, or hold it open; its owner locks it.",
+    "held_open": "Someone is holding the door open; it closes once they let go.",
+    "open_first": "The door is shut: open it before holding it open.",
+    "already_held": "Someone is already holding the door open.",
+    "howto_hold_open": "Open the door, hold it open while others pass, then let go.",
     "is_locked": "The door is locked. Knock, or ask its owner to unlock it.",
     "knock_when_shut": "The door is open; there is nothing to knock on.",
     "shut_first": "Close the door before locking it.",
@@ -112,6 +136,7 @@
   "card": { "text": "card", "category": "door", "synonyms": ["front_door", "doorway", "entrance"], "parts": [{ "name": "handle", "aka": ["door_handle", "doorknob"], "at": "handle" }, { "name": "keyhole", "aka": ["lock"], "at": "keyhole" }] },
   "howtos": {
     "lock_up": { "text": "howto_lock", "steps": [{ "form": "close" }, { "form": "lock" }] },
-    "come_in": { "text": "howto_come_in", "steps": [{ "form": "knock" }] }
+    "come_in": { "text": "howto_come_in", "steps": [{ "form": "knock" }] },
+    "hold_the_door": { "text": "howto_hold_open", "steps": [{ "form": "open" }, { "form": "hold_open" }, { "form": "let_go" }] }
   }
 }
