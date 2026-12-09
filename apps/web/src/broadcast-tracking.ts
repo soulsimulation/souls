@@ -25,13 +25,6 @@ export const STEPS = 3, FRAME_QUERIES = STEPS * 4 + 5;
  *  path is checked. (The eye clearance radius is the scenery's.) */
 const AIM = 1.2, SKY = 40, SIGHT_EVERY = .1, REPLANS = 3, LEAD = 1, SAMPLES = [0, .2, .4, .6, .8, 1];
 
-export type TrackChoice = { key: string; label: string; members: readonly string[] };
-/** Gatherings and activity get a moving shot: a group, a game, a talk circle, a Soul busy at something, and a conversation
- *  of three or more or held among a crowd (`crowd`: people within 6 m of its centre, itself included). A pair talking on
- *  their own (the two-shot), a paired gesture, a presenter, a rider, an arrival and a walker keep the framing solver. */
-export const tracked = (c: TrackChoice, crowd = 0) => /^(group|game|talk):/.test(c.key) || c.label === 'busy' ||
-  (c.key.startsWith('conversation:') && (c.members.length >= 3 || crowd >= 3));
-
 /** The scenery the moves are checked against: is the eye clear here, and how far a segment reaches before it is blocked. */
 export type Scenery = { clear(p: readonly number[]): boolean; reach(a: readonly number[], b: readonly number[]): number };
 const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

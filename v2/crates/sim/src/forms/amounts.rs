@@ -23,8 +23,8 @@
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
 //!   own, by name: a field it lacks is `field-unknown`, a number outside its bounds `out-of-range`, a name its enum
 //!   does not list `not-allowed`, a value of another type `value-type`; refused, nothing is made.
-//! - **Remove** takes only a thing the node contains or the body holds (`not-held` otherwise), written by its own
-//!   entry; its subtree goes with it (T2).
+//! - **Remove** takes only the node itself, a thing it contains or one the body holds (`not-held` otherwise), written
+//!   by its own entry; its subtree goes with it (T2).
 //!
 //! - **Timers, timed values, a body staying, and what a body uses** (C24, #3495). A timer is the node's timer record,
 //!   clearing that form's timer pending there; a kept timer (#6372) leaves a pending one as it is, its entry carrying
@@ -33,7 +33,9 @@
 //!   reserves, or of one holding it, and an unlink of every end of a node another run holds, are refused
 //!   `thing-reserved`, never done from under the body using it.
 //!
-//! Not here: a source whose amount changes with time (F5's timed fields are not transferred), a thing made or set down
+//! - **Make here** (#6520) writes the place the world planned off the clock for each piece ([`Cx::made_here`]).
+//!
+//! Not here: a source whose amount changes with time (F5's timed fields are not transferred), a thing set down
 //! where there is no slot (E4), the second hand a two-handed thing fills (B4's `free_hands` reads the zone's rules).
 
 use std::collections::BTreeMap;
@@ -42,6 +44,7 @@ use replica::effects::{
     Body, Change, ChangeRec, Effect, Header, Refusal, Rest, TimerRec, TransferRec,
 };
 use replica::encode::{Name, Value};
+use replica::host::Made;
 use replica::ids::{Id, Minter};
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -520,6 +523,50 @@ impl Cx<'_> {
         Ok(transfer(header, thing, self.view.audience(thing), to, id).to_vec())
     }
 
+    /// A thing of `kind` made where the body stands (#6520), at the place the world planned for it off the clock: one
+    /// `Create` with the planned id, parent and pose, written by its parent's entry, with the kind's made fields, the
+    /// planner's and those its `create` sets (#4104, read against the kind's own; one refused, nothing is made). The
+    /// planner's id is the one committed, so no id is minted here. Refused `thing-missing` when the parent is gone, and
+    /// `effect-not-built` for a place planned for another kind.
+    pub fn made_here(&self, kind: &Name, inits: &[(Name, Init)], place: Made) -> R<Vec<Entry>> {
+        // The place planned for this piece: the same kind, whichever revision the planner read it by.
+        if plain(place.kind.as_str()) != plain(kind.as_str()) {
+            return refuse(
+                "effect-not-built",
+                format!(
+                    "a place for {} given to {}",
+                    place.kind.as_str(),
+                    kind.as_str()
+                ),
+            );
+        }
+        let root = self.view.tree.handle(place.parent) == Some(self.view.tree.root());
+        if self.view.at(place.parent).is_none() && !root {
+            return refuse("thing-missing", show(place.parent));
+        }
+        let inits = inits
+            .iter()
+            .map(|(name, to)| self.init(kind, name, to))
+            .collect::<R<Vec<_>>>()?;
+        let mut fields = made_fields(self.view.tree, kind);
+        fields.extend(place.fields);
+        fields.extend(inits);
+        Ok(vec![(
+            place.parent,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Create {
+                    node: place.node,
+                    kind: kind.clone(),
+                    pose: place.pose,
+                    audience: Audience::Everyone,
+                    fields,
+                },
+                rest: Rest::new(),
+            }]),
+        )])
+    }
+
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`.
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
@@ -530,6 +577,7 @@ impl Cx<'_> {
             | Bound::Unlink { .. }
             | Bound::Timer { .. }
             | Bound::Timed { .. }
+            | Bound::End { .. }
             | Bound::Here => Vec::new(),
             Bound::Transfer { from, into, .. } => vec![self.of(*from), self.of(*into)],
             Bound::Make { .. } => vec![self.node],
@@ -640,6 +688,8 @@ impl Cx<'_> {
                 let frame = match into {
                     Place::Hand => self.free_hand()?,
                     Place::Slot(s) => self.free_slot(self.node, *s)?,
+                    // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
+                    Place::Here => return refuse("effect-not-built", "create here with no place"),
                 };
                 // The fields its `create` sets (#4104), each read against the made kind's own before any id is
                 // minted: one refused, nothing is made.
@@ -686,15 +736,30 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(*t)),
                     );
                 }
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
+                // body on or in it: its subtree goes with it.
+                if thing == self.node
+                    && let Some(b) = self
+                        .controller
+                        .ids()
+                        .find(|b| *b != thing && self.view.within(*b, thing))
+                {
+                    return refuse(
+                        "thing-in-use",
+                        format!("{} is on or in {}", show(b), show(thing)),
+                    );
+                }
                 match self.view.at(thing) {
-                    Some(f) if f.node == self.node || f.node == self.body => Ok(vec![(
-                        thing,
-                        self.view.audience(thing),
-                        Body::Changes(vec![ChangeRec {
-                            change: Change::Remove { node: thing },
-                            rest: Rest::new(),
-                        }]),
-                    )]),
+                    Some(f) if thing == self.node || f.node == self.node || f.node == self.body => {
+                        Ok(vec![(
+                            thing,
+                            self.view.audience(thing),
+                            Body::Changes(vec![ChangeRec {
+                                change: Change::Remove { node: thing },
+                                rest: Rest::new(),
+                            }]),
+                        )])
+                    }
                     _ => refuse(
                         "not-held",
                         format!(
@@ -747,8 +812,13 @@ impl Cx<'_> {
                 let to = self.free_slot(into, *slot)?;
                 self.transfer(m, thing, to)
             }
-            Bound::Link { ty, soul, most } => super::links::link(self, m, ty, *soul, *most),
-            Bound::Unlink { ty, soul, all } => {
+            Bound::Link {
+                ty,
+                soul,
+                most,
+                next,
+            } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
                     return refuse(
@@ -756,7 +826,7 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(self.node)),
                     );
                 }
-                super::links::unlink(self, ty, *soul, *all)
+                super::links::unlink(self, m, ty, *soul, *all, to.as_ref())
             }
             Bound::Timer { form, after, keep } => {
                 let pending = self.view.timers(self.node, form);
@@ -815,6 +885,12 @@ impl Cx<'_> {
                     }]),
                 )])
             }
+            // Told by the forms' own writer (`Forms::emit`, #6929), each member at its node: here it changes nothing.
+            Bound::End { .. } => Ok(vec![(
+                self.node,
+                Audience::Everyone,
+                Body::Changes(Vec::new()),
+            )]),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",

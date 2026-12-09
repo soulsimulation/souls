@@ -1,0 +1,6 @@
+{ "name": "boat-step-off", "seconds": 16, "hour": "12:00", "size": "1280x720",
+  "world": { "template": "worlds/templates/eden-2026.json", "map": "content/worlds/eden/map.json" },
+  "souls": [{ "id": "ana", "at": [11, 166] }],
+  "setup": [{ "souls": ["ana"], "do": ["act", "ride:?harbour-rowing-boat-1", "--wait"] }],
+  "beats": [{ "at": 6, "souls": ["ana"], "do": ["act", "rise"] }],
+  "camera": { "fixed": { "position": [14, 2.2, 160.5], "target": [14.5, 0.6, 166], "fov": 40 } } }

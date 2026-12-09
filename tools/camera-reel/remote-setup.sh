@@ -2,7 +2,7 @@
 # Builds what the camera reel needs in this checkout, on the machine that will run it (remote.sh runs this there after
 # every checkout; a second run only rebuilds what changed). Needs on PATH: Node 22.18+, corepack, cargo with the
 # wasm32-unknown-unknown target, ffmpeg, and caddy (or CADDY=<file>). Playwright's Chromium must be installed for the
-# user (`corepack pnpm --dir mars/viewer exec playwright install chromium`, once).
+# user (`corepack pnpm --filter @souls/web exec playwright install chromium`, once).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 step() { local s=$SECONDS; echo "== $*"; "$@"; echo "== $((SECONDS - s)) s"; }

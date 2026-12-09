@@ -13,7 +13,7 @@ const picks = args.flatMap((a, i) => (a === '--pick' ? [args[i + 1]] : []));
 const base = flag('base'), out = flag('out'), dprs = flag('dpr', '1,2').split(',').map(Number);
 assert(base && out && picks.length, '--base --out --pick');
 mkdirSync(out, { recursive: true });
-const { chromium } = createRequire(`${ROOT}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${ROOT}/apps/web/package.json`)('@playwright/test');
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
 const release = await chromeLease('n3-explore', { waitMs: 45 * 60000 });
 const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

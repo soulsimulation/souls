@@ -10,7 +10,10 @@
 //!   change at its due time.
 //!
 //! The socket's lines, one asked and one answered per connection: `alarm <world> <due µs|none>` (answered `ok` once
-//! written, or `no <reason>`), `wake <world>` (the gateway holding an intent; answered `ok`), `awake <world>`.
+//! written, or `no <reason>`), `wake <world>` (the gateway holding an intent; answered `ok`, or `no not-asleep` for a
+//! world the daemon holds no alarm for, which it does not start), `awake <world>` (the world is up: its alarm line is
+//! removed; a world whose sleep failed after its alarm was acknowledged says it again), `stopped <world>` (an operator
+//! stopping it: its line is removed, so no intent starts it; answered `ok`). #6377.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -64,6 +67,15 @@ pub fn wake(socket: &Path, world: &str) -> Result<(), String> {
     match ask(socket, &format!("wake {world}"))?.as_str() {
         "ok" => Ok(()),
         other => Err(format!("wake: {other}")),
+    }
+}
+
+/// Tells the daemon at `socket` that an operator is stopping `world` (`world-stop.sh`): it is not asleep, so no
+/// intent starts it again until it is started.
+pub fn stopped(socket: &Path, world: &str) -> Result<(), String> {
+    match ask(socket, &format!("stopped {world}"))?.as_str() {
+        "ok" => Ok(()),
+        other => Err(format!("stopped: {other}")),
     }
 }
 

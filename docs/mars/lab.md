@@ -77,8 +77,7 @@ camera facts. `step(n)` ticks on past `done`; `runToEnd()` and `runUntilSteps()`
 non-allowlisted methods refuse with `lab.control-quarantined`. Programmatic stepping does not establish natural rendering
 or Play timing.
 
-Browser coverage: `e2e/lab*.spec.ts`, the per-activity specs, `selectable-scenarios-audit.spec.ts` (fresh load, Reset and
-first Step for every preset; not completion evidence), `year-build.spec.ts` ([`mars/viewer/e2e/README.md`](../../mars/viewer/e2e/README.md)).
+The browser specs under `mars/viewer/e2e/` were deleted with the old engine (#6402).
 
 ## Limitations
 

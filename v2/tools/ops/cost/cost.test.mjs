@@ -117,3 +117,33 @@ test('A1: the sampler reads a real process and the page shows dollars by six par
   assert.ok(priced.rows.alpha.bytes_served > 0 && priced.rows.alpha.memory > 0 && priced.rows.alpha.local_disk > 0);
   assert.equal(priced.rows.beta.memory, 0);
 });
+
+test('#6588 a folder measure over 10 s is carried and taken again every tenth minute, and the sample says so; a sleeping world uses none', () => {
+  const root = mkdtempSync(join(tmpdir(), 'o11-disk-'));
+  for (const w of ['alpha', 'beta']) mkdirSync(join(root, 'worlds', w), { recursive: true });
+  let clock = 0, measures = 0;
+  const slow = { measure: () => { measures += 1; clock += 6_000; return 5e9; }, clock: () => clock };
+  const said = [];
+  const t0 = Date.UTC(2026, 11, 7, 12);
+  sample(root, { alpha: null, beta: null }, t0, { ...slow, log: (l) => said.push(l) });
+  assert.equal(measures, 2);
+  assert.match(said[0], /^disk measured in 12000 ms: over 10 s, so measured again every tenth minute$/);
+  for (let k = 1; k < 10; k++) sample(root, { alpha: null, beta: null }, t0 + k * MIN, { ...slow, log: (l) => said.push(l) });
+  assert.equal(measures, 2, 'nine minutes carried');
+  assert.match(said[9], /^disk carried from 2026-12-07T12:00:00\.000Z \(its measure took 12 s; measured every tenth minute\)$/);
+  sample(root, { alpha: null, beta: null }, t0 + 10 * MIN, slow);
+  assert.equal(measures, 4, 'the tenth minute measures again');
+  // Ten minutes on, a measure that is fast again is taken every minute.
+  const fast = { measure: () => { measures += 1; return 1e6; }, clock: () => clock };
+  sample(root, { alpha: null, beta: null }, t0 + 20 * MIN, fast);
+  sample(root, { alpha: null, beta: null }, t0 + 21 * MIN, fast);
+  assert.equal(measures, 8);
+  const lines = readFileSync(join(root, 'health', 'cost', '2026-12-07.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2 * 13);
+  assert.ok(lines.every((s) => typeof s.disk_bytes === 'number'), 'every sample has its disk bytes, carried or measured');
+  // Asleep (no process): no processor, no memory, and still its folder.
+  const use = useFromSamples(lines).worlds.alpha;
+  assert.equal(use.processor, 0);
+  assert.equal(use.memory, 0);
+  assert.ok(use.local_disk > 0);
+});

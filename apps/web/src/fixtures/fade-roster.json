@@ -1,0 +1,36 @@
+{
+ "source": "Recorded once from the old server's fading producer (apps/server/src/edge/comms/fading.ts, removed by #2839) for the synthetic rows in ExplorePresence.test.ts: beamRoster with the beam on, travelRoster and depart with the beam off and ada and cy away (#6404).",
+ "beamRoster": [
+  {
+   "soulId": "fading",
+   "colour": "yellow",
+   "idleSeconds": 2100
+  },
+  {
+   "soulId": "departed",
+   "colour": "gone",
+   "idleSeconds": 4200
+  }
+ ],
+ "travelRoster": [
+  {
+   "soulId": "home",
+   "colour": "gone",
+   "idleSeconds": 4200
+  },
+  {
+   "soulId": "ada",
+   "colour": "gone",
+   "idleSeconds": 4200,
+   "away": true
+  }
+ ],
+ "depart": {
+  "kind": "fade",
+  "tick": 1,
+  "soulId": "cy",
+  "colour": "gone",
+  "change": "removed",
+  "away": true
+ }
+}

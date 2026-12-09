@@ -41,7 +41,7 @@ let browser, release;
 async function shoot(tag, bearing) {
   if (!doShots) return;
   if (!browser) {
-    const { chromium } = createRequire(`${ROOT}/mars/viewer/package.json`)('@playwright/test');
+    const { chromium } = createRequire(`${ROOT}/apps/web/package.json`)('@playwright/test');
     const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../god-skill/lib/chrome-lease.mjs');
     release = await chromeLease('r3c-mars', { waitMs: 45 * 60000 });
     browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

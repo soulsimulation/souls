@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the six v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the seven v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,9 +25,10 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the six CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the seven CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
+- `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
@@ -57,7 +58,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
    their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
-   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).
+   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
+   front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
@@ -79,7 +81,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
-   that had already moved when its file changed); then the page (`/usr/local/lib/souls/web`);
+   that had already moved when its file changed) and `inbox apply` gave each gateway without it `--inbox-dir <the
+   folder of its --tokens>/inbox` (words kept for an away Soul, #6535; `inbox plan` in the summary); then the page (`/usr/local/lib/souls/web`);
    then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`);
    last the directory (`souls-directory`), then the viewers' origin (`souls-origin`). For each, the release's program
    (`/usr/local/lib/souls/directoryd`, the folder `/usr/local/lib/souls/origin`) and unit file go in beside the old ones
@@ -97,6 +100,27 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
+   move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
+   (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
+   `front-door: differs` with the path families of `front-paths.json` the live file lacks and how many world lines
+   differ, and how many folders the live file serves files from that the release's does not (naming a `/mars-assets`
+   rule among them, #7079: the release's file leaves `/mars-assets` to the blobs folder and the launcher, both written
+   by the release), then the one root command that installs it. Another Caddy file that serves `/mars-assets` from a
+   folder no release writes is named on a line of its own: installing the front door does not change it. It never
+   prints a line of either file or a folder: the live one holds the
+   machine's port and proxy ranges, and the run's log is public. Its section leads the move's summary. Last of the
+   move, after the connector, `proxy.tar` goes to `/usr/local/lib/souls/proxy`, then by the input `front_door`:
+   `compare` (the default until the owner says otherwise) compares again and prints that command
+   (`sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh`); when the files differ the plan's section, first in
+   the move's summary, begins with it, and the run carries it as a warning;
+   `install` runs it, which checks first, changes nothing on a failed check and puts the file before back on a failed
+   check after the write (done once per release, `moved/front-door`). Its failure is `warn: release.front-door: <the
+   script's last line>` in the move's output and summary, never the release's stop: the worlds have moved by then, and
+   today's launcher relays a world's agent paths through a stale front door (#6553). When the connector's move ended
+   in its warning, the install (which asks the connector first) is not run, and the warning names the connector's
+   reason. The script's full output, which names the machine's addresses, stays on the machine
+   (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
    is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
    restarted): it keeps its build, is named, and the other worlds move; the move then stops with
@@ -126,16 +150,23 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
    enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). A fork keeps its
-   entries (its boot pins them), so a world made from a template gets no new Soul Action yet; an entry only the world
-   has is kept. An entry only the release has is added to every other world (#4954), so a new Soul Action reaches it
-   with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
+   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
+   it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
    entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
    its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-   namespace overrides one, which is then not added. A later `rollback-v2.yml` moves code only: the release's
-   entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is stopped.
+   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) is brought up
+   for added kinds only (#6802): its `boot` and its header, written once at the fork, pin the entries it was made
+   with, so `entries plan` lists none of them as a change, whatever the release holds (`a fork's boot pins them, kept
+   as they are`), and adds no entry of a kind its header already pins by some revision. Its start takes an entry its
+   `boot` does not name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or
+   missing pinned entry, a changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+   of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
+   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
+   release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
+   stopped.
    **New world** (`release.sh placement`, #5047, #5051): the placement initializer forks a template of the catalogue
    (`/usr/local/lib/souls/templates`) with the library's `worldd`, which must hash to `/etc/souls/placement.json`'s
    `build`, and `worldd` forks only a template published on its own build. So after the move, each template there (a
@@ -150,9 +181,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
    library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
-   to the library therefore reaches every empty world made after the next release, and **not an empty world made
-   before it**: that world is a fork, its boot pins the entries it was made with, and `entries stage` keeps a fork's
-   (above). Until that changes, such a world gets the new kind only if it is made again. A dry run stops there and
+   to the library reaches every empty world made after the next release in its template, and one made before it by
+   the release's move (a fork gets added kinds, above). A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
@@ -206,6 +236,13 @@ the old build must read every schema the new one writes (`rollback.schema-unread
 restarts and the probe must be answered. `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
+build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an
+older build refuses a fork whose `entries/` holds a file its `boot` does not name (`served-fork-support-mismatch`).
+Such a world goes back only with its `entries.before` put back by hand while it is stopped, and its added kinds stay
+defined in its history with no entry to give them rules. A fork that has not started on the new build rolls back as
+before.
 
 ## Configuration
 

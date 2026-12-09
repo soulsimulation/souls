@@ -25,6 +25,10 @@ on:
       called: { type: boolean, default: true }
       # stage: build and stage only; move: the reseed, the move and the news entry of a release part=stage staged
       part: { type: string, required: true }
+      # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
+      nightly_red_reason: { type: string, required: false }
+      # #6558: compare (the live front door against the release's, and the one root command when they differ) or install
+      front_door: { type: string, default: compare }
   workflow_dispatch:
     inputs:
       version:
@@ -51,6 +55,14 @@ on:
       reseed:
         description: 'empty = no reseed; fresh = Eden starts fresh on this build before the move (a dry run runs only the pre-check); a label (YYYYMMDDTHHMMSSZ) resumes that reseed'
         required: false
+      nightly_red_reason:
+        description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
+        required: false
+      front_door:
+        description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        type: choice
+        options: [compare, install]
+        default: compare
 permissions:
   contents: read
 # release.yml's and install-v2.yml's group: one release step on the machine at a time. Called by release.yml, it runs in
@@ -60,6 +72,10 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   preflight:
     runs-on: ubuntu-latest
@@ -74,6 +90,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      # The nightly the release stands on (#6397): the last completed scheduled ci run on main, its result, commit and
+      # age, first in the summary. A real run stops when it is not green or over 36 h old, unless nightly_red_reason
+      # says why; a dry run says what a real run would do and goes on (.github/scripts/release-nightly.mjs).
+      - name: The nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          NIGHTLY_RED_REASON: ${{ inputs.nightly_red_reason }}
+        run: |
+          set -o pipefail
+          gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event schedule --branch main --status completed --limit 1 --json conclusion,createdAt,headSha,url |
+            node .github/scripts/release-nightly.mjs
       - id: refs
         name: The release head
         env:
@@ -108,6 +136,23 @@ jobs:
           [[ "$DATE" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || { echo "::error::date must be YYYY-MM-DD"; exit 1; }
           { echo "sha=$SHA"; echo "date=$DATE"; } >> "$GITHUB_OUTPUT"
           echo "release-v2 $VERSION at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
+      # #6559: the release head's client pin against soul's newest release (and, to read, soul's kit pin against the
+      # newest kit). A real run stops when soul has a newer release and the pin holds no "hold": "<reason>"; a dry run
+      # prints the same line and goes on (v2/client/pin.mjs stale --release). Once per release: not in part=move.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ inputs.part != 'move' }}
+        with: { node-version: 22 }
+      - name: The client pin against soul's releases
+        if: ${{ inputs.part != 'move' }}
+        env:
+          # soul's releases and kit pin; while soulsimulation/soul is internal, SOUL_READ_TOKEN reads it
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SHA: ${{ steps.refs.outputs.sha }}
+        run: |
+          set -o pipefail
+          git show "$SHA:v2/client/release.json" > "$RUNNER_TEMP/release.json"
+          node v2/client/pin.mjs stale --release --pin "$RUNNER_TEMP/release.json" | tee "$RUNNER_TEMP/pin.txt"
       - name: The checks a release head must pass (v2/docs/release.md)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +163,19 @@ jobs:
           status=${PIPESTATUS[0]}
           { echo '```'; cat "$RUNNER_TEMP/checks.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
+
+  # #6559: the world kit for the commit this release ships, by kit.yml's own job (called): built beside the release's
+  # build, so the release waits no longer for it. A dry run builds and checks the kit and publishes nothing. Once per
+  # release: not in part=move.
+  kit:
+    needs: preflight
+    if: ${{ inputs.part != 'move' }}
+    permissions:
+      contents: write   # the kit-<version> tag and its release
+    uses: ./.github/workflows/kit.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+      dry_run: ${{ inputs.dry_run }}
 
   release:
     needs: preflight
@@ -200,6 +258,29 @@ jobs:
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
         run: bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
+      # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
+      # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with
+      # front_door=compare and a difference, its first line is the one root command that installs it, once the move is
+      # done; with install, the move installs it. A plan that cannot compare only warns.
+      - name: The front door (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          f="$RUNNER_TEMP/front-door.txt"
+          bash v2/tools/ops/release/release.sh remote front-door plan "$SHA" 2>&1 | tee "$f" || echo "::warning::the front door could not be compared (above)"
+          cmd=$(sed -n 's/^front-door: to install it, as root, once this release.s move is done: //p' "$f" | head -1)
+          if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "::warning title=The front door is not this release's::$cmd (once the move is done)"; fi
+          {
+            if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "\`$cmd\` on the machine, once the move is done: the front door is not this release's (front_door=compare)"
+            elif [ -n "$cmd" ] && [ "$DRY_RUN" = true ]; then echo "The front door is not this release's: a dry run moves nothing, so nothing installs it; a real run's move would (front_door=install)"
+            elif [ -n "$cmd" ]; then echo "The front door is not this release's: the move installs it (front_door=install)"; fi
+            echo "The front door (plan)"; echo '```'; cat "$f"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       # 0.133 R13: Eden fresh on this build, on the machine, from the scripts, world-aside and kinds this release staged:
       # the pre-check (reads and prints, changes nothing), then, on a real release, the reseed. Its store calls are
       # tried again with back-off on a dropped connection or a 5xx. Its label and undo line reach the summary even when
@@ -245,6 +326,12 @@ jobs:
         run: |
           bash v2/tools/ops/release/release.sh remote mailbox plan 2>&1 | tee "$RUNNER_TEMP/mailbox.txt"
           { echo "Mailbox settings ($([ "$DRY_RUN" != false ] && echo 'dry run: not applied' || echo 'applied by the move'))"; echo '```'; cat "$RUNNER_TEMP/mailbox.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # #6535: which gateways lack --inbox-dir (words kept for an away Soul), read only; the move adds it.
+      - name: The kept inbox (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+        run: bash v2/tools/ops/release/release.sh remote inbox plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       # #6199: what the move would do to the Eden alias in the world-authority map, read only; a held one is a warning.
       - name: The Eden alias (plan)
         if: ${{ inputs.part != 'stage' }}
@@ -266,6 +353,8 @@ jobs:
         if: ${{ !inputs.dry_run && inputs.part != 'stage' }}
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          # #6558: the front door, last of the move: compared, or installed (release.sh front_door_move)
+          RELEASE_FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
           # a reseed moves Eden first: it is the world the reseed changed (release.sh move resolves @eden)
           CANARY: ${{ inputs.reseed != '' && '@eden' || inputs.canary }}
         run: |
@@ -315,3 +404,35 @@ jobs:
       - name: Remove deploy credentials
         if: always()
         run: rm -f ~/.ssh/deploy_key
+  # #6339: the release checks the site from outside, last (v2/tools/ops/front-check.mjs): every listed world's agent
+  # paths, the client's files, a Soul's feedback and reports, and the rest of the check's points. A PROBLEM fails this
+  # job by name; the worlds stay on the release and the release stays published (a red front-check is a broken site,
+  # said within minutes, not a reason to move back). A dry run reads agents, files and directory only and never fails:
+  # it shows what the release is about to fix. Read-only (GETs and HEADs); no install, the check needs Node alone.
+  front-check:
+    needs: [preflight, release]
+    if: ${{ inputs.part != 'stage' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Front check (the site from outside)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          points=(); [ "$DRY_RUN" != false ] && points=(--points agents,files,directory)
+          set +e
+          node v2/tools/ops/front-check.mjs --public "$SIM_ORIGIN" --v2 eden --alias eden-2026=eden "${points[@]}" > "$RUNNER_TEMP/front-check.txt" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/front-check.txt"
+          { echo "Front check, $SIM_ORIGIN from outside$([ "$DRY_RUN" != false ] && echo ' (dry run: agents, files and directory; never fails)')"
+            echo '```'; cat "$RUNNER_TEMP/front-check.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep '^  PROBLEM ' "$RUNNER_TEMP/front-check.txt" | sed 's/^  PROBLEM /::error title=front-check::/' || true
+          grep '^  WARNING ' "$RUNNER_TEMP/front-check.txt" | sed 's/^  WARNING /::warning title=front-check::/' || true
+          if [ "$DRY_RUN" != false ]; then exit 0; fi
+          exit $status

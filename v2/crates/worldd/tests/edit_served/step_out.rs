@@ -184,7 +184,7 @@ pub(super) fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
             "not at rest, or the sources differ, after 30 s: live {seen:?}, last rows {rows:?}"
         );
         last = if good { still } else { None };
-        std::thread::sleep(Duration::from_millis(600));
+        pass(w, Duration::from_millis(600));
     }
 }
 
@@ -446,6 +446,30 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
         "SETUP: a carrier's feet and place are both inside the cut"
     );
     ([feet[0], feet[1]], places)
+}
+
+/// The crew led so its front ends exactly on `to` (whole mm), as [`pair_exactly`] walks a carrier alone: a walk from
+/// afar ends anywhere within 50 mm of its point (#6717: where follows its route's length), so the crew is led 0.3 m
+/// short first, then on in equal legs of 50 to 70 mm, each one tick's step that ends on its point.
+fn led_exactly(c: &mut StandCrew, span: i64, to: Vec3) {
+    let whole = |v: i64| (v + 500).div_euclid(1000) * 1000;
+    let bodies = [c.fb, c.bb];
+    let (end, _) = c.led(v3(to.x - 300_000, 0, to.z), span);
+    assert_eq!(end.kind, 1, "SETUP: led 0.3 m short: {end:?}");
+    let from = rest(&c.w, &bodies)[0];
+    let legs = plan(from, to) / 65_000 + 1;
+    for n in 1..=legs {
+        let at = |a: i64, b: i64| a + (b - a) * n / legs;
+        let leg = v3(whole(at(from.x, to.x)), 0, whole(at(from.z, to.z)));
+        let (end, _) = c.led(leg, span);
+        assert_eq!(end.kind, 1, "SETUP: led, leg {n} of {legs}: {end:?}");
+        rest(&c.w, &bodies);
+    }
+    let there = rest(&c.w, &bodies)[0];
+    assert!(
+        plan(there, to) <= 2,
+        "SETUP: the front, led to {to:?}, is at {there:?}"
+    );
 }
 
 /// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
@@ -1529,8 +1553,8 @@ fn say_where(c: &StandCrew, goes: &Goes, what: &str) -> Vec<Vec3> {
     at
 }
 
-/// A carrier at exactly 951.000 mm on clean ground: the span is 1.902 m, so the front's place, and where its walk ends,
-/// is 951 mm out, a millimetre inside the cut as the put judges it. Nothing has stood at the point before, shown by the
+/// A carrier at exactly 951.000 mm on clean ground: the span is 1.902 m, so the front's place, and where the crew is led
+/// to ([`led_exactly`]), is 951 mm out, a millimetre inside the cut as the put judges it. Nothing has stood at the point before, shown by the
 /// third Soul, who walks to where the post goes. The put goes in, the front stepped clear.
 #[test]
 fn step_out_from_951_mm_on_clean_ground() {
@@ -1542,9 +1566,15 @@ fn step_out_from_951_mm_on_clean_ground() {
     assert!(got.kind == 1 && off <= 60_000, "SETUP: no cut there before");
     let (got, off) = sent(&mut c, v3(post.x, 0, goes.at.z + 3 * M));
     assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
-    let (feet, places) = carried_to(&mut c, span, &goes);
+    carried_to(&mut c, span, &goes);
+    led_exactly(&mut c, span, v3(goes.at.x + span / 2, 0, goes.at.z));
     let at = say_where(&c, &goes, "at the put, clean ground");
-    assert_eq!(plan(at[0], goes.at), 951_000, "SETUP: the front at 951 mm");
+    let out = plan(at[0], goes.at);
+    assert!(
+        (out - 951_000).abs() <= 2 && goes.cuts(&c.w, c.fa, at[0]),
+        "SETUP: the front at 951 mm, inside the cut: {out} µm"
+    );
+    let (feet, places) = ([at[0], at[1]], places_at(&c, span, &goes));
     let held = grips(&c);
     let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
     assert_eq!(
@@ -2068,7 +2098,7 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
     while !(asleep(&c.w, third) && lies(&c.w, third)) {
         let waited = t0.elapsed();
         assert!(waited < Duration::from_secs(90), "SETUP: it never slept");
-        std::thread::sleep(Duration::from_millis(500));
+        pass(&c.w, Duration::from_millis(500));
     }
     let node = rest(&c.w, &[third])[0];
     let rows = rows_of(&c.w, third);
@@ -2191,4 +2221,42 @@ fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64,
         audience: Audience::Everyone,
         fields: BTreeMap::new(),
     }
+}
+
+/// #5620 (A1): after a lone walk ends, where the body rests by its last row in the whole log ([`body_at`], through
+/// [`logged_all`]), by the old reader that read only the entries with effects ([`body_at_last_effect`]), and by the
+/// running world's own copy ([`rest`]: the live sync, twice, and [`last_row`]), each printed with its tick. The new
+/// reader is the live place to the micrometre; the old one's difference is printed, as the miss it was.
+#[test]
+fn step_out_body_at_reads_a_walks_last_rows() {
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("body-at-rows");
+    let w = seed_entries(&d, &f, 1, (-40, 30), None);
+    let bucket = d.join("bucket");
+    let (c, _) = creator(0x56);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut souls, &w, w.souls[0], 1, -36 * M, 31 * M);
+    let got = socket_end(&mut souls);
+    assert_eq!(got.kind, 1, "the walk ends done: {got:?}");
+    let body = body_of(&w, w.souls[0]);
+    let at = rest(&w, &[body])[0];
+    let new = last_row_in(&logged_all(&w), body).expect("a body row");
+    let old = body_at_last_effect(&w, body);
+    say!(
+        "at rest (live, twice, and its last row) {at:?}; body_at {:?} at tick {}; the old reader {:?} at tick {}, {} µm off",
+        new.0,
+        new.1,
+        old.0,
+        old.1,
+        plan(at, old.0)
+    );
+    assert_eq!(body_at(&w, body), at, "body_at reads where the body rests");
+    assert_eq!(new.0, at);
 }

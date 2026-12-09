@@ -1,6 +1,6 @@
 // Test-only preload for the unchanged shared scenarios on Modal's real GPU. It verifies renderer identity at capture.
 import { createRequire } from 'node:module';
-const { chromium } = createRequire(new URL('../../mars/viewer/package.json', import.meta.url))('@playwright/test');
+const { chromium } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('@playwright/test');
 const launch = chromium.launch.bind(chromium);
 chromium.launch = async (options = {}) => {
   const browser = await launch({ ...options, args: [...(options.args ?? []), '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'] });

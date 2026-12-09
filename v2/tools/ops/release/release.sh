@@ -16,6 +16,8 @@
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
 #                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
+#                                                      proxy.tar the front door's files (v2/tools/ops/proxy:
+#                                                      frontdoor-install.sh and what it reads, #6558);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
@@ -38,7 +40,9 @@
 #                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
 #                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
 #                                  back, or stopped if it was never healthy here), never the release's stop; each step done
-#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
+#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`;
+#                                  after the served client, `appearance binding`. Last of all, after the connector,
+#                                  `front-door move`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
@@ -57,14 +61,36 @@
 #                                  $ETC/cutover-binding.json, as the launcher finds it) that names no catalogue gets
 #                                  bodiesDir $LIB/web/assets/bodies: its page draws the bodies Souls wear, served at
 #                                  /w/<slug>/v2/bodies/ (the launcher reads the file again within a second)
+#   appearance binding <sha>      each world of the cutover binding bound to its canonical appearance (#6798): the
+#                                  release's ops/appearance (install.sh appearance) over the world folder its route's stream names
+#                                  (its facts.json, world.kinds and entries/) with the replica the page loads (the
+#                                  binding's clientDir), the file in $DATA/appearance by its hash; the page's config then
+#                                  names it (`v2Appearance`) and draws a held thing of the world's own from its entry.
+#                                  move runs it after the served client; a world it cannot read keeps its binding
 #   mailbox plan|apply|check       the owner's messages (R13): plan prints what apply would change (the mailbox key,
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory
+#   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
+#                                  `--inbox-dir` (the folder of its --tokens, plus inbox), apply adds it at the end;
+#                                  move applies it after the mailbox, before the gateways restart
 #   eden-alias plan|apply          the Eden alias in the world-authority map (#6199): created, unchanged, or a stale one
 #                                  of Eden's replaced; one held by another world is refused. plan changes nothing;
 #                                  move applies it after the mailbox and goes on when it is refused
+#   front-door plan|move <sha>     the front door (#6558), from this release's proxy.tar: plan, read only, renders the
+#                                  release's file (frontdoor-install.sh render) and compares it with the live one
+#                                  ($CADDY_ETC/sites/soul-game.caddy): `front-door: same`, or `front-door: differs`
+#                                  with the path families (front-paths.json) the live file lacks and how many world
+#                                  lines differ, then the one root command that installs it; it never prints a line of
+#                                  either file (the live one holds the machine's port and proxy ranges, and a run's log
+#                                  is public). move unpacks proxy.tar
+#                                  to $LIB/proxy unless it already holds that tar (its .artifact), then by
+#                                  RELEASE_FRONT_DOOR: `compare` (the default, and what any other value does, with a
+#                                  warning) compares as plan does and, when they differ, prints the one root command;
+#                                  `install` runs that command, frontdoor-install.sh (it checks first, changes nothing
+#                                  on a failed check and puts the file before back on a failed check after the write).
+#                                  Its failure is `warn: release.front-door: <its last line>`, never the release's stop
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
 #                                  a store generation (#4954) unless <to> reads it
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
@@ -97,7 +123,12 @@ export WORLDS_ROOT
 # origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
-ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar)
+ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
+# The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
+# sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
+FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json)
+CADDY_ETC=${RELEASE_CADDY_ETC:-/etc/caddy}
+ROUTES_TABLE=${RELEASE_ROUTES:-$DATA/routes/worlds.json}
 # The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
 # look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md). mcp is the chat-app
 # connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), moved last by mcp_move: its failure only warns.
@@ -182,22 +213,28 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
   bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
   COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
-  rm -rf "$out/origin" "$out/units" "$out/watch" "$out/mcp"
+  mkdir -p "$out/proxy"
+  for t in "${FRONT_DOOR_FILES[@]}"; do cp "$(dirname "$0")/../proxy/$t" "$out/proxy/$t"; done
+  COPYFILE_DISABLE=1 tar -C "$out/proxy" -cf "$out/artifacts/proxy.tar" .
+  rm -rf "$out/origin" "$out/units" "$out/watch" "$out/mcp" "$out/proxy"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): the `soul` release the pin names (K36b #6094, $client/release.json), fetched and checked
   # by its hash, not built from this tree; its files by name, version, length and hash, as soul-client.json gives them.
-  node "$client/pin.mjs" served --out "$out/served" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
+  # Beside them, the pin's copy (release.json) naming this release: /v1/config's window and `world` (#6398).
+  node "$client/pin.mjs" served --out "$out/served" --release "$version" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
   for t in "$out"/served/*; do
-    [ "${t##*/}" = soul-client.json ] && continue
+    case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
   done
   rm -rf "$out/served"
   for t in "${TOOLS[@]}"; do install -m 755 "$bins/$t" "$out/bin/$t"; done
   install -m 755 "$0" "$out/release.sh"
   bash "$(dirname "$0")/../install.sh" ops "$out/ops"
+  # `appearance binding`'s tool (#6798) beside the placement scripts, so stage and placement carry it with them.
+  bash "$(dirname "$0")/../install.sh" appearance "$out/ops/appearance"
   mkdir -p "$out/reseed"
   for t in "${RESEED[@]}"; do install -m 755 "$(dirname "$0")/../cutover/$t" "$out/reseed/$t"; done
   cp -R "$(dirname "$0")/../../../../content/kinds" "$out/reseed/kinds"
@@ -392,6 +429,22 @@ bodies_binding() {
   fi
 }
 
+# The tool in its folder (install.sh appearance: the repository's layout, run by Node's type stripping).
+APPEARANCE_TOOL=tools/world-launcher/canonical-appearance.mjs
+appearance_binding() {
+  local sha=${1:-} rel file=${SOULS_CUTOVER_BINDING:-$ETC/cutover-binding.json}
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "appearance binding <sha>"
+  rel=$DATA/releases/$sha
+  if [ ! -f "$file" ]; then
+    echo "appearance: no cutover binding at $file"
+  elif [ ! -f "$rel/ops/appearance/$APPEARANCE_TOOL" ]; then
+    echo "appearance: release ${sha:0:12} carries no $APPEARANCE_TOOL; the binding is unchanged"
+  else
+    node "$rel/ops/appearance/$APPEARANCE_TOOL" bind --binding "$file" --worlds "$WORLDS_ROOT/worlds" --out "$DATA/appearance" \
+      || echo "appearance: the binding at $file could not be read; it is unchanged"
+  fi
+}
+
 # The owner's messages (R13): every world's gateway reads them from the directory with the install's mailbox key
 # (gatewayd --mailbox <directory> --mailbox-key <key>; directoryd --mailbox-key <key>). Without them a message sent
 # from a Soul's card is refused `no-mailbox`. MAILBOX_CFG <etc> plan|apply [<uid> <gid>]: the key made once (0600, the
@@ -513,11 +566,57 @@ mailbox() {
   esac
 }
 
+# Words kept for an away Soul (#6535): a world's gateway keeps the words said to a Soul whose owner's agent is closed
+# (gatewayd --inbox-dir <dir>; 0600 files in a 0700 folder it makes) until that agent reads them. INBOX_CFG <etc>
+# plan|apply: `--inbox-dir <the folder of its --tokens>/inbox` added at the end of each gateway-<world>.env that has no
+# --inbox-dir (place-world.sh writes it last, so a placed world's file then reads as one it places); a file that has
+# one is left as it is. One line per change (`would …` in a plan), then `changed:` and the worlds whose file changed.
+INBOX_CFG='const fs = require("fs"), path = require("path");
+const [etc, mode] = process.argv.slice(1), apply = mode === "apply", changed = [];
+const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/).filter(Boolean), i = w.indexOf(f); return i < 0 ? null : (w[i + 1] ?? ""); };
+const add = (v, more) => { const q = /^(["\x27]).*\1$/.test(v) ? v[0] : ""; const inner = q ? v.slice(1, -1) : v; return q + (inner.trimEnd() + " " + more).trim() + q; };
+const files = fs.existsSync(etc) ? fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort() : [];
+for (const f of files) {
+  const file = path.join(etc, f), world = f.slice(8, -4), text = fs.readFileSync(file, "utf8");
+  const re = /^(\s*(?:export\s+)?GATEWAYD_ARGS=)(.*)$/m, m = text.match(re);
+  if (!m) { console.log(`inbox: ${file} has no GATEWAYD_ARGS line; left as it is`); continue; }
+  if (flag(m[2], "--inbox-dir") !== null) continue;
+  const tokens = flag(m[2], "--tokens");
+  if (!tokens) { console.log(`inbox: ${file} has no --tokens; left as it is`); continue; }
+  const more = `--inbox-dir ${path.join(path.dirname(tokens), "inbox")}`;
+  console.log(`inbox: ${apply ? "" : "would "}add ${more} to ${file}`);
+  if (apply) {
+    const st = fs.statSync(file), tmp = `${file}.inbox.new`;
+    fs.writeFileSync(tmp, text.replace(re, (_, k) => k + add(m[2], more)), { mode: st.mode & 0o777 });
+    if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid);
+    fs.renameSync(tmp, file);
+  }
+  changed.push(world);
+}
+if (!files.length) console.log("inbox: no gateway here");
+else if (!changed.length) console.log("inbox: every gateway already has --inbox-dir");
+console.log(`changed: ${changed.join(" ")}`);'
+
+# inbox plan|apply: INBOX_CFG's plan or change (apply prints `changed:` last).
+inbox() {
+  case ${1:-} in
+    plan | apply) node -e "$INBOX_CFG" "$ETC" "$1" ;;
+    *) die "inbox plan|apply" ;;
+  esac
+}
+
 bodies() {
   case ${1:-} in
     worlds) shift && [ $# -ge 1 ] || die "bodies worlds <page.tar> [<world>...]"; bodies_worlds "$@" ;;
     binding) bodies_binding ;;
     *) die "bodies worlds <page.tar> [<world>...] | bodies binding" ;;
+  esac
+}
+
+appearance() {
+  case ${1:-} in
+    binding) shift && appearance_binding "$@" ;;
+    *) die "appearance binding <sha>" ;;
   esac
 }
 
@@ -630,12 +729,21 @@ move() {
   mb=$(mailbox apply) || refuse "release.mailbox-config: $(tail -1 <<< "$mb")"
   grep -v '^changed:' <<< "$mb" || true
   changed=$(sed -n 's/^changed: *//p' <<< "$mb")
+  # Words kept for an away Soul (#6535): --inbox-dir, when missing, read by the same restarts.
+  local ib inboxed
+  ib=$(inbox apply) || refuse "release.inbox-config: $(tail -1 <<< "$ib")"
+  grep -v '^changed:' <<< "$ib" || true
+  inboxed=$(sed -n 's/^changed: *//p' <<< "$ib")
   # The Eden alias (#6199): set or repaired on every move; one held by another world stays and the move goes on.
   eden_alias apply || echo "move: the Eden alias stays as it is (above)"
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
       case $w in key | directory) ;; *) stopped "$w" || { echo "move: souls-gateway@$w restarts for its mailbox"; systemctl restart "souls-gateway@$w" || true; } ;; esac
+    done
+    for w in $inboxed; do
+      case " $changed " in *" $w "*) continue ;; esac
+      stopped "$w" || { echo "move: souls-gateway@$w restarts for its kept inbox"; systemctl restart "souls-gateway@$w" || true; }
     done
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
@@ -668,6 +776,7 @@ move() {
     touch "$rel/moved/client"
     echo "move: the served client is ${client:0:16}… ($LIB/client)"
   fi
+  appearance_binding "$sha"
   # Last, once the worlds and the gateway are on the release: the directory, then the viewers' origin. Each restart is
   # a blip of a second or two; the page tries again.
   local s
@@ -702,6 +811,8 @@ move() {
   fi
   # Last of all, the chat-app connector: its failure is a warning, never the release's stop (mcp_move).
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
+  # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
+  front_door_move "$rel"
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds, their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -754,11 +865,14 @@ answers() {
 # rerun of the move retries it (`service` skips what moved).
 mcp_move() {
   local rel=$1 status
+  # why it did not move, for the front door's install (front_door_move), which asks the connector first
+  rm -f "$rel/mcp.warned"
   set +e
   (
     set -e
     warned() {
       echo "warn: $*"
+      echo "$*" > "$rel/mcp.warned"
       exit 4
     }
     SERVICE_REFUSE=warned service "$rel" mcp souls-mcp.service mcp.tar 200 "${RELEASE_MCP_URL:-http://127.0.0.1:7360}/.well-known/mcp/server.json"
@@ -773,11 +887,220 @@ mcp_move() {
       ;;
     *)
       echo "warn: release.mcp-failed: its move ended with status $status (above); the rest of the release stands"
+      echo "release.mcp-failed: its move ended with status $status" > "$rel/mcp.warned"
       return 0
       ;;
   esac
   if [ -f "$rel/moved/mcp" ] && ! systemctl is-enabled souls-mcp.service > /dev/null 2>&1; then
     systemctl enable --quiet souls-mcp.service || echo "warn: release.mcp-not-enabled: souls-mcp.service answers but systemctl enable failed: it will not start at boot"
+  fi
+}
+
+# The front door (#6558). frontdoor <proxy dir> <args...>: that folder's frontdoor-install.sh on its own file (SRC),
+# with this machine's Caddy folder and routes table (ETC there is Caddy's folder, not this file's $ETC).
+frontdoor() {
+  local d=$1
+  shift
+  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE bash "$d/frontdoor-install.sh" "$@"
+}
+# A front-door script's line with its addresses hidden: a run's log is public, the machine's names, addresses, ports and
+# proxy ranges are not. IPv4 and IPv6 addresses (with a port or a range); this machine's own names; a URL's host; a
+# name with a port; a dotted name of three parts or more, or one under a private suffix (.local, .lan, .internal, .home).
+hidden() {
+  local n e=(-e 's#[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?(:[0-9]+)?#<address>#g'
+    -e 's#\[?[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}\]?(%[A-Za-z0-9]+)?(:[0-9]+)?(/[0-9]{1,3})?#<address>#g')
+  for n in $(hostname -f 2> /dev/null || true) $(hostname 2> /dev/null || true) $(hostname -s 2> /dev/null || true); do
+    if [ ${#n} -ge 3 ] && [ "$n" != localhost ] && [[ $n =~ ^[A-Za-z0-9.-]+$ ]]; then
+      e+=(-e "s#(^|[^A-Za-z0-9.-])${n//./\\.}([^A-Za-z0-9-]|\$)#\\1<host>\\2#g")
+    fi
+  done
+  sed -E "${e[@]}" -e 's#([a-z][a-z0-9+.-]*://)[A-Za-z0-9._-]+(:[0-9]+)?#\1<host>#g' -e 's#localhost:[0-9]+#localhost:<port>#g' \
+    -e 's#[A-Za-z][A-Za-z0-9.-]*:[0-9]+#<host>:<port>#g' -e 's#[A-Za-z0-9-]+(\.[A-Za-z0-9-]+){2,}#<host>#g' \
+    -e 's#[A-Za-z0-9-]+\.(local|lan|internal|home|localdomain)([^A-Za-z0-9-]|$)#<host>\2#g'
+}
+# FRONT_DOOR_CMP <front-paths.json> <the release's file> <the live file>: one line, `front-door: differs: …`, naming
+# each family of front-paths.json with the paths the release's file routes and the live one does not, and how many
+# world lines (`import moved-world|moved-gateway …`) one has and the other not. Only names and counts: never a line.
+FRONT_DOOR_CMP='
+const fs = require("fs");
+const [paths, rendered, live] = process.argv.slice(1).map((f) => fs.readFileSync(f, "utf8"));
+const P = JSON.parse(paths);
+// the directives only: a comment names paths it does not route
+const code = (t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+// the alternatives of a top-level (a|b|c) group, split where the brackets are balanced
+const alternatives = (g) => {
+  const out = []; let depth = 0, cur = "";
+  for (const ch of g) { if ("([{".includes(ch)) depth++; if (")]}".includes(ch)) depth--; if (ch === "|" && depth === 0) { out.push(cur); cur = ""; } else cur += ch; }
+  return [...out, cur];
+};
+const read = (t) => {
+  const c = code(t), words = new Set(c.split(/\s+/)), gateway = new Set();
+  for (const m of c.matchAll(/\/v2\/\((.*)\)\$/g)) for (const a of alternatives(m[1])) gateway.add(a);
+  const has = (family, p) => family === "gateway" ? gateway.has(p) : family === "connector" ? c.includes(p)
+    : p.startsWith("/w/<slug>/") ? c.includes(p.slice("/w/<slug>".length)) : words.has(p);
+  return { has, worlds: new Set(c.split("\n").map((l) => l.trim()).filter((l) => /^import moved-(world|gateway) [a-z0-9]/.test(l))) };
+};
+const R = read(rendered), L = read(live), lacks = [];
+for (const [family, list] of [["gateway", P.gateway.paths],
+  ["directory", [...P.directory.agent, ...P.directory.worlds.paths, ...P.directory.site["soul-game-moved.caddy"]]],
+  ["connector", [P.connector.pattern]], ["origin", P.origin.paths]]) {
+  const missing = list.filter((p) => R.has(family, p) && !L.has(family, p));
+  if (missing.length) lacks.push(family === "connector" ? "connector" : `${family} (${missing.join(" ")})`);
+}
+const n = [...R.worlds].filter((l) => !L.worlds.has(l)).length + [...L.worlds].filter((l) => !R.worlds.has(l)).length;
+// #7079: folders the live file serves files from that the release'"'"'s does not, which go at install; a /mars-assets
+// rule among them is named, since the release'"'"'s file leaves /mars-assets to the blobs folder and the launcher
+const roots = (t) => new Set([...code(t).matchAll(/^\s*root\s+(?:\*\s+)?(\/\S+)/gm)].map((m) => m[1]));
+const mars = (t) => /\/mars-assets\b/.test(code(t));
+const RR = roots(rendered), extra = [...roots(live)].filter((r) => !RR.has(r)).length;
+const goes = extra ? `; the live file serves ${extra} folder${extra === 1 ? "" : "s"} the release'"'"'s does not${mars(live) && !mars(rendered) ? ", with a /mars-assets rule" : ""} (gone at install)` : "";
+console.log(`front-door: differs: the live file lacks ${lacks.length ? lacks.join(", ") : "no path family"}; ${n} world line${n === 1 ? "" : "s"} differ${n === 1 ? "s" : ""}${goes}`);'
+# FRONT_DOOR_MARS <Caddy folder> <the live file>: one line for each other Caddy file whose rules serve /mars-assets from
+# a folder no release writes (#7079), which installing the front door does not change. Only the file's name under the
+# Caddy folder and a count: never a line or a folder. The release writes the blobs folder (activate.sh's blobs-follow),
+# the live release and the install's library.
+FRONT_DOOR_MARS='
+const fs = require("fs"), path = require("path");
+const [etc, live] = process.argv.slice(1);
+const ours = /^\/(srv\/sim-blobs|srv\/sim-worlds\/production|usr\/local\/lib\/souls)(\/|$)/;
+const files = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []); } catch { return []; } };
+for (const f of files(etc).sort()) {
+  if (path.resolve(f) === path.resolve(live) || /\.before-/.test(path.basename(f))) continue;
+  let t; try { t = fs.readFileSync(f, "utf8"); } catch { continue; }
+  const c = t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  if (!/\/mars-assets\b/.test(c)) continue;
+  const n = new Set([...c.matchAll(/^\s*root\s+(?:\*\s+)?(\/\S+)/gm)].map((m) => m[1]).filter((r) => !ours.test(r))).size;
+  if (n) console.log(`front-door: ${path.relative(etc, f)} also serves /mars-assets from ${n} folder${n === 1 ? "" : "s"} no release writes: installing the front door does not change it`);
+}'
+# front_door_compare <proxy dir>: the release's file (rendered from that folder) against the live one, one line.
+# Returns 0 same, 1 differs, 2 could not compare, 3 no front door on this machine.
+front_door_compare() {
+  local d=$1 live=$CADDY_ETC/sites/soul-game.caddy tmp out rc=0
+  if [ ! -f "$live" ]; then
+    echo "front-door: no live front door here ($live): nothing to compare"
+    return 3
+  fi
+  tmp=$(mktemp -d)
+  if ! out=$(frontdoor "$d" render "$tmp/rendered" 2>&1); then
+    # the line that says what failed, not frontdoor-install's `(above)`
+    echo "front-door: unknown: the release's file did not render: $(grep -v '(above)' <<< "$out" | head -1 | hidden)"
+    rm -rf "$tmp"
+    return 2
+  fi
+  if cmp -s "$tmp/rendered" "$live"; then
+    echo "front-door: same"
+  else
+    node -e "$FRONT_DOOR_CMP" "$d/front-paths.json" "$tmp/rendered" "$live" || echo "front-door: differs (its path families could not be read)"
+    rc=1
+  fi
+  node -e "$FRONT_DOOR_MARS" "$CADDY_ETC" "$live" || true
+  rm -rf "$tmp"
+  return $rc
+}
+# The one root command that installs the release's front door, from where its move puts it.
+front_door_command() { echo "front-door: to install it, as root, once this release's move is done: sudo bash $LIB/proxy/frontdoor-install.sh"; }
+# front-door plan|move <sha>: plan compares, read only, from the release's staged proxy.tar (not a checkout); move is
+# the move's last step (front_door_move). A plan that cannot compare exits 1.
+front_door() {
+  local act=${1:-} sha=${2:-} rel h tmp rc=0
+  case $act in plan | move) ;; *) die "front-door plan|move <sha>" ;; esac
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "front-door $act <full 40-hex sha>"
+  rel=$DATA/releases/$sha
+  [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
+  if [ "$act" = move ]; then
+    front_door_move "$rel"
+    return 0
+  fi
+  h=$(artifact "$rel/manifest.json" proxy.tar)
+  if [ -z "$h" ]; then
+    echo "front-door: release ${sha:0:12} carries no proxy.tar (staged by an older release.sh): nothing to compare"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if ! tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$tmp"; then
+    rm -rf "$tmp"
+    echo "front-door: unknown: the release's proxy.tar did not unpack (above)"
+    return 1
+  fi
+  front_door_compare "$tmp" || rc=$?
+  rm -rf "$tmp"
+  [ "$rc" != 1 ] || front_door_command
+  [ "$rc" != 2 ]
+}
+# front_door_move <release>: after the connector, the release's proxy.tar unpacked to $LIB/proxy (unless that folder
+# already holds it: its .artifact is the tar's hash, so a rerun of an older release's move puts its own files back),
+# then by RELEASE_FRONT_DOOR: `compare` (the default) compares and, when the files differ, prints the one
+# root command that installs it; `install` runs it (moved/front-door once it ended OK or unchanged). In a subshell, as
+# mcp_move: any failure is `warn: release.front-door: …`, never the release's stop. The worlds have moved by then, and
+# today's launcher relays a world's agent paths through a stale front door (#6553).
+front_door_move() {
+  local rel=$1 status
+  set +e
+  (
+    set -e
+    front_door_step "$rel"
+  )
+  status=$?
+  set -e
+  [ "$status" = 0 ] || echo "warn: release.front-door: its step ended with status $status (above); the rest of the release stands"
+  return 0
+}
+front_door_step() {
+  local rel=$1 mode=${RELEASE_FRONT_DOOR:-compare} h out rc=0 last
+  h=$(artifact "$rel/manifest.json" proxy.tar)
+  if [ -z "$h" ]; then
+    echo "move: release ${rel##*/} carries no proxy.tar (staged by an older release.sh): the front door is not compared"
+    return 0
+  fi
+  if [ "$(cat "$LIB/proxy/.artifact" 2> /dev/null)" = "$h" ]; then
+    echo "move: the front door's files are already this release's"
+  else
+    rm -rf "$LIB/.proxy.new" "$LIB/.proxy.old"
+    mkdir -p "$LIB/.proxy.new"
+    tar --no-same-owner -xf "$WORLDS_ROOT/builds/$h/proxy.tar" -C "$LIB/.proxy.new"
+    echo "$h" > "$LIB/.proxy.new/.artifact"
+    if [ -d "$LIB/proxy" ]; then mv "$LIB/proxy" "$LIB/.proxy.old"; fi
+    mv "$LIB/.proxy.new" "$LIB/proxy"
+    rm -rf "$LIB/.proxy.old"
+    echo "move: the front door's files are ${h:0:16}… ($LIB/proxy)"
+  fi
+  if [ -f "$rel/moved/front-door" ]; then
+    echo "move: the front door already installed by this release"
+    return 0
+  fi
+  case $mode in
+    compare)
+      front_door_compare "$LIB/proxy" || rc=$?
+      [ "$rc" != 1 ] || front_door_command
+      return 0
+      ;;
+    install) ;;
+    *)
+      echo "warn: release.front-door: RELEASE_FRONT_DOOR is '$mode', not install or compare: compared, nothing installed"
+      front_door_compare "$LIB/proxy" || rc=$?
+      [ "$rc" != 1 ] || front_door_command
+      return 0
+      ;;
+  esac
+  # Its install asks the connector on loopback first and stops, changing nothing, when it does not answer: say why.
+  if [ -f "$rel/mcp.warned" ]; then
+    echo "warn: release.front-door: the chat-app connector did not move ($(head -1 "$rel/mcp.warned" | hidden)), and the front door's install asks it first: nothing changed. Retry: rerun this move once the connector answers"
+    return 0
+  fi
+  echo "move: the front door: frontdoor-install.sh (about a minute) …"
+  out=$(frontdoor "$LIB/proxy" 2>&1) || rc=$?
+  (
+    umask 077
+    printf '%s\n' "$out" > "$rel/front-door.out"
+  )
+  # only its last line: the others name this machine's addresses
+  last=$(tail -1 <<< "$out" | hidden)
+  if [ "$rc" = 0 ]; then
+    touch "$rel/moved/front-door"
+    echo "move: the front door: ${last#frontdoor-install: }"
+  else
+    echo "warn: release.front-door: ${last#frontdoor-install: }"
+    echo "move: the front door is not this release's (above; its whole output is $rel/front-door.out); the rest of the release stands. Retry: rerun this move"
   fi
 }
 
@@ -1188,9 +1511,20 @@ remote() {
     # shellcheck disable=SC2086 # RELEASE_SSH is a command with its options
     COPYFILE_DISABLE=1 tar -C "$2" -czf - . | $ssh "$target" "$cmd"
   else
-    # this file, fed to bash on the machine
+    # this file, fed to bash on the machine; the front door's choice (#6558) goes with it
+    local with=
+    if [ -n "${RELEASE_FRONT_DOOR:-}" ]; then
+      case $RELEASE_FRONT_DOOR in
+        install | compare) with="RELEASE_FRONT_DOOR=$RELEASE_FRONT_DOOR " ;;
+        # a mistyped choice never stops the move before anything moves: it compares, and says so
+        *)
+          echo "warn: release.front-door: RELEASE_FRONT_DOOR is '$RELEASE_FRONT_DOOR', not install or compare: compare" >&2
+          with="RELEASE_FRONT_DOOR=compare "
+          ;;
+      esac
+    fi
     # shellcheck disable=SC2086
-    $ssh "$target" "bash -s -- $(printf '%q ' "$@")" < "$0"
+    $ssh "$target" "${with}bash -s -- $(printf '%q ' "$@")" < "$0"
   fi
 }
 
@@ -1198,11 +1532,12 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | mailbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | appearance | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
+    front-door) front_door "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

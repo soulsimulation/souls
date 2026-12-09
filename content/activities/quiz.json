@@ -1,0 +1,94 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:quiz",
+  "card": "A quiz board for two sides of four: vote a point to a side, first to 5 wins.",
+  "category": "quiz",
+  "synonyms": ["quiz", "trivia", "quiz_board"],
+  "state": {
+    "phase": { "n": 28, "type": "enum", "values": ["playing", "over"], "default": "playing", "audience": { "rule": "everyone" } },
+    "winner": { "n": 29, "type": "enum", "values": ["none", "side_a", "side_b"], "default": "none", "audience": { "rule": "everyone" } },
+    "side_a_score": { "n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } },
+    "side_b_score": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "tally": { "role": "contact", "at_mm": [0, 1220, -1360] }
+  },
+  "geometry": { "bounds_mm": [2800, 1700, 3200] },
+  "roles": {
+    "side_a": {
+      "need": "required",
+      "open": true,
+      "most": 4,
+      "places": {
+        "in": "this",
+        "slots": {
+          "side_a_1": { "at_mm": [-400, 0, 0] },
+          "side_a_2": { "at_mm": [-1000, 0, 0] },
+          "side_a_3": { "at_mm": [-400, 0, 700] },
+          "side_a_4": { "at_mm": [-1000, 0, 700] }
+        }
+      },
+      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, and the first side to 5 wins; a new game clears the count." }
+    },
+    "side_b": {
+      "need": "required",
+      "open": true,
+      "most": 4,
+      "places": {
+        "in": "this",
+        "slots": {
+          "side_b_1": { "at_mm": [400, 0, 0] },
+          "side_b_2": { "at_mm": [1000, 0, 0] },
+          "side_b_3": { "at_mm": [400, 0, 700] },
+          "side_b_4": { "at_mm": [1000, 0, 700] }
+        }
+      }
+    },
+    "now": { "stage": "phase" }
+  },
+  "forms": {
+    "vote_side_a": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "state", "field": "side_b_score", "at_most": 4 }],
+      "steps": [{ "step": "move", "move": "point", "at": "tally" }],
+      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "voted_side_a" }]
+    },
+    "vote_side_b": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "state", "field": "side_a_score", "at_most": 4 }],
+      "steps": [{ "step": "move", "move": "point", "at": "tally" }],
+      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "voted_side_b" }]
+    },
+    "side_a_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_least": 5 }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "winner", "to": "side_a", "event": "side_a_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
+    },
+    "side_b_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_least": 5 }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "winner", "to": "side_b", "event": "side_b_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
+    },
+    "new_game": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "side_a_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "side_b_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "winner", "to": "none", "event": "new_game" },
+        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" }
+      ]
+    }
+  },
+  "looks": {
+    "shape": {"round":10,"shapes":[{"kind":"box","at":[-520,830,-1400],"size":[50,1660,50],"tint":"frame"},{"kind":"box","at":[520,830,-1400],"size":[50,1660,50],"tint":"frame"},{"kind":"box","at":[-520,20,-1400],"size":[60,40,300],"tint":"frame"},{"kind":"box","at":[520,20,-1400],"size":[60,40,300],"tint":"frame"},{"kind":"box","at":[0,1220,-1400],"size":[1000,700,40],"tint":"frame"},{"kind":"box","at":[-237,1220,-1379],"size":[466,640,6],"tint":"side_a"},{"kind":"box","at":[237,1220,-1379],"size":[466,640,6],"tint":"side_b"}],"palette":{"frame":"#b9bec4","side_a":"#e8d9a8","side_b":"#b8d3e8"},"tags":["board","quiz","game","object"]}
+  }
+}

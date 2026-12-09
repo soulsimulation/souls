@@ -1,7 +1,7 @@
 //! Who may at commit (F6, #2771). Each case is a world written as R2's JSON input (the client's copy) and loaded as a
 //! T2 tree (the world's): the client's check ([`who_may_parts`]) and the world's ([`super::may`]) answer the same
-//! question. The cases are the pinned Soul Actions who-may cases (R2's snapshot) and 10,000 generated ones. No kind is
-//! named here: the snapshot's kinds are read from its files, and the generated kind's name is made up.
+//! question. The cases are this checkout's Soul Actions who-may cases and 10,000 generated ones. No kind is named here:
+//! the catalog's kinds are read from its files, and the generated kind's name is made up.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,9 +39,9 @@ fn read(p: &Path) -> Value {
     parse(&std::fs::read_to_string(p).expect("read")).expect("JSON")
 }
 
-/// R2's pinned Soul Actions snapshot: its kinds by name, and its who-may cases.
-fn snapshot() -> (Value, Vec<Value>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../replica/cases/form-rules-snapshot");
+/// This checkout's Soul Actions kinds by name (`content/kinds`), and its who-may cases (`packages/form-rules/cases`).
+fn soul_actions() -> (Value, Vec<Value>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut files = Vec::new();
     json_files(&root.join("content/kinds"), &mut files);
     json_files(&root.join("packages/form-rules/cases/kinds"), &mut files);
@@ -353,7 +353,7 @@ fn ends_of(c: &Value, this: &str, t: &str, b: &Built) -> Vec<Id> {
 
 #[test]
 fn f6_a1_a3_each_who_test_with_data_accepts_the_permitted_and_refuses_another_naming_who_may() {
-    let (kinds, cases) = snapshot();
+    let (kinds, cases) = soul_actions();
     let mut by_rule: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     println!("| case | who | asker | client | world |\n|---|---|---|---|---|");
     for c in &cases {

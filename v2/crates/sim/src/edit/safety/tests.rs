@@ -424,6 +424,70 @@ fn a2_what_a_body_uses_is_refused_by_name() {
             .1,
         vec![]
     );
+    // A naming pass (#6905): each of a thing's words set on all three things in use is safe; their shape is not.
+    let set = |node, field, to: &Value| Change::Set {
+        node,
+        field,
+        to: to.clone(),
+        by: None,
+    };
+    let words = Value::Bytes(b"the bench by the well".to_vec());
+    for field in replica::fields::WORDS {
+        let (_, v) = w.check(
+            creator(),
+            vec![
+                set(chair, field, &words),
+                set(counter, field, &words),
+                set(held, field, &words),
+            ],
+            &all,
+        );
+        assert_eq!(v, vec![], "field {field}");
+    }
+    let shape = Value::Array(vec![Value::Array(
+        solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
+    )]);
+    let (_, v) = w.check(
+        creator(),
+        vec![
+            set(chair, F_SOLIDS, &shape),
+            set(counter, F_SOLIDS, &shape),
+            set(held, F_SOLIDS, &shape),
+        ],
+        &all,
+    );
+    print("A2 the shapes of what they use set", &v);
+    let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (IN_USE, sitter.soul, Some((chair, Use::In))),
+            (IN_USE, percher.soul, Some((counter, Use::On))),
+            (IN_USE, holder.soul, Some((held, Use::Holds))),
+        ]
+    );
+    // An activity's node is no thing: its field 4 is its members, so a set of it there is judged as any other set.
+    use replica::activity::{F_EXPIRES, F_MEMBERS, F_REVISION, F_STATE};
+    let (ride, c6) = w.new_box(
+        on(g, Vec3::new(10 * M, 0, -14 * M), surface(g)),
+        &[solid(0, 0, 250, 250, 450)],
+    );
+    w.setup(vec![c6]);
+    let marks = [
+        (F_REVISION, Value::Uint(1)),
+        (F_STATE, Value::Uint(2)),
+        (F_EXPIRES, Value::Uint(0)),
+        (F_MEMBERS, Value::Array(Vec::new())),
+    ];
+    w.setup(marks.iter().map(|(f, v)| set(ride, *f, v)).collect());
+    let rider = Who {
+        pose: in_slot(ride, 1),
+        ..standing(4, g, Vec3::ZERO)
+    };
+    let (_, v) = w.check(creator(), vec![set(ride, F_MEMBERS, &words)], &[rider]);
+    print("A2 an activity's members set", &v);
+    let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
+    assert_eq!(got, vec![(IN_USE, rider.soul, Some((ride, Use::In)))]);
 }
 
 #[test]

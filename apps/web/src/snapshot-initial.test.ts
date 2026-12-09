@@ -2,9 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SnapshotDecoder, INITIAL_ENTITY_BATCH, INITIAL_WORKER_BYTES, type DecoderRequest, type DecoderReply, type PlainSnapshot } from './snapshot-delta.ts';
 import { SnapshotWorkerSession } from './snapshot-worker-session.ts';
-import { splitSnapshot } from '../../server/src/god/snapshot-wire.ts';
+import { createHash } from 'node:crypto';
+import recordedSplits from './fixtures/split-snapshot.json' with { type: 'json' };
 import { packColumnsV1, worldEntityOrderV1 } from '@souls/protocol';
 import type { SnapshotPieces } from './snapshot-wire.ts';
+// splitSnapshot is the old server's wire split (apps/server/src/god/snapshot-wire.ts), recorded once for each snapshot these
+// tests send (#6404): the page decoder still reads what it made.
+type SplitSnapshot = { body: Record<string, unknown>; parts: { defs: unknown[]; ground: unknown }; refs: { defs: string; ground: string } };
+const splitSnapshot = (snap: Record<string, unknown>): SplitSnapshot => {
+  const sha = createHash('sha256').update(JSON.stringify(snap)).digest('hex'), found = recordedSplits.splits.find((r) => r.inputSha256 === sha);
+  assert.ok(found, 'a recorded split for this snapshot'); return structuredClone(found.split) as SplitSnapshot;
+};
 
 const bytes = (value: unknown, large = false) => [new TextEncoder().encode(JSON.stringify(value) + (large ? ' '.repeat(INITIAL_WORKER_BYTES) : ''))];
 const snapshot = (n = 2): PlainSnapshot => ({ contract: 'world/1', seq: 9, counter: 17, seed: 'initial', constants: { extent: 100 }, state: {}, ground: { tiles: {} },

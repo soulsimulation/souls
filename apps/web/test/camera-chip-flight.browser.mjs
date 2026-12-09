@@ -17,13 +17,13 @@ const arg=(k,d)=>{const i=process.argv.indexOf('--'+k);return i<0?d:process.argv
 const web=arg('web');assert.ok(web,'--web <vite build --base /worlds/> is required');
 const port=Number(arg('port','6840')),range=arg('range','6841-6843'),origin=`http://127.0.0.1:${port}`,BASE='/worlds';
 const out=resolve(arg('out',`${root}.lane/camera-chip-flight/${new Date().toISOString().replace(/[:.]/g,'-')}`));mkdirSync(out,{recursive:true});
-const {chromium}=createRequire(root+'mars/viewer/package.json')('@playwright/test');
+const {chromium}=createRequire(root+'apps/web/package.json')('@playwright/test');
 const {chromeLease}=await import(root+'tools/god-skill/lib/chrome-lease.mjs');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const report={status:'running',checks:[],timings:{}};
 const check=(name,ok,detail)=>{report.checks.push({name,ok:!!ok,...(detail===undefined?{}:{detail})});console.log(`${ok?'PASS':'FAIL'} ${name}${detail===undefined?'':' '+JSON.stringify(detail)}`);return ok;};
 
-const launcher=spawn(process.execPath,['tools/world-launcher/launcher.mjs','--port',String(port),'--range',range,'--data',join(out,'data'),'--base',BASE,
+const launcher=spawn(process.execPath,['tools/world-launcher/launcher.mjs','--old-engine','--port',String(port),'--range',range,'--data',join(out,'data'),'--base',BASE,
   '--web',resolve(web),'--dev-auth','--public-origin',origin,...(arg('mars-web')?['--mars-web',resolve(arg('mars-web'))]:[])],{cwd:root,stdio:['ignore','pipe','pipe']});
 let log='';launcher.stdout.on('data',d=>{log+=d;});launcher.stderr.on('data',d=>{log+=d;});
 const stop=()=>{try{launcher.kill('SIGTERM');}catch{}};process.on('exit',stop);for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>{stop();process.exit(130);});

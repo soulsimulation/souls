@@ -1,0 +1,8 @@
+{
+  "title": "A party: a meal, then music, then dancing",
+  "parts": [
+    { "title": "The meal", "place": "Shared meal table", "in_min": 0, "for_min": 20 },
+    { "title": "Music at the party table", "place": "Party table", "in_min": 20, "for_min": 15 },
+    { "title": "Dancing", "place": "Dance floor", "in_min": 35, "for_min": 30 }
+  ]
+}

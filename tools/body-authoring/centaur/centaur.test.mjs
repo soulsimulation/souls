@@ -4,7 +4,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';
 import {authorCentaur} from './author.mjs';
 import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url));const moduleRoot=require.resolve('three').replace('/build/three.cjs','');const T=await import(pathToFileURL(moduleRoot+'/build/three.module.js').href);const {GLTFLoader}=await import(pathToFileURL(moduleRoot+'/examples/jsm/loaders/GLTFLoader.js').href);
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url));const moduleRoot=require.resolve('three').replace('/build/three.cjs','');const T=await import(pathToFileURL(moduleRoot+'/build/three.module.js').href);const {GLTFLoader}=await import(pathToFileURL(moduleRoot+'/examples/jsm/loaders/GLTFLoader.js').href);
 const {bytes}=authorCentaur(),load=()=>new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
 async function views(){const t=templateFromGltf('centaur',await load()),v=new HumanViews();v.setTemplates([t]);return {v,t};}
 const HIND=['HindUpperLeg.L','HindUpperLeg.R','HindLowerLeg.L','HindLowerLeg.R','HindFoot.L','HindFoot.R'];

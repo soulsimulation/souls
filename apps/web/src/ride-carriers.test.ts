@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isRideCarrierDef, carrierIdOf, recordedCarriers, carrierPoses, hasOwnCars} from './ride-carriers.ts';
 import {isRideBalloonDef} from './gen-mesh/kits/ride-balloon.ts';
-import {ridingCarrier} from './WorldBroadcast.ts';
+import {rideEntry, riderAzimuths, ridingCarrier} from './WorldBroadcast.ts';
 
 test('a ferris wheel or carousel with a carrier component is a ride; it is not a ride balloon', () => {
   const wheel = {tags: ['ferris-wheel', 'attraction'], components: {carrier: {seats: 2}}};
@@ -56,4 +56,15 @@ test('#1976: a wheel\'s car is drawn fixed to its rim by an arm to the wheel\'s 
   assert.ok(on !== null && Math.abs(on - 0.81) < 1e-9, `the arm reaches from the car's wall to the wheel's plane: ${on}`);
   assert.equal(rimArm(out(5.6, 0), yaw, w), null, 'parked at its home in front of the wheel: no arm');
   assert.equal(rimArm(out(1.56, 1.15), yaw + Math.PI, w), null, 'a car facing away from the wheel gets no arm');
+});
+
+test('#6977: a ride shown again opens on the next clear side, not the side it opened on before', () => {
+  const all = () => true, first = rideEntry(0, 0, all), second = rideEntry(0, first.next, all);
+  assert.equal(first.azimuth, riderAzimuths(0)[0]);
+  assert.ok(Math.abs(second.azimuth - first.azimuth) > Math.PI / 4, 'another side, a quarter turn or more round');
+  // a blocked side is passed over, and the side after the one taken is where the next entry starts
+  const blocked = (a: number) => Math.abs(a - riderAzimuths(0)[1]) > 1e-9, third = rideEntry(0, first.next, blocked);
+  assert.equal(third.azimuth, riderAzimuths(0)[2]); assert.equal(third.next, 3);
+  // nothing clear: the side in turn, still moving on
+  assert.deepEqual(rideEntry(0, 7, () => false), { azimuth: riderAzimuths(0)[7], next: 0 });
 });

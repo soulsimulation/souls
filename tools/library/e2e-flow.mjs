@@ -107,7 +107,7 @@ try {
   if (shots) {
     mkdirSync(shots, { recursive: true });
     const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
-    const { chromium } = createRequire(new URL('../../mars/viewer/package.json', import.meta.url))('@playwright/test');
+    const { chromium } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('@playwright/test');
     const release = await chromeLease('library');
     try {
       const browser = await chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });

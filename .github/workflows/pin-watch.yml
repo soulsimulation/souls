@@ -1,0 +1,68 @@
+# The live site against the pin, once a day (#6559): `node v2/client/pin.mjs stale --site <origin>` compares the client
+# pin (v2/client/release.json on main) with soul's newest release, what <origin>/w/eden/v1/config serves with the pin,
+# and soul's kit pin with the newest kit here. The three lines go to the run's summary. Any difference opens, or
+# comments on, the one issue titled "client and world are out of step" (found by its title, open or closed, never a
+# second); when all three are equal again it closes that issue.
+#   gh workflow run pin-watch.yml --ref main
+name: pin-watch
+on:
+  schedule:
+    - cron: '23 13 * * *'   # daily, 13:23 UTC (morning EST, before the day's release)
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: pin-watch, cancel-in-progress: false }
+env:
+  SITE: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+  TITLE: client and world are out of step
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write   # the one issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: The three comparisons
+        env:
+          # soul's releases and kit pin, with the pickup job's token (ci.yml): SOUL_READ_TOKEN while soul is internal
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+        run: |
+          set -o pipefail
+          node v2/client/pin.mjs stale --site "$SITE" | tee "$RUNNER_TEMP/stale.json"
+          { echo "Pin watch against $SITE"; echo; jq -r '.lines[] | "- " + .' "$RUNNER_TEMP/stale.json"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          f="$RUNNER_TEMP/stale.json"
+          equal=$(jq -r .equal "$f")
+          # by its title, open or closed, the open one first: one issue only, ever
+          found=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --search "in:title \"$TITLE\"" --limit 20 --json number,title,state \
+            --jq 'map(select(.title == env.TITLE)) | sort_by(.state != "OPEN") | .[0] // empty | "\(.number) \(.state)"')
+          number=${found%% *}; state=${found#* }
+          body="$RUNNER_TEMP/body.md"
+          { jq -r '.lines[] | "- " + .' "$f"; echo; echo "Run: $RUN"; } > "$body"
+          if [ "$equal" = true ]; then
+            if [ "$state" = OPEN ]; then
+              { echo "All three are equal again."; echo; cat "$body"; } > "$body.close"
+              gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "$(cat "$body.close")"
+              echo "Closed #$number: all three equal" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            { echo "The daily pin watch (.github/workflows/pin-watch.yml, #6559) comments here while the client pin, soul's newest release, what the live site serves and soul's kit pin differ, and closes this issue when all three are equal. Move the pin with \`node v2/client/pin.mjs pin <x.y.z>\`, or give v2/client/release.json a \`\"hold\": \"<reason>\"\`."; echo; cat "$body"; } > "$body.new"
+            url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$body.new")
+            echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            [ "$state" = OPEN ] || gh issue reopen "$number" -R "$GITHUB_REPOSITORY"
+            gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body-file "$body"
+            echo "Commented on #$number" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -8,9 +8,9 @@ import { stationRulesEraV1Schema,stationRulesEraFactV1Schema,stationCommonsSourc
   initialStationPhysicalHeadV1,acceptStationPhysicalHeadV1,foldStationRulesEraV1,stationPhysicalHeadCoversTickV1,
   negotiateStationContractV1,stationHelloCapabilitiesV1Schema } from './station-era-v1.ts';
 
-// Real immutable physical payload; row numbers/epoch below are expressly codec
-// fixtures, not proof of an installed canonical station/physical transaction.
-const bytes=readFileSync(new URL('../../../apps/server/test/fixtures/commons-transition/journey.v1.json',import.meta.url));
+// Real immutable physical payload, recorded from the old server's commons transition (#6405);
+// row numbers/epoch below are expressly codec fixtures, not proof of an installed canonical station/physical transaction.
+const bytes=readFileSync(new URL('./fixtures/commons-journey.v1.json',import.meta.url));
 assert.equal(createHash('sha256').update(bytes).digest('hex'),'976943f31a14c8213bfdd83a7f1ece5e7dc306cc27c9319b5efc8c8d98079663');
 const native=JSON.parse(bytes.toString()),genesisId=hashOf('SYNTHETIC_ERA_CODEC_GENESIS');
 const station=stationEpochV1Schema.parse({contract:'station-epoch/1',worldId:native.worldId,genesisId,epoch:stationEpochId(native.worldId,genesisId),

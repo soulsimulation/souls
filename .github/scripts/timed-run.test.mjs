@@ -121,34 +121,23 @@ test('strays: other jobs\' temp dirs and npm debug logs are a warning; the measu
 // #1970
 const cap = (command, args = '') => parseInputs({ ...ENV, INPUT_REPEATS: '2', INPUT_COMMAND: command, INPUT_ARGS: args });
 
-test('the four capacity commands: their own allowlisted args (bare flags included), refused otherwise', () => {
+test('the eval load command: its own allowlisted args, refused otherwise; the old engine\'s capacity benches are gone', () => {
   assert.deepEqual(cap('eval-load', '--souls 6,12 --duration-sec 60 --card-sec 30').args, ['--souls', '6,12', '--duration-sec', '60', '--card-sec', '30']);
-  assert.deepEqual(cap('bench-client', '--arms n1,n100 --short --profile stress --raw-from 4').args, ['--arms', 'n1,n100', '--short', '--profile', 'stress', '--raw-from', '4']);
-  assert.deepEqual(cap('meetup', '--short --profile even').args, ['--short', '--profile', 'even']);
-  assert.deepEqual(cap('slopes-profile').args, []);
   for (const [c, a] of [['eval-load', '--souls 0'], ['eval-load', '--souls 501'], ['eval-load', '--raw-from 0'], ['eval-load', '--shape lumpy'], ['eval-load', '--souls 6,6'], ['eval-load', '--keep-data'], ['eval-load', '--server-root /x'],
-    ['eval-load', '--duration-sec 5'], ['eval-load', '--out /x'], ['bench-client', '--arms hostile'], ['bench-client', '--arms n0'], ['bench-client', '--profile x'],
-    ['bench-client', '--cpus 0-1'], ['bench-client', '--slice id'], ['bench-client', '--root /x'], ['bench-client', '--short --short'], ['bench-client', '--world-env A=1'],
-    ['meetup', '--profile slopes'], ['meetup', '--active-min 19'], ['meetup', '--browser'], ['meetup', '--qualifying-executor'], ['meetup', '--short x'],
-    ['slopes-profile', '--axis quiet'], ['slopes-profile', '--short']])
+    ['eval-load', '--duration-sec 5'], ['eval-load', '--out /x']])
     assert.throws(() => cap(c, a), /input args/, `${c} ${a}`);
+  for (const c of ['bench-client', 'meetup', 'slopes-profile', 'load', 'settled']) assert.throws(() => cap(c), /input command/, c);
 });
 
-test('command lines: each bench with its repeats, its own output dir under out and its ports; slopes is the walkers profile', () => {
+test('command lines: each bench with its repeats, its own output dir under out and its ports', () => {
   const o = { out: 'o', port: 30000 };
   assert.deepEqual(commandLine(cap('eval-load', '--souls 6'), o), ['tools/playtest/eval/soul-eval.mjs', 'load', '--repeats', '2', '--out', join('o', 'eval-load'), '--port', '30000', '--keep-data', '--souls', '6']);
-  assert.deepEqual(commandLine(cap('bench-client', '--arms n6 --short'), o), ['tools/bench/capacity/bench.mjs', '--load', 'client', '--via-launcher', '--repeats', '2', '--out', join('o', 'bench'), '--port', '30000', '--child-range', '30001-30002', '--arms', 'n6', '--short']);
-  assert.deepEqual(commandLine(cap('meetup', '--profile even'), o), ['tools/bench/capacity/meetup/meetup.mjs', '--repeats', '2', '--out', join('o', 'meetup'), '--port', '30000', '--range', '30001-30030', '--profile', 'even']);
-  assert.deepEqual(commandLine(cap('slopes-profile'), o), ['tools/bench/capacity/slopes/slopes.mjs', '--axis', 'walkers', '--cpu-prof', '--repeats', '2', '--out', join('o', 'slopes'), '--port', '30000']);
-  assert.deepEqual(SPLIT, ['eval-load', 'bench-client', 'meetup', 'slopes-profile', 'viewers', 'page']);
+  assert.deepEqual(SPLIT, ['eval-load', 'viewers', 'page']);
 });
 
 test('stage, each capacity command: its own files only, scrubbed; a Soul token anywhere under out refuses the upload', () => {
   const layouts = {
     'eval-load': [['eval-load/load-result.json', 'eval-load/LOAD.md', 'eval-load.log'], ['eval-load/n6-r1/trace/s0.jsonl', 'eval-load/n6-r1/server/data/sim.db'], 'eval-load/n6-r1/souls/s0'],
-    'bench-client': [['bench/receipt.json', 'bench/REPORT.md', 'bench/n6-r1/result.json', 'bench-client.log'], ['bench/n6-r1/commands.jsonl', 'bench/n6-r1/world.log', 'bench/bench.log'], 'bench/n6-r1/souls/s0'],
-    meetup: [['meetup/summary.json', 'meetup/VERDICT.md', 'meetup/even-r1/receipt.json', 'meetup/even-r1/result.json', 'meetup/even-r1/REPORT.md', 'meetup.log'], ['meetup/even-r1/ops.jsonl', 'meetup/even-r1/samples.jsonl', 'meetup/meetup.log'], 'meetup/even-r1/souls/s0'],
-    'slopes-profile': [['slopes/receipt.json', 'slopes/results.json', 'slopes/REPORT.md', 'slopes/walk0-r1/result.json', 'slopes-profile.log'], ['slopes/walk0-r1/calls.jsonl', 'slopes/walk0-r1/profile-walk.cpuprofile', 'slopes/walk0-r1/tick-spans.jsonl'], 'slopes/walk0-r1/souls/s0'],
   };
   const sw = { paths: [['/srv/runner-x/_work', '<runner-work>']], names: [['buildbox', '<host>']] };
   for (const [command, [pub, keep, soul]] of Object.entries(layouts)) {
@@ -203,14 +192,13 @@ test('core plan (#2507): cores is accepted for the split commands, validated, re
 });
 
 const CNT_WIDE = { INPUT_REF: 'agent/1367-x', INPUT_COMMAND: 'counted', INPUT_REPEATS: '1', INPUT_ARGS: '--scenario stair-foot', INPUT_BASE: 'main', INPUT_CELL: 'cand-1', INPUT_CORES: '' };
-test('wide runner (D5): souls-wide takes the split commands with a core plan and settled; 5,000 and 10,000 viewers run there only', () => {
+test('wide runner (D5): souls-wide takes the split commands with a core plan; 5,000 and 10,000 viewers run there only', () => {
   const W = { ...ENV, INPUT_RUNNER: 'souls-wide', INPUT_CORES: 'world=6,launcher=1' };
   assert.deepEqual(parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_ARGS: '--viewers 5000,10000' }), { ref: 'main', command: 'viewers', repeats: 1, args: ['--viewers', '5000,10000'], cores: { world: 6, launcher: 1 }, runner: 'souls-wide' });
   assert.equal(parseInputs({ ...W, INPUT_COMMAND: 'eval-load', INPUT_ARGS: '--souls 500 --raw-from 20' }).runner, 'souls-wide');
-  assert.equal(parseInputs({ ...W, INPUT_COMMAND: 'settled', INPUT_CORES: '' }).runner, 'souls-wide', 'settled is not split: no plan');
-  assert.deepEqual(WIDE, [...SPLIT, 'settled']);
-  for (const command of ['walk', 'eval-scripted', 'load', 'clip'])
-    assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: command, INPUT_CORES: '' }), /input runner="souls-wide": souls-wide runs eval-load, .*viewers, page, settled only/, command);
+  assert.deepEqual(WIDE, SPLIT);
+  for (const command of ['walk', 'eval-scripted', 'clip'])
+    assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: command, INPUT_CORES: '' }), /input runner="souls-wide": souls-wide runs eval-load, viewers, page only/, command);
   assert.throws(() => parseInputs({ ...W, ...CNT_WIDE }), /input runner="souls-wide"/, 'counted');
   assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_CORES: '' }), /input cores="": souls-wide needs a core plan/);
   for (const v of ['5000', '200,10000']) {
@@ -262,7 +250,7 @@ test('counted: one cell per job, base-k on the base branch and cand-k on the ref
     ['INPUT_ARGS', ''], ['INPUT_ARGS', '--scenario nowhere'], ['INPUT_ARGS', '--scenario stair-foot --loop-sec 5'], ['INPUT_ARGS', '--scenario stair-foot --port 1'], ['INPUT_RUNNER', 'ubuntu-latest']])
     assert.throws(() => parseInputs({ ...CNT, [k]: v }), /^Error: input /, `${k}=${v}`);
   assert.equal(parseInputs({ ...CNT, INPUT_RUNNER: '' }).runner, 'souls-timed');
-  for (const command of ['walk', 'eval-scripted', 'eval-load', 'bench-client', 'meetup', 'slopes-profile'])
+  for (const command of ['walk', 'eval-scripted', 'eval-load', 'viewers'])
     assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: command, INPUT_RUNNER: 'hosted' }), /input runner="hosted": .* souls-timed only/, command);
   assert.equal(target(parseInputs(ENV)), 'refs/heads/main');
 });

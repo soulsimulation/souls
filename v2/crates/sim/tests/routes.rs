@@ -1055,3 +1055,56 @@ fn a_walk_from_the_first_aim_to_the_second_stays_on_its_piece() {
         "the walk from the first aim to the second is straight on its piece"
     );
 }
+
+/// #6717: the coarse search weighs the start's leg to a portal of its piece, and a portal's leg to the goal on the
+/// goal's piece, by the line inside the piece, never straight through what stands on it. A pond across the edge
+/// z = 16 m leaves two stretches of that edge open, west and east of it; it reaches 14.5 m into the square south of
+/// the edge and 4 m into the one north of it. From the south square's west side to the north square's east side, the
+/// way is west across the edge and round the pond's north end (about 18 m), not round its far south end and back up
+/// the east side (about 37 m), which straight legs measured the shorter (12.2 m to the east stretch, then 1 m); and
+/// the same way back, where the goal's leg decides.
+#[test]
+fn the_start_and_goal_legs_go_round_what_stands_on_their_piece() {
+    let tile = |tx: i64, tz: i64| {
+        format!(
+            r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let pond = r#"{"id": "pond", "kind": "pond", "level": 0, "name": "a pond", "of": "water",
+        "polygon": [[4000, 1500], [12000, 1500], [12000, 20000], [4000, 20000]]}"#;
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [{pond}], "bake": {{}},
+          "byRef": {{}}, "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
+        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+    );
+    let im = import_eden::load(&text).expect("the world loads");
+    let ground = im.nodes["ground"];
+    let mut map = Map::build(&im.tree, ground, &version_of).expect("the map");
+    let spot = |map: &Map, p: [i64; 2]| {
+        map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+            .expect("on the open ground")
+    };
+    // There and back: the start's leg decides the way there, the goal's leg the way back.
+    for (a, b) in [
+        ([2_000, 14_000], [14_000, 17_000]),
+        ([14_000, 17_000], [2_000, 14_000]),
+    ] {
+        let (from, to) = (spot(&map, a), spot(&map, b));
+        let r = map.route(&im.tree, from, to, DRY).expect("a route");
+        let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
+        println!(
+            "{a:?} to {b:?}: length {} mm, walked {} mm, aims {aims:?}",
+            r.length,
+            map.walked(&r, from, to)
+        );
+        assert!(
+            aims.iter().any(|p| p[1] == 16_000 && p[0] < 4_000),
+            "{a:?} to {b:?} crosses z = 16 m west of the pond, not east of it: {aims:?}"
+        );
+        assert!(
+            r.length < 25_000,
+            "{a:?} to {b:?} goes round the pond's near end: {} mm",
+            r.length
+        );
+    }
+}

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { boot, addSoul, follow, stop, ROOT } from './lib.mjs';
 import { scratchDir } from '../../lib/paths.mjs';
-const { chromium } = createRequire(`${ROOT}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${ROOT}/apps/web/package.json`)('@playwright/test');
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../god-skill/lib/chrome-lease.mjs');
 const out = scratchDir('t3-mars-shots'); mkdirSync(out, { recursive: true });
 const ctx = await boot({ port: 5865, template: scratchDir('mars/mars-two-82.json'), out: scratchDir('mars/rot/shot-82') });

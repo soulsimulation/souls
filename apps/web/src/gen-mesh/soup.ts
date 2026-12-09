@@ -190,11 +190,15 @@ function clipRect(poly: [number, number][], x0: number, z0: number, x1: number, 
  * `color(x, z, edge)` gives the vertex colour (edge = distance to the outline, for soft borders).
  */
 export function drapeArea(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB) {
+  for (const _ of drapeAreaSteps(s, poly, cell, sample, lift, color)) { /* every row now */ }
+}
+/** #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task). */
+export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB): Generator<void> {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
   const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
   const C = (x: number, z: number) => color(x, z, distEdge(x, z, poly));
-  for (let gz = Math.floor(z0 / cell) * cell; gz < z1; gz += cell) for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) {
+  for (let gz = Math.floor(z0 / cell) * cell; gz < z1; gz += cell) { if (gz !== Math.floor(z0 / cell) * cell) yield; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) {
     const cx = gx + cell / 2, cz = gz + cell / 2;
     const corners: [number, number][] = [[gx, gz], [gx + cell, gz], [gx + cell, gz + cell], [gx, gz + cell]];
     const allIn = corners.every(([x, z]) => inPoly(x, z, poly)) && distEdge(cx, cz, poly) > cell * 0.72;
@@ -207,6 +211,6 @@ export function drapeArea(s: Soup, poly: [number, number][], cell: number, sampl
       const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
       if (ny >= 0) s.tri(A, B, Cc, [C(a[0], a[1]), C(b[0], b[1]), C(c[0], c[1])]); else s.tri(A, Cc, B, [C(a[0], a[1]), C(c[0], c[1]), C(b[0], b[1])]);
     }
-  }
+  } }
 }
 export { inPoly, distEdge };

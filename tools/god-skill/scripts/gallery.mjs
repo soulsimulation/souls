@@ -110,7 +110,7 @@ if (has('world') && base) {
 }
 
 // ---- the contact sheet: bundle the studio page with every mesh half and render the defs in it
-const { chromium } = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const esbuild = await import(pathToFileURL(resolve(realpathSync(resolve(root, 'apps/web/node_modules/vite')), '../esbuild/lib/main.js')).href);
 const meshDir = resolve(root, 'apps/web/src/gen-mesh'), meshFiles = [];
 const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f.endsWith('.mesh.ts')) meshFiles.push(p); } };

@@ -61,7 +61,7 @@ let keeper, A, B;
 before(async () => {
   A = release('a'); B = release('b', { loadMs: LOAD_MS });
   point(A);
-  keeper = spawn(process.execPath, [join(A, 'tools/world-launcher/keeper.mjs'), '--link', link, '--port', String(PORT), '--range', RANGE, '--data', data, '--base', '/worlds', '--eager', '0'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  keeper = spawn(process.execPath, [join(A, 'tools/world-launcher/keeper.mjs'), '--link', link, '--port', String(PORT), '--range', RANGE, '--data', data, '--base', '/worlds', '--eager', '0', '--old-engine'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; keeper.stdout.on('data', (d) => { logs += d; }); keeper.stderr.on('data', (d) => { logs += d; }); keeper.logs = () => logs;
   for (let i = 0; i < 100; i++) { try { if ((await api('/__sim/healthz')).ok) break; } catch { /* starting */ } await sleep(100); }
   for (const name of ['One', 'Two']) assert.equal((await api('/__sim/worlds', { method: 'POST', body: JSON.stringify({ name }) })).status, 201);
@@ -166,7 +166,7 @@ os.set_inheritable(3, True)
 while not os.path.exists(sys.argv[1]):
     p = subprocess.Popen(sys.argv[3:], pass_fds=(3,), env={**os.environ, 'LISTEN_FDS': '1'})
     open(sys.argv[2], 'w').write(str(p.pid)); p.wait(); time.sleep(0.05)
-`, stopFile, pidFile, process.execPath, join(A, 'tools/world-launcher/keeper.mjs'), '--link', A, '--port', String(P), '--range', `${P + 1}-${P + 2}`, '--data', sdata, '--base', '/worlds', '--eager', '0'], { stdio: ['ignore', 'pipe', 'pipe'] });
+`, stopFile, pidFile, process.execPath, join(A, 'tools/world-launcher/keeper.mjs'), '--link', A, '--port', String(P), '--range', `${P + 1}-${P + 2}`, '--data', sdata, '--base', '/worlds', '--eager', '0', '--old-engine'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; holder.stdout.on('data', (d) => { logs += d; }); holder.stderr.on('data', (d) => { logs += d; });
   const get = (ms = 15_000) => fetch(`http://127.0.0.1:${P}/worlds/__sim/healthz`, { signal: AbortSignal.timeout(ms) });   // queued requests wait; startup polls do not
   const keeperPid = () => { try { return Number(readFileSync(pidFile, 'utf8')); } catch { return 0; } };
