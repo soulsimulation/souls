@@ -6187,16 +6187,17 @@ impl Engine {
         Some(dx * dx + dz * dz <= i128::from(length + GOAL_NEAR).pow(2))
     }
 
-    /// #7181: where crew walk `intent` of `body` (on `node`, to `goal`, µm) goes, when it leads a lifted load and an
-    /// end carrier's straight way from where it stands to its place in the crew where the walk ends is not ground it may
-    /// stand on (it passes a body's room round a post beside where the part goes, say). Both ends then go the same
+    /// #7181: where crew walk `intent` of `body` (on `node`, to `goal`, µm) goes, when it leads a lifted load and the
+    /// last metre ([`BEYOND_NEAR`]) of an end carrier's straight way to its place in the crew where the walk ends is not
+    /// ground it may stand on (it passes a body's room round a post beside where the part goes, say). Both ends then go the same
     /// distance beyond their places, each on its own line from its hold, the least at which each one's straight way
     /// there is ground and it reaches its hold ([`crate::assembly::step_beyond`], as a set-in's carrier is stepped): the
     /// crew's node, between its ends, still goes where the walk takes it. Each end is judged with the crew where the walk
     /// ends: its node moved as `body`'s walk moves it, not turned. How far is kept for the walk ([`Led::out`]), so every
     /// carrier keeps its place from it; the walk's own goal, beyond its place, is returned. None leaves the walk as it
     /// was asked: one that turns its crew (its heading named, not asked here), leads no lifted load, or whose ends walk
-    /// to their places where they may, or not within reach beyond them either.
+    /// to their places where they may, or not within reach beyond them either. When `body` is a side carrier, its own
+    /// goal is left as asked (None) while both ends still go beyond their places on its walk.
     #[allow(clippy::too_many_arguments)]
     pub fn crew_walk_goal(
         &mut self,
@@ -6210,6 +6211,10 @@ impl Engine {
         goal: Vec3,
     ) -> Option<Vec3> {
         let a = *self.marked.get(&intent)?;
+        // A walk that turns its crew (to a pose of its lift's way, say) is judged where it turns, not here.
+        if self.turn_of(a, body, Some((node, goal)), None).is_some() {
+            return None;
+        }
         let carry = self
             .carries
             .get(&a)
@@ -6229,8 +6234,20 @@ impl Engine {
         // `least`) whose straight way from where it stands is ground and from which it reaches its hold.
         let beyond = |e: &crate::assembly::Carrier, least: i64| -> Option<(i64, Vec3)> {
             let place = Vec3::new(e.feet.x - at.x + to.x, e.feet.y, e.feet.z - at.z + to.z);
-            // Its straight way, as a set-in's carrier's is judged: a way bent round a body's room bends the node.
-            let ground = |p: Vec3| way_is_ground(c, town, node, e.body, e.feet, p);
+            // Its straight way, as a set-in's carrier's is judged (a way bent round a body's room bends the node), over
+            // its last [`BEYOND_NEAR`]: what it passes farther back is the walk's own way round.
+            let ground = |p: Vec3| {
+                let from = apart(e.feet, p);
+                let near = if from > BEYOND_NEAR {
+                    let t = |u: i64, v: i64| {
+                        v + (i128::from(u - v) * i128::from(BEYOND_NEAR) / i128::from(from)) as i64
+                    };
+                    Vec3::new(t(e.feet.x, p.x), p.y, t(e.feet.z, p.z))
+                } else {
+                    e.feet
+                };
+                way_is_ground(c, town, node, e.body, near, p)
+            };
             if least == 0 && ground(place) {
                 return Some((0, place));
             }
@@ -6943,6 +6960,10 @@ pub const HELD_SLACK: i64 = 100_000;
 /// How near two ends' distances beyond their places are taken as one, µm (#7181, [`Engine::crew_walk_goal`]): half
 /// the step [`crate::assembly::step_beyond`] tries points at.
 const STEP_EVEN: i64 = 5_000;
+/// How much of an end's straight way to its place where a crew walk ends is judged for whether it goes beyond its
+/// place, µm (#7181, [`Engine::crew_walk_goal`]): its last metre, beside where the part goes; what it passes before
+/// that is its walk's own way round.
+const BEYOND_NEAR: i64 = 1_000_000;
 /// How far ahead a led carry's carriers are looked for a seated part they are about to walk into (#5571): 0.1 s of
 /// their walk, two ticks at 20 a second, so a walk at any pace a crew walks is stopped while every body is clear.
 pub const SEATED_AHEAD: Micros = 100_000;
