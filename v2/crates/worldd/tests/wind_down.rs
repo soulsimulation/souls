@@ -376,7 +376,7 @@ mod served {
     /// ground, asleep, each the world's record. Its agent comes back and walks: the world writes it awake, and the walk
     /// runs. `EDEN_FACTS=<facts> cargo test --release -p worldd --test wind_down -- --ignored --nocapture`.
     #[test]
-    #[ignore = "fails: #7125, a 70 m jump in one row (Eden 2026 facts file, a built worldd)"]
+    #[ignore = "needs Eden's facts file (EDEN_FACTS) and a built worldd"]
     fn b16_served_eden_winds_down_a_soul_whose_agent_went_and_wakes_it_on_return() {
         let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
         let dir: PathBuf = std::env::temp_dir().join(format!("b16-{}", std::process::id()));
@@ -539,17 +539,30 @@ mod served {
         }
         assert_eq!(last.3, ground, "asleep on the open ground");
         assert!(last.4, "lying");
-        // Every step of the way was a walk's: no row jumps more than a walk could go between ticks (no teleport).
-        for w in rows.windows(2) {
-            let (dt, d) = (
-                w[1].0 - w[0].0,
-                ((w[1].1 - w[0].1) as f64).hypot((w[1].2 - w[0].2) as f64),
-            );
-            assert!(
-                d <= 2.0 * 1.4 * dt.max(50_000) as f64 + 50_000.0,
-                "a jump of {d} µm in {dt} µs"
-            );
+        // Every step of the way was a walk's: no row jumps more than a walk could go between ticks (no teleport). A row's
+        // x and z are in its frame node's frame, and a walk onto a deck and off it changes frame (#7125: (67.5, -15.3) on
+        // the ground, then (-0.2, 2.0) on the deck, is one step, not a 70 m jump). So each row is measured against the
+        // last row in the same frame, the time between them giving the reach: a walk across another frame and back is
+        // held to how far it could go in that time.
+        let mut last: Vec<(Id, (i64, i64, i64))> = Vec::new();
+        for &(t, x, z, frame, _) in &rows {
+            match last.iter_mut().find(|(f, _)| *f == frame) {
+                Some((_, before)) => {
+                    let (dt, d) = (
+                        t - before.0,
+                        ((x - before.1) as f64).hypot((z - before.2) as f64),
+                    );
+                    assert!(
+                        d <= 2.0 * 1.4 * dt.max(50_000) as f64 + 50_000.0,
+                        "a jump of {d} µm in {dt} µs in one frame"
+                    );
+                    *before = (t, x, z);
+                }
+                None => last.push((frame, (t, x, z))),
+            }
         }
+        let changes = rows.windows(2).filter(|w| w[0].3 != w[1].3).count();
+        say(&format!("changes of frame on the way: {changes}"));
         // A4: asleep, it writes no row and no record for 10 s.
         let before = read_log(&dir).len();
         std::thread::sleep(Duration::from_secs(10));
