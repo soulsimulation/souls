@@ -451,7 +451,7 @@ pub fn judge_made(
     moving: Option<&[sim::edit::safety::Who]>,
 ) -> Judged {
     let Some(now) = now else {
-        return Judged::Plan(MakePlan::Refused(name("intent.no-body")));
+        return Judged::Plan(MakePlan::Refused(name("intent.no-body"), NO_BODY.into()));
     };
     let (a, b) = (asked.position, now.position);
     let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
@@ -459,7 +459,7 @@ pub fn judge_made(
     if now.frame != asked.frame || dx * dx + dz * dz > tol * tol {
         return match again {
             false => Judged::Again(now),
-            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"))),
+            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"), MOVED_OFF.into())),
         };
     }
     let placed = checked.and_then(|c| {
@@ -482,9 +482,17 @@ pub fn judge_made(
                 })
                 .collect(),
         ),
-        Err(r) => MakePlan::Refused(Name::new(r.name).unwrap_or_else(|| name("setdown.no-room"))),
+        Err(r) => MakePlan::Refused(
+            Name::new(r.name).unwrap_or_else(|| name("setdown.no-room")),
+            r.detail,
+        ),
     })
 }
+
+/// A make plan's words when the body is not in the world's view (#7192).
+const NO_BODY: &str = "the body is not where the world sees bodies now; try again once it stands";
+/// A make plan's words when the body moved off where its things were planned, twice (#7192).
+const MOVED_OFF: &str = "the body moved off where its things were planned; try again standing still";
 
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
@@ -1195,7 +1203,7 @@ impl Geometry for Sight<'_> {
     /// thread ([`Acts::make_asks`]); the answer, judged at a later tick ([`Acts::tick`]), is handed to the next ask.
     fn plan_makes(&self, body: Id, step: usize, kinds: &[Name]) -> MakePlan {
         if self.split.is_none() {
-            return MakePlan::Refused(name("setdown.no-ground"));
+            return MakePlan::Refused(name("setdown.no-ground"), String::new());
         }
         let Some(&(intent, stage, _)) = self.context.get(&body) else {
             return MakePlan::Pending;
@@ -1215,7 +1223,7 @@ impl Geometry for Sight<'_> {
             return MakePlan::Pending;
         }
         let Some(me) = self.bodies.get(&body) else {
-            return MakePlan::Refused(name("intent.no-body"));
+            return MakePlan::Refused(name("intent.no-body"), NO_BODY.into());
         };
         makes.asked.insert(
             key,

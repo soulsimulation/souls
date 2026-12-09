@@ -599,6 +599,7 @@ fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
             runner.wake(&mut host, Woke::Start),
             Next::End(n) if n.as_str() == how
         ));
-        assert_eq!(runner.words(), Some(words));
+        assert_eq!(runner.words(&Name::new(how).unwrap()), Some(words));
+        assert_eq!(runner.words(&Name::new("timer-refused").unwrap()), None);
     }
 }

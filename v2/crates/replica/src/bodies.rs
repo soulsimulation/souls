@@ -248,7 +248,10 @@ impl Body {
                 } else {
                     refuse(
                         why,
-                        format!("{what} by {} (instance {m}); {HELD_TRY}", i.shape.name.as_str()),
+                        format!(
+                            "{what} by {} (instance {m}); {HELD_TRY}",
+                            i.shape.name.as_str()
+                        ),
                     )
                 }
             };

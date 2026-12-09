@@ -2177,8 +2177,8 @@ pub struct Runner {
     makes: Vec<Name>,
     /// Their places, once the world has planned them; taken by the world as it writes the effects.
     places: Option<Vec<replica::host::Made>>,
-    /// The words of the world's refusal the run ended by, when its plan said why (#7192, [`Runner::words`]).
-    words: Option<String>,
+    /// The world's refusal the run ended by and its words, when its plan said why (#7192, [`Runner::words`]).
+    words: Option<(Name, String)>,
 }
 
 impl Runner {
@@ -2317,13 +2317,17 @@ impl Runner {
 
     /// Ends the run `how`, with the words the world refused it with (why, and what would work), for its act's answer.
     fn end_saying(&mut self, host: &mut dyn Host, how: Name, words: String) -> Next {
-        self.words = Some(words);
+        self.words = Some((how.clone(), words));
         self.end(host, how)
     }
 
-    /// The words the run ended with, when the world's plan refused it with them (#7192: `souls:no-way`'s why).
-    pub fn words(&self) -> Option<&str> {
-        self.words.as_deref()
+    /// The words the run ended with, when it ended `how` because the world's plan refused it with them (#7192:
+    /// `souls:no-way`'s why). An end by any other name has none.
+    pub fn words(&self, how: &Name) -> Option<&str> {
+        self.words
+            .as_ref()
+            .filter(|(n, _)| n == how)
+            .map(|(_, w)| w.as_str())
     }
 
     /// Starts step `self.at`, or ends the run `done` past the last.
@@ -2350,9 +2354,9 @@ impl Runner {
                             self.planning = true;
                             return Next::Planning;
                         }
-                        replica::host::MakePlan::Refused(why) => {
+                        replica::host::MakePlan::Refused(why, words) => {
                             self.planning = false;
-                            return self.end(host, why);
+                            return self.end_saying(host, why, words);
                         }
                         replica::host::MakePlan::Places(p) => self.places = Some(p),
                     }

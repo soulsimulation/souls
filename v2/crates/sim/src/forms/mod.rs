@@ -3021,12 +3021,7 @@ impl Forms {
             .filter(|(r, n, _)| *r == run && *n == how)
             .map(|(.., why)| why)
             .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
-            .or_else(|| {
-                fr.runner
-                    .words()
-                    .filter(|_| how.as_str() != "done")
-                    .map(str::to_owned)
-            });
+            .or_else(|| fr.runner.words(&how).map(str::to_owned));
         self.ended.push(Ended {
             run,
             body: fr.body,

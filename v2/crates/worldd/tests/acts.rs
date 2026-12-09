@@ -795,7 +795,7 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
         .collect()
 }
 
-/// #7192: a sofa of two seats 5 m west of the first walker, facing it, each seat 450 mm up with its front 640 mm ahead.
+/// #7192: a sofa of two seats 5 m west of the first walker, facing +z, each seat 450 mm up with its front 640 mm ahead.
 fn sofa() -> Id {
     id(70)
 }
