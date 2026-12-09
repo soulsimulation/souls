@@ -89,8 +89,9 @@ test('launcher-fast files: measured under 10 s, the three named, and what the ch
 
 test('A3: the release tools, v2\'s release and proxy tools and the release workflows run ops-tools (#6362)', () => {
   for (const f of ['tools/release/post-check.mjs', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/proxy/routes.mjs', 'tools/ci/setup-runners.sh',
-    '.github/workflows/release.yml', '.github/workflows/release-v2.yml']) assert.ok(names([f]).includes('ops-tools'), f);
+    '.github/workflows/release.yml', '.github/workflows/release-v2.yml', 'tools/kit/pack.mjs', '.github/workflows/kit.yml']) assert.ok(names([f]).includes('ops-tools'), f);
   assert.deepEqual(outputsFor(['tools/release/post-check.mjs']).matrix.map(j => j.name), ['ops-tools']);
+  for (const f of ['v2/tools/ops/install.sh', 'v2/tools/ops/units/souls-mcp.service']) assert.ok(names([f]).includes('ops-tools'), f);   // the connector (0.159)
   for (const f of ['tools/releases/x.mjs', 'v2/tools/ops/other/x.sh', 'apps/web/src/main.ts']) assert.ok(!names([f]).includes('ops-tools'), f);
   // the case block runs every test file under the paths that select it
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
@@ -223,8 +224,9 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
 });
 
 test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; the pick-up\'s own files add it', () => {
-  assert.deepEqual(names(['v2/client/release.json']), ['pickup']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']), ['pickup']);
+  // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup']);
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
@@ -809,6 +811,7 @@ test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side
     'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
     'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
+  assert.match(job, /select\(\.status != "removed"\)/, 'a deleted file is not client work (#7362)');
   assert.equal(job.match(/::error/g).length, 1, 'one line');
   assert.match(job, /::error[^\n]*soulsimulation\/soul/);
   assert.doesNotMatch(job, /label/i, 'by path, with no label');

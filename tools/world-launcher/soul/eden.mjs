@@ -3499,10 +3499,11 @@ function decide(input       )          {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
-      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it
-      // (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
+      // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
+      // #7272): it is where it is.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && typeof def.posture === 'string' && seatsOnce(form) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix             = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -3688,10 +3689,10 @@ function decide(input       )          {
       }
       if (n.after_moves === true) {
         for (const e of (form.effects ?? []).filter((x) => x && x.change === 'transfer')) {
-          const m = measure(kinds, nodes, act.this, args, e);
+          const m = measure(kinds, nodes, act.this, args, e, state.now_us);
           if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
           if (m.from === act.this && fields.includes(m.field)) total -= m.moved;
-          if (m.into === act.this && fields.includes(m.intoField)) total += m.moved;
+          if (m.into === act.this && fields.includes(m.intoField)) total += m.moved * m.scale;
         }
       }
       const wanted                          = {};
@@ -3780,7 +3781,7 @@ function decide(input       )          {
     const transfers = (form .effects ?? []).filter((e) => e && e.change === 'transfer');
     if (!transfers.length) return { ok: false, no: bad(i, 'no_transfer') };
     for (const e of transfers) {
-      const m = measure(kinds, nodes, act.this, args, e);
+      const m = measure(kinds, nodes, act.this, args, e, state.now_us);
       if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
       for (const [node, def] of [[m.from, m.fromDef], [m.into, m.intoDef]]         ) {
         if (!sees(audienceOf(kinds[nodes[node]?.kind ?? ''], m.field, def))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node, field: m.field, read } };
@@ -3920,6 +3921,29 @@ function crossing(def        , stored         , level                           
 }
 // timed:end
 
+/** The step by which `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step, when that
+ *  is a sit or a lie (worldd `seats_once`, #7193); else null. */
+function seatsOnce(form                  )                {
+  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
+ *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
+ *  step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+ *  `posture` field (`sit`, `lie` or `stand`, as the world states its stance there), or, with none, the slot's own
+ *  posture (D8). A body held standing is never already seated or laid. A seat held in another posture is not the
+ *  act's own, so the pick goes on to a free one, as the world's does. The world admits that act (its needs are met)
+ *  and then refuses its walk to another seat of the same thing at run time, `resource-held`, because the body's hold
+ *  on the seat it is in keeps its legs; these rules read needs, not the world's holds, so they answer yes there. With
+ *  no seat free they refuse `slot_taken` (need -1), their name for the world's `place.none-free` (#3802). */
+function heldAsAsked(form                  , def                                  , body                  )          {
+  const step = seatsOnce(form);
+  if (step === null || typeof def?.posture !== 'string') return false;
+  const held = typeof body?.fields?.posture === 'string' ? body.fields.posture : def.posture;
+  return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
+}
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -3936,12 +3960,6 @@ const WHO = Object.freeze(['anyone', 'holder', 'world', 'link']);
                                                                                    
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
-/** Whether `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so
- *  a body already in the slot it takes is where it would be (worldd `seats_once`, #7193). */
-function seatsOnce(form                  )          {
-  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
-  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie');
-}
 
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
  *  takes, or that an effect reparents the actor into (worldd `selects_body_slot`, #3802). */
@@ -3973,7 +3991,7 @@ function chosenSlots(kinds                       , act              , state     
     // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
     const own = Object.keys(entry.slots ?? {}).find((name) => {
       const d = entry.slots [name], list = self.slots?.[name];
-      return seatsOnce(form) && d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+      return heldAsAsked(form, d, actor) && d.admits === 'body' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
     });
     if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
@@ -4185,14 +4203,31 @@ function resolve(ref         , args                         )                {
                 
                                                      
                 
+                                                                                                               
+                
+                                                                                  
+                      
   
+
+/** A source unit, and the finer units of the same quantity it may land in, with how many of each make one of it. */
+const FINER                                                             = Object.freeze({ g: Object.freeze({ mg: 1000 }) });
+
+/** How many of unit `into` make one of unit `from`: 1 for one unit, a whole number into a finer one, else null. */
+function scaleOf(from         , into         )                {
+  if (from === into) return 1;
+  return typeof from === 'string' && typeof into === 'string' && has(FINER, from) && has(FINER[from], into) ? FINER[from][into] : null;
+}
 
 /**
  * The amount a `transfer` effect moves: the least of what it asks (a whole number, an argument, or `"room"`, the
- * target's room up to its field's `max`) and what the source has above its `min`. Both ends are int fields of one name and unit; amounts are whole and
- * never negative. Shared by the `room` need and by effects.ts, so both work out one number.
+ * target's room up to its field's `max`) and what the source has above its `min`. The source is an int field; the
+ * target an int field or a timed one (#7264: a can poured into a planter whose water dries), settled at `now_us`.
+ * Their units are one, or the target's is a finer unit of the same quantity (`FINER`: grams into milligrams), and the
+ * target gains `moved x scale`. Amounts are whole and never negative; `moved`, `asked` and `room` are in the source's
+ * unit (the room rounded down), `has` in the target's. Shared by the `room` need and by effects.ts, so both work out
+ * one number.
  */
-function measure(kinds                       , nodes                      , self        , args                         , e        )                                                             {
+function measure(kinds                       , nodes                      , self        , args                         , e        , now_us          )                                                             {
   const end = (ref         ) => (ref === 'this' ? self : resolve(ref, args));
   const from = end(e.from), into = end(e.into), field = typeof e.field === 'string' ? e.field : '';
   const intoField = typeof e.into_field === 'string' ? e.into_field : field;
@@ -4200,24 +4235,35 @@ function measure(kinds                       , nodes                      , self
   if (!from || !into || (from === into) === (intoField === field)) return { bad: 'malformed_transfer', detail: { from, into } };
   const defs             = [];
   const values           = [];
+  let rate                = null;
   for (const [id, name] of [[from, field], [into, intoField]]) {
     const node = has(nodes, id) ? nodes[id] : undefined;
     const entry = node?.kind && has(kinds, node.kind) ? kinds[node.kind] : undefined;
     const def = entry && has(entry.state, name) ? entry.state [name] : undefined;
-    if (!node || !def || def.type !== 'int') return { bad: 'no_such_field', detail: { node: id, field: name } };
-    const value = has(node.fields, name) ? node.fields [name] : def.default;
+    // The target alone may be timed: its value now, and the rate it keeps after the transfer.
+    const timed = id === into && name === intoField && def?.type === 'timed';
+    if (!node || !def || (def.type !== 'int' && !timed)) return { bad: 'no_such_field', detail: { node: id, field: name } };
+    const stored = has(node.fields, name) ? node.fields [name] : def.default;
+    let value          = stored;
+    if (timed) {
+      const now = valueAt(def, stored, now_us);
+      if (typeof now === 'object') return { bad: now.bad, detail: { node: id, field: name } };
+      value = now;
+      rate = Number((stored                  ).per_s);
+    }
     if (!whole(value) || value < 0) return { bad: 'not_whole_number', detail: { node: id, field: name } };
     defs.push(def);
     values.push(value);
   }
   const [fromDef, intoDef] = defs;
   const [there, held] = values;
-  if (fromDef.unit !== intoDef.unit) return { bad: 'units_differ', detail: { field } };
-  // The target's room is up to its field's `max`; the source gives down to its `min` (0 if none).
+  const scale = scaleOf(fromDef.unit, intoDef.unit);
+  if (scale === null) return { bad: 'units_differ', detail: { field } };
+  // The target's room is up to its field's `max`, in the source's unit; the source gives down to its `min` (0 if none).
   let room                = null;
   if (has(intoDef, 'max')) {
     if (!whole(intoDef.max) || intoDef.max < held) return { bad: 'over_capacity', detail: { node: into, field: intoField } };
-    room = intoDef.max - held;
+    room = Math.floor((intoDef.max - held) / scale);
   }
   const floor = has(fromDef, 'min') ? fromDef.min : 0;
   if (!whole(floor) || floor < 0) return { bad: 'not_whole_number', detail: { node: from, field } };
@@ -4227,9 +4273,9 @@ function measure(kinds                       , nodes                      , self
     want = room;
   } else if (e.amount && typeof e.amount === 'object' && has(e.amount, 'arg')) want = args[(e.amount                   ).arg];
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
-  return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want };
+  return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want, scale, rate };
 }
-return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, WHO, seatsOnce, chosenSlots, HERE_REACH_MM, selectThing, whoMay, measure };
+return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, heldAsAsked, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
 })();
 // </inline rules.ts>
 // <inline can-i.mjs> generated by inline.mjs: edit can-i.mjs, not this block
@@ -5136,7 +5182,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.10";
+const VERSION = "2.36.12";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

@@ -559,6 +559,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
+    /// through their frames, [`Controller::crossers`]).
+    crossing: BTreeSet<Id>,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
@@ -786,6 +789,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.crossing.remove(&body);
         let was = self
             .bodies
             .remove(&body)
@@ -1094,6 +1098,8 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718): another handed out of its seat this tick sees it there.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1174,6 +1180,7 @@ impl Controller {
         s.track_activity = None;
         if across {
             self.near.remove_body(body);
+            self.crossing.insert(body);
         }
         Ok(())
     }
@@ -1428,6 +1435,26 @@ impl Controller {
         Ok(())
     }
 
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
+    }
+
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
+    pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
+        self.bodies.iter().filter_map(|(id, s)| {
+            if let Some((g, _)) = &s.glide {
+                return g.land.map(|node| (*id, node, g.to));
+            }
+            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+        })
+    }
+
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
     /// the new ground where it stood (`moved` when that is anywhere else: never a move), or, standing on none
     /// (`None`), stands still until it is walked out.
@@ -1547,6 +1574,12 @@ impl Controller {
     /// The spatial index of the bodies not being carried across a link, as the mover last left them (N16).
     pub fn near(&self) -> &Index {
         &self.near
+    }
+
+    /// The bodies being carried across a link now, in id order (#6719): out of [`Controller::near`] while they cross,
+    /// each where the mover last left it in the frame it crosses in.
+    pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
+        self.crossing.iter().filter_map(|id| self.body(*id))
     }
 
     /// The bodies as the mover last left them, in id order.
@@ -1904,6 +1937,13 @@ impl Controller {
                 .filter(|(_, put)| *put)
                 .map(|(s, _)| &s.moved),
         );
+        // Those whose crossing ended are back among the near.
+        let bodies = &self.bodies;
+        self.crossing.retain(|id| {
+            bodies
+                .get(id)
+                .is_some_and(|s| s.track.as_ref().is_some_and(|t| t.link.is_some()))
+        });
         out
     }
 }

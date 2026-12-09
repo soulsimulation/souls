@@ -6,8 +6,8 @@
 //! generator (5,040 acts a minute, the tranche's burst), so every body has moved many times. The log is made once,
 //! from the seed, under `--dir` (a run artifact, never a tracked file) and replayed by every run. The world seals,
 //! and the client comes back: its cursor is six hours old, so the gateway cannot resume it (I1's `Kept`, holding the
-//! last frames); it loads the checking library by the world's build hash (`node client/src/sync/library.mjs`, in a
-//! worker) and compares and descends (`replica::sync`). Timed from the client's start to its copy equal to the
+//! last frames); it loads the checking library by the world's build hash (the pinned client release's
+//! `src/sync/library.mjs`, in a worker; #7360) and compares and descends (`replica::sync`). Timed from the client's start to its copy equal to the
 //! world's, its root hashes checked against the world's.
 //!
 //! Two arms, `--repeats` each: `cached` (the world's build is in the client's cache) and `build-changed` (the world
@@ -144,10 +144,31 @@ struct Library {
     json: String,
 }
 
+/// The checking library of the client release `client/release.json` pins (its `src/sync/library.mjs`), unpacked once
+/// by `client/test/compat/pinned/source.mjs` (fetching it needs gh's sign-in or GH_TOKEN, or SOUL_RELEASE_FROM).
+fn pinned_library() -> &'static Path {
+    static AT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    AT.get_or_init(|| {
+        let out = Command::new("node")
+            .args(["--input-type=module", "-e"])
+            .arg("const { pinnedClient } = await import('./client/test/compat/pinned/source.mjs'); console.log((await pinnedClient()).src);")
+            .output()
+            .expect("node");
+        let src = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(
+            out.status.success() && !src.is_empty(),
+            "the pinned client: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Path::new(&src).join("sync/library.mjs")
+    })
+}
+
 fn library(dir: &Path, build: &str) -> Library {
+    let script = pinned_library();
     let t0 = Instant::now();
     let out = Command::new("node")
-        .arg("client/src/sync/library.mjs")
+        .arg(script)
         .arg("--cache")
         .arg(dir.join("cache"))
         .arg("--build")

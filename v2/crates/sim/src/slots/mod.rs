@@ -67,7 +67,7 @@
 //! table's holds a thing, as a child of that slot in the tree. [`Slots::occupant`] answers who is in a slot for both,
 //! so a thing is never put into a seat a body holds, and take and put refuse a filled slot by one name.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::bodies::{Class, SkillShape, Want};
 use replica::effects::Refusal;
@@ -1315,11 +1315,14 @@ impl Slots {
             .collect()
     }
 
-    /// Everyone holding a seat of `thing`, by slot and place.
+    /// Everyone holding a seat of `thing`, by slot and place, each once: a body moving over between two places of
+    /// the thing holds both until contact (#7265), and is named at the first (#7292).
     pub fn holders(&self, thing: Id) -> Vec<Id> {
+        let mut seen = BTreeSet::new();
         self.held
             .range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
             .map(|(_, h)| h.body)
+            .filter(|b| seen.insert(*b))
             .collect()
     }
 
@@ -1487,9 +1490,13 @@ impl Slots {
         Some((key.0, under_way))
     }
 
-    /// Seats held.
+    /// The bodies holding a seat, each once (#7292: a body moving over holds two places until contact).
     pub fn len(&self) -> usize {
-        self.held.len()
+        self.held
+            .values()
+            .map(|h| h.body)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2287,8 +2294,9 @@ impl Slots {
     }
 
     /// The first body other than `body` within [`crate::controller::LANDING_ROOM`] of the line from `a` to `b` (x and z,
-    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (at its place), and whether it moves:
-    /// what a move over between two places of a thing would pass through (#7265).
+    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (where it is in its slot's frame: at
+    /// its place, or on its way for a body moving over, #7292), and whether it moves: what a move over between two
+    /// places of a thing would pass through (#7265).
     fn in_the_way(
         &self,
         c: &Controller,
@@ -2312,9 +2320,21 @@ impl Slots {
             .map(|(o, _)| o)
             .filter(|&o| o != body)
             .filter_map(|o| match self.by_body.get(&o) {
+                // Where it is (#7292): its pose in the frame of the slot it is in, which a body moving over glides
+                // in until contact; else its place's spot.
                 Some(&k) => {
-                    let p = self.places.get(&seat_of(k))?;
-                    let d = p.facing.rotate(p.spot(k.2)).ok()?;
+                    let here = c.body(o).and_then(|b| {
+                        let q = b.pose;
+                        Some((self.places.get(&(q.frame.node, q.frame.slot?))?, q.position))
+                    });
+                    let (p, at) = match here {
+                        Some(h) => h,
+                        None => {
+                            let p = self.places.get(&seat_of(k))?;
+                            (p, p.spot(k.2))
+                        }
+                    };
+                    let d = p.facing.rotate(at).ok()?;
                     Some((o, [p.point.x + d.x, p.point.z + d.z]))
                 }
                 None => {
@@ -2729,10 +2749,43 @@ impl Slots {
             from.point.x += d.x;
             from.point.z += d.z;
         }
-        // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
-        // rise as for the climb out. So is one another stands on while held standing in this seat (#5883 review: a
-        // dancer on its place, in the slot's frame, which the floor's index does not hold).
+        // A rise never lands on a body (P4e R2): a point within LANDING_ROOM of one held in a seat is taken, and within
+        // the two classes' distance apart ([`Size::apart_mm`], as make-way and a restart's placing keep it, #6718) of
+        // one standing on the floor, or of where the world is moving one to (a step off or a climb out begun before it,
+        // this tick or earlier: [`Controller::landings`]), for the rise as for the climb out. So is one another stands
+        // on within LANDING_ROOM while held standing in this seat (#5883 review: a dancer on its place, in the slot's
+        // frame, which the floor's index does not hold).
         let near = c.near();
+        let apart = |o: Id| {
+            build
+                .size
+                .apart_mm(c.build(o).map_or(Size::Standard, |b| b.size))
+                * 1000
+        };
+        // A climb out lands within CLIMB_BOUND of the body's place in the seat, a rise within its bound of a stand point
+        // nearer than that: the bodies a landing keeps its distance from are within this of that place.
+        let reach = Size::Giant.apart_mm(build.size) * 1000 + CLIMB_BOUND + rise_bound(build);
+        let kept: BTreeMap<Id, i64> = near
+            .bodies_within(at.floor, [here.point.x, here.point.z], reach)
+            .into_iter()
+            .filter(|(o, _)| *o != body)
+            .map(|(o, _)| {
+                let seated = c.body(o).is_some_and(|m| m.pose.frame.slot.is_some());
+                (
+                    o,
+                    if seated {
+                        crate::controller::LANDING_ROOM
+                    } else {
+                        apart(o)
+                    },
+                )
+            })
+            .collect();
+        let going: Vec<(Vec3, i64)> = c
+            .landings()
+            .filter(|(o, node, _)| *o != body && *node == at.floor)
+            .map(|(o, _, p)| (p, apart(o)))
+            .collect();
         let others: Vec<Vec3> = self
             .held
             .range((at.thing, at.place.slot, 0)..=(at.thing, at.place.slot, u32::MAX))
@@ -2742,36 +2795,90 @@ impl Slots {
                 Some(Vec3::new(at.point.x + d.x, 0, at.point.z + d.z))
             })
             .collect();
-        let room = i128::from(crate::controller::LANDING_ROOM);
-        let taken = |p: Vec3| {
-            near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                .iter()
-                .any(|(o, _)| *o != body)
-                || others.iter().any(|q| {
-                    let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
-                    dx * dx + dz * dz < room * room
-                })
+        let within = |p: Vec3, q: Vec3, r: i64| {
+            let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
+            dx * dx + dz * dz < i128::from(r) * i128::from(r)
         };
-        if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
+        let taken = |p: Vec3| {
+            let most = kept.values().copied().max().unwrap_or(0);
+            near.bodies_within(at.floor, [p.x, p.z], most)
+                .iter()
+                .any(|(o, d)| kept.get(o).is_some_and(|r| d < r))
+                || going.iter().any(|(q, r)| within(p, *q, *r))
+                || others
+                    .iter()
+                    .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
+        };
+        // Nor, where it can, in the way into another seat's free place (#6718): within LANDING_ROOM of the line from a
+        // place's stand point to a place no one holds, a body standing still refuses a sit there (P4e R1,
+        // [`way_taken`]), and one who walked there to sit is left standing beside it. With no point clear of every such
+        // way, it lands as before.
+        let held = &self.held;
+        let ways: Vec<(Vec3, Vec3)> = self
+            .places
+            .iter()
+            .filter(|(k, p)| p.floor == at.floor && **k != (at.thing, at.place.slot))
+            .filter(|(_, p)| within(p.point, here.point, reach))
+            .flat_map(|((thing, slot), p)| {
+                (0..p.most()).filter_map(move |k| {
+                    if held.contains_key(&(*thing, *slot, k)) {
+                        return None;
+                    }
+                    let d = p.facing.rotate(p.spot(k)).ok()?;
+                    Some((
+                        spot_stand(p, k)?,
+                        Vec3::new(p.point.x + d.x, 0, p.point.z + d.z),
+                    ))
+                })
+            })
+            .collect();
+        let in_way = |q: Vec3| {
+            ways.iter().any(|&(a, b)| {
+                let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+                let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+                let len2 = ux * ux + uz * uz;
+                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+                let (ex, ez) = if len2 == 0 {
+                    (wx, wz)
+                } else {
+                    (wx - ux * t / len2, wz - uz * t / len2)
+                };
+                let room = i128::from(crate::controller::LANDING_ROOM);
+                ex * ex + ez * ez < room * room
+            })
+        };
+        // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
+        // never through another cut (a table in front of the chair); else it stands at the stand point at once.
+        let own = self
+            .footprints
+            .get(&at.thing)
+            .map_or(&[][..], Vec::as_slice);
+        let clear = Climb {
+            floor,
+            floors: all,
+            own,
+            taken: &|_| false,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            from: Vec3::new(here.point.x, 0, here.point.z),
+            base: here.point.y - at.place.height,
+            build,
+        };
+        // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as
+        // before, never newly climbed out or refused.
+        let stands = |(p, on_exit): (Vec3, bool)| {
+            let way = clear.way_out(p);
+            if stood { way } else { on_exit || way }
+        };
+        let found = match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_way(q))?
+            .filter(|&f| stands(f))
+        {
+            Some(found) => Some(found),
+            None => rise_point_by(floor, &from, body, build, &taken)?,
+        };
+        if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
-            // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
-            // never through another cut (a table in front of the chair); else it stands at the stand point at once.
-            let own = self
-                .footprints
-                .get(&at.thing)
-                .map_or(&[][..], Vec::as_slice);
-            let clear = Climb {
-                floor,
-                floors: all,
-                own,
-                taken: &|_| false,
-                body,
-                node: at.floor,
-                facing: at.facing,
-                from: Vec3::new(here.point.x, 0, here.point.z),
-                base: here.point.y - at.place.height,
-                build,
-            };
             let (dx, dz) = (
                 i128::from(placed.pose.position.x - here.point.x),
                 i128::from(placed.pose.position.z - here.point.z),

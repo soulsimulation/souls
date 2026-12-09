@@ -229,10 +229,11 @@ jobs:
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
-      - name: The chat-app connector's packages
+      - name: The bundle's named packages
         if: ${{ inputs.part != 'move' }}
-        # The bundle's mcp.tar (install.sh mcp, #6236) carries the connector's named imports, and refuses one that is
-        # not installed: zod, through @souls/ground. Only that package is installed.
+        # The bundle's appearance tool (install.sh appearance) carries its named imports, and refuses one that is not
+        # installed: zod, through @souls/ground. Only that package is installed. The chat-app connector's mcp.tar is
+        # the pinned client release with its own packages (#7361).
         run: pnpm install --frozen-lockfile --filter @souls/ground
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
@@ -282,7 +283,11 @@ jobs:
           bash v2/tools/ops/release/release.sh remote front-door plan "$SHA" 2>&1 | tee "$f" || echo "::warning::the front door could not be compared (above)"
           cmd=$(sed -n 's/^front-door: to install it, as root, once this release.s move is done: //p' "$f" | head -1)
           if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "::warning title=The front door is not this release's::$cmd (once the move is done)"; fi
+          # #7336: the install's own checks, run read only by the plan: one that would refuse is said first
+          refuse=$(sed -n 's/^warn: release.front-door: the install would refuse: //p' "$f" | head -1)
+          if [ -n "$refuse" ]; then echo "::warning title=The front door's install would refuse::$refuse"; fi
           {
+            if [ -n "$refuse" ]; then echo "**The front door's install would refuse, changing nothing:** $refuse"; fi
             if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "\`$cmd\` on the machine, once the move is done: the front door is not this release's (front_door=compare)"
             elif [ -n "$cmd" ] && [ "$DRY_RUN" = true ]; then echo "The front door is not this release's: a dry run moves nothing, so nothing installs it; a real run's move would (front_door=install)"
             elif [ -n "$cmd" ]; then echo "The front door is not this release's: the move installs it (front_door=install)"; fi
