@@ -636,3 +636,184 @@ fn a_part_whose_short_act_finishes_runs_again_at_once() {
     );
     world.stop();
 }
+
+/// #7241: a role's part on a thing that stands on another thing (a toast on a table). A test circle stands on a counter
+/// 1 m up, in the counter's frame. Two roles hold their place near it (`in: "here"`, within 10 m): one `lead`, who
+/// switches its `on`, and up to five `member`s; each role's part is the walker's own `nod` while `on` is true. Five
+/// walkers stand 3 to 4 m from it on the open ground and one 20 m away; one joins as `lead`, the rest as `member` (a
+/// link, no walk). Before `on` nobody nods; within a second of it each of the five near it does, and the one beyond the
+/// roles' reach never does. Lockstep, 50 ms a tick. Fails before #7241: no body's ancestor is the counter, so none
+/// was counted in its place.
+#[test]
+fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
+    const NEAR: u64 = 5;
+    let member = |k: u64| id(600 + k);
+    let at = |k: u64| {
+        let c = circle_at();
+        match k {
+            0 => Vec3::new(c.x + 4_000_000, 0, c.z),
+            1 => Vec3::new(c.x - 4_000_000, 0, c.z),
+            2 => Vec3::new(c.x, 0, c.z + 3_000_000),
+            3 => Vec3::new(c.x + 3_000_000, 0, c.z + 3_000_000),
+            4 => Vec3::new(c.x - 3_000_000, 0, c.z + 3_000_000),
+            _ => Vec3::new(c.x + 20_000_000, 0, c.z),
+        }
+    };
+    let circle_part = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "state": { "on": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+      "links": { "lead": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+        "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [300, 100, 300] },
+      "roles": {
+        "lead": { "need": "optional", "part": { "act": "nod", "while": { "field": "on", "is": true } },
+          "places": { "in": "here", "within_mm": 10000 } },
+        "member": { "need": "optional", "part": { "act": "nod", "while": { "field": "on", "is": true } },
+          "places": { "in": "here", "within_mm": 10000 } } },
+      "forms": {
+        "lead": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "lead", "end": "actor" }],
+          "steps": [], "effects": [{ "change": "link", "link": "lead", "from": "actor", "event": "led" }] },
+        "join": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "member", "end": "actor" }],
+          "steps": [], "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] },
+        "switch_on": { "who": { "link": "lead" }, "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "on", "to": true, "event": "on" }] } } }"#,
+    )
+    .unwrap();
+    let walker = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
+      "forms": { "nod": { "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 500000 }], "effects": [] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = circle_part.clone();
+        } else if kind == WALKER {
+            *entry = walker.clone();
+        }
+    }
+    let (g, counter) = (ground(), bar());
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(counter, BAR, g, circle_at()),
+        // On the counter, 1 m up: its parent is the counter, not the ground the members stand on.
+        create(circle(), CIRCLE, counter, Vec3::new(0, 1_000_000, 0)),
+    ];
+    for k in 0..=NEAR {
+        built.push(create(member(k), WALKER, g, at(k)));
+    }
+    let initial = world_of(zone_place(), built);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = Vec::new();
+        for k in 0..=NEAR {
+            placed.push(town.surfaces[&ground].place(member(k), frame, at(k), Quat::IDENTITY)?);
+        }
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let mut t = 0;
+    for k in 0..=NEAR {
+        let form = if k == 0 { "test:lead" } else { "test:join" };
+        let join = intent_bytes(member(k), 1, form, Some(circle()), BTreeMap::new());
+        let (done, now, _) = run_to(&world, t + 40, Some((t + 1, join)));
+        assert!(matches!(done, Some(Ok(_))), "walker {k} joined: {done:?}");
+        t = now;
+    }
+    let r = replay(&initial, &store);
+    assert_eq!(
+        parent(&r, circle()).0,
+        Some(counter),
+        "the circle stands on the counter"
+    );
+    let links: Vec<Id> = (0..=NEAR)
+        .map(|k| {
+            let role = if k == 0 { "lead" } else { "member" };
+            link_of(&r, circle(), role, member(k)).expect("the walker's role link")
+        })
+        .collect();
+    // Two seconds with `on` false: no part is due.
+    let (_, t, _) = run_to(&world, t + 2 * SECOND, None);
+    let (off, _) = part_runs(&store, &links);
+    assert!(off.is_empty(), "nobody nods while `on` is false: {off:?}");
+    let on = intent_bytes(
+        member(0),
+        2,
+        "test:switch_on",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 40, Some((t + 1, on)));
+    assert!(matches!(done, Some(Ok(_))), "switched on: {done:?}");
+    let on_at = switched_on_at(&store);
+    let (_, t, _) = run_to(&world, t + 2 * SECOND, None);
+    let (runs, other) = part_runs(&store, &links);
+    let first = |k: u64| {
+        runs.iter()
+            .filter(|r| r.body == member(k))
+            .map(|r| r.started)
+            .min()
+    };
+    let firsts: Vec<_> = (0..=NEAR).map(first).collect();
+    println!(
+        "#7241: by tick {t}, `on` at {on_at}; each walker's first nod (the last 20 m away): {firsts:?}"
+    );
+    for k in 0..NEAR {
+        let s =
+            first(k).unwrap_or_else(|| panic!("walker {k}, near the thing on the counter, nods"));
+        assert!(
+            s - on_at <= 1_000_000,
+            "walker {k} nods within a second of `on`: {} µs",
+            s - on_at
+        );
+    }
+    assert_eq!(
+        first(NEAR),
+        None,
+        "the walker 20 m away is not in its role's place"
+    );
+    assert_eq!(other, 0, "nothing but the acts' own records");
+    world.stop();
+}
+
+/// The world time of the entry that set the test circle's `on` (field 28).
+fn switched_on_at(store: &Mem) -> Micros {
+    let mut at = None;
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            if cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: 28, to: Value::Uint(1), .. } if *node == circle())
+            }) {
+                at = Some(e.envelope.at);
+            }
+        }
+    }
+    at.expect("`on` was set")
+}

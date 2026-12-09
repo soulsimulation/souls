@@ -15,19 +15,17 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createOrigin } from './origin.mjs';
 import { serveOps } from './ops.mjs';
-import { build } from '../../client/served/build.mjs';
+import { standInSet } from '../../client/test/compat/stand-in-set.mjs';
 
 let dir, server, base;
 const line = (o) => `${JSON.stringify(o)}\n`;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'v2-site-'));
-  for (const d of ['views', 'web', 'data', 'pkg']) mkdirSync(join(dir, d));
+  for (const d of ['views', 'web', 'data']) mkdirSync(join(dir, d));
   writeFileSync(join(dir, 'web', 'changelog.html'), '<!doctype html><title>Changelog · Souls</title><section id="v0.140">0.140</section>');
   writeFileSync(join(dir, 'web', 'changelog.md'), '# Changelog\n\n## 0.140 (2026-11-19)\n');
-  writeFileSync(join(dir, 'pkg', 'replica.js'), 'export const test = true;');
-  writeFileSync(join(dir, 'pkg', 'replica_bg.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
-  build({ out: join(dir, 'client'), version: '0.0.0', pkg: join(dir, 'pkg') });
+  standInSet({ out: join(dir, 'client'), version: '0.0.0' });
   ({ server } = createOrigin(join(dir, 'views'), { web: join(dir, 'web'), data: join(dir, 'data'), client: join(dir, 'client') }));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -77,7 +75,7 @@ test('served client: world GET/HEAD routes serve the installed bytes and matchin
 
 test('#6341: the origin serves what the set lists: safety.md, and a newly listed file with no code change', async () => {
   const set = join(dir, 'listed');
-  build({ out: set, version: '0.0.1', pkg: join(dir, 'pkg') });
+  standInSet({ out: set, version: '0.0.1' });
   const c = JSON.parse(readFileSync(join(set, 'soul-client.json'), 'utf8'));
   writeFileSync(join(set, 'later.md'), 'a page a later release adds');
   writeFileSync(join(set, 'soul-client.json'), JSON.stringify({ ...c, files: [...c.files, { name: 'later.md' }] }));

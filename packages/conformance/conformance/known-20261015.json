@@ -1990,6 +1990,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-round-carpet-pack@2",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-rowboat-pack@1",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"

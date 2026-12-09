@@ -5,9 +5,10 @@
   "state": {
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
-  "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
-  "points": {"bench_back":{"role":"stand","at_mm":[0,0,1100]},"keys":{"role":"contact","at_mm":[0,780,100]}},
-  "slots": {"bench":{"admits":"body","posture":"sit","most":1,"at_mm":[0,475,650],"stand":"bench_back"}},
+  "links": {"player":{"n":1,"from":"soul","most":2,"audience":{"rule":"everyone"}},"primo":{"n":2,"from":"soul","most":1,"audience":{"rule":"everyone"}},"secondo":{"n":3,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
+  "points": {"bench_back":{"role":"stand","at_mm":[0,0,1100]},"treble_back":{"role":"stand","at_mm":[190,0,1100]},"bass_back":{"role":"stand","at_mm":[-190,0,1100]},"keys":{"role":"contact","at_mm":[0,780,100]}},
+  "slots": {"bench":{"admits":"body","posture":"sit","most":1,"at_mm":[0,475,650],"stand":"bench_back"},"treble":{"admits":"body","posture":"sit","most":1,"at_mm":[190,475,650],"stand":"treble_back"},"bass":{"admits":"body","posture":"sit","most":1,"at_mm":[-190,475,650],"stand":"bass_back"}},
+  "roles": {"primo":{"need":"required","open":true,"turns":false,"places":{"in":"this","slots":["treble"],"posture":"sit"}},"secondo":{"need":"required","open":true,"turns":false,"places":{"in":"this","slots":["bass"],"posture":"sit"}}},
   "geometry": {"bounds_mm":[1420,1290,1100]},
   "forms": {
     "play": {
@@ -43,10 +44,58 @@
         {"change":"set","field":"music","to":"sad","event":"played_sad"}
       ]
     },
+    "play_primo": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need":"unlinked","link":"primo"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"treble"}],
+      "steps": [{"step":"walk_to","point":"treble"},{"step":"sit","slot":"treble"}],
+      "effects": [
+        {"change":"reparent","what":"actor","into":"treble","event":"sat_to_play"},
+        {"change":"link","link":"primo","from":"actor","event":"took_the_treble"},
+        {"change":"link","link":"player","from":"actor","event":"took_up_playing"},
+        {"change":"set","field":"music","to":"happy","event":"played_happy"}
+      ]
+    },
+    "play_secondo": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need":"unlinked","link":"secondo"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"bass"}],
+      "steps": [{"step":"walk_to","point":"bass"},{"step":"sit","slot":"bass"}],
+      "effects": [
+        {"change":"reparent","what":"actor","into":"bass","event":"sat_to_play"},
+        {"change":"link","link":"secondo","from":"actor","event":"took_the_bass"},
+        {"change":"link","link":"player","from":"actor","event":"took_up_playing"},
+        {"change":"set","field":"music","to":"happy","event":"played_happy"}
+      ]
+    },
+    "leave_primo": {
+      "who": {"link":"primo"},
+      "starts": "act",
+      "needs": [],
+      "steps": [{"step":"rise"}],
+      "effects": [
+        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
+        {"change":"unlink","link":"primo","from":"actor","event":"left_the_treble"},
+        {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
+        {"change":"reparent","what":"actor","into":"here","event":"rose"}
+      ]
+    },
+    "leave_secondo": {
+      "who": {"link":"secondo"},
+      "starts": "act",
+      "needs": [],
+      "steps": [{"step":"rise"}],
+      "effects": [
+        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
+        {"change":"unlink","link":"secondo","from":"actor","event":"left_the_bass"},
+        {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
+        {"change":"reparent","what":"actor","into":"here","event":"rose"}
+      ]
+    },
     "stop": {
       "who": {"link":"player"},
       "starts": "act",
-      "needs": [{"need":"state","field":"music","not":"silent"}],
+      "needs": [{"need":"state","field":"music","not":"silent"},{"need":"unlinked","link":"primo","end":"actor"},{"need":"unlinked","link":"secondo","end":"actor"}],
       "steps": [{"step":"rise"}],
       "effects": [
         {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
@@ -90,9 +139,10 @@
     "instrument": "instrument",
     "keys": "keys",
     "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
+    "howto_duet": "Play a duet: one Soul takes the treble (play_primo), another the bass (play_secondo); each leaves by its own part (leave_primo, leave_secondo).",
     "upright_piano": "upright piano",
     "keyboard": "keyboard"
   },
   "card": { "text": "card", "category": "instrument", "synonyms": ["upright_piano"], "parts": [{ "name": "keys", "aka": ["keyboard"], "at": "keys" }] },
-  "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_sad"},{"form":"stop"}]}}
+  "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_sad"},{"form":"stop"}]},"duet":{"text":"howto_duet","steps":[{"form":"play_primo"},{"form":"leave_primo"}]}}
 }

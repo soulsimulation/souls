@@ -942,24 +942,40 @@ async fn kind_naming(
     };
     let (_, roots) = replica::sync::read_hashes(&m).map_err(|_| "an answer not read")?;
     let roots = records(roots.into_iter().flatten().collect()).await?;
-    let children: Vec<Vec<u8>> = roots
-        .iter()
-        .filter_map(|r| match r.get(&10) {
-            Some(Value::Array(c)) => Some(c),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|c| match c {
-            Value::Bytes(h) => Some(h.clone()),
-            _ => None,
-        })
-        .collect();
-    if children.len() > READ_MOST {
-        return Err("too many things at the world's root");
+    let hashes_of = |r: &BTreeMap<u64, Value>| -> Vec<Vec<u8>> {
+        match r.get(&10) {
+            Some(Value::Array(c)) => c
+                .iter()
+                .filter_map(|c| match c {
+                    Value::Bytes(h) => Some(h.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    // A chunk record (no id, `replica::tree::CHUNK`, #6675) continues its node's child list: its hashes are read as
+    // the root's children, at any depth.
+    let (mut todo, mut children, mut read): (Vec<Vec<u8>>, Vec<BTreeMap<u64, Value>>, usize) =
+        (roots.iter().flat_map(&hashes_of).collect(), Vec::new(), 0);
+    while !todo.is_empty() {
+        read += todo.len();
+        if read > READ_MOST {
+            return Err("too many things at the world's root");
+        }
+        let mut next = Vec::new();
+        for r in records(std::mem::take(&mut todo)).await? {
+            if r.contains_key(&1) {
+                children.push(r);
+            } else {
+                next.extend(hashes_of(&r));
+            }
+        }
+        todo = next;
     }
     let definition = defined::kind().0.as_str();
     let mut bytes = 0usize;
-    for r in records(children).await? {
+    for r in children {
         if !matches!(r.get(&2), Some(Value::Text(k)) if k.as_str() == definition) {
             continue;
         }
