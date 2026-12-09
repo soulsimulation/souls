@@ -25,6 +25,20 @@ enum Profile {
     Unavailable,
 }
 
+/// What a proof that this Soul owns its body found (#7104). `Unanswered`: the world did not answer in time (its link
+/// down, an ask past its 3 s, the proof past its 5 s). That is not a "no": the capture keeps listening, and words said
+/// meanwhile wait for the next proof. `Refused`: the world answered, and its records do not prove the body.
+enum Owner {
+    /// The recipient, the stream it was proven on, and the sequence the world had sealed when it was.
+    Proven(Recipient, Hash, u64),
+    Refused,
+    Unanswered,
+}
+
+/// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
+/// keeps. Past it the oldest are let go, as a gap.
+const WAITING: usize = 64;
+
 /// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
 /// reminder that an entry changed in memory waits to be written.
 enum Job {
@@ -493,6 +507,8 @@ impl Runtime {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
         let mut recipient: Option<Recipient> = None;
         let mut subscribed_stream = None;
+        // #7104: addressed words whose proof of ownership the world has not answered yet.
+        let mut waiting: Vec<Vec<u8>> = Vec::new();
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -527,25 +543,35 @@ impl Runtime {
                     gw.views.end(n);
                 }
                 recipient = None;
+                waiting.clear();
                 self.gap(grant);
             }
             tokio::select! {
                 _ = closing.changed() => break,
                 _ = retry.tick() => {
-                    let name = self.profile(grant);
-                    let fresh = match name { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => None };
-                    match fresh {
-                        Some((r,stream)) => {
-                            if recipient.as_ref().is_none_or(|old| old.body != r.body || old.name != r.name) || subscription.is_none() || subscribed_stream != Some(stream) {
+                    let owner = match self.profile(grant) { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
+                    match owner {
+                        Owner::Proven(r,stream,sealed) => {
+                            let same = recipient.as_ref().is_some_and(|old| old.body == r.body && old.name == r.name) && subscribed_stream == Some(stream);
+                            // #7104: words that waited on an unanswered proof are kept once the world proves the body
+                            // at or past the newest of them.
+                            if same && waiting.iter().filter_map(|i| source_sequence(i)).max().is_some_and(|n| n <= sealed) && self.valid(gw,grant) {
+                                self.hand_waiting(gw,grant,&r,&stream,&mut waiting);
+                            }
+                            if !same || subscription.is_none() {
                                 if let Some((n,_)) = subscription.take() { gw.views.end(n); self.gap(grant); }
+                                if !same && !waiting.is_empty() { waiting.clear(); self.gap(grant); }
                                 subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant)));
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
                         },
-                        None => {
+                        // #7104: an ask the world did not answer is not a "no". The capture keeps its subscription;
+                        // words said meanwhile wait for the next proof.
+                        Owner::Unanswered => {}
+                        Owner::Refused => {
                             if let Some((n,_)) = subscription.take() { gw.views.end(n); }
-                            recipient = None; self.gap(grant);
+                            recipient = None; waiting.clear(); self.gap(grant);
                         }
                     }
                 }
@@ -565,28 +591,20 @@ impl Runtime {
                     }
                     if let Some(r) = &recipient {
                         // First discard everything except addressed candidates; ordinary scene detail is never stored.
+                        // One whose sequence cannot be read can never be proven at its version: it is a gap.
                         let dummy = Hash::of(Purpose::Header,b"candidate");
-                        let mut candidates = Vec::new();
+                        let before = waiting.len();
                         for frame in &frames {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
-                            if r.extract(&dummy,&item).is_some() { candidates.push(item); }
-                        }
-                        let newest = candidates.iter().map(|i| source_sequence(i).unwrap_or(u64::MAX)).max();
-                        if let Some(sequence) = newest {
-                            let fresh = self.resolve(gw,grant,&r.name,sequence).await;
-                            if self.valid(gw,grant) {
-                                if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
-                                    for item in &candidates {
-                                        if let Some(item) = checked.extract(&stream,item)
-                                            && !self.hand(gw, Job::Word(gw.clone(),grant,item,tokio::runtime::Handle::current())) {
-                                            self.gap(grant);
-                                        }
-                                    }
-                                } else { self.gap(grant); }
+                            if r.extract(&dummy,&item).is_some() {
+                                if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
                             }
                         }
+                        if waiting.len() > before {
+                            self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
+                        }
                     }
-                    if ended { subscription = None; recipient = None; self.gap(grant); }
+                    if ended { subscription = None; recipient = None; waiting.clear(); self.gap(grant); }
                 }
             }
         }
@@ -594,35 +612,100 @@ impl Runtime {
             gw.views.end(n);
         }
     }
+    /// Proves ownership once for every addressed word waiting, at the newest one's sequence, and hands them to the
+    /// writer. #7104: when the world does not answer, they keep waiting for the next proof (this one's next word, or
+    /// the 2 s recheck); when it answers that this body is not the Soul's, they are a gap.
+    async fn prove(
+        &self,
+        gw: &Arc<Gateway>,
+        grant: Grant,
+        r: &Recipient,
+        stream: Option<Hash>,
+        waiting: &mut Vec<Vec<u8>>,
+    ) {
+        let Some(newest) = waiting.iter().filter_map(|i| source_sequence(i)).max() else {
+            return;
+        };
+        let owner = self.resolve(gw, grant, &r.name, newest).await;
+        if !self.valid(gw, grant) {
+            waiting.clear();
+            return;
+        }
+        match owner {
+            Owner::Proven(checked, s, _) if checked.body == r.body && stream == Some(s) => {
+                self.hand_waiting(gw, grant, &checked, &s, waiting);
+            }
+            Owner::Unanswered => {
+                if waiting.len() > WAITING {
+                    waiting.drain(..waiting.len() - WAITING);
+                    self.gap(grant);
+                }
+            }
+            _ => {
+                waiting.clear();
+                self.gap(grant);
+            }
+        }
+    }
+    fn hand_waiting(
+        &self,
+        gw: &Arc<Gateway>,
+        grant: Grant,
+        checked: &Recipient,
+        stream: &Hash,
+        waiting: &mut Vec<Vec<u8>>,
+    ) {
+        for item in waiting.drain(..) {
+            if let Some(item) = checked.extract(stream, &item)
+                && !self.hand(
+                    gw,
+                    Job::Word(gw.clone(), grant, item, tokio::runtime::Handle::current()),
+                )
+            {
+                self.gap(grant);
+            }
+        }
+    }
     /// Bounded metadata descent under this grant. No public speech stream is read. Ownership must be proven at
     /// least as recently as the candidate event before it can be retained; a stale seal fails closed.
-    async fn resolve(
-        &self,
-        gw: &Gateway,
-        grant: Grant,
-        name: &str,
-        minimum: u64,
-    ) -> Option<(Recipient, Hash)> {
-        tokio::time::timeout(
+    async fn resolve(&self, gw: &Gateway, grant: Grant, name: &str, minimum: u64) -> Owner {
+        let unanswered = AtomicBool::new(false);
+        match tokio::time::timeout(
             Duration::from_secs(5),
-            self.resolve_inner(gw, grant, name, minimum),
+            self.resolve_inner(gw, grant, name, minimum, &unanswered),
         )
         .await
-        .ok()?
+        {
+            Ok(Some((r, stream, sealed))) => Owner::Proven(r, stream, sealed),
+            Ok(None) if !unanswered.load(Ordering::Relaxed) => Owner::Refused,
+            _ => Owner::Unanswered,
+        }
     }
+    /// `unanswered` is set when the world did not answer an ask: the `None` that follows is not a "no".
     async fn resolve_inner(
         &self,
         gw: &Gateway,
         grant: Grant,
         name: &str,
         minimum: u64,
-    ) -> Option<(Recipient, Hash)> {
-        let _permit = self.reads.acquire().await.ok()?;
+        unanswered: &AtomicBool,
+    ) -> Option<(Recipient, Hash, u64)> {
+        let asked = |raw: Option<Vec<u8>>| {
+            if raw.is_none() {
+                unanswered.store(true, Ordering::Relaxed);
+            }
+            raw
+        };
+        let Ok(_permit) = self.reads.acquire().await else {
+            unanswered.store(true, Ordering::Relaxed);
+            return None;
+        };
         let (cursor, hashes) = loop {
-            let raw = gw
-                .link
-                .passive(grant, BTreeMap::from([(wire::IDS, Value::Array(vec![]))]))
-                .await?;
+            let raw = asked(
+                gw.link
+                    .passive(grant, BTreeMap::from([(wire::IDS, Value::Array(vec![]))]))
+                    .await,
+            )?;
             let root = decode(&raw).ok()?.value;
             let root = map(&root)?;
             let cursor = crate::resume::Cursor::from_value(root.get(&1)?)?;
@@ -663,16 +746,17 @@ impl Runtime {
             if batch.is_empty() {
                 continue;
             }
-            let raw = gw
-                .link
-                .passive(
-                    grant,
-                    BTreeMap::from([(
-                        wire::RECORDS,
-                        Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
-                    )]),
-                )
-                .await?;
+            let raw = asked(
+                gw.link
+                    .passive(
+                        grant,
+                        BTreeMap::from([(
+                            wire::RECORDS,
+                            Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
+                        )]),
+                    )
+                    .await,
+            )?;
             let v = decode(&raw).ok()?.value;
             let records = replica::sync::read_records(map(&v)?).ok()?;
             if records.len() != batch.len() {
@@ -713,7 +797,7 @@ impl Runtime {
                 }
             }
         }
-        found.map(|r| (r, stream))
+        found.map(|r| (r, stream, cursor.sequence))
     }
 }
 fn now() -> i64 {
