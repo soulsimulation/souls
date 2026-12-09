@@ -3449,7 +3449,12 @@ impl Engine {
                     };
                     let off = offs.remove(&a);
                     let more = off.map_or_else(BTreeMap::new, |(o, t)| off_fields(&o, t));
-                    match self.broke_off_with(&mut carry, tr, now, None, why, None, more) {
+                    // A carry kept since a restart has no sample: it comes down from where it was found, and the
+                    // crew's node says so (#5665).
+                    let found = self.kept.get(&a).copied().filter(|k| k.1.is_some());
+                    let here = found.and_then(|k| k.1);
+                    let load = carry.board;
+                    match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
                         // A crew's part set down is no longer its own (0.135 A2).
                         Ok(()) => {
                             if let Some((o, t)) = off {
@@ -3466,6 +3471,9 @@ impl Engine {
                             }
                             if carry.lowering() {
                                 self.carries.insert(a, carry);
+                            }
+                            if let Some((was, _)) = found {
+                                self.set_down_by_world(tr, now, a, load, was);
                             }
                             if self.led.contains_key(&a) {
                                 self.broke.insert(a, why);

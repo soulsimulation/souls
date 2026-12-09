@@ -441,6 +441,14 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
         "naming who stands in the way: {said:?}"
     );
     std::thread::sleep(Duration::from_secs(1));
+    // Said once while the same stranger stands there, not every tick the leave is asked again.
+    let times = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+        .count();
+    assert_eq!(times, 1, "said once: {times} times");
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(
         parent,
