@@ -1213,7 +1213,14 @@ impl Across<'_> {
     /// velocity brought from the frame it crosses in to `node`'s, in id order (#6719): two crossing one link from its
     /// two ends, or one crossing and one at an end, see each other though each is in its own end's frame. None when
     /// `node` is not a walked surface.
-    fn crossing(&self, controller: &Controller, body: Id, node: Id, at: Vec3, radius: i64) -> Vec<Near> {
+    fn crossing(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
         if !self.surfaces.contains_key(&node) {
             return Vec::new();
         }
@@ -1229,7 +1236,9 @@ impl Across<'_> {
                 let Some((o, q)) = *here.get_or_insert_with(|| self.frame(node)) else {
                     continue;
                 };
-                let Some((oo, qq)) = self.frame(on) else { continue };
+                let Some((oo, qq)) = self.frame(on) else {
+                    continue;
+                };
                 let position = qq
                     .rotate(b.pose.position)
                     .ok()
@@ -1237,7 +1246,9 @@ impl Across<'_> {
                     .and_then(|t| t.minus(o).ok())
                     .and_then(|d| q.unrotate(d).ok());
                 let velocity = qq.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
-                let (Some(p), Some(v)) = (position, velocity) else { continue };
+                let (Some(p), Some(v)) = (position, velocity) else {
+                    continue;
+                };
                 (p, v)
             };
             if i128::from(position.x - at.x).pow(2) + i128::from(position.z - at.z).pow(2) <= r {

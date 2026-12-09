@@ -248,10 +248,13 @@ fn a1_a_link_removed_under_one_walker_in_a_crowd_of_1000() {
     contained(&a, &b, "link-missing");
     // #6719: its crossing refused, it is no crosser, and back among the near.
     assert!(
-        !b.c.controller.crossers().any(|x| x.id == f),
+        !b.c.controller.crossers().any(|x| x.id == id(F)),
         "a refused crossing leaves no crosser"
     );
-    assert!(b.c.controller.near().body(f).is_some(), "back in the index");
+    assert!(
+        b.c.controller.near().body(id(F)).is_some(),
+        "back in the index"
+    );
     // The others go on after it: the next tick refuses no one.
     let mut b = b;
     b.step();
