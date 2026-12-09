@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -53,6 +53,32 @@ test('a lost WebGL context fails the world with one line naming the runner fault
   assert.equal(GL_LOST, 'the GPU runner lost the WebGL context');
   // no loss: the steps decide, as before
   assert.deepEqual(verdict('eden', steps.slice(0, 2)).failures, ['Search (Explore): locator.waitFor: Timeout 5000ms exceeded']);
+});
+
+test('#7106: a context the page releases itself is no GPU loss; one it did not ask for still is', () => {
+  // a stand-in page: two GL context kinds whose getExtension hands out one WEBGL_lose_context per context
+  const listeners = {}, lost = [];
+  const g = { addEventListener: (t, f) => { (listeners[t] ??= []).push(f); }, __controlsGlLost: () => lost.push(1) };
+  const fire = (t, target) => listeners[t].forEach((f) => f({ target }));
+  for (const k of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+    g[k] = class { constructor(canvas) { this.canvas = canvas; this.ext = { loseContext: () => fire('webglcontextlost', canvas) }; } getExtension(n) { return n === 'WEBGL_lose_context' ? this.ext : null; } };
+  }
+  glLossWatch(g);
+  const light = { isConnected: true }, world = { isConnected: true }, gone = { isConnected: false };
+  // the arrival light's end: loseContext on a canvas still in the page (fetched twice: wrapped once)
+  const gl = new g.WebGL2RenderingContext(light);
+  gl.getExtension('WEBGL_lose_context'); gl.getExtension('WEBGL_lose_context').loseContext();
+  assert.equal(lost.length, 0);
+  // three's forceContextLoss on a WebGL1 context: also the page's own
+  new g.WebGLRenderingContext(world).getExtension('WEBGL_lose_context').loseContext();
+  assert.equal(lost.length, 0);
+  // restored, then lost without the page asking: a GPU loss
+  fire('webglcontextrestored', light); fire('webglcontextlost', light);
+  assert.equal(lost.length, 1);
+  // a GPU loss on a canvas the page never released, and none on a canvas no longer in the page
+  fire('webglcontextlost', { isConnected: true }); fire('webglcontextlost', gone);
+  assert.equal(lost.length, 2);
+  assert.equal(gl.getExtension('OES_texture_float'), null);
 });
 
 test('release.yml: the controls job runs on the GPU runner with a hardware SHIP_GPU', () => {
