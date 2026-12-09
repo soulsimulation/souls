@@ -1,7 +1,7 @@
 // Synthetic Clerk for tests: an RS256 key pair, a JWKS served by a stubbed fetch
 // for one fixed https issuer, and session tokens signed like Clerk's (sub, sid,
 // azp, iat, nbf, exp). No network, no provider keys, never used outside tests.
-// Moved from apps/server/test (#2839) and signed with node:crypto, so it needs no package.
+// Moved out of the old server's test folder (#2839) and signed with node:crypto, so it needs no package.
 import { generateKeyPairSync, sign as rsaSign } from 'node:crypto';
 
 export const ISSUER = 'https://clerk.example.test';
