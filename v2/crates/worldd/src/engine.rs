@@ -1592,15 +1592,16 @@ impl Engine {
         self.activities.has_kind(kind)
     }
 
-    /// Whether a live activity of a withdrawn kind is still to be let go ([`Engine::withdraw_members`]).
-    /// One kept holding a part alone is not, until its crew changes.
+    /// Whether a live activity or an open offer of a withdrawn kind is still to be let go
+    /// ([`Engine::withdraw_members`]). One kept holding a part alone is not, until its crew changes.
     pub fn withdrawing(&self) -> bool {
-        self.activities.withdrawing().iter().any(|(a, ms)| {
-            ms.is_empty()
-                || ms
-                    .iter()
-                    .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&ms.len()))
-        })
+        self.activities.offers_withdrawing()
+            || self.activities.withdrawing().iter().any(|(a, ms)| {
+                ms.is_empty()
+                    || ms
+                        .iter()
+                        .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&ms.len()))
+            })
     }
 
     /// #7320: each live activity of a withdrawn kind ends. Each member leaves it as the world takes a Soul out of an
@@ -1608,22 +1609,21 @@ impl Engine {
     /// its share kept), all on one copy of the tree, and is told at its body, `souls:activity-ended` why
     /// `souls:kind-withdrawn`; once none is left, what is left of it goes. A membership change only: the world never
     /// moves a body. One alone holding a part up keeps holding, named once (`souls:hold-kept`), and is asked again
-    /// when its crew changes; a leave refused for a passing reason writes nothing and is asked again at the next step.
-    /// The entries are the world's, in [`Engine::out`].
+    /// when its crew changes. A leave refused for a passing reason is asked again at the next step, and what was
+    /// written before the refusal stays, as at [`Engine::gone`] (#7343): a carry broken off is broken off in the
+    /// engine's maps and in the tree alike, so nothing is rolled back. Each open offer of a withdrawn kind ends first
+    /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`].
     pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
         let first = self.out.len();
         let mut tree = live.frozen();
+        self.activities.next = tree.next();
+        self.activities.end_withdrawn_offers(&mut tree, &mut self.due, now);
         for (activity, members) in self.activities.withdrawing() {
             let mut left = Vec::new();
             for m in &members {
                 if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
                     continue;
                 }
-                let saved = (
-                    tree.frozen(),
-                    self.activities.stream.len(),
-                    self.activities.next,
-                );
                 match self.leave_for_world(
                     &mut tree,
                     c,
@@ -1632,10 +1632,7 @@ impl Engine {
                     WorldLeave::Withdrawn,
                     now,
                 ) {
-                    Left::Again => {
-                        (tree, self.activities.next) = (saved.0, saved.2);
-                        self.activities.stream.truncate(saved.1);
-                    }
+                    Left::Again => {}
                     _ if self
                         .activities
                         .members(activity)
