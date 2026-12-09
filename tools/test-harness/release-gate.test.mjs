@@ -1023,7 +1023,7 @@ test('bundle baseline carry: original full execution stays immutable and candida
   const f = carryFixture(t), manifestPath = join(f.dir, 'CACHE.json'), cacheBefore = readFileSync(manifestPath),
     rawTapPath = join(f.dir, 'out/suite/V3-bundle.log'), tapBefore = readFileSync(rawTapPath);
   const proof = await prepareBundleBaselineCarry(f.dir, f.options());
-  assert.equal(proof.provenance.unchangedStages.length, 18);
+  assert.equal(proof.provenance.unchangedStages.length, REQUIRED_STEPS.length - 1);
   assert.equal(proof.originalRun.metadata.harnessRef, f.source);
   assert.equal(proof.originalRun.metadata.harnessTree, gitIn(f.repo.dir, 'rev-parse', `${f.source}:tools/test-harness`));
   assert.equal(proof.originalRun.steps['V3-bundle'].tests.some(x => x.id.includes('assets/shared.js')), false);
