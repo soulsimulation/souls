@@ -76,9 +76,14 @@ impl Effector {
     }
 }
 
+/// The shortest a round may take, µs: quicker, its body would run.
+pub const ROUND_LEAST: Micros = 1_000_000;
+/// The longest a round may take, µs: with its start-up, within a form step's deadline (10 s).
+pub const ROUND_MOST: Micros = 8_000_000;
+
 /// The side a round keeps its contact on, as the body goes ([`Round`]): the hand on that side holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Turn {
+pub enum RoundSide {
     Left,
     Right,
 }
@@ -87,7 +92,7 @@ pub enum Turn {
 /// `length` µs. The move's last phase holds until the round ends, and it claims the legs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Round {
-    pub side: Turn,
+    pub side: RoundSide,
     pub length: Micros,
 }
 
@@ -167,7 +172,8 @@ impl Move {
     /// Reads a move, refusing by name: `not-a-move` (unknown fields included), `class-unknown`,
     /// `move-phases-too-few` (fewer than two), `move-phase-empty` (a length of zero), `move-reach-out-of-range`
     /// (none, or above [`REACH_MOST`]), `move-round-not-held` (a round whose last phase does not hold, or that does not
-    /// claim every leg, or a move that aims).
+    /// claim every leg, or a move that aims), `move-round-out-of-range` (a round quicker than [`ROUND_LEAST`] or longer
+    /// than [`ROUND_MOST`]).
     pub fn from_value(v: &Value) -> R<Move> {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
@@ -274,16 +280,24 @@ impl Move {
             None => None,
             Some(Value::Map(r)) => {
                 let side = match r.get(&1) {
-                    Some(Value::Uint(1)) => Turn::Left,
-                    Some(Value::Uint(2)) => Turn::Right,
+                    Some(Value::Uint(1)) => RoundSide::Left,
+                    Some(Value::Uint(2)) => RoundSide::Right,
                     _ => return refuse("not-a-move", "a round's side is {1: 1|2}"),
                 };
                 let length = uint(r.get(&2), "a round's length")?;
                 if length == 0 || r.keys().any(|k| *k == 0 || *k > 2) {
                     return refuse("not-a-move", "a round is {1: side, 2: µs above zero}");
                 }
-                let length =
-                    i64::try_from(length).or_else(|_| refuse("not-a-move", "a round's length"))?;
+                let length = i64::try_from(length).unwrap_or(i64::MAX);
+                if !(ROUND_LEAST..=ROUND_MOST).contains(&length) {
+                    return refuse(
+                        "move-round-out-of-range",
+                        format!(
+                            "{}: {length} µs; {ROUND_LEAST} to {ROUND_MOST}",
+                            name.as_str()
+                        ),
+                    );
+                }
                 Some(Round { side, length })
             }
             Some(_) => return refuse("not-a-move", "a round is a map"),
@@ -378,8 +392,8 @@ impl Move {
         }
         if let Some(r) = &self.round {
             let side = match r.side {
-                Turn::Left => 1,
-                Turn::Right => 2,
+                RoundSide::Left => 1,
+                RoundSide::Right => 2,
             };
             m.insert(
                 12,
@@ -485,8 +499,8 @@ impl Move {
                 None => None,
                 Some(r) => Some(Round {
                     side: match r.get("side").and_then(J::str) {
-                        Some("left") => Turn::Left,
-                        Some("right") => Turn::Right,
+                        Some("left") => RoundSide::Left,
+                        Some("right") => RoundSide::Right,
                         _ => {
                             return refuse(
                                 "not-a-move",
@@ -1042,7 +1056,7 @@ mod tests {
         assert_eq!(
             left.round,
             Some(Round {
-                side: Turn::Left,
+                side: RoundSide::Left,
                 length: 4_000_000
             })
         );
@@ -1067,5 +1081,16 @@ mod tests {
             r#"{"start_up_us": 400000, "recovery_us": 400000}"#,
         ));
         assert_eq!(unheld.map_err(|r| r.name), Err("move-round-not-held"));
+        for us in ["999999", "8000001"] {
+            let odd = Move::from_entry(&entry(
+                &format!(r#""round": {{"side": "left", "turn_us": {us}}},"#),
+                held,
+            ));
+            assert_eq!(
+                odd.map_err(|r| r.name),
+                Err("move-round-out-of-range"),
+                "{us}"
+            );
+        }
     }
 }

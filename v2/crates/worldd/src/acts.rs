@@ -1786,9 +1786,10 @@ impl Reach for Sight<'_> {
     }
 
     /// #7374: where the point `point` of `target` lies from `body`'s feet on its floor (x and z), the point carried onto
-    /// that floor as [`Sight::to_thing`] carries it: what a move that goes round its contact goes round. None for a
-    /// body in a slot, or a point its thing's entry does not declare.
-    fn round(&self, body: Id, target: Id, point: &Name) -> Option<[i64; 2]> {
+    /// that floor as [`Sight::to_thing`] carries it, and the body's edge (its build's radius, as `to_thing` measures
+    /// from): what a move that goes round its contact goes round. None for a body in a slot, or a point its thing's
+    /// entry does not declare.
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         let me = self.bodies.get(&body)?;
         if me.pose.support == replica::pose::Support::Slot {
             return None;
@@ -1808,7 +1809,8 @@ impl Reach for Sight<'_> {
             })
             .flatten()?
             .1;
-        Some([p.x - a.x, p.z - a.z])
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        Some(([p.x - a.x, p.z - a.z], edge))
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else

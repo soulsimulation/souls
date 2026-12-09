@@ -20,6 +20,9 @@ export const CANCELS_ON = Object.freeze(['claim_taken', 'out_of_reach']);
 export const EFFECTORS = Object.freeze(['hand', 'held_point', 'aim']);
 export const PHASES = Object.freeze(['start_up_us', 'slide_us', 'pour_us', 'consume_us', 'strike_us', 'pump_us', 'recovery_us', 'hold_us']);
 export const REACH_MAX_MM = 700;
+/** A round's length bounds (#7374), as replica's `ROUND_LEAST` and `ROUND_MOST`. */
+export const ROUND_LEAST_US = 1000000;
+export const ROUND_MOST_US = 8000000;
 /** An aimed move (`effector: aim`: a point, a wave, a look) touches nothing; its reach is sight, up to 20 m (0.134 B1). */
 export const AIM_MAX_MM = 20000;
 // `seated` (#4143): made from a seat; a body a slot holds makes it with its legs left to the slot (a stretch, a slump).
@@ -63,7 +66,7 @@ export function validateMove(m) {
     if (!isObj(r) || Object.keys(r).some(k => !['side', 'turn_us'].includes(k))) err('round', '{side, turn_us}');
     else {
       if (!['left', 'right'].includes(r.side)) err('round.side', 'left or right');
-      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us > 0)) err('round.turn_us', 'whole microseconds above zero');
+      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us >= ROUND_LEAST_US && r.turn_us <= ROUND_MOST_US)) err('round.turn_us', `whole microseconds, ${ROUND_LEAST_US} to ${ROUND_MOST_US} (a walk's pace; with its start-up, within a form step's 10 s)`);
     }
     if (!(Array.isArray(m.claims) && m.claims.includes('locomotion'))) err('claims', 'a round claims the legs (locomotion)');
     if (!['hand', 'held_point'].includes(m.effector)) err('effector', 'a round reaches with a hand');

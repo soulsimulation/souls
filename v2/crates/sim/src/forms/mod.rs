@@ -222,7 +222,7 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
         self.inner.side(body, target, point)
     }
 
-    fn round(&self, body: Id, target: Id, point: &Name) -> Option<[i64; 2]> {
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.inner.round(body, target, point)
     }
 }
@@ -385,8 +385,9 @@ struct FormRun {
     long: Option<Long>,
     /// Its form needs a thing in the actor's hand (#5608): its moves use what that hand holds and are given no other.
     uses_held: bool,
-    /// The round of its move in progress (#7374), from the move's start until its contact starts the round's legs.
-    round: Option<replica::moves::Round>,
+    /// The round of its move in progress and the move's reach (#7374), from the move's start until its contact starts
+    /// the round's legs.
+    round: Option<(replica::moves::Round, i64)>,
     /// Its move's round is going: `walk` is the move's own driver, which the move's end releases.
     rounding: bool,
 }
@@ -1324,6 +1325,11 @@ impl Forms {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
+        // A round (#7374) is safe to stop at any tick: the body stands where it is and lets go.
+        if self.runs.get(&run).is_some_and(|fr| fr.rounding) {
+            self.finish(w, run, name("left"), now);
+            return Ok(());
+        }
         self.wake(w, run, Woke::Leave, now);
         Ok(())
     }
@@ -1341,6 +1347,11 @@ impl Forms {
         let Some(&run) = self.by_body.get(&body) else {
             return false;
         };
+        // A round's legs (#7374) are its move's driver: the run ends by the stall's name, the move with it.
+        if self.runs.get(&run).is_some_and(|fr| fr.rounding) {
+            self.finish(w, run, name(how), now);
+            return true;
+        }
         let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) else {
             return false;
         };
@@ -1827,6 +1838,12 @@ impl Forms {
             && w.reach
                 .distance(body, &m.effector, None, node, p)
                 .is_some_and(|d| d <= m.reach)
+            // A round (#7374) holds the point itself: a thing's box within reach is not enough (under a tree's crown,
+            // far from its trunk), so its approach stays unless the point is within reach.
+            && (m.round.is_none()
+                || w.reach.round(body, node, p).is_some_and(|(o, edge)| {
+                    skills::round::flat(o) - edge <= m.reach
+                }))
         {
             steps.remove(k);
         }
@@ -2942,7 +2959,7 @@ impl Forms {
                 ) {
                     Ok(n) => {
                         fr.mv = Some(n);
-                        fr.round = found.round.clone();
+                        fr.round = found.round.clone().map(|r| (r, found.reach));
                         if let Some(words) = w.moves.afar(n) {
                             fr.afar = Some(words.to_owned());
                         }
@@ -3059,13 +3076,16 @@ impl Forms {
     /// Ends run `run` as `how`: its walk stopped and its driver released, its move cancelled, its timers cleared.
     /// Starts the round of run `run`'s move `instance` at its contact (#7374): the round's legs ([`skills::round`])
     /// run as a walk under the move's own driver, which holds the legs and the hand, from where the world says the
-    /// contact lies ([`Reach::round`]). Refused `round-unknown` when it does not say, or the move holds nothing.
+    /// contact lies ([`Reach::round`]), with what is left of the move's `reach` to that point alone as its slack.
+    /// Refused `round-unknown` when the world does not say, or the move holds nothing; `out-of-reach` when the point
+    /// itself is beyond the reach (a thing's box may be in reach while the point it is held by is not).
     fn go_round<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
         run: RunId,
         instance: Instance,
         round: replica::moves::Round,
+        reach: i64,
     ) -> Result<(), Name> {
         let unknown = || name("round-unknown");
         let fr = self.runs.get_mut(&run).ok_or_else(unknown)?;
@@ -3073,10 +3093,14 @@ impl Forms {
         let (Some(driver), Some(rec)) = (driver, rec) else {
             return Err(unknown());
         };
-        let offset = w
+        let (offset, edge) = w
             .reach
             .round(fr.body, rec.target, &rec.contact)
             .ok_or_else(unknown)?;
+        let slack = reach - (skills::round::flat(offset) - edge);
+        if slack < 0 {
+            return Err(name("out-of-reach"));
+        }
         let body = fr.body;
         fr.walk = Some(driver);
         fr.rounding = true;
@@ -3084,7 +3108,12 @@ impl Forms {
         self.walks.push(Run {
             body,
             driver,
-            skill: Box::new(skills::round::Round::new(offset, round.side, round.length)),
+            skill: Box::new(skills::round::Round::new(
+                offset,
+                round.side,
+                round.length,
+                slack,
+            )),
         });
         Ok(())
     }
@@ -3391,8 +3420,8 @@ impl Forms {
                                 {
                                     self.out.push(seat_move(run, fr, t.node, r, t.due));
                                 }
-                                if let Some(round) = fr.round.take()
-                                    && let Err(how) = self.go_round(w, run, instance, round)
+                                if let Some((round, reach)) = fr.round.take()
+                                    && let Err(how) = self.go_round(w, run, instance, round, reach)
                                 {
                                     if let Some(fr) = self.runs.get_mut(&run) {
                                         fr.mv = None;

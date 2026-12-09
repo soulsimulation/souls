@@ -272,8 +272,8 @@ pub fn from_content(text: &str) -> R<Move> {
         None => None,
         Some(r) => Some(replica::moves::Round {
             side: match r.get("side").and_then(Json::str) {
-                Some("left") => replica::moves::Turn::Left,
-                Some("right") => replica::moves::Turn::Right,
+                Some("left") => replica::moves::RoundSide::Left,
+                Some("right") => replica::moves::RoundSide::Right,
                 _ => return refuse(format!("{mv}: round.side")),
             },
             length: match r.get("turn_us") {

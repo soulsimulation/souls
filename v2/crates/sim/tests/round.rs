@@ -9,7 +9,7 @@
 mod common;
 
 use replica::host::Progress;
-use replica::moves::Turn;
+use replica::moves::RoundSide;
 use replica::pose::{Frame, Quat, Support, Vec3};
 use sim::host::Runner;
 use skills::round::{DRIFT, Round};
@@ -27,7 +27,7 @@ fn go(
     fixture: &[u8],
     at: Vec3,
     offset: [i64; 2],
-    side: Turn,
+    side: RoundSide,
     length: i64,
 ) -> (Progress, Vec<(Vec3, Support)>) {
     let (mut t, nodes) = common::town(fixture);
@@ -48,7 +48,7 @@ fn go(
     r.add(
         common::humanoid(),
         body,
-        Box::new(Round::new(offset, side, length)),
+        Box::new(Round::new(offset, side, length, 100_000)),
     )
     .expect("the round starts");
     let mut seen = Vec::new();
@@ -65,7 +65,7 @@ fn go(
 
 #[test]
 fn i7374_one_turn_round_a_point_on_open_ground_ends_where_it_started() {
-    for side in [Turn::Left, Turn::Right] {
+    for side in [RoundSide::Left, RoundSide::Right] {
         let at = Vec3::new(-40_000_000, 0, 30_000_000);
         let offset = [550_000, 0];
         let centre = [at.x + offset[0], at.z + offset[1]];
@@ -110,7 +110,7 @@ fn i7374_a_round_into_a_solid_ends_round_blocked_with_the_body_on_the_ground() {
         b"souls/round-7374/blocked",
         at,
         [400_000, 500_000],
-        Turn::Left,
+        RoundSide::Left,
         4_000_000,
     );
     assert_eq!(

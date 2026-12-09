@@ -109,9 +109,10 @@ pub trait Reach {
     }
 
     /// Where the point `point` of `target` lies from `body`'s feet, on the level (x and z of the frame the body moves
-    /// in), µm: what a move that goes round its contact goes round (`Move::round`, #7374). None: not known, and the
-    /// round is not taken. The N lane answers it.
-    fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<[i64; 2]> {
+    /// in), µm, and how far the body's edge is from its feet (its class's radius, from which a hand reaches, as
+    /// [`Reach::distance`] measures): what a move that goes round its contact goes round (`Move::round`, #7374), its
+    /// reach measured to that point alone. None: not known, and the round is not taken. The N lane answers it.
+    fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<([i64; 2], i64)> {
         None
     }
 }
@@ -428,8 +429,8 @@ impl Moves {
             && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
         {
             let hand = match round.side {
-                replica::moves::Turn::Left => Side::Left.hand(),
-                replica::moves::Turn::Right => Side::Right.hand(),
+                replica::moves::RoundSide::Left => Side::Left.hand(),
+                replica::moves::RoundSide::Right => Side::Right.hand(),
             };
             if claims.family().resources.iter().any(|r| r.name == hand)
                 && claims.holder(&hand).is_none()

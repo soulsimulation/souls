@@ -253,7 +253,7 @@ impl<G: Reach> Reach for Over<'_, G> {
         self.geo.side(body, target, point)
     }
 
-    fn round(&self, body: Id, target: Id, point: &Name) -> Option<[i64; 2]> {
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.geo.round(body, target, point)
     }
 }

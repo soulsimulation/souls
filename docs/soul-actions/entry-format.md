@@ -973,7 +973,12 @@ for `aim`) and `phases` in whole microseconds:
 `start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
 `locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
-slot holds standing is refused it `move-needs-ground`. Contact is the one instant at the end of start-up; a phase
+slot holds standing is refused it `move-needs-ground`. `round: {side, turn_us}` (#7374) makes a move go once round
+its contact: from contact the hand on `side` (`left` or `right`) keeps hold of the point while the world's mover takes
+the body round it at the distance it stood, in `turn_us` (1 to 8 s; never faster than a walk). A round claims
+`locomotion` (every leg), reaches with a `hand` and ends in `hold_us`, which the round ends: `done` once round,
+`round-blocked` where something stops the body, `out-of-reach` when the point itself, not just the thing, is beyond
+`reach_mm` (`swing_round`, on a lamp post's `grip` or a tree's `trunk`). Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
 point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
 `swing` (a hinged leaf pushed through its arc), `stroke` (a hand drawn along a line), `tug` (a handle drawn down) and

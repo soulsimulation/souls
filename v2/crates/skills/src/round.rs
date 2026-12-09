@@ -5,20 +5,22 @@
 //!
 //! - **Where it goes round.** The world gives the point, from the body's feet on the level, at the instant of
 //!   contact (`sim::forms`). The body goes round it at the distance it stood, with the point on the round's side as
-//!   it goes (the side rule of `sim::moves::Reach::side`), at the speed that takes it once round in the round's length.
+//!   it goes (the side rule of `sim::moves::Reach::side`), at the speed that takes it once round in the round's length,
+//!   never faster than [`FASTEST`], a walk's pace (then the turn takes longer).
 //! - **On the circle.** Each step is along the circle's tangent where the body stands, plus a pull back to the
 //!   circle for whatever the mover took off it.
 //! - **Done** once the body has gone a whole turn round the point, measured from where it stood each tick.
 //! - **Blocked.** When the mover takes the body less than a quarter of the way asked for [`STUCK`] steps running (a
-//!   wall, an edge, someone in the way), it ends `round-blocked`, the body where it stood. Off the circle by more than
-//!   [`DRIFT`] (pushed away from what the hand holds), it ends `out-of-reach`.
+//!   wall, an edge, someone in the way), it ends `round-blocked`, the body where it stood. Taken farther from the point
+//!   than the move's reach allows (its slack: the reach left at contact, at least [`SLACK_LEAST`], a tick's step off
+//!   the curve), or nearer by more than [`DRIFT`], it ends `out-of-reach`: the hand keeps within its reach.
 //!
 //! Integers only, as every skill (K14).
 
 use replica::bodies::{Class, SkillShape, Want};
 use replica::encode::Name;
 use replica::host::{Host, Progress, Skill};
-use replica::moves::Turn;
+use replica::moves::RoundSide;
 use replica::pose::{ControllerInput, Mode, Vec3};
 use replica::time::Micros;
 
@@ -26,8 +28,13 @@ use replica::time::Micros;
 pub const TURN: i64 = 6_283_185;
 /// Steps running that went less than a quarter of the way asked before the round ends `round-blocked`.
 pub const STUCK: u32 = 4;
-/// How far off its circle the body may be taken before the round ends `out-of-reach`, µm.
+/// How much nearer the point than its circle the body may be taken before the round ends `out-of-reach`, µm.
 pub const DRIFT: i64 = 200_000;
+/// The least the body may be taken out past its circle, µm, whatever the reach left: a tick's step along the tangent
+/// leaves the curve by a few millimetres, which the next pulls back.
+pub const SLACK_LEAST: i64 = 20_000;
+/// The fastest a round goes, µm a second: a walk's pace (`crate::walk::SPEED`).
+pub const FASTEST: i64 = crate::walk::SPEED;
 /// The nearest a body goes round a point, µm: nearer, it stands on it.
 pub const NEAREST: i64 = 100_000;
 
@@ -35,9 +42,11 @@ pub const NEAREST: i64 = 100_000;
 pub struct Round {
     /// From the body's feet to the point, on the level (x, z), µm, at contact.
     pub offset: [i64; 2],
-    pub side: Turn,
+    pub side: RoundSide,
     /// Once round, µs.
     pub length: Micros,
+    /// How much farther from the point than at contact the hand still reaches it, µm.
+    pub slack: i64,
     centre: Option<[i64; 2]>,
     radius: i64,
     speed: i64,
@@ -47,11 +56,12 @@ pub struct Round {
 }
 
 impl Round {
-    pub fn new(offset: [i64; 2], side: Turn, length: Micros) -> Round {
+    pub fn new(offset: [i64; 2], side: RoundSide, length: Micros, slack: i64) -> Round {
         Round {
             offset,
             side,
             length,
+            slack,
             centre: None,
             radius: 0,
             speed: 0,
@@ -71,7 +81,8 @@ fn name(t: &str) -> Name {
     Name::new(t).unwrap_or_else(|| unreachable!("a fixed name"))
 }
 
-fn len(d: [i64; 2]) -> i64 {
+/// The length of `d` on the level, µm (rounded down).
+pub fn flat(d: [i64; 2]) -> i64 {
     let n = i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2);
     i64::try_from(n.isqrt()).unwrap_or(i64::MAX)
 }
@@ -103,7 +114,7 @@ impl Skill for Round {
             Some(c) => c,
             None => {
                 let c = [p[0] + self.offset[0], p[1] + self.offset[1]];
-                self.radius = len(self.offset);
+                self.radius = flat(self.offset);
                 if self.radius < NEAREST || self.length <= 0 {
                     stand(host);
                     return Progress::Failed(name("round-blocked"));
@@ -112,31 +123,32 @@ impl Skill for Round {
                 self.speed = i64::try_from(
                     i128::from(self.radius) * i128::from(TURN) / i128::from(self.length),
                 )
-                .unwrap_or(i64::MAX);
+                .unwrap_or(i64::MAX)
+                .min(FASTEST);
                 self.centre = Some(c);
                 c
             }
         };
         let d = [p[0] - c[0], p[1] - c[1]];
-        let r = len(d);
-        if (r - self.radius).abs() > DRIFT || r == 0 {
+        let r = flat(d);
+        if r - self.radius > self.slack.max(SLACK_LEAST) || self.radius - r > DRIFT || r == 0 {
             stand(host);
             return Progress::Failed(name("out-of-reach"));
         }
         // Going along `sign * (-d.z, d.x)`, the point lies on the right for +1 and the left for -1 (cross > 0 is the right).
         let sign: i64 = match self.side {
-            Turn::Left => -1,
-            Turn::Right => 1,
+            RoundSide::Left => -1,
+            RoundSide::Right => 1,
         };
         if let Some((q, then)) = self.last {
             let a = [q[0] - c[0], q[1] - c[1]];
             let cross = i128::from(a[0]) * i128::from(d[1]) - i128::from(a[1]) * i128::from(d[0]);
-            let under = i128::from(len(a)) * i128::from(r);
+            let under = i128::from(flat(a)) * i128::from(r);
             if under > 0 {
                 let turned = i64::try_from(cross * 1_000_000 / under).unwrap_or(0);
                 self.swept += turned * sign;
             }
-            let moved = len([p[0] - q[0], p[1] - q[1]]);
+            let moved = flat([p[0] - q[0], p[1] - q[1]]);
             let asked = i64::try_from(
                 i128::from(self.speed) * i128::from(now.saturating_sub(then)) / 1_000_000,
             )
