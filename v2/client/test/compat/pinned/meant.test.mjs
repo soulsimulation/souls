@@ -172,5 +172,5 @@ test(`the owner writes "${WORDS}": the first meant act, sent as it is, is done`,
   const words = first.act.match(/"[^"]*"|\S+/g).map((x) => x.replace(/^"(.*)"$/, '$1'));
   const acted = await run(words[0] === 'act' ? words : ['act', ...words]);
   assert.equal(acted.d?.phase, 'done', `${version}: ${first.act}\nmeant: ${JSON.stringify(message.meant)}\n${acted.said}`);
-  console.log(`#7175, client ${version}: "${WORDS}" -> ${first.name} (${first.kind}${first.in ? `, in ${first.in}` : ''}): ${first.act.replace(/[0-9a-f]{32}-\d+|m_[0-9a-f]+/g, '<id>')}: ${acted.d.phase}`);
+  console.log(`#7175, client ${version}: "${WORDS}" -> ${first.name} (${[first.kind, first.in && `in ${first.in}`].filter(Boolean).join(', ')}): ${first.act.replace(/[0-9a-f]{32}-\d+|m_[0-9a-f]+/g, '<id>')}: ${acted.d.phase}`);
 });
