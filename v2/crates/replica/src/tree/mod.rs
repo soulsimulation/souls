@@ -327,7 +327,7 @@ pub struct Tree {
     bigs: HashMap<u32, BTreeMap<u64, Big>>,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
-    /// Whether a parent's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
+    /// Whether a node's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
     /// [`FIELDS_APART`] at the start.
     apart: bool,
 }
@@ -686,17 +686,6 @@ impl Tree {
         }
     }
 
-    /// [`Tree::touch_below`] after a child is attached or taken out, or [`Tree::touch`] when the node's first child
-    /// came or its last went: whether it has children decides which of its fields are held apart (`seal`,
-    /// [`FIELD_APART`]), so its own record may change with them.
-    fn touch_children(&mut self, slot: u32) {
-        if self.apart && self.nodes[slot as usize].children.len() <= 1 {
-            self.touch(slot);
-        } else {
-            self.touch_below(slot);
-        }
-    }
-
     /// Marks the node that owns a link, if it is a node here (its hash covers the links it owns).
     fn touch_owner(&mut self, l: &LinkRec) {
         if let Some(s) = self.by_id.get(&l.owning()).copied() {
@@ -720,14 +709,14 @@ impl Tree {
             .partition_point(|h| self.nodes[h.slot as usize].id < id);
         let h = self.handle_of(c);
         self.nodes[p].children.insert(at, h);
-        self.touch_children(p as u32);
+        self.touch_below(p as u32);
         self.log(move |t| t.unattach(c));
     }
 
     fn unattach(&mut self, c: u32) {
         let p = self.nodes[c as usize].parent as usize;
         self.nodes[p].children.retain(|h| h.slot != c);
-        self.touch_children(p as u32);
+        self.touch_below(p as u32);
     }
 
     fn detach(&mut self, c: u32) {

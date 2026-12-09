@@ -751,12 +751,13 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
 }
 
 /// #6687: the zone's root held its fields in its own record (Eden's calendar offsets, about 5 KB), so every step
-/// below it re-sent them to each Soul that follows. A parent's field of `tree::FIELD_APART` bytes or more is a record
-/// of its own: a step below changes the parent's short record, never the field's. A leaf keeps its fields; its first
-/// child moves them apart and its last child's leaving brings them back, the state hash the seal's and the whole
-/// tree's at each. The copy reads the field through key 0, and a checkpoint's records read the tree back.
+/// below it re-sent them to each Soul that follows. A field of `tree::FIELD_APART` bytes or more is a record of its
+/// own: a step below changes its node's short record, never the field's. The rule reads the field alone: a private
+/// child under a public node leaves the public record as it was. The state hash is the seal's and the whole tree's at
+/// each step, the copy reads the field through key 0, and a checkpoint's records read the tree back with its fields
+/// apart.
 #[test]
-fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
+fn a_step_below_a_node_does_not_resend_its_larger_fields() {
     use replica::effects::Refusal;
     use replica::encode::decode;
     use replica::sync::{Copy, Records, Served};
@@ -778,7 +779,7 @@ fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
             },
         );
     }
-    let create = |g: &mut Gen, parent: Id, fields: BTreeMap<u64, Value>| {
+    let create = |g: &mut Gen, parent: Id, audience: Audience, fields: BTreeMap<u64, Value>| {
         let node = g.id();
         let pose = g.pose(parent, None);
         let kind = g.kinds[0].clone();
@@ -788,48 +789,49 @@ fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
                 node,
                 kind,
                 pose,
-                audience: Audience::Everyone,
+                audience,
                 fields,
             },
         );
         g.nodes.push(node);
         node
     };
-    let ground = create(&mut g, root, BTreeMap::from([(WIDE, wide.clone())]));
-    g.same_as_whole("the ground made");
-    // The ground has no child yet: its field is in its record.
-    let fields_in = |g: &mut Gen, node: Id| -> (bool, bool) {
+    // A node's record as a whole seal gives it.
+    let record_of = |g: &mut Gen, node: Id| -> Vec<u8> {
         let sealed = g.replica.tree_for_seal().seal_whole().unwrap();
-        let bytes = sealed
+        sealed
             .ids
             .iter()
             .zip(&sealed.nodes)
             .find(|((id, n), _)| *id == node && *n == 0)
             .map(|(_, (_, b))| b.clone())
-            .unwrap();
-        let Value::Map(m) = decode(&bytes).unwrap().value else {
-            panic!("a record is a map")
-        };
-        let inline = matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&WIDE));
-        (inline, m.contains_key(&0))
+            .unwrap()
     };
-    assert_eq!(
-        fields_in(&mut g, ground),
-        (true, false),
-        "a leaf keeps its fields"
+    let ground = create(
+        &mut g,
+        root,
+        Audience::Everyone,
+        BTreeMap::from([(WIDE, wide.clone())]),
     );
-    assert_eq!(
-        fields_in(&mut g, root),
-        (false, true),
-        "a parent's wide field is apart"
+    g.same_as_whole("the ground made");
+    let Value::Map(m) = decode(&record_of(&mut g, ground)).unwrap().value else {
+        panic!("a record is a map")
+    };
+    assert!(
+        m.contains_key(&0) && !matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&WIDE)),
+        "a node's wide field is apart, children or none"
     );
-    let body = create(&mut g, ground, BTreeMap::new());
-    g.same_as_whole("the ground's first child");
+    let public = record_of(&mut g, ground);
+    let someone = g.id();
+    create(&mut g, ground, Audience::Of(someone), BTreeMap::new());
+    g.same_as_whole("a private child");
     assert_eq!(
-        fields_in(&mut g, ground),
-        (false, true),
-        "apart once it has a child"
+        record_of(&mut g, ground),
+        public,
+        "a private child leaves the public record as it was"
     );
+    let body = create(&mut g, ground, Audience::Everyone, BTreeMap::new());
+    g.same_as_whole("a public child");
     let mut records = Records::default();
     records.keep(&g.replica.tree_for_seal().seal().unwrap());
     let mut copy = Copy::default();
@@ -869,7 +871,7 @@ fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
         assert_eq!(s.fetched, 3, "round {round}: {} records fetched", s.fetched);
         assert!(
             s.got < 3 * FIELD_APART as u64,
-            "round {round}: a step fetched {} B beside two parents' {} B fields",
+            "round {round}: a step fetched {} B beside two nodes' {} B fields",
             s.got,
             4 * FIELD_APART
         );
@@ -890,7 +892,7 @@ fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
     };
     assert_eq!(copy.field(&m, WIDE), Some(wide.clone()));
     assert_eq!(copy.field(&m, SMALL), Some(Value::Uint(3)));
-    // A checkpoint's records read the tree back, fields apart and all.
+    // A checkpoint's records read the tree back with its fields apart, as written.
     let whole = g.replica.tree().seal_whole().unwrap();
     let mut all = BTreeMap::new();
     for (h, b) in &whole.nodes {
@@ -911,13 +913,12 @@ fn a_step_below_a_parent_does_not_resend_its_larger_fields() {
         })
     })
     .unwrap();
-    back.hold_fields_apart(true);
+    assert_eq!(
+        back.state_hashes().unwrap(),
+        back.state_hashes_whole().unwrap()
+    );
     assert_eq!(
         back.state_hashes_whole().unwrap(),
         g.replica.tree().state_hashes_whole().unwrap()
     );
-    // The ground's last child leaves: its field is back in its record.
-    g.apply(body, Change::Remove { node: body });
-    g.same_as_whole("the ground's last child gone");
-    assert_eq!(fields_in(&mut g, ground), (true, false), "a leaf again");
 }
