@@ -139,13 +139,7 @@ ssh "$HOST" "set -e; $INSTALL; chown -R simworlds:simworlds $REL; touch $RELROOT
   sudo -u simworlds -H bash -c 'set -euo pipefail; cd $REL; COREPACK_ENABLE_DOWNLOAD_PROMPT=0 nice -n 10 corepack pnpm install --frozen-lockfile --filter @souls/launcher... > $RELROOT/$BUILD.deps.log 2>&1' || { tail -20 $RELROOT/$BUILD.deps.log; exit 1; }"
 # The launcher's own install set (#6561): tools/world-launcher/package.json names what the host's launcher code imports
 # (install-set.test.mjs keeps it true), never the old server's.
-# #1340: Eyes' Chromium is the one this release's Playwright expects, installed now if the stage has Eyes on. Never fatal:
-# a failure prints `WARN edenEyes: degraded (...)`, which ship.sh records (ship/eyes-install.sh; nothing is ever removed).
-if [ "$STAGE" != legacy ]; then
-  # SIM_RELEASE_NO_INSTALL=1 (ship.sh --no-switch, #1410): check only; nothing is installed into the live browsers folder
-  EYES_MODE=install; [ "${SIM_RELEASE_NO_INSTALL:-0}" != 1 ] || EYES_MODE=check
-  ssh "$HOST" "bash -s -- $REL $STAGE $EYES_MODE" < "$ROOT/tools/world-launcher/deploy/ship/eyes-install.sh" || echo "WARN edenEyes: degraded (the browser step could not run on the host)"
-fi
+# The Eden Eyes browser step (#1340) left with the old server's Eyes worker (#2839).
 
 if [ "$ACTIVATE" = 0 ]; then echo "uploaded $BUILD (not activated)"; exit 0; fi
 echo "== activate $STAGE -> $BUILD"
