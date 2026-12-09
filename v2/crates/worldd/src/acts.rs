@@ -492,7 +492,8 @@ pub fn judge_made(
 /// A make plan's words when the body is not in the world's view (#7192).
 const NO_BODY: &str = "the body is not where the world sees bodies now; try again once it stands";
 /// A make plan's words when the body moved off where its things were planned, twice (#7192).
-const MOVED_OFF: &str = "the body moved off where its things were planned; try again standing still";
+const MOVED_OFF: &str =
+    "the body moved off where its things were planned; try again standing still";
 
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {

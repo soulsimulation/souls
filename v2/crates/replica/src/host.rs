@@ -175,7 +175,10 @@ pub trait Host {
     /// Places for the things of `kinds` form step `step` makes where the body stands (#6520), asked once the steps
     /// are done; a deferred world answers Pending until it has them. A world that does not plan them refuses.
     fn plan_makes(&self, _step: usize, _kinds: &[Name]) -> MakePlan {
-        MakePlan::Refused(Name::new("effect-not-built").expect("a name"), String::new())
+        MakePlan::Refused(
+            Name::new("effect-not-built").expect("a name"),
+            String::new(),
+        )
     }
     /// How much further than a standard body this body reaches, µm (#6521): its class's radius less the standard
     /// radius, so a reach counts from the body's edge. 0 when the world does not say.
