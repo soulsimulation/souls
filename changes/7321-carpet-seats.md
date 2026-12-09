@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul can sit and lie down on a round carpet: a thing that names another kind's entry and has no seats of its own now takes that entry's seats.
+A Soul can sit and lie down on a round carpet: the carpet now has the seats its actions name, and a plain sit walks to the nearest free one.
