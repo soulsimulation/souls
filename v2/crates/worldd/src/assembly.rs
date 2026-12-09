@@ -3912,12 +3912,15 @@ mod tests {
         // would allow either: here the reach binds.
         let hold = (far, turn);
         let beside = Vec3::new(900_000, 0, 1_497_000);
-        let from = |z: i64| move |p: Vec3| p.z >= z;
+        let ground_from = |z: i64| move |p: Vec3| p.z >= z;
         assert_eq!(
-            step_beyond(&crew[0], hold, beside, &from(1_740_000)),
+            step_beyond(&crew[0], hold, beside, &ground_from(1_740_000)),
             Some(Vec3::new(900_000, 0, 1_747_000))
         );
-        assert_eq!(step_beyond(&crew[0], hold, beside, &from(1_750_000)), None);
+        assert_eq!(
+            step_beyond(&crew[0], hold, beside, &ground_from(1_750_000)),
+            None
+        );
         // A room deeper than its reach from its hold allows: refused by name, as before.
         let deep = |_: Id, _: Vec3, b: Vec3| !(1_300_000..1_800_000).contains(&b.z.abs());
         let r = ways(&crew, ends, from, far, turn, &deep).expect_err("no place in reach");
