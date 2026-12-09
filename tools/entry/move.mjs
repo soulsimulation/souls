@@ -24,7 +24,9 @@ export const REACH_MAX_MM = 700;
 export const AIM_MAX_MM = 20000;
 // `seated` (#4143): made from a seat; a body a slot holds makes it with its legs left to the slot (a stretch, a slump).
 // `ground` (#5729): done on the ground (push-ups, yoga); a body a slot holds standing is refused it `move-needs-ground`.
-const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground'];
+// `round` (#7374): `{side: left|right, turn_us}`, once round its contact, the hand keeping hold while the legs take the
+// body round it; it claims the legs, reaches with a hand and holds its last phase (`hold_us`) until the round ends.
+const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'round'];
 const IDENT = /^[a-z][a-z0-9_]*$/;
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -56,6 +58,17 @@ export function validateMove(m) {
   if (!EFFECTORS.includes(m.effector)) err('effector', `one of ${EFFECTORS.join(', ')}`);
   if (m.seated !== undefined && m.seated !== true) err('seated', 'true, or left out');
   if (m.ground !== undefined && m.ground !== true) err('ground', 'true, or left out');
+  if (m.round !== undefined) {
+    const r = m.round;
+    if (!isObj(r) || Object.keys(r).some(k => !['side', 'turn_us'].includes(k))) err('round', '{side, turn_us}');
+    else {
+      if (!['left', 'right'].includes(r.side)) err('round.side', 'left or right');
+      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us > 0)) err('round.turn_us', 'whole microseconds above zero');
+    }
+    if (!(Array.isArray(m.claims) && m.claims.includes('locomotion'))) err('claims', 'a round claims the legs (locomotion)');
+    if (!['hand', 'held_point'].includes(m.effector)) err('effector', 'a round reaches with a hand');
+    if (!(isObj(m.phases) && Object.keys(m.phases).at(-1) === 'hold_us')) err('phases', 'a round holds its last phase (hold_us) until it ends');
+  }
   if (m.contact !== undefined && (typeof m.contact !== 'string' || !IDENT.test(m.contact))) err('contact', 'a lower_snake_case point name');
   const most = m.effector === 'aim' ? AIM_MAX_MM : REACH_MAX_MM;
   if (!(Number.isSafeInteger(m.reach_mm) && m.reach_mm > 0 && m.reach_mm <= most)) err('reach_mm', m.effector === 'aim' ? `whole millimetres, 1 to ${AIM_MAX_MM} (sight)` : `whole millimetres, 1 to ${REACH_MAX_MM} (under a full arm)`);

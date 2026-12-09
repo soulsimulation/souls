@@ -19,6 +19,12 @@
 //! 2: class number or resource name}`, an effector `{1: 1}` the body, `{1: 2}` the resource the move holds, or
 //! `{1: 3, 2: point}` a named point of the thing held in it, or `{1: 4}` none: the move aims. Fixtures: `v2/crates/replica/fixtures/moves/`.
 //!
+//! - **Going round** (#7374). A move may go once round its contact ([`Round`]): from contact its hand keeps hold of
+//!   the point while its legs take the body round it, on the side the round names, at the distance it stood, in the
+//!   time the round states. Its last phase holds (the round ends it), and it claims the legs. `{12: {1: 1 left | 2
+//!   right, 2: µs}}`, written only when set, so a move without it keeps its hash. Who takes the steps is the world's
+//!   (`sim::forms`, `skills::round`); the move only says so.
+//!
 //! - **Moves come from content** (F13, #3383). A `souls-move/1` entry (`content/moves/<name>.json`, SA-D4) is read by
 //!   [`Move::from_entry`], and a world's moves are a [`Library`]: each move by its hash (`souls/move/1` over its
 //!   encoded value, `v2/docs/ids.md` rule 16), which is its revision, and each name's current revision.
@@ -70,6 +76,21 @@ impl Effector {
     }
 }
 
+/// The side a round keeps its contact on, as the body goes ([`Round`]): the hand on that side holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Left,
+    Right,
+}
+
+/// Once round the move's contact (#7374): the body goes round the point its hand holds, keeping it on `side`, in
+/// `length` µs. The move's last phase holds until the round ends, and it claims the legs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    pub side: Turn,
+    pub length: Micros,
+}
+
 /// One phase: its name and length, µs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phase {
@@ -101,6 +122,9 @@ pub struct Move {
     /// (`sim::forms`), since the slot keeps it on its feet. Written `{11: 1}`, and only when set, so a move without it
     /// keeps its hash.
     pub ground: bool,
+    /// Goes once round its contact ([`Round`], #7374). Written `{12: {..}}`, and only when set, so a move without it
+    /// keeps its hash.
+    pub round: Option<Round>,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -142,12 +166,13 @@ fn int(n: i64) -> Value {
 impl Move {
     /// Reads a move, refusing by name: `not-a-move` (unknown fields included), `class-unknown`,
     /// `move-phases-too-few` (fewer than two), `move-phase-empty` (a length of zero), `move-reach-out-of-range`
-    /// (none, or above [`REACH_MOST`]).
+    /// (none, or above [`REACH_MOST`]), `move-round-not-held` (a round whose last phase does not hold, or that does not
+    /// claim every leg, or a move that aims).
     pub fn from_value(v: &Value) -> R<Move> {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 11) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 12) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -245,6 +270,37 @@ impl Move {
             Some(Value::Uint(1)) => true,
             Some(_) => return refuse("not-a-move", "a move done on the ground is {11: 1}"),
         };
+        let round = match m.get(&12) {
+            None => None,
+            Some(Value::Map(r)) => {
+                let side = match r.get(&1) {
+                    Some(Value::Uint(1)) => Turn::Left,
+                    Some(Value::Uint(2)) => Turn::Right,
+                    _ => return refuse("not-a-move", "a round's side is {1: 1|2}"),
+                };
+                let length = uint(r.get(&2), "a round's length")?;
+                if length == 0 || r.keys().any(|k| *k == 0 || *k > 2) {
+                    return refuse("not-a-move", "a round is {1: side, 2: µs above zero}");
+                }
+                let length =
+                    i64::try_from(length).or_else(|_| refuse("not-a-move", "a round's length"))?;
+                Some(Round { side, length })
+            }
+            Some(_) => return refuse("not-a-move", "a round is a map"),
+        };
+        // A round's steps are the body's velocity, which only a driver holding every leg sets.
+        let legs = claims.contains(&Want::All(Class::Locomotion));
+        if round.is_some()
+            && (!phases.last().is_some_and(|p| p.held) || !legs || effector == Effector::Aim)
+        {
+            return refuse(
+                "move-round-not-held",
+                format!(
+                    "{}: a round holds its last phase, claims the legs and reaches with a hand",
+                    name.as_str()
+                ),
+            );
+        }
         Ok(Move {
             name,
             revision,
@@ -257,6 +313,7 @@ impl Move {
             contact,
             seated,
             ground,
+            round,
         })
     }
 
@@ -318,6 +375,16 @@ impl Move {
         }
         if self.ground {
             m.insert(11, Value::Uint(1));
+        }
+        if let Some(r) = &self.round {
+            let side = match r.side {
+                Turn::Left => 1,
+                Turn::Right => 2,
+            };
+            m.insert(
+                12,
+                Value::Map(BTreeMap::from([(1, Value::Uint(side)), (2, int(r.length))])),
+            );
         }
         Value::Map(m)
     }
@@ -390,10 +457,19 @@ impl Move {
                 })
             })
             .collect::<R<Vec<Phase>>>()?;
+        // A round's legs are all of them (#7374): its steps are the body's velocity.
+        let round = e.get("round").is_some();
         let mv = Move {
             name: entry_name(&format!("souls:{bare}"))?,
             revision: 1,
-            claims: claimed.iter().cloned().map(Want::One).collect(),
+            claims: claimed
+                .iter()
+                .cloned()
+                .map(|c| match c {
+                    Class::Locomotion if round => Want::All(c),
+                    c => Want::One(c),
+                })
+                .collect(),
             blocks: entry_classes(e, "blocks")?,
             cancelled_by: match cancels.contains(&"claim_taken") {
                 true => claimed,
@@ -405,6 +481,22 @@ impl Move {
             contact: entry_name("souls:contact")?,
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
             ground: matches!(e.get("ground"), Some(J::Bool(true))),
+            round: match e.get("round") {
+                None => None,
+                Some(r) => Some(Round {
+                    side: match r.get("side").and_then(J::str) {
+                        Some("left") => Turn::Left,
+                        Some("right") => Turn::Right,
+                        _ => {
+                            return refuse(
+                                "not-a-move",
+                                format!("{bare}: round.side: left or right"),
+                            );
+                        }
+                    },
+                    length: whole(r.get("turn_us"), "round.turn_us")?,
+                }),
+            },
         };
         Move::from_value(&mv.to_value())
     }
@@ -927,5 +1019,53 @@ mod tests {
             ]
         );
         assert_eq!(lib.revision(&full), Some(new));
+    }
+
+    /// #7374: a round is read from its entry, claims every leg, is covered by the hash, and is refused without a held
+    /// last phase.
+    #[test]
+    fn i7374_a_round_is_read_claims_the_legs_and_moves_the_hash() {
+        let entry = |round: &str, phases: &str| {
+            parse(&format!(
+                r#"{{"format": "souls-move/1", "move": "go_round", "claims": ["locomotion", "manipulator"],
+                "blocks": ["locomotion", "manipulator"], "cancels_on": ["claim_taken"], "effector": "hand",
+                "reach_mm": 650, {round} "phases": {phases}}}"#
+            ))
+            .expect("json")
+        };
+        let held = r#"{"start_up_us": 400000, "hold_us": 4000000}"#;
+        let left = Move::from_entry(&entry(
+            r#""round": {"side": "left", "turn_us": 4000000},"#,
+            held,
+        ))
+        .unwrap();
+        assert_eq!(
+            left.round,
+            Some(Round {
+                side: Turn::Left,
+                length: 4_000_000
+            })
+        );
+        assert!(left.claims.contains(&Want::All(Class::Locomotion)));
+        let back = Move::from_value(&left.to_value()).unwrap();
+        assert_eq!(back, left);
+        let right = Move::from_entry(&entry(
+            r#""round": {"side": "right", "turn_us": 4000000},"#,
+            held,
+        ))
+        .unwrap();
+        let none = Move::from_entry(&entry("", held)).unwrap();
+        assert_eq!(none.round, None);
+        let hashes = [
+            left.hash().unwrap(),
+            right.hash().unwrap(),
+            none.hash().unwrap(),
+        ];
+        assert!(hashes[0] != hashes[1] && hashes[0] != hashes[2] && hashes[1] != hashes[2]);
+        let unheld = Move::from_entry(&entry(
+            r#""round": {"side": "left", "turn_us": 4000000},"#,
+            r#"{"start_up_us": 400000, "recovery_us": 400000}"#,
+        ));
+        assert_eq!(unheld.map_err(|r| r.name), Err("move-round-not-held"));
     }
 }

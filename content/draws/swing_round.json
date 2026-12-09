@@ -1,0 +1,7 @@
+{
+  "pose": "point",
+  "whole_body": false,
+  "loop": false,
+  "seated_ok": false,
+  "pair": false
+}

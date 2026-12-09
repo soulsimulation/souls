@@ -221,6 +221,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
         self.inner.side(body, target, point)
     }
+
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<[i64; 2]> {
+        self.inner.round(body, target, point)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -381,6 +385,10 @@ struct FormRun {
     long: Option<Long>,
     /// Its form needs a thing in the actor's hand (#5608): its moves use what that hand holds and are given no other.
     uses_held: bool,
+    /// The round of its move in progress (#7374), from the move's start until its contact starts the round's legs.
+    round: Option<replica::moves::Round>,
+    /// Its move's round is going: `walk` is the move's own driver, which the move's end releases.
+    rounding: bool,
 }
 
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
@@ -2107,6 +2115,8 @@ impl Forms {
                 long,
                 due,
                 uses_held,
+                round: None,
+                rounding: false,
             },
         );
         self.by_body.insert(body, run);
@@ -2932,6 +2942,7 @@ impl Forms {
                 ) {
                     Ok(n) => {
                         fr.mv = Some(n);
+                        fr.round = found.round.clone();
                         if let Some(words) = w.moves.afar(n) {
                             fr.afar = Some(words.to_owned());
                         }
@@ -3046,6 +3057,38 @@ impl Forms {
     }
 
     /// Ends run `run` as `how`: its walk stopped and its driver released, its move cancelled, its timers cleared.
+    /// Starts the round of run `run`'s move `instance` at its contact (#7374): the round's legs ([`skills::round`])
+    /// run as a walk under the move's own driver, which holds the legs and the hand, from where the world says the
+    /// contact lies ([`Reach::round`]). Refused `round-unknown` when it does not say, or the move holds nothing.
+    fn go_round<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        instance: Instance,
+        round: replica::moves::Round,
+    ) -> Result<(), Name> {
+        let unknown = || name("round-unknown");
+        let fr = self.runs.get_mut(&run).ok_or_else(unknown)?;
+        let (driver, rec) = (w.moves.driver(instance), w.moves.record(instance));
+        let (Some(driver), Some(rec)) = (driver, rec) else {
+            return Err(unknown());
+        };
+        let offset = w
+            .reach
+            .round(fr.body, rec.target, &rec.contact)
+            .ok_or_else(unknown)?;
+        let body = fr.body;
+        fr.walk = Some(driver);
+        fr.rounding = true;
+        self.marks.push(WalkMarks::Began(body));
+        self.walks.push(Run {
+            body,
+            driver,
+            skill: Box::new(skills::round::Round::new(offset, round.side, round.length)),
+        });
+        Ok(())
+    }
+
     fn finish<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -3254,6 +3297,23 @@ impl Forms {
             let Some(&run) = self.by_body.get(&body) else {
                 continue;
             };
+            // A round's legs (#7374) ended: its move ends with them, `done` once round, else by what stopped them, and
+            // the move's end gives the legs and the hand back.
+            if let Some(fr) = self.runs.get_mut(&run)
+                && fr.rounding
+            {
+                fr.rounding = false;
+                fr.walk = None;
+                let how = match p {
+                    Progress::Failed(n) => n,
+                    _ => name("done"),
+                };
+                if let Some(n) = fr.mv.take() {
+                    w.moves.cancel(w.controller, w.due, n, now, how.clone());
+                }
+                self.wake(w, run, Woke::Moved(how), now);
+                continue;
+            }
             if let Some(fr) = self.runs.get_mut(&run)
                 && let Some(d) = fr.walk.take()
             {
@@ -3330,6 +3390,22 @@ impl Forms {
                                     w.moves.record(instance).filter(|r| r.land.is_some())
                                 {
                                     self.out.push(seat_move(run, fr, t.node, r, t.due));
+                                }
+                                if let Some(round) = fr.round.take()
+                                    && let Err(how) = self.go_round(w, run, instance, round)
+                                {
+                                    if let Some(fr) = self.runs.get_mut(&run) {
+                                        fr.mv = None;
+                                    }
+                                    w.moves.cancel(
+                                        w.controller,
+                                        w.due,
+                                        instance,
+                                        t.due,
+                                        how.clone(),
+                                    );
+                                    self.wake(w, run, Woke::Moved(how), t.due);
+                                    return true;
                                 }
                                 self.wake(w, run, Woke::Contact, t.due);
                             }

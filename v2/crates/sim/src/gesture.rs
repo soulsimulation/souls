@@ -248,6 +248,10 @@ impl<G: Reach> Reach for Own<'_, G> {
     fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
         self.geo.side(body, target, point)
     }
+
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<[i64; 2]> {
+        self.geo.round(body, target, point)
+    }
 }
 
 struct Said {

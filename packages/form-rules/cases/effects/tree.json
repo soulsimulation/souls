@@ -1,22 +1,78 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:tree: going to the shade changes nothing in the tree; the walk is the body's.",
+  "about": "eden:tree: going to the shade changes nothing in the tree; the walk is the body's. Swinging round its trunk changes nothing in it either.",
   "cases": [
     {
       "name": "tree_go_to_shade_changes_nothing",
       "state": {
         "actor": "b1",
         "nodes": {
-          "room": { "loose": ["b1", "t1"] },
-          "t1": { "kind": "eden:tree" },
-          "b1": { "hands": { "left": null, "right": null } }
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:tree"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
         }
       },
       "do": [
         {
-          "act": { "this": "t1", "form": "go_to_shade" },
+          "act": {
+            "this": "t1",
+            "form": "go_to_shade"
+          },
           "receipt": "rt1",
-          "expect": { "verdict": "yes", "changes": [], "events": [] }
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "tree_swing_round_changes_nothing",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:tree"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "swing_round"
+          },
+          "receipt": "rt1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": []
+          }
         }
       ]
     }

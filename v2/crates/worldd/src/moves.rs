@@ -154,6 +154,10 @@ pub const CONTENT: [(&str, &str); 45] = [
         include_str!("../../../../content/moves/swing.json"),
     ),
     (
+        "swing_round",
+        include_str!("../../../../content/moves/swing_round.json"),
+    ),
+    (
         "tell_story",
         include_str!("../../../../content/moves/tell_story.json"),
     ),
@@ -263,7 +267,24 @@ pub fn from_content(text: &str) -> R<Move> {
             detail: format!("{mv}: {reach} µm"),
         });
     }
-    Ok(Move {
+    // #7374: once round its contact, its hand keeping hold, in `turn_us`, with the point on `side`.
+    let round = match m.get("round") {
+        None => None,
+        Some(r) => Some(replica::moves::Round {
+            side: match r.get("side").and_then(Json::str) {
+                Some("left") => replica::moves::Turn::Left,
+                Some("right") => replica::moves::Turn::Right,
+                _ => return refuse(format!("{mv}: round.side")),
+            },
+            length: match r.get("turn_us") {
+                Some(Json::Int(us)) if *us > 0 => {
+                    i64::try_from(*us).or_else(|_| refuse(format!("{mv}: round.turn_us")))?
+                }
+                _ => return refuse(format!("{mv}: round.turn_us")),
+            },
+        }),
+    };
+    let read = Move {
         name: name(&format!("souls:{mv}"))?,
         revision: 1,
         claims,
@@ -280,7 +301,13 @@ pub fn from_content(text: &str) -> R<Move> {
         seated: matches!(m.get("seated"), Some(Json::Bool(true))),
         // #5729: done on the ground (push-ups, yoga), refused a body a slot holds standing
         ground: matches!(m.get("ground"), Some(Json::Bool(true))),
-    })
+        round,
+    };
+    // A round is checked as B2 reads one: its last phase holds, it claims every leg, it reaches with a hand.
+    if read.round.is_some() {
+        Move::from_value(&read.to_value())?;
+    }
+    Ok(read)
 }
 
 /// The moves a form's step may name: every move content declares, and the body's own (sit, lie, rise).

@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:tree (SA-X29, #2919): an oak. go_to_shade needs nothing: anyone may do it at any time, and it changes no state (the walk is the body's, Engine v2).",
+  "about": "eden:tree (SA-X29, #2919): an oak. go_to_shade needs nothing: anyone may do it at any time, and it changes no state (the walk is the body's, Engine v2). swing_round (#7374) needs nothing either: the hand holds the trunk while the legs take the body once round it, which is the body's, not the tree's.",
   "cases": [
     {
       "name": "go_to_shade_every_need_met",
@@ -36,6 +36,35 @@
       "act": {
         "this": "t1",
         "form": "go_to_shade"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tree"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "swing_round_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "swing_round"
       },
       "state": {
         "actor": "b1",

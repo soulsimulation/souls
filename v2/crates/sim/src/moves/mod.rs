@@ -107,6 +107,13 @@ pub trait Reach {
     fn side(&self, _body: Id, _target: Id, _point: &Name) -> Option<Side> {
         None
     }
+
+    /// Where the point `point` of `target` lies from `body`'s feet, on the level (x and z of the frame the body moves
+    /// in), µm: what a move that goes round its contact goes round (`Move::round`, #7374). None: not known, and the
+    /// round is not taken. The N lane answers it.
+    fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<[i64; 2]> {
+        None
+    }
 }
 
 /// The effector a move reaches with: the hand's, or the named tip of a tool held in it.
