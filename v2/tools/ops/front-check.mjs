@@ -18,8 +18,9 @@
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds and /v1/auth/config are today's; /v1/account/* is whoever production's front-door file
-//            sends it to (proxy/front-paths.json, #6338: the directory)
+//   list     / (the home) and the page's world list /__sim/worlds.json are today's 200, /v1/auth/config today's; /v1/account/*
+//            is whoever production's front-door file sends it to (proxy/front-paths.json, #6338: the directory). The site
+//            has no public /v1/worlds: the directory's list is asked by the launcher on loopback (#7033)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
 //   stream   <stream>pointer (--stream, else the `stream` of /w/<v2>/v1/bootstrap) answers 200 from the new system
@@ -139,7 +140,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
         if (!/^(deny|sameorigin)$/i.test(xfo) && !/frame-ancestors\s+('none'|'self')/.test(csp)) bad('headers', `${path} may be framed by another site`);
         if (/(default|connect|img)-src/.test(csp) && !csp.includes(COUNTER)) bad('headers', `${path}: its CSP blocks the visitor counter (${COUNTER})`);
       }
-      for (const path of ['/__sim/healthz', '/v1/worlds', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
+      for (const path of ['/__sim/healthz', '/__sim/worlds.json', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
         const r = await done(await get(pub + path)), tag = r.headers.get('x-robots-tag') ?? '';
         seen.push(`headers: ${path} -> ${r.status} x-robots-tag ${tag || 'none'}`);
         if (!/noindex/.test(tag)) bad('headers', `${path} may be indexed (no X-Robots-Tag noindex)`);
@@ -159,10 +160,10 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       const home = await done(await page('/'));
       seen.push(`list: / -> ${home.status} ${system(home)}`);
       if (home.status !== 200 || system(home) !== 'today') bad('list', `/ answered ${home.status} from ${system(home)}, want today's home (200)`);
-      for (const path of ['/v1/worlds', '/v1/auth/config']) {
+      for (const [path, ok] of [['/__sim/worlds.json', (s) => s === 200], ['/v1/auth/config', (s) => s < 500]]) {
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
-        if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
+        if (system(r) !== 'today' || !ok(r.status)) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
       }
       // accounts follow production's file: the paths it sends to the directory answer from the new system
       for (const path of (FRONT_PATHS.directory.site[PRODUCTION_FILE] ?? []).filter((p) => p.endsWith('*')).map(concrete)) {

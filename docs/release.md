@@ -105,6 +105,17 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    the summary. A `PROBLEM` fails that job by name and nothing moves back: the worlds stay on the release and the
    release stays published. A world the front door has no line for, reached through the launcher's relay, passes with
    a line saying so. A dry run reads `agents`, `files` and `directory` only and never fails.
+   What it found on 8 Dec 2026 (#7033), and why each is so:
+   - `/v1/worlds` is the launcher's 404 `not-found` on purpose. The site has no public `/v1/worlds`: the page's world
+     list is `/__sim/worlds.json`, which the launcher fills from the directory's list asked on loopback, and the
+     directory's create (`POST /v1/worlds`) stays behind the launcher's own checks (`front-paths.json`). `list` and
+     `headers` read `/__sim/worlds.json`.
+   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reach the
+     launcher because the front door installed on the machine predates their lines. The first real release with
+     `front_door=install` installs `soul-game-moved.caddy`, which has them (#6004, #6558); until then they fail this job.
+   - `POST https://souls.game/...` answers 404: souls.game reaches the machine, whose site for it redirects GET and HEAD
+     only. The owner installs [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in its place (308 for
+     every other method) or gives souls.game the CDN redirect rules sim.eden.art has (#4972); until then `domains` fails.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for

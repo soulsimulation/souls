@@ -166,3 +166,25 @@ test("stream: read from the v2 world's bootstrap when --stream is not given; lis
   const l = await frontCheck({ points: ['list'], fetchImpl: site.fetchImpl });
   assert.match(l.problems.join('\n'), /\/v1\/account\/session answered 404 from today, want the directory's \(v2\)/);
 });
+
+// #7033: the site has no public /v1/worlds (the launcher asks the directory's list on loopback); `list` and `headers`
+// read the page's own list, /__sim/worlds.json, and a 404 there is a problem.
+test('list and headers: the world list is /__sim/worlds.json, never /v1/worlds', async () => {
+  const run = (listStatus) => {
+    const asked = [];
+    const fetchImpl = async (url, init = {}) => {
+      const p = new URL(url).pathname;
+      asked.push(p);
+      const today = { 'x-souls-system': 'today', 'x-robots-tag': 'noindex, nofollow', 'x-frame-options': 'DENY' };
+      if (p === '/__sim/worlds.json') return answer(listStatus, listStatus === 200 ? { worlds: [] } : { ok: false, code: 'not-found' }, today);
+      if (p.startsWith('/v1/account/')) return answer(401, { refused: 'session' }, { 'x-souls-system': 'v2' });
+      return answer(200, {}, today);
+    };
+    return frontCheck({ v2: 'eden', points: ['list', 'headers'], fetchImpl }).then((r) => ({ ...r, asked }));
+  };
+  const good = await run(200);
+  assert.deepEqual(good.problems, []);
+  assert.ok(!good.asked.includes('/v1/worlds'), good.asked.join('\n'));
+  const gone = await run(404);
+  assert.match(gone.problems.join('\n'), /list: \/__sim\/worlds\.json answered 404 from today/);
+});
