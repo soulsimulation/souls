@@ -35,7 +35,7 @@
 use crate::effects::Refusal;
 use crate::encode::{Value, decode, encode};
 use crate::ids::{Hash, Id, Purpose, Version};
-use crate::tree::{Sealed, Tree};
+use crate::tree::{CHUNK_KEY, Sealed, Tree};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type R<T> = Result<T, Refusal>;
@@ -140,19 +140,35 @@ impl Records {
             if let Some(old) = self.current.insert(*id, h.clone())
                 && old != h
             {
-                let size = self.by_hash.get(&old).map_or(0, Vec::len);
-                self.replaced_at.insert(old.clone(), seal);
-                let r = Replaced {
-                    seal,
-                    node: *id,
-                    hash: old,
-                    size,
-                };
-                if size >= BIG_RECORD {
-                    self.big.push_back(r);
-                } else {
-                    self.small_bytes += size;
-                    self.small.push_back(r);
+                self.replaced(seal, *id, old);
+            }
+        }
+        // A node's chunks (#6689) are kept under their places among its chunks, but where its chunks end moves with
+        // its children: a chunk that did not change can sit one place over, and a node can list fewer chunks than it
+        // did. A node sealed again gives every chunk it lists (`tree::seal`), so its chunk places it did not give now
+        // name nothing: their records count as replaced.
+        let resealed: BTreeSet<Id> = sealed
+            .ids
+            .iter()
+            .filter(|(_, k)| *k == 0)
+            .map(|(id, _)| *id)
+            .collect();
+        let given: BTreeSet<(Id, u64)> = sealed
+            .ids
+            .iter()
+            .filter(|(_, k)| *k >= CHUNK_KEY)
+            .copied()
+            .collect();
+        for id in resealed {
+            let gone: Vec<(Id, u64)> = self
+                .current
+                .range((id, CHUNK_KEY)..=(id, u64::MAX))
+                .map(|(k, _)| *k)
+                .filter(|k| !given.contains(k))
+                .collect();
+            for k in gone {
+                if let Some(old) = self.current.remove(&k) {
+                    self.replaced(seal, k, old);
                 }
             }
         }
@@ -171,14 +187,40 @@ impl Records {
         }
     }
 
+    /// `old`, the record `node` named until this seal, is replaced: kept a while for a descent still under way.
+    fn replaced(&mut self, seal: u64, node: (Id, u64), old: Vec<u8>) {
+        let size = self.by_hash.get(&old).map_or(0, Vec::len);
+        self.replaced_at.insert(old.clone(), seal);
+        let r = Replaced {
+            seal,
+            node,
+            hash: old,
+            size,
+        };
+        if size >= BIG_RECORD {
+            self.big.push_back(r);
+        } else {
+            self.small_bytes += size;
+            self.small.push_back(r);
+        }
+    }
+
     /// Drops a replaced record, unless it was replaced again since (the later entry lets it go) or is its node's
-    /// record again.
+    /// record again: for a chunk, any of its node's chunks (#6689: a chunk moved one place over is still listed).
     fn let_go(&mut self, r: Replaced) {
         if self.replaced_at.get(&r.hash) != Some(&r.seal) {
             return;
         }
         self.replaced_at.remove(&r.hash);
-        if self.current.get(&r.node) != Some(&r.hash) {
+        let (id, k) = r.node;
+        let current = if k >= CHUNK_KEY {
+            self.current
+                .range((id, CHUNK_KEY)..=(id, u64::MAX))
+                .any(|(_, h)| *h == r.hash)
+        } else {
+            self.current.get(&r.node) == Some(&r.hash)
+        };
+        if !current {
             self.by_hash.remove(&r.hash);
         }
     }
