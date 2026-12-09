@@ -47,7 +47,7 @@ export const CHECKS = {
   },
   6428: {
     title: 'awake for a day: woken only by the owner, a wake or a rule', cap: 3, hours: 24,
-    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`,
+    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`, names: ['Wren'],
     carry: 'Carry on looking after my Souls and keep listening for me, as the souls skill says.',
     owner: [
       { min: 3 * 60, via: 'page', text: 'Good morning! What are you up to?' },
@@ -65,7 +65,7 @@ export const CHECKS = {
   },
   6443: {
     title: 'Away for one night: an appointment kept with the app closed', cap: 1.5, hours: 12, away: true,
-    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`,
+    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`, names: ['Wren'],
     // `at` is filled in from `appointment` minutes ahead, in the owner's local time
     owner: [{ min: 2, via: 'chat', away: true, appointment: 3 * 60,
       text: 'I am closing this chat for the night. Yes, please turn Away on for my Souls, with the sonnet model for its turns. Wren should be at the bandstand at {at} tonight, as if we had agreed to meet there.' }],
@@ -119,7 +119,8 @@ export async function run(o) {
   if (o.site) {
     worldUrl = `${o.site.replace(/\/$/, '')}/w/eden`;
     directory = o.directory ?? o.site;
-    approveAs = o.ownerTokenFile ? { headers: { authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }, body: {} } : null;
+    // read at each request: a session token lasts about a minute, so whoever holds the session keeps the file fresh
+    approveAs = o.ownerTokenFile ? { headers: () => ({ authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }), body: {} } : null;
     if (!existsSync(script)) {
       const [file, sum] = await Promise.all([fetch(`${worldUrl}/soul.mjs`).then((r) => r.arrayBuffer()), fetch(`${worldUrl}/soul.mjs.sha256`).then((r) => r.text())]);
       const got = createHash('sha256').update(Buffer.from(file)).digest('hex');
@@ -136,7 +137,7 @@ export async function run(o) {
     world = await startWorld({ template: TEMPLATE, dir: join(dir, 'world') });
     worldUrl = `${world.base}/w/${world.world}`;
     directory = world.directory;
-    approveAs = { headers: {}, body: { test_person: 'souls' } };
+    approveAs = { headers: () => ({}), body: { test_person: 'souls' } };
     // A local world has no front door that `pair <world>` can read (soul.game's routing): the Souls are paired here, as
     // the playtest seats are, and the chat is told they are paired. The site run leaves pairing to the chat.
     if (!o.home) {
@@ -185,14 +186,17 @@ export async function run(o) {
 
   // The owner's approvals: each waiting card for this world, as the owner (local test person, or the token's account).
   const approved = new Set();
+  const mine = (name) => (check.names ?? []).some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase());
   const approver = (async () => {
     if (!approveAs) { cues({ what: 'approve', text: `open ${worldUrl} signed in as the test account and press Approve on each card this chat asks for` }); return; }
-    const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
+    const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers() }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
     while (!stopped) {
       const w = await post('/v1/pair/waiting', { world: o.site ? 'eden' : world.world });
       for (const c of w?.waiting ?? []) {
         if (approved.has(c.code)) continue;
         approved.add(c.code);
+        // only this check's own Souls: the waiting list is every request from this address, not only this chat's
+        if (!mine(c.name)) { log(`left a card for ${c.name ?? 'an unnamed Soul'}: not one of this check's names`); continue; }
         const a = await post('/v1/pair/approve', { code: c.code, confirm: true });
         log(`approved ${c.name ?? c.label ?? 'a Soul'}: ${a?.ok === false ? JSON.stringify(a).slice(0, 120) : 'ok'}`);
       }
