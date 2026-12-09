@@ -1875,6 +1875,8 @@ mod crank_lamp;
 mod crowd_5605;
 #[path = "acts/crowd_gate.rs"]
 mod crowd_gate;
+#[path = "acts/crowd_seat_reach.rs"]
+mod crowd_seat_reach;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
 #[path = "acts/form_walk_bodies.rs"]
