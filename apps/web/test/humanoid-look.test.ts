@@ -23,7 +23,7 @@ test('appearanceFromSeed is stable, complete and varied', () => {
   assert.ok(new Set(looks.map(L.lookKey)).size === 200, 'no two of 200 seeds collide');
   for (const k of ['frame', 'face', 'hair', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'bag', 'pattern'] as const) {
     // headgear faces (and those characters' hair: hoods, a moustache) are chosen, never seeded
-    const seen = new Set(looks.map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter(v => !(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v));
+    const seen = new Set(looks.map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter((v, i, vs) => (!(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v)) && !(k === 'hair' && i > vs.indexOf('bald'))); // #7425 B: recipe hair is not seeded yet
     assert.deepEqual([...seen].sort(), [...all].sort(), `every ${k} value appears`);
   }
   const fem = looks.filter(l => l.frame === 'fem').length; assert.ok(fem > 70 && fem < 130, `frames balanced (${fem}/200 fem)`);

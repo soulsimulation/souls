@@ -11,6 +11,7 @@ import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, type Look, 
 import {humanoidMaterial} from './material.ts';
 import {BASE} from '../base-path.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
+import {longStylePieces, LONG_STYLES} from './hair-long.ts';
 import {hatPieces, glassesPieces, bagPieces, skinned, facialHairLayers, mustachePieces, maskLayer, scarfWrap, scarfEndPieces, gloveLayer, earringPieces, necklacePieces, type HeadFit} from './props.ts';
 
 type Landmarks = {min: number[]; max: number[]; cz?: number; rx?: number; rz?: number; top?: number; eye?: [number, number, number]; eyeX?: number; templeX?: number; back?: number; front?: number};
@@ -207,8 +208,11 @@ export class HumanoidKit {
   private head(look: Look): Promise<THREE.BufferGeometry> {
     return this.cache(this.merged, headKey(look).join(':'), async () => {
       const m = await this.manifest(), fr = m.frames[look.frame], face = await this.part('face', look.face, look.frame);
-      const hair = look.hair === 'bald' ? null : await this.part('hair', look.hair, look.frame);
-      const lf = m.parts.face[look.face].landmarks[look.frame], lh = hair ? m.parts.hair[look.hair].landmarks[look.frame] : null;
+      // TEMPORARY (#7425 part B preview): a recipe style draws its pieces (the `recipe` block below) over the kit's `short`
+      // hair as a stand-in cap. The integrator replaces this line and that block with part A's hairPieces.
+      const recipe = !!LONG_STYLES[look.hair], hairId = recipe ? 'short' : look.hair;
+      const hair = hairId === 'bald' ? null : await this.part('hair', hairId, look.frame);
+      const lf = m.parts.face[look.face].landmarks[look.frame], lh = hair ? m.parts.hair[hairId].landmarks[look.frame] : null;
       const fit: HeadFit = {cz: (lh ?? lf).cz!, rx: Math.max(lf.rx!, lh?.rx ?? 0), rz: Math.max(lf.rz!, lh?.rz ?? 0), top: Math.max(lf.top!, lh?.top ?? 0), eye: lf.eye!, eyeX: lf.eyeX!, templeX: lf.templeX ?? lf.rx!};
       // a face with its own headgear takes no extra hat or glasses (HEADGEAR_FACES); glasses need the face's eye line
       const gear = HEADGEAR_FACES.has(look.face);
@@ -220,6 +224,8 @@ export class HumanoidKit {
       if (look.scarf !== 'none') { const rig = await this.rig(look.frame), w = scarfWrap(face, rig.names.indexOf('Neck'), fr.index.chest, fr.index.head, fr.joints.neck[1]); if (w) layers.push(w); }
       if (earrings(look) && !covered) pieces.push(...earringPieces(fit, fr.index.head).map(skinned));
       if (!covered && look.facialHair !== 'none') pieces.push(...mustachePieces(face, fit, fr.index.head).map(skinned)); // every style has one
+      if (recipe && lf.eye) { const rig = await this.rig(look.frame), back = Math.min(...Object.values(m.parts.top).map(t => t.landmarks[look.frame]?.back ?? 0).filter(b => b > -0.15)); // TEMPORARY (#7425 part B)
+        layers.push(...longStylePieces(look.hair, fit, {bones: {head: fr.index.head, neck: rig.names.indexOf('Neck'), chest: fr.index.chest}, neckY: fr.joints.neck[1], chestY: fr.joints.chest[1], back}, [face, hair!]).map(g => look.hat !== 'none' || gear ? withoutFlag(g, HIDE_UNDER_HAT) : g)); }
       const geo = mergeParts([face, ...(hair ? [look.hat !== 'none' || gear ? withoutFlag(hair, HIDE_UNDER_HAT) : hair] : []), ...pieces, ...layers]);
       return scaleHead(geo, look.headSize, fr.joints.head, fr.index.head);
     });

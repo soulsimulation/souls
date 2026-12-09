@@ -159,7 +159,7 @@ export function appearanceFromSeed(seed: number): Look {
   const frame = r() < 0.5 ? 'masc' : 'fem';
   // faces and hair follow the frame (the women's pack's on fem, the men's on masc; the classic three keep their weight);
   // faces with built-in headgear (HEADGEAR_FACES) are chosen, never seeded; clothes mix across every character
-  const fems = (k: 'face' | 'hair') => values(k).filter(v => v.startsWith('woman-') && !HEADGEAR_FACES.has(v)), mascs = (k: 'face' | 'hair') => values(k).filter(v => !v.startsWith('woman-') && !CLASSIC[k].includes(v) && v !== 'bald' && !HEADGEAR_FACES.has(v));
+  const fems = (k: 'face' | 'hair') => values(k).filter(v => v.startsWith('woman-') && !HEADGEAR_FACES.has(v)), mascs = (k: 'face' | 'hair') => values(k).filter((v, i, all) => !v.startsWith('woman-') && !CLASSIC[k].includes(v) && v !== 'bald' && !HEADGEAR_FACES.has(v) && !(k === 'hair' && i > all.indexOf('bald'))); // #7425 B: recipe hair (after 'bald') is not seeded yet
   const hair = pickW(r, frame === 'fem' ? [['bob', 4], ['short', 1.5], ['mohawk', 0.7], ['bald', 0.4], ...fems('hair').map(v => [v, 0.8] as const)] : [['short', 4], ['bob', 0.8], ['mohawk', 1.2], ['bald', 1.2], ...mascs('hair').map(v => [v, 0.8] as const)]);
   const top = pick(r, values('top')), bottom = pick(r, values('bottom')), shoes = pick(r, values('shoes'));
   const face = pickW(r, frame === 'fem' ? [['soft', 3], ['open', 0.6], ...fems('face').map(v => [v, 0.8] as const)] : [['open', 3], ['pierced', 1.2], ...mascs('face').map(v => [v, 0.8] as const)]);

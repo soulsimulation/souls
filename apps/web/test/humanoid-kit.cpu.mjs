@@ -17,7 +17,7 @@ const manifest=JSON.parse(readFileSync(kitDir+'kit.json','utf8'));
 const results={};const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);results[name]=detail||true;console.log('ok',name,detail);};
 // kit/look consistency
 ok('palette slots agree',JSON.stringify(manifest.slots)===JSON.stringify(L.SLOTS));
-for(const s of L.PART_SLOTS)ok(`def enum ${s} matches kit`,JSON.stringify(L.HUMANOID_PARAMS[s].values.filter(v=>v!=='bald'))===JSON.stringify(Object.keys(manifest.parts[s])),L.HUMANOID_PARAMS[s].values.join('/'));
+for(const s of L.PART_SLOTS)ok(`def enum ${s} matches kit`,JSON.stringify(L.HUMANOID_PARAMS[s].values.filter((v,i,a)=>v!=='bald'&&!(a.includes('bald')&&i>a.indexOf('bald'))))===JSON.stringify(Object.keys(manifest.parts[s])),L.HUMANOID_PARAMS[s].values.join('/'));
 const legacy={};
 for(const n of ['casual','punk','woman']){const b=readFileSync(M+`public/modular/environment/animated-${n}.glb`);const g=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');applyHumanFinish(n,g.scene);legacy[n]=templateFromGltf(n,g);}
 const joints=['Hips','Head','UpperArmL','WristL','WristR','FootL','FootR','LowerLegR','Middle2L'];
