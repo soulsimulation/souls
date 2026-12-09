@@ -71,9 +71,9 @@ export const V2_PATHS = {
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
-/** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, and the
- * release workflows. */
-export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|v2\/tools\/ops\/(?:release|proxy)\/|\.github\/workflows\/release(?:-v2)?\.yml$)/;
+/** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
+ * kit's pack, and the release and kit workflows. */
+export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy)\/|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [

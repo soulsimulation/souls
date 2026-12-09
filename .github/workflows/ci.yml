@@ -358,7 +358,7 @@ jobs:
             ops-tools)
               # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
               shopt -s globstar nullglob
-              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
               ;;
             client-cli)
               # V3-client-cli
