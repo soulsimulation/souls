@@ -209,7 +209,8 @@ export function judge(ask, kinds, moves) {
     }
   }
   if (missing.length || refused) return {n: ask.n, group: ask.group, ok: false, missing, refused};
-  const r = runChain(ask.chain, {kinds, things}, {actor: 'me', nodes, moves});
+  // At the world's start: a timed field (a planter's water) is read, and a can poured on it, at time 0 (#7264).
+  const r = runChain(ask.chain, {kinds, things}, {actor: 'me', nodes, moves, now_us: 0});
   return {n: ask.n, group: ask.group, ok: !r.missing.length && !r.refused, missing: r.missing, refused: r.refused};
 }
 
