@@ -47,8 +47,7 @@ fn own_act(b: &Bodies, follower: Id, walk: Option<Id>) -> bool {
     b.asking(follower)
         || b.moving(follower).is_some_and(|m| Some(m) != walk)
         || (walk.is_none_or(|w| b.moving(follower) != Some(w))
-            && b
-                .runner
+            && b.runner
                 .controller
                 .claims(follower)
                 .is_some_and(|c| !c.running().is_empty()))
@@ -113,14 +112,19 @@ impl Walks {
                 // Arrived, and the leader has gone on to another node: walked after again below, a bounded number of
                 // times in a row.
                 let t = self.tries.entry(follower).or_insert((0, order));
-                *t = if t.1 == order { (t.0 + 1, order) } else { (1, order) };
+                *t = if t.1 == order {
+                    (t.0 + 1, order)
+                } else {
+                    (1, order)
+                };
                 if t.0 >= WALKS_MOST {
                     self.tries.remove(&follower);
                     crate::orders::end(b, follower, sim::orders::NO_WAY, now);
                 }
             }
         }
-        self.tries.retain(|f, (_, o)| b.orders.open(*f).is_some_and(|x| x.intent == *o));
+        self.tries
+            .retain(|f, (_, o)| b.orders.open(*f).is_some_and(|x| x.intent == *o));
         let open: Vec<(Id, Id, Id, replica::effects::Actor)> = b
             .orders
             .opened()

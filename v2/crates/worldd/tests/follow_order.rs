@@ -433,7 +433,11 @@ fn a_follower_walking_after_its_leader_that_walks_on_its_own_stops_following() {
     }
     assert_eq!(ended(&b).as_deref(), Some(sim::orders::DISPLACED));
     assert!(b.orders.open(id(2)).is_none());
-    assert_eq!(b.moving(id(2)), Some(id(50)), "its own walk goes on, not the world's {theirs:?}");
+    assert_eq!(
+        b.moving(id(2)),
+        Some(id(50)),
+        "its own walk goes on, not the world's {theirs:?}"
+    );
 }
 
 /// A `stop` (a cancel of the order) while the world walks the follower after its leader ends the follow

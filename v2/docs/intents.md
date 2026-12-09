@@ -61,7 +61,9 @@ interruption is not required; restarting repeatedly is not a recovery action. Cl
 prove interrupted pending operations or crash replay.
 
 5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
-   stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
+   stance a parameter), follow (`souls:follow`, its target; a band behind it (parameters 1 and 2, the gap and the bound, µm: 1.2 m and 2.5 m
+   when unnamed, a gap of at least the walking clearance, 0.315 m; a leader on another node is walked after by a
+   planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
    the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.

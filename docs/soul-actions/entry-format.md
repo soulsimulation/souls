@@ -375,7 +375,7 @@ on the beat each member's move is aimed at its partner instead of its own body. 
 when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
 the free place facing it (`together/partner_dance.json`).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
-own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1 to 2.5 m behind, until either
+own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1.2 to 2.5 m behind (through a doorway by a planned walk), until either
 leaves, the follower acts on its own, or the order ends (`follow`).
 Starting, leaving and ending are SA-G1b's and B5's; the rules are `packages/form-rules/src/activity.ts`. Section 17 is
 meaning, so covered by the hash.
