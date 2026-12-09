@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-const SERVED = ['tools/world-skill/SKILL.md', 'tools/world-launcher/soul/skill.md', 'tools/world-launcher/soul/instructions.md', 'tools/god-skill/SKILL.md',
+const SERVED = ['tools/world-launcher/soul/skill.md', 'tools/world-launcher/soul/instructions.md', 'tools/god-skill/SKILL.md',
   'tools/edge-skill/SKILL.md', 'tools/edge-skill/INSTRUCTIONS.md', 'apps/web/index.html', 'apps/web/changelog.html'];
 const RETIRED = [/\bSim\b/, /\bEden worlds?\b/i, /\ban Eden world\b/i, /MMO World Simulator/, /\bEden Soul\b/, /\bin Eden\b(?! \d)/];
 /** Still allowed, by name, until #949: "open Sim window" (shared with the pinned CLIs' printed approval lines) and the
