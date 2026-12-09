@@ -1731,7 +1731,7 @@ impl Activities {
         let fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
-            (3, Value::Text(name(replica::edit::BURIES))),
+            (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
             (4, leaver.to_value()),
             (
                 5,

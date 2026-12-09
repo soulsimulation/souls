@@ -1979,22 +1979,21 @@ impl Engine {
                 // leave is asked again each tick ([`Engine::reruns`]) until the place is clear. A landing that cannot be
                 // worked out is not judged.
                 let in_way = self.leave_lands_on(c, activity, a.body).unwrap_or_default();
-                eprintln!("worldd: DEBUG7250 leave {} in_way {}", show(a.id), in_way.len());
                 if !in_way.is_empty() {
                     let said = self.leave_waits.get(&a.id).map(|w| &w.1) == Some(&in_way);
                     if !said && let Some(load) = self.carries.get(&activity).map(|c| c.board) {
                         let e = &mut self.activities;
                         e.next = tree.next();
                         let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
-                        let r = e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w);
-                        eprintln!("worldd: DEBUG7250 word {r:?}");
-                        r?;
+                        if let Err(r) =
+                            e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w)
+                        {
+                            eprintln!("worldd: why {} waits was not said: {r}", show(a.id));
+                        }
                     }
                     self.leave_waits.insert(a.id, (activity, in_way));
                     self.hold(activity, a);
-                    eprintln!("worldd: DEBUG7250 held, out {}", self.out.len());
                     self.collect(Some((a.id, a.soul)));
-                    eprintln!("worldd: DEBUG7250 collected, out {}", self.out.len());
                     return Ok(());
                 }
                 self.leave_waits.remove(&a.id);

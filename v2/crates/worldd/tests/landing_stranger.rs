@@ -417,7 +417,7 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     );
     assert_eq!(
         said.fields.get(&3),
-        Some(&Value::Text(Name::new("edit.would-bury").unwrap())),
+        Some(&Value::Bytes(b"edit.would-bury".to_vec())),
         "by the safety rule's name: {said:?}"
     );
     assert_eq!(
