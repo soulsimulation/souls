@@ -3267,10 +3267,12 @@ impl Acts {
         let mut near = BTreeMap::new();
         let (controller, split, slots, map, questions) = match bodies {
             Some(b) => {
-                // #7261: the near bodies of each body with a run open (a walk may begin in this call), before the
-                // controller is lent to the forms.
-                for body in context.keys().chain(walks.keys()) {
-                    near.insert(*body, b.runner.near(*body, skills::route::RANGE));
+                // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
+                // before the controller is lent to the forms; none in a batch of starts, which steps no walk.
+                if self.held.is_none() {
+                    for body in context.keys() {
+                        near.insert(*body, b.runner.near(*body, skills::route::RANGE));
+                    }
                 }
                 // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place,
                 // fixed for its whole walk ([`aim_places`]), so a walk ends where its body will stand and is handed in

@@ -79,6 +79,20 @@ fn i7261_a_walk_to_a_seat_goes_round_a_soul_standing_on_its_line() {
         "#7261 walk {walked:?} to {stood:?}; sit {sat:?} in {seated:?}; nearest the two came {nearest} um"
     );
     run.stop();
+    // The place is on the first Soul's line from where it stands to the seat's stand point (`front_2`).
+    let (from, to) = (
+        at1(),
+        Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000),
+    );
+    let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+    let off = (dx * i128::from(on_the_line().z - from.z)
+        - dz * i128::from(on_the_line().x - from.x))
+    .abs()
+        / (dx * dx + dz * dz).isqrt();
+    assert!(
+        off < 50_000,
+        "the place is on the first Soul's line to the seat: {off} um off it"
+    );
     walked.expect("the second Soul walked onto the line");
     let stood = stood.expect("the second Soul stands");
     assert!(
