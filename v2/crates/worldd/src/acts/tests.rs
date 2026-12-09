@@ -2420,3 +2420,51 @@ fn a_slot_argument_with_choices_picks_only_among_them() {
         "no choices listed: the world's pick is as before"
     );
 }
+
+/// #7196: a thing's place a form selects from its own free slots (the bike rack's `park` stand), left out by the act,
+/// is the free one nearest the anchor; a stand already holding a bicycle is never given, and with none free there is
+/// none. A slot of a body is never a thing's place.
+#[test]
+fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
+    let entry = content_entry("vehicles/bike_rack");
+    let take = entry
+        .get("forms")
+        .and_then(|f| f.get("park"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("stand"))
+        .unwrap();
+    assert!(selects_thing_slot(take), "park's stand is a thing's place");
+    // Measured across x from 1 m right of the rack: stand_3 (x 800 mm) is nearest, then stand_2, then stand_1.
+    let far = |p: [i64; 3]| Some(i128::from(p[0] - 1000).pow(2));
+    let none_full = |_: u64| false;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &far).as_deref(),
+        Some("stand_3")
+    );
+    let third_full = |s: u64| s == 3;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &third_full, &far).as_deref(),
+        Some("stand_2"),
+        "a stand holding a bicycle is not given"
+    );
+    let all_full = |_: u64| true;
+    assert_eq!(thing_slot_pick(&entry, take, &all_full, &far), None);
+    let unmeasured = |_: [i64; 3]| None;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &unmeasured).as_deref(),
+        Some("stand_1"),
+        "unmeasured: the first in the entry's order"
+    );
+    let bed = content_entry("rest/bed");
+    let side = bed
+        .get("forms")
+        .and_then(|f| f.get("lie"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("side"))
+        .unwrap();
+    assert_eq!(
+        thing_slot_pick(&bed, side, &none_full, &far),
+        None,
+        "a bed's sides are bodies' places"
+    );
+}

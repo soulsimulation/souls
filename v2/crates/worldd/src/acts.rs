@@ -245,6 +245,70 @@ pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool
     name.is_some_and(|(n, _)| of.iter().any(|x| x.str() == Some(n.as_str())))
 }
 
+/// Whether slot argument `take` of a form is a thing's place chosen from this thing's own free slots (`select` of
+/// `free_slots` `in` `this`): a stand of a rack a bicycle is parked in, a bay a crate is stowed in (#7196).
+fn selects_thing_slot(take: &Json) -> bool {
+    let select = take.get("select");
+    take.get("type").and_then(Json::str) == Some("slot")
+        && select.and_then(|s| s.get("of")).and_then(Json::str) == Some("free_slots")
+        && select.and_then(|s| s.get("in")).and_then(Json::str) == Some("this")
+}
+
+/// The slot of `entry` a left-out slot argument `take` ([`selects_thing_slot`]) is given (#7196): among the slots
+/// that admit things, are among its choices ([`a_choice`]) and are not `full`, the one its selector ranks, by each
+/// slot's stand point (else its point) in mm of the thing's frame, measured by `far` (squared, from the anchor; none
+/// unmeasured, ranked after, ties by slot number). None when none is free.
+fn thing_slot_pick(
+    entry: &Json,
+    take: &Json,
+    full: &dyn Fn(u64) -> bool,
+    far: &dyn Fn([i64; 3]) -> Option<i128>,
+) -> Option<String> {
+    let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let points = entry.get("points");
+    let select = take.get("select");
+    let mm = |v: Option<&Json>| -> Option<[i64; 3]> {
+        let a = v?.arr()?;
+        let n = |i: usize| match a.get(i) {
+            Some(Json::Int(x)) => i64::try_from(*x).ok(),
+            _ => None,
+        };
+        Some([n(0)?, n(1)?, n(2)?])
+    };
+    let mut free: Vec<(Option<i128>, u64, &str)> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (name, d))| {
+            let slot = u64::try_from(i).ok()? + 1;
+            (d.get("admits").and_then(Json::str) == Some("thing")
+                && a_choice(take, names, slot)
+                && !full(slot))
+            .then_some(())?;
+            let at = d
+                .get("stand")
+                .and_then(Json::str)
+                .and_then(|p| points?.get(p)?.get("at_mm"))
+                .or(d.get("at_mm"));
+            Some((mm(at).and_then(far), slot, name.as_str()))
+        })
+        .collect();
+    let furthest = select.and_then(|s| s.get("order")).and_then(Json::str) == Some("furthest");
+    free.sort_by_key(|(d, slot, _)| {
+        let d = match (d, furthest) {
+            (Some(d), false) => *d,
+            (Some(d), true) => -*d,
+            (None, _) => i128::MAX,
+        };
+        (d, *slot)
+    });
+    let at = match select.and_then(|s| s.get("rank")) {
+        Some(Json::Int(r)) => usize::try_from(*r).ok()?.checked_sub(1)?,
+        Some(Json::Str(l)) if l == "last" => free.len().checked_sub(1)?,
+        _ => 0,
+    };
+    free.get(at).map(|(_, _, name)| (*name).to_owned())
+}
+
 /// The event of the entry a form's timer the world refused writes (#3991): on the timer's thing, at its due time,
 /// changing nothing. Its fields: 1 the timer, 2 the refusal's name (a need's reason, `thing-missing`, a binder's),
 /// 3 the form, 4 the refusal's detail.
@@ -3628,6 +3692,71 @@ impl Acts {
                 if let Err(e) = named {
                     first.get_or_insert(e);
                 }
+                continue;
+            }
+            // A thing's place the caller left out, which the form selects from this thing's free slots (a stand of a
+            // rack, #7196), is the free one its selector ranks from the body; none free is refused by name, as a
+            // body's seat is. After the things are chosen: a missing bicycle is told before its stand.
+            let mut no_place = None;
+            if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
+                for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
+                    if all.contains_key(key)
+                        || !selects_thing_slot(take)
+                        || selects_body_slot(f, key)
+                    {
+                        continue;
+                    }
+                    let most = |slot: u64| {
+                        let i = usize::try_from(slot).ok().and_then(|i| i.checked_sub(1));
+                        let d = i.and_then(|i| entry.get("slots")?.obj()?.get(i));
+                        match d.and_then(|(_, d)| d.get("most")) {
+                            Some(Json::Int(m)) => usize::try_from(*m).unwrap_or(usize::MAX),
+                            _ => 1,
+                        }
+                    };
+                    let held = |slot: u64| {
+                        tree.handle(*node)
+                            .and_then(|h| tree.children(h))
+                            .map_or(0, |c| {
+                                c.iter()
+                                    .filter_map(|c| tree.node(*c))
+                                    .filter(|n| n.slot() == Some(slot))
+                                    .count()
+                            })
+                    };
+                    let full = |slot: u64| held(slot) >= most(slot);
+                    let anchor = match take
+                        .get("select")
+                        .and_then(|s| s.get("anchor"))
+                        .and_then(Json::str)
+                    {
+                        Some("this") => world_at(tree, *node),
+                        _ => body_at,
+                    };
+                    let far = |p: [i64; 3]| {
+                        let local = Vec3::new(
+                            p[0].checked_mul(1000)?,
+                            p[1].checked_mul(1000)?,
+                            p[2].checked_mul(1000)?,
+                        );
+                        let (at, me) = (carried(tree, Some(*node), local)?, anchor?);
+                        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                        Some(d(at.x, me.x) + d(at.z, me.z))
+                    };
+                    match thing_slot_pick(entry, take, &full, &far) {
+                        Some(name) => {
+                            all.insert(key.clone(), skills::form_runner::Arg::Name(name));
+                            picked = true;
+                        }
+                        None => {
+                            no_place = Some(key.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(key) = no_place {
+                first.get_or_insert(none_free_refusal(&key));
                 continue;
             }
             let incompatible = entry

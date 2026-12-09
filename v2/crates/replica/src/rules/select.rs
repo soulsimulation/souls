@@ -53,11 +53,25 @@ fn chosen_slots(
     form: &Value,
     this: &Value,
     actor: Option<&Value>,
+    things: bool,
     args: &mut Vec<(String, Value)>,
 ) -> Result<bool, String> {
     let mut changed = false;
+    let admits = if things { "thing" } else { "body" };
     for key in sorted(form.get("takes")) {
-        if args.iter().any(|(k, _)| k == key) || !selects_body_slot(form, key) {
+        let take = has(form.get("takes"), key);
+        let select = take.and_then(|t| t.get("select"));
+        // A thing's place (#7196): a slot argument chosen from this thing's own free slots that no body takes.
+        let thing_slot = take.and_then(|t| t.get("type")).and_then(Value::str) == Some("slot")
+            && has(select, "of").and_then(Value::str) == Some("free_slots")
+            && has(select, "in").and_then(Value::str) == Some("this")
+            && !selects_body_slot(form, key);
+        let wanted = if things {
+            thing_slot
+        } else {
+            selects_body_slot(form, key)
+        };
+        if args.iter().any(|(k, _)| k == key) || !wanted {
             continue;
         }
         let slots = entry.get("slots");
@@ -71,7 +85,7 @@ fn chosen_slots(
                 let taken = has(this.get("slots"), name)
                     .and_then(Value::arr)
                     .map_or(0, |l| l.len() as i128);
-                d.get("admits").and_then(Value::str) == Some("body")
+                d.get("admits").and_then(Value::str) == Some(admits)
                     && matches!(d.get("most"), Some(Value::Int(m)) if taken < *m)
                     && of
                         .and_then(Value::arr)
@@ -82,9 +96,14 @@ fn chosen_slots(
         let Some(first) = free.first() else {
             return Err(key.to_owned());
         };
+        let anchored = things && has(select, "anchor").and_then(Value::str) == Some("this");
         let (origin, me) = (
             at(this.get("at_mm")),
-            at(actor.and_then(|a| a.get("at_mm"))),
+            at(if anchored {
+                this.get("at_mm")
+            } else {
+                actor.and_then(|a| a.get("at_mm"))
+            }),
         );
         let far = |name: &str| -> Option<i128> {
             let d = has(slots, name)?;
@@ -226,7 +245,7 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
 }
 
 /// `chosenSlots`: each body slot argument the act leaves out (its body half), then each thing argument the act leaves
-/// out that its form describes by a selector.
+/// out that its form describes by a selector, then each thing's place it leaves out (worldd `thing_slot_pick`).
 pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Value>) -> Choice {
     let this = act.get("this").and_then(Value::str).unwrap_or_default();
     let Some(entry) = has(has(state.get("nodes"), this), "kind")
@@ -251,12 +270,12 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
         nodes,
         state.get("actor").and_then(Value::str).unwrap_or_default(),
     );
-    let mut changed = match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, &mut args))
-    {
-        Some(Ok(c)) => c,
-        Some(Err(key)) => return Choice::NoSlot(key),
-        None => false,
-    };
+    let mut changed =
+        match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, false, &mut args)) {
+            Some(Ok(c)) => c,
+            Some(Err(key)) => return Choice::NoSlot(key),
+            None => false,
+        };
     for key in sorted(form.get("takes")) {
         let Some(t) = has(form.get("takes"), key) else {
             continue;
@@ -282,6 +301,12 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
                 changed = true;
             }
         }
+    }
+    // A thing's place left out (#7196), after the things: a missing thing is told before its place.
+    match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, true, &mut args)) {
+        Some(Ok(c)) => changed |= c,
+        Some(Err(key)) => return Choice::NoSlot(key),
+        None => {}
     }
     if !changed {
         return Choice::Same;
