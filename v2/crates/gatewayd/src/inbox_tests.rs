@@ -1174,7 +1174,10 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                             )]),
                         );
                     } else {
-                        reply.insert(wire::RECORDS, Value::Array(vec![Value::Bytes(body.clone())]));
+                        reply.insert(
+                            wire::RECORDS,
+                            Value::Array(vec![Value::Bytes(body.clone())]),
+                        );
                     }
                     let out = encode(&Value::Map(reply)).unwrap();
                     if write
