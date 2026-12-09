@@ -359,6 +359,16 @@ impl Activities {
         let Some(o) = self.offers.open.get(&offer) else {
             return refuse("offer-missing", show(offer));
         };
+        // Withdrawn at a commit earlier in this tick, its offers not yet ended ([`Activities::end_withdrawn_offers`]).
+        if self.withdrawn.contains(&o.kind) {
+            return refuse(
+                "kind-withdrawn",
+                format!(
+                    "{} ended: its kind was withdrawn (a creator undid its definition)",
+                    show(offer)
+                ),
+            );
+        }
         if !o.asked.contains(&body) {
             return refuse("not-asked", show(body));
         }
