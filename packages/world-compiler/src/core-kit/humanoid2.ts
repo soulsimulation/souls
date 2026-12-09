@@ -18,7 +18,7 @@ export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid',
       hat: { type: 'enum', values: ['none', 'cap', 'beanie', 'sunhat', 'bucket', 'bandana', 'headband', 'helmet', 'brim', 'headwrap'], default: 'none' },
       glasses: { type: 'enum', values: ['none', 'round', 'square', 'shades', 'aviator', 'bold'], default: 'none' },
       bag: { type: 'enum', values: ['none', 'backpack', 'satchel'], default: 'none' },
-      pattern: { type: 'enum', values: ['plain', 'stripes', 'checks', 'knit'], default: 'plain' },
+      pattern: { type: 'enum', values: ['plain', 'stripes', 'checks', 'knit', 'floral', 'paisley', 'tiedye', 'camo', 'dots', 'print', 'animal'], default: 'plain' },
       // looks v2 (2026-10-16): facial hair and accessories, drawn by apps/web/src/humanoid/props.ts; `accessory` colours scarf and mask
       facialHair: { type: 'enum', values: ['none', 'stubble', 'mustache', 'handlebar', 'walrus', 'goatee', 'vandyke', 'soulpatch', 'chinstrap', 'muttonchops', 'beard'], default: 'none' },
       // looks T2: a full beard's length (0 short boxed, 0.35 medium, 1 chest length) and the facial hair's own colour (follows hair1 unless set)
@@ -38,4 +38,12 @@ export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid',
       accessory: { type: 'color', default: '#a03a3a' },
       // looks T1 face shape: head width and length (the whole head, hair and hats with it) and jaw (narrow/pointed to broad/square)
       faceWidth: { type: 'number', min: 0.88, max: 1.12, default: 1 }, faceLength: { type: 'number', min: 0.9, max: 1.1, default: 1 }, jaw: { type: 'number', min: 0.85, max: 1.15, default: 1 },
+      // looks T4: clothes cut and layered by shape (apps/web/src/humanoid/garments.ts); 'auto' and 'shoes' are the part's own
+      sleeves: { type: 'enum', values: ['auto', 'long', 'elbow', 'short', 'none'], default: 'auto' },
+      hem: { type: 'enum', values: ['auto', 'crop', 'regular', 'tunic'], default: 'auto' },
+      legs: { type: 'enum', values: ['auto', 'long', 'knee', 'shorts'], default: 'auto' },
+      feet: { type: 'enum', values: ['shoes', 'sandals', 'bare'], default: 'shoes' },
+      legFit: { type: 'enum', values: ['regular', 'slim', 'wide'], default: 'regular' },
+      skirt: { type: 'enum', values: ['none', 'mini', 'knee', 'midi', 'maxi'], default: 'none' },
+      bottomPattern: { type: 'enum', values: ['plain', 'stripes', 'checks', 'knit', 'floral', 'paisley', 'tiedye', 'camo', 'dots', 'print', 'animal'], default: 'plain' },
     } };
