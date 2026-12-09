@@ -11177,7 +11177,8 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
 /// spots, and that one refusal kept every new library kind (`eden:dance_hall`, `eden:band`, ...) out of it. Here: a
 /// world seeded with the humanoid alone; the release's humanoid drops `posture` (held, by name, the world's entry
 /// kept byte for byte) and the release adds `eden:part`, a kind the world never had. The stage adds it, the deploy's
-/// swap takes it, and the next start defines it in the world's history at its first tick.
+/// swap takes it, and the next start lists it to define at its first tick (the definition itself is
+/// `a_gesture_added_by_the_upgrade_starts`'s to check).
 #[test]
 fn a_library_kind_added_after_boot_reaches_a_world_whose_other_change_is_held() {
     let d = scratch("entries-add");

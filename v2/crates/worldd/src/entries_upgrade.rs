@@ -40,9 +40,10 @@
 //!   in between the pin and the restart (`supervisor::deploy::swap_entries`), so the build that reads the new entries
 //!   is the one that was checked with them. With nothing to change it removes a stale `entries.next`. Every line
 //!   printed is the log: `entries: <world>: change <kind> <old>..<new>`, with the entry's SHA-256 (first 12 hex)
-//!   before and after, `entries: <world>: add <kind> <new>`, or `refused: entries.<name>: <world>: <kind>: <why>`.
+//!   before and after, `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a held
+//!   change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
 //!
-//! Exits 0 when the world has changes (staged) or nothing to change, 3 when refused, 1 on an error.
+//! Exits 0 when the world has changes (staged), held ones only, or nothing to change, 3 when refused, 1 on an error.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -552,10 +553,15 @@ pub fn run(args: &[String]) -> i32 {
         let (name, why) = h.split_once(": ").unwrap_or((h, ""));
         println!("kept: {name}: {world}: {why}");
     }
-    if !p.held.is_empty() {
+    let held: std::collections::BTreeSet<&str> = p
+        .held
+        .iter()
+        .filter_map(|h| h.split(": ").nth(1))
+        .collect();
+    if !held.is_empty() {
         println!(
             "entries: {world}: {} kept as they are: the release's change of each would not fit the world's state",
-            p.held.len()
+            held.len()
         );
     }
     if !p.refused.is_empty() {

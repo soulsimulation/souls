@@ -143,9 +143,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
-   state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
-   enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
+   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
+   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
+   staged (`entries.<name>`). An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
