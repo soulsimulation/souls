@@ -797,7 +797,7 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
 
 /// #7192: a sofa of two seats 5 m west of the first walker, facing it, each seat 450 mm up with its front 640 mm ahead.
 fn sofa() -> Id {
-    id(14)
+    id(70)
 }
 fn sofa_at() -> Vec3 {
     Vec3::new(-45_000_000, 0, 30_000_000)
