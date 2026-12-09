@@ -55,29 +55,35 @@ pub const LOOK_SHORTEST: i64 = 1_500;
 pub const LOOK_TALLEST: i64 = 2_000;
 
 /// A look's height, mm: its `height` (metres, a JSON number) read as decimal digits, with no float parsing; the digits
-/// past a millimetre are dropped. Clamped to [`LOOK_SHORTEST`]..=[`LOOK_TALLEST`]; absent, malformed, negative or
-/// written with an exponent, it is the default body's.
+/// past a millimetre are dropped. Clamped to [`LOOK_SHORTEST`]..=[`LOOK_TALLEST`] (a number too large for any integer
+/// is the tallest); absent, malformed, zero or less (`-0` too) or written with an exponent, it is the default body's.
 pub fn look_height_mm(params: &[u8]) -> i64 {
+    let digits = |d: &str| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit());
     let mm = std::str::from_utf8(params)
         .ok()
         .and_then(|t| json::parse(t).ok())
         .and_then(|v| match v.get("height")? {
-            Json::Int(m) => i64::try_from(*m).ok()?.checked_mul(1000),
+            Json::Int(m) => Some(m.saturating_mul(1000)),
             Json::Num(t) => {
-                let (whole, frac) = t.split_once('.')?;
-                let digits = |d: &str| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit());
+                let (whole, frac) = match t.split_once('.') {
+                    Some((w, f)) => (w, f),
+                    None => (t.as_str(), "0"),
+                };
                 (digits(whole) && digits(frac)).then_some(())?;
                 let frac = format!("{:0<3}", &frac[..frac.len().min(3)]);
-                whole
-                    .parse::<i64>()
-                    .ok()?
-                    .checked_mul(1000)?
-                    .checked_add(frac.parse::<i64>().ok()?)
+                // Digits alone, so a whole part that does not parse is too large for any integer.
+                let whole = whole.parse::<i128>().unwrap_or(i128::MAX);
+                Some(
+                    whole
+                        .saturating_mul(1000)
+                        .saturating_add(frac.parse::<i128>().ok()?),
+                )
             }
             _ => None,
         });
     match mm {
-        Some(mm) if mm >= 0 => mm.clamp(LOOK_SHORTEST, LOOK_TALLEST),
+        Some(mm) if mm > 0 => i64::try_from(mm.clamp(LOOK_SHORTEST.into(), LOOK_TALLEST.into()))
+            .unwrap_or(DEFAULT.height_mm),
         _ => DEFAULT.height_mm,
     }
 }
@@ -356,15 +362,28 @@ mod tests {
         );
         assert_eq!(h(r#"{"height":1.2}"#), LOOK_SHORTEST);
         assert_eq!(h(r#"{"height":2.5}"#), LOOK_TALLEST);
-        assert_eq!(h(r#"{"height":0}"#), LOOK_SHORTEST);
+        assert_eq!(h(r#"{"height":0.001}"#), LOOK_SHORTEST);
+        for huge in [
+            r#"{"height":9223372036854775807}"#,
+            r#"{"height":99999999999999999999999}"#,
+            r#"{"height":999999999999999999999999999999999999999999.5}"#,
+            r#"{"height":1999999999999999999999999999999999999999999}"#,
+        ] {
+            assert_eq!(h(huge), LOOK_TALLEST, "{huge}");
+        }
         for absent in [
             r#"{}"#,
             r#"{"hair":"bob"}"#,
             r#"{"height":"1.62"}"#,
             r#"{"height":-1.6}"#,
+            r#"{"height":-2}"#,
+            r#"{"height":-0}"#,
+            r#"{"height":-0.0}"#,
+            r#"{"height":0}"#,
+            r#"{"height":-99999999999999999999999}"#,
             r#"{"height":1.62e0}"#,
+            r#"{"height":2E3}"#,
             r#"{"height":null}"#,
-            r#"{"height":99999999999999999999999}"#,
             "not json",
             "[1.62]",
         ] {

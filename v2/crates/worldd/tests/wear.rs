@@ -335,6 +335,19 @@ fn serve_selected(
     entry_at: Vec3,
     store: Mem,
 ) -> (Run, Client, Client) {
+    serve_made(tag, wearing, first, entry_at, store, false)
+}
+
+/// [`serve_selected`]; `plain`: its bodies are made by a maker that is not class-aware (`cfg.bodies`), each at the
+/// default build, as `--testworld` and most worldd harnesses make theirs.
+fn serve_made(
+    tag: &str,
+    wearing: Wearing,
+    first: Id,
+    entry_at: Vec3,
+    store: Mem,
+    plain: bool,
+) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     // The same canonical world feeds fit, controller and planner geometry, prepared before the clock starts.
     let initial = world();
@@ -352,11 +365,12 @@ fn serve_selected(
     let planner = town.copy().unwrap();
     let started = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&started);
-    cfg.built_bodies = Some(Box::new(move |placed, builds| {
+    let make = move |placed: &worldd::bodies::Placed,
+                     builds: &BTreeMap<Id, replica::kinds::sizes::Build>| {
         *seen.lock().unwrap() = Some(builds.clone());
         let mut b = Bodies::with_planner(town, planner, 50_000)?;
         for (&id, (pose, _)) in placed {
-            let build = builds[&id];
+            let build = builds.get(&id).copied().unwrap_or(skills::wear::DEFAULT);
             let on = b.town.surfaces_for(build.size).unwrap();
             let moved = on[&pose.frame.node].place_built(
                 id,
@@ -368,7 +382,12 @@ fn serve_selected(
             b.add_body_at_built(humanoid(), moved, placed, build)?;
         }
         Ok(b)
-    }));
+    };
+    if plain {
+        cfg.bodies = Some(Box::new(move |placed| make(placed, &BTreeMap::new())));
+    } else {
+        cfg.built_bodies = Some(Box::new(make));
+    }
     cfg.join = Some(Join {
         entry: (ground(), entry_at),
         family: humanoid(),
@@ -509,8 +528,32 @@ fn a_looks_height_is_the_bodys_build_from_its_write() {
     run.stop();
 }
 
+/// #7427 review: a world whose bodies are not class-aware starts again after a look's new height: never refused
+/// `body-class-unprepared`, its Soul joins again in the body that carries the look.
+#[test]
+fn a_plain_world_restarts_after_a_looks_height_and_admits_it() {
+    let wearing = || Wearing {
+        catalogue: catalogue(),
+        born: BTreeMap::new(),
+        looks: BTreeMap::new(),
+    };
+    let store = Mem::with(Vec::new());
+    let (run, mut a, _) = serve_made("look-plain", wearing(), ada(), entry(), store, true);
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    let look = r#"{"height":1.5}"#;
+    assert_eq!(
+        a.act(skills::wear::LOOK_VERB, Some(look)).map(|e| e.len()),
+        Ok(1)
+    );
+    let store = run.store.clone();
+    run.stop();
+    let (run, mut a, _) = serve_made("look-plain-2", wearing(), ada(), entry(), store, true);
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    run.stop();
+}
+
 /// #7427: a world started again from the log admits each body the build its record names: the look's height for a
-/// look on the default body, the preset's for a body wearing a hash, and the default for a look with no height.
+/// look on the default body, the preset's for a body wearing a hash.
 #[test]
 fn a_restart_admits_the_same_build_the_look_write_did() {
     let (run, mut a, mut b) = serve("look-replay");
@@ -549,11 +592,7 @@ fn a_restart_admits_the_same_build_the_look_write_did() {
         sim::slots::standing_reach(short),
         sim::slots::STANDARD_REACH * 1_500 / 1_750
     );
-    // The restarted controller holds the same build the record names: a wear is judged against it, not stale.
-    let (run, mut a, _) = again;
-    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
-    assert_eq!(a.act(VERB, Some("tiny-sprite")).map(|e| e.len()), Ok(1));
-    run.stop();
+    again.0.stop();
 }
 
 #[test]

@@ -882,9 +882,14 @@ impl Bodies {
     }
 
     /// Checks that `body` may take `build`, which differs from its admitted one only in height (#7427, a look's;
-    /// [`sim::controller::Controller::check_height`]), before the write that records it.
+    /// [`sim::controller::Controller::check_height`]), before the write that records it. A new height is refused
+    /// `body-change-in-use` while the body is busy, as a wear is ([`Bodies::wear_basis`]); the same height is not.
     pub(crate) fn check_height(&self, body: Id, build: Build) -> R<()> {
-        self.runner.controller.check_height(body, build)
+        self.runner.controller.check_height(body, build)?;
+        if self.runner.controller.build(body) != Some(build) {
+            self.wear_basis(body)?;
+        }
+        Ok(())
     }
 
     /// Admits `build`, checked by [`Bodies::check_height`]: the controller's and the seats' standing reach follow it.
@@ -3070,6 +3075,7 @@ impl Bodies {
         for w in self.waiting.iter().filter(|w| w.body == r.body) {
             self.approach.remove(&w.id);
         }
+        self.slots.forget_build(r.body);
         self.logged.remove(&r.body);
         self.crossed.remove(&r.body);
         self.shown.remove(&r.body);
@@ -4453,6 +4459,73 @@ mod taken_tests {
         assert!(
             off.iter().all(|d| *d <= 150_000),
             "off their places {off:?} µm"
+        );
+    }
+
+    /// #7427 review: a body's seat and carry reach is its own admitted build's, presets included: a short preset that
+    /// walks added beside a standard body reaches its own height's reach, a crew of both the least, and a look's new
+    /// height is admitted while the body stands free.
+    #[test]
+    fn each_body_is_judged_by_its_own_admitted_build() {
+        let (one, two) = (id(1), id(2));
+        let (mut town, ground) = crate::testbodies::town().expect("the test world");
+        town.prepare_classes([Size::Small]).expect("the class");
+        let short = Build {
+            size: Size::Small,
+            height_mm: 600,
+            hover_mm: 0,
+        };
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let place = |who: Id, x: i64, build: Build| {
+            town.surfaces_for(build.size).expect("its surfaces")[&ground]
+                .place_built(who, frame, Vec3::new(x, 0, 30 * M), Quat::IDENTITY, build)
+                .expect("placed")
+        };
+        let (a, b2) = (
+            place(one, -3 * M, Build::STANDARD),
+            place(two, 3 * M, short),
+        );
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body_built(humanoid(), a, Build::STANDARD)
+            .expect("added");
+        b.add_body_built(humanoid(), b2, short).expect("added");
+        let reach = sim::slots::standing_reach(short);
+        assert_eq!(b.slots.reach_of(one), sim::slots::STANDARD_REACH);
+        assert_eq!(b.slots.reach_of(two), reach);
+        assert_eq!(b.slots.shared_reach(&[one, two]), reach);
+        let look = Build {
+            height_mm: 1_500,
+            ..Build::STANDARD
+        };
+        b.check_height(one, look).expect("a free body's height");
+        b.admit_height(one, look).expect("admitted");
+        assert_eq!(b.slots.reach_of(one), sim::slots::standing_reach(look));
+        assert_eq!(
+            b.check_height(
+                two,
+                Build {
+                    height_mm: 700,
+                    ..short
+                }
+            )
+            .map(|_| ()),
+            Ok(()),
+            "a height on another class keeps that class"
+        );
+        assert_eq!(
+            b.check_height(
+                one,
+                Build {
+                    size: Size::Small,
+                    ..look
+                }
+            )
+            .unwrap_err()
+            .name,
+            "body-change-class"
         );
     }
 
