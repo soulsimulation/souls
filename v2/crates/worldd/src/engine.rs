@@ -503,6 +503,9 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
+    /// down as before, its landing judged by its own guard as it lands.
+    judges: bool,
     /// How many times in a row each crew's landing came back unjudged (#7353), up to [`PROBE_TRIES`].
     unjudged: BTreeMap<Id, u32>,
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
@@ -1498,6 +1501,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            judges: false,
             unjudged: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
@@ -6572,6 +6576,9 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
+        if !self.judges {
+            return Ok(Judged::Clear);
+        }
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
@@ -6647,6 +6654,11 @@ impl Engine {
             holders: self.holders(activity),
         });
         Ok(Judged::Pending)
+    }
+
+    /// Whether a checker judges landings off the clock (#7353, [`Engine::judge_landing`]).
+    pub fn judge_landings(&mut self, judges: bool) {
+        self.judges = judges;
     }
 
     /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.

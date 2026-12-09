@@ -520,12 +520,6 @@ impl World {
                 return;
             }
             for r in ready {
-                // #7353: a landing judged off the clock is answered clear, as with no checker; the act held for it
-                // runs again.
-                if r.step == worldd::assembly::Step::Probe {
-                    self.engine.probe_answered(&r, Some(Ok(())), self.now);
-                    continue;
-                }
                 self.engine.ready_current(&r).unwrap();
                 // Assembly keeps its existing support check; an ordinary lift and landing are written with the
                 // walkers' maps as an assembly's commits are (#7128).
