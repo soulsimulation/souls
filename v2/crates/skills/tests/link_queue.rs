@@ -178,15 +178,16 @@ fn c7359_a_waiter_never_steps_into_the_mouth_to_keep_apart() {
 /// does; it keeps as far as the queue allows and stands.
 #[test]
 fn c7359_a_waiter_never_steps_out_of_the_queue_to_keep_apart() {
-    let rest = Vec3::new(0, 0, -700_000);
-    let (at, moved, _, most) = wait_near(Some(560_000), Vec3::new(0, 0, -1_100_000), rest);
+    // 500 mm apart: beyond the walk's own touch, so only the distance apart moves it; straight back leaves the queue.
+    let rest = Vec3::new(0, 0, -680_000);
+    let (at, moved, _, most) = wait_near(Some(560_000), Vec3::new(0, 0, -1_180_000), rest);
     println!(
         "#7359 body between: ends {} mm from it, {} mm from the link at most",
         apart(at, rest) / 1000,
         most / 1000
     );
     assert!(most <= QUEUE, "never out of the queue: {most}");
-    assert!(apart(at, rest) > 400_000, "farther than it began");
+    assert!(apart(at, rest) > 500_000, "farther than it began");
     assert!(!moved, "then it stands");
 }
 
