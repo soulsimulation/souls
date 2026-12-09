@@ -51,11 +51,13 @@ fn facts(d: &Path) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    std::fs::copy(
-        root.join("body/humanoid.json"),
-        entries.join("humanoid.json"),
-    )
-    .unwrap();
+    // The carry activity and the body: no part kinds, so no assembly rule is in play.
+    for (from, to) in [
+        ("construction/carry.json", "carry.json"),
+        ("body/humanoid.json", "humanoid.json"),
+    ] {
+        std::fs::copy(root.join(from), entries.join(to)).unwrap();
+    }
     std::fs::write(entries.join("crate.json"), crate_entry().to_json()).unwrap();
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let json::Value::Obj(top) = &mut f else {
