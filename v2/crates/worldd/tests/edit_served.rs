@@ -11105,10 +11105,7 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
         seeded,
         "kept: nothing changed"
     );
-    assert!(
-        !w.dir.join("entries.next").exists(),
-        "kept: nothing staged"
-    );
+    assert!(!w.dir.join("entries.next").exists(), "kept: nothing staged");
     // A world that keeps no header, and a fork, each by name.
     let cp = |to: &Path| {
         assert!(
@@ -11189,11 +11186,13 @@ fn a_library_kind_added_after_boot_reaches_a_world_whose_other_change_is_held() 
         std::fs::create_dir_all(f).unwrap();
     }
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    std::fs::copy(content.join("body/humanoid.json"), old.join("humanoid.json")).unwrap();
-    let mut h = json::parse(
-        &std::fs::read_to_string(content.join("body/humanoid.json")).unwrap(),
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        old.join("humanoid.json"),
     )
     .unwrap();
+    let mut h =
+        json::parse(&std::fs::read_to_string(content.join("body/humanoid.json")).unwrap()).unwrap();
     if let json::Value::Obj(o) = &mut h {
         o.retain(|(k, _)| k != "state");
     }
@@ -11207,8 +11206,9 @@ fn a_library_kind_added_after_boot_reaches_a_world_whose_other_change_is_held() 
     println!("plan: {out}");
     assert_eq!(status, 0, "{out}");
     assert!(
-        out.contains(&format!("kept: entries.state-removed: {name}: eden:humanoid: "))
-            && out.contains(&format!("entries: {name}: add eden:part "))
+        out.contains(&format!(
+            "kept: entries.state-removed: {name}: eden:humanoid: "
+        )) && out.contains(&format!("entries: {name}: add eden:part "))
             && out.contains("0 would change, 1 would be added, 0 unchanged"),
         "{out}"
     );
