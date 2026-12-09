@@ -984,7 +984,7 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     }
 
     // The walk away: every body to a point 5 to 10 m from where it stands that a walk of at most AWAY_WAY reaches, by
-    // the town's own route search: on the floor it stands on if it can, else on the open ground (#7351). A point a
+    // the town's own route search: on the open ground if it can, else on the floor it stands on (#7351). A point a
     // straight line puts 5 m off but only a long way round reaches asks the Soul for more than "5 m away".
     let here = here_all(&s);
     let stands = here_rows(&s);
@@ -1009,8 +1009,9 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             .then(|| rings(local).map(move |p| (node, p)))
             .into_iter()
             .flatten();
-        let to = on_floor
-            .chain(rings(ground_here).map(|p| (s.ground, p)))
+        let to = rings(ground_here)
+            .map(|p| (s.ground, p))
+            .chain(on_floor)
             .find(|&(on, p)| {
                 way_len(&mut check, &s.tree, s.ground, size, (node, local), on, p)
                     .is_some_and(|w| w <= AWAY_WAY)
