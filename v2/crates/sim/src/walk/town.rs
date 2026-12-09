@@ -62,7 +62,8 @@ use crate::ground::{
 use crate::host::Links;
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
+    Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, floor_joins,
+    ground_doors,
 };
 use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
@@ -282,6 +283,8 @@ pub struct Basis {
     known: Arc<BTreeMap<Id, BTreeSet<Id>>>,
     /// Where each building reaches on the open ground ([`reach`]).
     reach: Arc<BTreeMap<Id, [i64; 4]>>,
+    /// Where each building's links stand on the open ground ([`ground_ends`]): the tops there place their ends.
+    ends: Arc<BTreeMap<Id, [i64; 4]>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
 }
@@ -315,6 +318,7 @@ impl Basis {
             && self.index.same(&other.index)
             && Arc::ptr_eq(&self.known, &other.known)
             && Arc::ptr_eq(&self.reach, &other.reach)
+            && Arc::ptr_eq(&self.ends, &other.ends)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -463,6 +467,45 @@ fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i
         }))
     })?;
     Some([b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000])
+}
+
+/// How far past a link's points on the open ground what places its end there may look, µm (#6815): a stair's foot is
+/// carried along its flight to the first ground it meets and 100 mm past it ([`crate::links::APRON_MAX`]), an end is
+/// stood on the nearest dry ground ([`END_ON_EDGE`]), and the map rounds by 60 mm. A body's radius is added per class.
+const ENDS_REACH: i64 = (crate::links::APRON_MAX + 100 + END_ON_EDGE + 60) * 1000;
+
+/// The box, in the open ground's frame (µm), of the links of `b` with an end on the open ground `ground`, their ends
+/// and lines, grown by [`ENDS_REACH`] and `radius` (mm): where a change of the tops can move one of those ends. None
+/// when no link of it has an end there.
+fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
+    let mut out: Option<[i64; 4]> = None;
+    let mut add = |p: Vec3| {
+        let r = out.get_or_insert([p.x, p.z, p.x, p.z]);
+        *r = [r[0].min(p.x), r[1].min(p.z), r[2].max(p.x), r[3].max(p.z)];
+    };
+    for l in &b.links {
+        let on: Vec<&End> = l
+            .ends
+            .iter()
+            .flatten()
+            .filter(|e| e.floor == ground)
+            .collect();
+        if on.is_empty() {
+            continue;
+        }
+        // An end on the open ground is in its frame; the line is in the building's.
+        for e in on {
+            add(e.a);
+            add(e.b);
+        }
+        for p in &l.line {
+            if let Ok(w) = b.place.point(*p) {
+                add(w);
+            }
+        }
+    }
+    let grow = ENDS_REACH + radius * 1000;
+    out.map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
 }
 
 /// Whether boxes `a` and `b` meet.
@@ -1379,6 +1422,7 @@ impl Town {
                 // it (the open ground's gates are neither): the next edit reads it on what it is.
                 let mut known = (*basis.known).clone();
                 let mut reaches = (*basis.reach).clone();
+                let mut ends = (*basis.ends).clone();
                 for (building, surfaces) in buildings {
                     // Removed floors are absent from the canonical tree; stale immutable sources cannot be selected.
                     floors.retain(|id, _| base.handle(*id).is_some());
@@ -1388,6 +1432,7 @@ impl Town {
                     if building.thing != ground && !is_building(base, building.thing) {
                         known.remove(&building.thing);
                         reaches.remove(&building.thing);
+                        ends.remove(&building.thing);
                     } else if building.thing != ground {
                         known.insert(
                             building.thing,
@@ -1397,6 +1442,10 @@ impl Town {
                             Some(r) => reaches.insert(building.thing, r),
                             None => reaches.remove(&building.thing),
                         };
+                        match ground_ends(building, ground, basis.size.radius_mm()) {
+                            Some(r) => ends.insert(building.thing, r),
+                            None => ends.remove(&building.thing),
+                        };
                     }
                 }
                 after.layout = Arc::new(layout);
@@ -1404,6 +1453,7 @@ impl Town {
                 after.floors = Arc::new(floors);
                 after.known = Arc::new(known);
                 after.reach = Arc::new(reaches);
+                after.ends = Arc::new(ends);
             }
             Ok((fresh, after, why))
         };
@@ -1597,9 +1647,10 @@ impl Town {
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
-        // differ is read again on them, as a whole build reads it. Elsewhere a link's end stands as it stood (#6815:
-        // not every building that reaches a square cut again, which read a joined one and built the whole ground).
-        for (t, r) in basis.reach.iter() {
+        // differ, or has a link's end there, is read again on them, as a whole build reads it. Elsewhere a link's end
+        // stands as it stood (#6815: not every building that reaches a square cut again, which read a joined one and
+        // built the whole ground).
+        for (t, r) in basis.reach.iter().chain(basis.ends.iter()) {
             if tops_at.iter().any(|b| overlap(*r, *b)) {
                 things.insert(*t);
             }
@@ -2224,6 +2275,11 @@ impl Town {
             .filter(|b| b.thing != ground)
             .filter_map(|b| Some((b.thing, reach(b)?)))
             .collect();
+        let ends = buildings
+            .iter()
+            .filter(|b| b.thing != ground)
+            .filter_map(|b| Some((b.thing, ground_ends(b, ground, size.radius_mm())?)))
+            .collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -2249,6 +2305,7 @@ impl Town {
             }),
             known: Arc::new(known),
             reach: Arc::new(reach),
+            ends: Arc::new(ends),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))

@@ -610,7 +610,7 @@ pub fn on_patch(patch: &Patch, p: Vec3, tol: i64) -> bool {
 const MEET_ON: i64 = 20;
 
 /// How far a stair's end is carried along the floor, at most, to reach its patch (the clearance and then some), mm.
-const APRON_MAX: i64 = 1_000;
+pub(crate) const APRON_MAX: i64 = 1_000;
 
 /// The first point of the patch from `end` (µm) along the unit `dir` (µm per metre, on the ground plane).
 fn apron(patch: &Patch, end: Vec3, dir: [i64; 2]) -> Option<Vec3> {

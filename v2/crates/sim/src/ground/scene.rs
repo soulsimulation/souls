@@ -3012,5 +3012,18 @@ mod tops_moved {
             vec![[0, 0, 2_000_000, 2_000_000]; 2]
         );
         assert!(after.tops_moved(&raw).len() == 2 && raw.tops_moved(&raw).is_empty());
+        // One box, two heights: only the height that differs; a top twice against once: the one left over.
+        let (low, high) = (cover(0, 0, 100_000), cover(0, 0, 300_000));
+        let both = raw.with_tops(&[high.clone(), low.clone()]);
+        assert_eq!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), cover(0, 0, 200_000)])),
+            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+        );
+        assert!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), high]))
+                .is_empty()
+        );
+        let twice = raw.with_tops(&[low.clone(), low.clone()]);
+        assert_eq!(twice.tops_moved(&raw.with_tops(&[low])).len(), 1);
     }
 }
