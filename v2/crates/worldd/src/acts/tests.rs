@@ -49,10 +49,30 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
             arg.to_owned(),
             skills::form_runner::Arg::Name(place.to_owned()),
         )]);
-        let t = tie_of(&entry(path), form, &all, node).expect("a tie");
+        let t = tie_of(&entry(path), form, &all, node, node).expect("a tie");
         assert!(t.stand, "{path}: a standing place");
         assert_eq!(t.links, want, "{path}");
     }
+}
+
+/// #7417: a seat of the form's own thing that the form's `sit` takes by a named argument (a card table's `sit_in`, its
+/// seat picked from its own free slots) is a tie too, with the links its own leave takes down, those from the Soul
+/// among them; before, only a standing place named so was, and a Soul that rose stayed a player.
+#[test]
+fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/games/card_table.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let soul = Id::new(replica::ids::Scope([8; 16]), 1).unwrap();
+    let all = skills::form_runner::Args::from([(
+        "seat".to_owned(),
+        skills::form_runner::Arg::Name("south".to_owned()),
+    )]);
+    let t = tie_of(&entry, "sit_in", &all, node, soul).expect("a tie");
+    assert!(!t.stand, "a seat");
+    assert_eq!((t.on, t.slot), (node, 3), "its own third slot");
+    assert_eq!(t.links, vec!["eden:player", "eden:turn"]);
+    assert_eq!(t.soul, soul);
 }
 
 #[test]

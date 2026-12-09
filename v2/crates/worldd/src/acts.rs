@@ -2230,9 +2230,10 @@ fn tie_of(
         (_, Some(at)) => at,
         (Some(seat_key), None) => match all.get(seat_key)? {
             &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
-            // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
-            // its number is its place among the entry's slots, as the pick numbers them.
-            skills::form_runner::Arg::Name(n) if stand => {
+            // #5774: a slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots): its
+            // number is its place among the entry's slots, as the pick numbers them. #7417: a seat as much as a standing
+            // place (a table's own seat a `sit` takes): before, a sit there made no tie, and its links outlived it.
+            skills::form_runner::Arg::Name(n) => {
                 let names = entry.get("slots").and_then(Json::obj)?;
                 let i = names.iter().position(|(m, _)| m == n)?;
                 (node, u64::try_from(i).ok()? + 1)
