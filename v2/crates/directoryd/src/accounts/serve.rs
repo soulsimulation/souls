@@ -1823,22 +1823,45 @@ mod serving_tests {
             std::thread::spawn(move || serve_from(listener, &app, 4, Some(listed)));
             at
         };
-        // Not listed: 200 slow senders, each a byte and never a whole request, all held open at once.
+        // Not listed: 100 that send nothing and 100 slow senders (a byte, never a whole request), all held open at
+        // once. The first are each answered 403; every one is ended by the directory at once (a slow sender's close
+        // may reach it as a reset, its byte unread), none held.
         let at = serving(Arc::new(|_| false));
         let before = threads();
         let mut held = Vec::new();
-        for _ in 0..200 {
+        for k in 0..200 {
             let mut c = TcpStream::connect(at).unwrap();
-            let _ = c.write_all(b"G");
+            if k % 2 == 1 {
+                let _ = c.write_all(b"G");
+            }
             held.push(c);
         }
-        for c in held.drain(..) {
-            let refused = answer(c);
-            assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
-            assert!(
-                refused.contains(r#"{"refused":"not-a-listed-machine"}"#),
-                "{refused}"
-            );
+        let ended = |mut c: TcpStream| {
+            let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut out = Vec::new();
+            match c.read_to_end(&mut out) {
+                Ok(_) => Ok(String::from_utf8_lossy(&out).into_owned()),
+                Err(e) => Err(e.kind()),
+            }
+        };
+        for (k, c) in held.drain(..).enumerate() {
+            let answer = ended(c);
+            if k % 2 == 0 {
+                let refused = answer.expect("answered");
+                assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+                assert!(
+                    refused.contains(r#"{"refused":"not-a-listed-machine"}"#),
+                    "{refused}"
+                );
+            } else if let Err(kind) = answer {
+                assert!(
+                    !matches!(
+                        kind,
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ),
+                    "a slow sender was held: {kind:?}"
+                );
+            }
         }
         if let (Some(before), Some(after)) = (before, threads()) {
             assert!(after <= before + 1, "threads {before} -> {after}");
