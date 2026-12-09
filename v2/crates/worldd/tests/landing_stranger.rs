@@ -834,106 +834,186 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     eprintln!("the stranger's walk out: {got:?}");
 }
 
-/// #7353: a landing that would cut a Soul off is never a stall. A pen east of where the crew sets its crate down, open
-/// only to the west, where the crate comes down across its mouth; a stranger stands inside. The landing waits, the
-/// world naming the Soul it would cut off (`souls:landing-waiting`, `edit.would-cut-off`), the crate held in its crew's
-/// slot; once the stranger walks out, the same landing is judged again and the crate comes down, clear of every body.
-#[test]
-fn a_landing_that_would_cut_a_soul_off_waits_and_lands_once_it_walks_out() {
+/// #7353's pen: walls north, south and east of a place 4 m east of where the crew lifts its crate, open only to the
+/// west, where the crate held across its mouth would close it. The stranger stands inside; the crew carries the crate
+/// to the mouth. µm.
+fn pen(tag: &str) -> (Case, Id, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
         (
             "pen_north",
-            (
-                Vec3::new(x + 1_500_000, 0, at.z + 1_000_000),
-                [1_050, 50],
-                2000,
-            ),
+            Vec3::new(x + 1_500_000, 0, at.z + M),
+            [1_050, 50],
         ),
         (
             "pen_south",
-            (
-                Vec3::new(x + 1_500_000, 0, at.z - 1_000_000),
-                [1_050, 50],
-                2000,
-            ),
+            Vec3::new(x + 1_500_000, 0, at.z - M),
+            [1_050, 50],
         ),
-        (
-            "pen_east",
-            (Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050], 2000),
-        ),
+        ("pen_east", Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050]),
     ];
-    let mut c = Case::new_with("cut-off", |d, text| {
+    let mut c = Case::new_with(tag, |d, text| {
         let boxes: Vec<_> = walls
             .iter()
-            .map(|(n, (at, half, high))| (*n, *at, *half, *high))
+            .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
     c.walk(2, inside);
     let crew = c.crew("crate", at, &crate_entry());
-    let f = c.at(0);
-    c.walk(0, Vec3::new(f.x + 4 * M, 0, f.z));
-    c.settle();
+    c.carry(Vec3::new(4 * M, 0, 0));
+    (c, crew, at, inside)
+}
+
+/// The crate's outline on the plan, held between carriers at `a` and `b` (it lies along the line between them, 600 ×
+/// 2000 mm): whether a body at `body` is inside it by more than `slack` µm.
+fn through(body: Vec3, a: Vec3, b: Vec3, slack: i64) -> bool {
+    let (mx, mz) = ((a.x + b.x) / 2, (a.z + b.z) / 2);
+    let (ux, uz) = (b.x - a.x, b.z - a.z);
+    let l = (i128::from(ux).pow(2) + i128::from(uz).pow(2))
+        .isqrt()
+        .max(1) as i64;
+    let (dx, dz) = (body.x - mx, body.z - mz);
+    let along = ((i128::from(dx) * i128::from(ux) + i128::from(dz) * i128::from(uz))
+        / i128::from(l)) as i64;
+    let across = ((i128::from(dz) * i128::from(ux) - i128::from(dx) * i128::from(uz))
+        / i128::from(l)) as i64;
+    let r = sim::ground::HUMAN_RADIUS * 1000 - slack;
+    let ex = (along.abs() - M).max(0);
+    let ez = (across.abs() - 300_000).max(0);
+    i128::from(ex).pow(2) + i128::from(ez).pow(2) < i128::from(r).pow(2)
+}
+
+/// Every committed tick from part `first` on, each body where the log last put it: the stranger (Soul 2) never inside
+/// the crate held between its carriers (Souls 0 and 1), by more than the 50 mm a row may lag its step.
+fn never_through(c: &Case, first: usize) {
+    let bodies: Vec<Id> = c.w.souls.iter().map(|s| body_of(&c.w, *s)).collect();
+    let mut at: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut ticks = 0;
+    for (index, part) in logged(&c.w).iter().enumerate() {
+        let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            at.insert(id, pose.position);
+        }
+        let (Some(a), Some(b), Some(s)) =
+            (at.get(&bodies[0]), at.get(&bodies[1]), at.get(&bodies[2]))
+        else {
+            continue;
+        };
+        if index < first {
+            continue;
+        }
+        ticks += 1;
+        assert!(
+            !through(*s, *a, *b, 50_000),
+            "the stranger passed through the held crate at part {index}: {s:?}, carriers {a:?} {b:?}"
+        );
+    }
+    assert!(ticks > 10, "the walk out was read tick by tick: {ticks}");
+}
+
+/// #7353: a set-down that would cut a Soul off is refused before the load goes down, by the guard's own rule, judged
+/// off the clock; nothing rests. The crate is held across the pen's mouth, the stranger inside: the set-down is refused
+/// (`edit.would-cut-off`, naming it), the crew keeps holding, carries the crate off, and the stranger walks out. At no
+/// committed tick is the stranger inside the crate; once clear, the crew sets the crate down.
+#[test]
+fn a_set_down_that_would_cut_a_soul_off_is_refused_and_the_crew_walks_off() {
+    let (mut c, crew, at, _) = pen("cut-off");
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
-    c.set_down(crew);
-    let end = Instant::now() + Duration::from_secs(20);
-    let named = loop {
-        let found = logged(&c.w)[first..]
-            .iter()
-            .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .find(|e| e.name.as_str() == "souls:landing-waiting")
-            .cloned();
-        if let Some(e) = found {
-            break e;
-        }
-        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
-        assert_ne!(
-            parent,
-            Some(c.w.ground),
-            "the crate came down with the stranger inside"
-        );
-        assert!(Instant::now() < end, "the landing never waited");
-        std::thread::sleep(Duration::from_millis(250));
-    };
-    let Some(Value::Array(findings)) = named.fields.get(&2) else {
-        panic!("findings: {named:?}")
-    };
-    let cut_off = findings.iter().any(|f| {
-        matches!(f, Value::Array(v) if v.first() == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))
-            && v.get(1) == Some(&stranger.to_value()))
-    });
+    let got = c.set_down(crew);
+    assert_ne!(
+        got.kind, 1,
+        "a set-down cutting a Soul off is refused: {got:?}"
+    );
     assert!(
-        cut_off,
-        "the wait names the Soul it would cut off: {named:?}"
+        got.why.contains("edit.would-cut-off"),
+        "by the guard's rule: {got:?}"
+    );
+    assert!(
+        got.why.contains(&replica::world_model::show(stranger)),
+        "naming who it would cut off: {got:?}"
     );
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
-    assert_ne!(parent, Some(c.w.ground), "held while it waits");
-    // The stranger walks out of the pen by its mouth (the waiting crate is still in its crew's slot, not yet ground):
-    // the landing is judged again and the crate comes down.
-    c.walk(2, Vec3::new(x - 3 * M, 0, at.z));
-    let end = Instant::now() + Duration::from_secs(20);
-    let rest = loop {
-        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
-        if parent == Some(c.w.ground) {
-            break at;
-        }
-        assert!(
-            Instant::now() < end,
-            "the landing never came down once the stranger was out"
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    };
+    assert_ne!(parent, Some(c.w.ground), "the crew keeps holding it");
+    // The crew carries it back off the mouth, and the stranger walks out of the pen and away north.
+    c.carry(Vec3::new(-4 * M, 0, 0));
+    c.walk(2, Vec3::new(at.x + 3 * M, 0, at.z + 3 * M));
     c.settle();
+    never_through(&c, first);
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "nothing came down meanwhile");
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "set down once nobody is cut off: {got:?}");
+    let (parent, _, rest) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground), "the crate lies on the ground");
     for hand in 0..3 {
         assert!(
             !under(c.at(hand), rest),
-            "the crate came down on body {hand}: {:?}, crate {rest:?}",
-            c.at(hand)
+            "the crate came down on body {hand}"
         );
     }
+}
+
+/// #7353: a restart while a landing is judged moves nothing and rests nothing. The set-down is sent and the world
+/// stopped before its answer is read; after the restart the crate is still held across the mouth, never at rest there,
+/// and the same set-down is refused again by the guard's rule.
+#[test]
+fn a_restart_while_a_landing_is_judged_rests_nothing() {
+    let (mut c, crew, _, _) = pen("cut-off-restart");
+    let stood = c.at(2);
+    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    c.restart();
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(
+        parent,
+        Some(c.w.ground),
+        "the crate never rested across the mouth"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    let got = c.set_down(crew);
+    assert_ne!(got.kind, 1, "refused again after the restart: {got:?}");
+    assert!(
+        got.why.contains("edit.would-cut-off"),
+        "by the guard's rule: {got:?}"
+    );
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "still held");
+}
+
+/// #7353, none clear: a carrier gone from the world with the crate held across the mouth. Straight down would cut the
+/// stranger off, and so would each of the nearest places beside, each judged by its landing's guard: the load stays
+/// where it is (`carry.no-clear-ground`, #7270), held, never rested across the mouth, and the world goes on.
+#[test]
+fn a_load_whose_every_landing_would_cut_a_soul_off_stays_held() {
+    let (mut c, _, _, inside) = pen("cut-off-none");
+    let first = logged(&c.w).len();
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    assert!(said.contains("unsupported"), "named, and why: {said}");
+    std::thread::sleep(Duration::from_secs(2));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "never rested across the mouth");
+    let said = waiting_words(&c, first);
+    assert!(
+        said.iter()
+            .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
+        "the crew is told why it keeps holding, by the guard's rule: {said:?}"
+    );
+    // The world goes on: the stranger's walk is answered.
+    let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
+    );
 }

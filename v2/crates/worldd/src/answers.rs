@@ -3495,6 +3495,34 @@ impl Clock {
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (mut r, checked) in std::mem::take(&mut self.seated) {
+            // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
+            // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
+            if r.step == crate::assembly::Step::Probe {
+                let mut checked = checked;
+                let answer = match &mut checked {
+                    Ok(Some(pm)) => {
+                        kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                        let verdict = self.bodies.as_ref().map_or(Ok(()), |b| {
+                            let mut bodies =
+                                buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                            bodies.retain(|w| !pm.holders.contains(&w.body));
+                            crate::setdown::part_verdict(&pm.guard.judge(&bodies))
+                        });
+                        match verdict {
+                            Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
+                            _ => Some(Ok(())),
+                        }
+                    }
+                    Ok(None) => Some(Ok(())),
+                    Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies.clone())),
+                    Err(e) if matches!(e.reason.name, "edit.body-stale" | "edit.stale") => None,
+                    Err(_) => Some(Ok(())),
+                };
+                if let Some(e) = self.engine.as_mut() {
+                    e.probe_answered(&r, answer, now);
+                }
+                continue;
+            }
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
             let mut checked = checked;
