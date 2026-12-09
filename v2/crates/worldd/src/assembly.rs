@@ -57,7 +57,8 @@
 //!     puts again). On the track each carrier either stands or walks beside the part, keeping its place from it
 //!     ([`Walk`]: the world carries its body along a straight line on its ground at the track's own pace, as it
 //!     carries a body out of a seat, so it is where its hold is all the way). A set-in that moves the part less than
-//!     [`WALK_LEAST`] on the plan moves nobody. Beyond that a side carrier walks with the part when the straight way
+//!     [`WALK_LEAST`] on the plan moves nobody, but one a few centimetres out of reach where it ends, who steps toward
+//!     its hold ([`step_in`], #5528, #7233), else is refused by name. Beyond that a side carrier walks with the part when the straight way
 //!     beside it is ground it can stand on, else it stands; the front and the back stand when they reach their holds
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
@@ -139,7 +140,8 @@ pub const GRASP: i64 = 1_500_000;
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
-/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
+/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails), but one a
+/// few centimetres out of reach where it ends, who steps toward its hold ([`step_in`]).
 pub const WALK_LEAST: i64 = 50_000;
 /// How long before its set-in track ends a carrier walking beside the part is where it stands at the end, µs: two
 /// ticks, so the seating's commit finds every body at rest.
@@ -523,7 +525,7 @@ pub fn ways_turning(
     if far <= i128::from(WALK_LEAST) {
         // A set-in this short walks nobody beside the part; one a few centimetres out of reach where it ends steps toward
         // its hold, as on a longer track (#5528, [`step_in`]): a set-down where its crew stands moves the part off its
-        // carriers by as much as that (#7233: a free set-down 711 mm from a carrier at its end, 690 at its start).
+        // carriers by as much as that (#7233: a free set-down left a carrier 711 mm from its hold where it ended).
         let mut walks = Vec::new();
         for c in carriers {
             let Err(r) = out_of_reach(&[*c], (to, turn)) else {
