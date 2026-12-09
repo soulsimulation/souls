@@ -1986,7 +1986,9 @@ impl Engine {
                         let e = &mut self.activities;
                         e.next = tree.next();
                         let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
-                        e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w)?;
+                        let r = e.leave_waiting(&mut tree, activity, load, a.body, &in_way, w);
+                        eprintln!("worldd: DEBUG7250 word {r:?}");
+                        r?;
                     }
                     self.leave_waits.insert(a.id, (activity, in_way));
                     self.hold(activity, a);
