@@ -1031,6 +1031,15 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 Some(Some((_, Err(w)))) => w.clone(),
                 Some(Some((_, Ok(())))) => format!("done, moved {} mm", moved / 1000),
             };
+            if std::env::var("CROWD_GATE_WHY").is_ok() {
+                let mine: Vec<&Order> = tx.orders.iter().filter(|o| o.body == k).collect();
+                for o in &mine[mine.len().saturating_sub(6)..] {
+                    eprintln!(
+                        "why {scene} seed {seed} body {k}: sent {} {:?} {} -> {:?}",
+                        o.sent, o.verb, o.place, o.answered
+                    );
+                }
+            }
             m.not_away.push((k, why, t_away));
         }
     }
