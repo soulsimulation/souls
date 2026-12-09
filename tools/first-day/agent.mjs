@@ -9,7 +9,7 @@
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,11 +47,26 @@ export function naiveFolder(repo, base = tmpdir()) {
 }
 
 /** The walk's home folder for the agent's process: new and empty (so no `souls` in it), outside `repo`, with the same
- *  check above it as the agent's folder. */
-export function walkHome(repo, base = tmpdir()) {
+ *  check above it as the agent's folder. On macOS it then holds one link, `Library/Keychains` to the tester's
+ *  (`keychainsOf`): the app keeps its login in the login keychain, which macOS finds under `HOME`, so with an empty
+ *  `HOME` the app fell back to an old copy of the login and every turn failed "OAuth session expired" (#6679). */
+export function walkHome(repo, base = tmpdir(), { keychains = keychainsOf() } = {}) {
   const home = outsideEverything(realpathSync(mkdtempSync(join(base, 'first-day-home-'))), repo, 'walk\'s home');
   if (readdirSync(home).length) throw new Error(`the walk's home ${home} is not empty`);
+  return signInFrom(home, keychains);
+}
+
+/** Lets the app in an empty `home` find the tester's login: on macOS a link `Library/Keychains` to `keychains`; a link,
+ *  never a copy, so removing the home removes the link and leaves the keychains alone. → home */
+export function signInFrom(home, keychains = keychainsOf()) {
+  if (keychains) { mkdirSync(join(home, 'Library'), { recursive: true }); symlinkSync(keychains, join(home, 'Library/Keychains')); }
   return home;
+}
+
+/** The tester's keychains folder on macOS (where the app's login is kept), or null elsewhere or when there is none. */
+export function keychainsOf(platform = process.platform, home = homedir()) {
+  const dir = join(home, 'Library/Keychains');
+  return platform === 'darwin' && existsSync(dir) ? dir : null;
 }
 
 /** A terminal's environment, not this session's: no CLAUDE_*, SOULS_*, SIM_* or other harness variables reach the agent.
@@ -176,12 +191,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   const args = ['-p', '--input-format', 'stream-json', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
-  let buf = '', err = '', current = null, init = null, closed = false;
+  let buf = '', err = '', current = null, init = null, closed = false, busy = false;
   const endTurn = (extra = {}) => {
     const t = current; if (!t) return;
     current = null; clearTimeout(t.timer);
-    const reply = t.events.findLast((e) => e.type === 'result' && String(e.result ?? '').trim()) ?? null;
-    const result = reply ?? t.events.findLast((e) => e.type === 'result') ?? null;
+    const reply = t.events.findLast((e) => e.type === 'result' && !e._skipped && String(e.result ?? '').trim()) ?? null;
+    const result = reply ?? t.events.findLast((e) => e.type === 'result' && !e._skipped) ?? null;
     t.ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events: t.events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t.t0,
       exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), ...extra });
   };
@@ -192,7 +207,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       if (!line.trim()) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       if (e.type === 'system' && e.subtype === 'init') init ??= e;
+      // a turn a background task's notice began: running from its notice (or first words) to its result
+      if (e.type === 'result') busy = false; else if (e.type === 'assistant' || (e.type === 'system' && e.subtype === 'task_notification')) busy = true;
       if (!current) continue;   // between turns: a background task's notice, not the person's ask
+      // the result of the notice's turn that ran when the person spoke: not the reply to the ask, which is queued
+      // after it (a run's "say hello" was answered by the notice's "no change" and then never done)
+      if (e.type === 'result' && current.skip) { current.skip--; current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
       e._at = Date.now() - current.t0; current.events.push(e);
       let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
       if (r === 'stop') { endTurn({ stopped: true }); continue; }
@@ -205,7 +225,7 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   return {
     say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
       if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
-      current = { ok, onEvent, events: [], t0: Date.now() };
+      current = { ok, onEvent, events: [], t0: Date.now(), skip: busy ? 1 : 0 };
       current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
       p.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
     }),

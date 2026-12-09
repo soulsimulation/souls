@@ -207,7 +207,7 @@ export function runErrands(o, { spawn = spawnSync, preflightFn = preflight } = {
   if (o.engine != null && o.engine !== 'v2') throw new Error('--engine v2, or none (the old server)');
   const live = cfg.adapter !== 'scripted-owner', v2 = o.engine === 'v2', standIn = !!cfg.turnModule;
   const out = resolve(o.out ?? join(REPO, '.local/client-eval', `errands-v1-${seatName.replace(/\W+/g, '-')}${v2 ? '-v2' : ''}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  const args = [...(v2 ? ['--engine', 'v2'] : ['--server-root', REPO, '--port', String(o.port ?? 18795)]), '--battery', BATTERY, '--seat', seat, '--out', out, '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
+  const args = [...(v2 ? ['--engine', 'v2'] : ['--server-root', REPO, '--port', String(o.port ?? 18795)]), '--battery', o.battery ? resolve(String(o.battery)) : BATTERY, '--seat', seat, '--out', out, '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
   if (live) {
     if (!(Number(o['max-usd']) > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
     if (!standIn) {

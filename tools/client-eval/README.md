@@ -84,6 +84,22 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
 ```
 
+## A client release candidate, as production serves it (#7189)
+
+`cut-proof.mjs` proves a candidate built from soulsimulation/soul before it is pinned: a local Eden world
+(`v2/tools/dev/run.sh`, fake minds) serves it as its pinned client, the pin as the cut writes it (the candidate the
+only release, its floor too). A fresh home installs it from the world (hash checked), pairs a New Soul, looks, walks
+to the windmill, sits, walks back with `--wait` and answers an owner's message; a second home on the release pinned
+now upgrades to the candidate in place and answers again. One world, two clients, about two minutes once the engine
+is built.
+
+```sh
+# in a soul checkout, its kit fetched (node tools/kit.mjs fetch):
+node tools/release.mjs build --version 0.6.0 --commit "$(git rev-parse HEAD)" --out <dist>
+# here:
+node tools/client-eval/cut-proof.mjs --dir .local/cut-proof/<fresh> --release <dist>/release.json --md .local/cut-proof/table.md
+```
+
 ## The day soak (#7158)
 
 `day-soak.mjs` runs one Soul for a day on a local new-engine world (`v2/tools/dev/run.sh`, no mind), paired through

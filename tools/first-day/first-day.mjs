@@ -16,8 +16,10 @@
 //   node tools/first-day/first-day.mjs --local [--repo <checkout>] [--template worlds/templates/eden-2026.json]
 //   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url> [--world-home <url>]
 //   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
-//     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world] [--out <dir>]
+//     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world | --world-only] [--out <dir>]
 //
+// --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
+// a machine that runs one local world at a time.
 // --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). The explore phase runs only when
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
@@ -188,7 +190,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 }
 
 export async function firstDay(opts) {
-  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
+  const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, soulPath = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
   const log = (m) => writeLog(hideSignIn(m));
   log(`sign-in: ${signInRoute()}`);
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
@@ -258,9 +260,10 @@ export async function firstDay(opts) {
     else {
       // the World path's own stack starts beside Eden's, and is awaited only when the World path begins
       if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
-      stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory;
+      if (soulPath) { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
     }
     browser = await openBrowser({ out, headed, profile: target.profile ?? null });
+    if (!soulPath) { await walkWorld(); return finish(); }
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
     // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
@@ -387,12 +390,14 @@ export async function firstDay(opts) {
       }
       return Date.now();
     })();
+    let cardShot = null;
     const p = await pairToApproval({
       prompt, name: SOUL_NAME,
       turn: (text) => agent.turn('S4', text, { onEvent: firstEventCheck }),
       told: (text) => agent.turn('S6', text, { live: true }),
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
-      approve: async (c) => { const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
+      // S5 is judged on the card as it came, with its code: shot before the click, as the approved card shows none
+      approve: async (c) => { cardShot ??= await capture(page, 'S5', 'card'); const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
       onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
     if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
@@ -423,7 +428,7 @@ export async function firstDay(opts) {
 
     // S5 the approval card on the open page
     s = def('S5');
-    s.shots = [await capture(page, 'S5', 'after')];
+    s.shots = [...(cardShot ? [cardShot] : []), await capture(page, 'S5', 'after')];
     s.checks = [{ check: 'card-on-page', ok: !!p.cardAt, detail: p.cardAt ? `the card showed ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste` : `no approval card came on the open Eden page${pairing?.code ? ` for code ${pairing.code}` : ''}`, severity: 'major' }];
     steps.push(s);
 
@@ -676,12 +681,13 @@ if (isMain(import.meta.url)) {
   const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
   const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
+  if (has('world-only') && !has('local')) { console.error('first-day: --world-only is for --local (one local world instead of two)'); process.exit(2); }
   if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const f of CLEANUP) { try { await f(); } catch { /* next */ } } process.exit(130); });
-  const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
+  const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), soulPath: !has('world-only'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
   console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
   process.exit(rep.aborted ? 1 : 0);
 }

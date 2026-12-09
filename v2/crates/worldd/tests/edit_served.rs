@@ -2497,8 +2497,13 @@ fn wear(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, preset: &str) {
 /// the standard body, then with the same three wearing a medium, a large and a giant body (the S17 reproduction:
 /// each edit took 9.7 to 10.2 s, and of two sent at once one was lost); then two edits sent at the same moment, each
 /// answered. `cargo test -p worldd --release --test edit_served eden_6285 -- --ignored --nocapture`.
+/// A measure, not a check (#7124): its bar is a wall-clock ratio of two edits of about a tenth of a second each, the
+/// three classes' kept guards against the standard's alone, so it depends on the machine. Release build, 9 Dec, a
+/// workstation: 150 ms against 201 ms (1.34x) in both of two runs; a hosted runner went over twice. The defect it was
+/// written for (#6285: each class's map cut whole, about 4.5 s a class on Eden) is many times over that bar on any
+/// machine, and each class's kept guard is checked against the whole rebuild by `sim`'s `edit_classes`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7124, every class's edits over twice the standard's time on a hosted runner (Eden's facts)"]
+#[ignore = "a measure: needs the exported Eden facts file; a wall-clock ratio, release build, quiet machine (#7124)"]
 async fn eden_6285_edits_with_every_body_class_present_answer_fast() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -3116,8 +3121,9 @@ async fn a6877_a_soul_sits_on_a_creators_own_chair() {
 
 /// #4143 (review of #4902): a Soul seated by the gateway's `eden:sit` stretches and slumps from its seat (moves made
 /// from a seat, `content/moves/stretch.json`'s `seated`), and is still refused a jump `resource-held` by the seat's
-/// hold on its legs: a gateway sit writes no `posture`, so the jump's posture need alone would let it play through the
-/// seat. The body stays seated throughout.
+/// hold on its legs. The world states a seated body's posture (`sit`, #7274), which the jump's posture need (`stand`)
+/// does not meet: that refusal is the hold's, naming the seat and the rise that frees it, not `field_differs`. The
+/// body stays seated throughout.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refused() {
     let (text, chair) = seat_world();
@@ -3199,6 +3205,13 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
         (jumped.kind, jumped.reason.as_str()),
         (2, "resource-held"),
         "a jump never plays through the seat"
+    );
+    let seat = replica::world_model::show(chair);
+    assert!(
+        jumped.detail.contains(&format!("held sitting by {seat}"))
+            && jumped.detail.contains("a rise ends it"),
+        "the refusal names the seat and the rise: {}",
+        jumped.detail
     );
     assert_eq!(stretched.kind, 1, "a seated stretch is made: {stretched:?}");
     assert_eq!(slumped.kind, 1, "a seated slump is made: {slumped:?}");
@@ -3287,7 +3300,7 @@ fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
 /// (replayed whole) the hedge holds its solids and the committed ground has no room for a body inside it. Placed where a Soul
 /// stands it is refused `edit.would-bury`, as g1e's boot wall is (both need BUILDSAFE's served bury check).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7121, the form's effect leaves the bell's field unset (EDEN_FACTS)"]
+#[ignore = "needs Eden's facts file (EDEN_FACTS)"]
 async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     use replica::kinds::defined;
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
@@ -3493,11 +3506,12 @@ async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     assert_eq!(rang.kind, 1, "the form runs to its receipt: {rang:?}");
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
+    // The bell's own field, its `n` (28: since #4090 a creator's field may not take the import's numbers, 1 to 27).
     let rung = t
         .node(t.handle(bell_id).unwrap())
         .unwrap()
         .fields()
-        .get(&1)
+        .get(&28)
         .cloned();
     println!("the bell's field rung on the served log: {rung:?}");
     assert!(
