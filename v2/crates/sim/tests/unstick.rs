@@ -369,10 +369,11 @@ fn a1_the_eight_scenes_end_within_20_s() {
         }
         // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s. On the
         // stair onto the narrow door, the base landed 711 on 710 (0 mm apart, at 3.75 s); its crossings now wait for
-        // a free spot (#6263): 23.45 s.
+        // a free spot (#6263): 23.45 s. Its walkers now see the bodies crossing the stair and give way to them instead of
+        // starting up or down toward them unseen (#6719): 25.6 s.
         let bound = match s.name {
             "two groups swap rooms through one door" => 22_000_000,
-            "a stair opening onto a narrow door" => 24_000_000,
+            "a stair opening onto a narrow door" => 26_000_000,
             _ => 20_000_000,
         };
         assert!(last <= bound, "{}: ended at {last} us", s.name);
