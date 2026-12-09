@@ -788,7 +788,10 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         with_boxes(d, text, &boxes)
     });
     c.crew("crate", p(0, from), &crate_entry());
-    c.carry(Vec3::new(0, 0, to - from));
+    // Lengthways, half a metre a walk: the back keeps up.
+    for _ in 0..(to - from) / 500_000 {
+        c.carry(Vec3::new(0, 0, 500_000));
+    }
     let middle = middle_of(c.at(0), c.at(1));
     c.walk(2, Vec3::new(middle.x - 2 * M, 0, middle.z));
     c.walk(2, middle);
