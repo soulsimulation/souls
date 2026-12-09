@@ -16,7 +16,7 @@ const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{cons
 const manifest=JSON.parse(readFileSync(kitDir+'kit.json','utf8'));
 const results={};const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);results[name]=detail||true;console.log('ok',name,detail);};
 // kit/look consistency
-ok('palette slots agree',JSON.stringify(manifest.slots)===JSON.stringify(L.SLOTS));
+ok('palette slots agree',JSON.stringify(manifest.slots)===JSON.stringify(L.KIT_SLOTS)&&JSON.stringify(L.SLOTS.slice(0,manifest.slots.length))===JSON.stringify(L.KIT_SLOTS));
 for(const s of L.PART_SLOTS)ok(`def enum ${s} matches kit`,JSON.stringify(L.HUMANOID_PARAMS[s].values.filter(v=>v!=='bald'))===JSON.stringify(Object.keys(manifest.parts[s])),L.HUMANOID_PARAMS[s].values.join('/'));
 const legacy={};
 for(const n of ['casual','punk','woman']){const b=readFileSync(M+`public/modular/environment/animated-${n}.glb`);const g=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');applyHumanFinish(n,g.scene);legacy[n]=templateFromGltf(n,g);}
@@ -72,8 +72,15 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
 // of them stays in budget, and a covered face (helmet) takes no facial hair or mask
 {const bare={frame:'masc',face:'open',hair:'short',top:'shirt'},base=await kit.tris(bare);
  for(const [k,v] of [['facialHair','mustache'],['facialHair','goatee'],['facialHair','beard'],['mask','cloth'],['scarf','scarf'],['gloves','gloves'],['jewellery','earrings'],['jewellery','necklace']]){const t=await kit.tris({...bare,[k]:v});ok(`${k}=${v} adds geometry`,t>base,`${base} -> ${t}`);}
- let maxV2=0,where='';for(const frame of P('frame'))for(const face of P('face')){const t=await kit.tris({frame,face,hair:'short',top:'farmer',hat:'cap',glasses:'round',bag:'backpack',facialHair:'beard',scarf:'scarf',gloves:'gloves',mask:'cloth',jewellery:'both'});if(t>maxV2){maxV2=t;where=frame+'/'+face;}}
+ let maxV2=0,where='';for(const frame of P('frame'))for(const face of P('face')){const t=await kit.tris({frame,face,hair:'short',top:'farmer',hat:'cap',glasses:'round',bag:'backpack',facialHair:'beard',beardLength:1,scarf:'scarf',gloves:'gloves',mask:'cloth',jewellery:'both'});if(t>maxV2){maxV2=t;where=frame+'/'+face;}}
  ok('every face with every accessory ≤ 20k tris',maxV2<=20000,`max ${maxV2} (${where})`);
+ // looks T2: every facial-hair style (a full beard at every length) on both frames adds geometry, at most 400 triangles of it;
+ // today's beard (length 0.35) is today's geometry; every new hat and glasses composes
+ for(const frame of P('frame'))for(const face of ['open','pierced','soft']){const b={...bare,frame,face},t0=await kit.tris(b);
+  for(const fh of P('facialHair').filter(v=>v!=='none'))for(const len of fh==='beard'?[0,0.35,1]:[0.35]){const t=await kit.tris({...b,facialHair:fh,beardLength:len});ok(`${frame}/${face} facialHair=${fh}@${len}: adds 1..400 tris`,t>t0&&t-t0<=400,`${t0} -> ${t}`);}}
+ ok('beard at length 0.35 is today\'s beard (5884 tris on the bare look)',await kit.tris({...bare,facialHair:'beard',beardLength:0.35})===5884);
+ for(const hat of P('hat').filter(v=>v!=='none'))ok(`hat=${hat} adds geometry`,await kit.tris({...bare,hat})>base);
+ for(const glasses of P('glasses').filter(v=>v!=='none'))ok(`glasses=${glasses} adds geometry`,await kit.tris({...bare,glasses})>base);
  const helmet={frame:'masc',face:'spacesuit',hair:'bald'};ok('a helmet face takes no facial hair or mask',await kit.tris({...helmet,facialHair:'beard',mask:'cloth'})===await kit.tris(helmet));
  const t=await kit.template({...bare,gloves:'gloves',scarf:'scarf'});const mats=new Set();let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh){mats.add(o.material);draws++;}});ok('accessories add no draw calls or materials',draws===1&&mats.size===1,String(draws));}
 // looks v2 body shape: each param widens its region, the skeleton (joints, arms, stride) is untouched, a narrow shape narrows

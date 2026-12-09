@@ -20,21 +20,24 @@ export const PART_SLOTS = ['face', 'hair', 'top', 'bottom', 'shoes'] as const;
 export const PROP_SLOTS = ['hat', 'glasses', 'bag'] as const;
 /** Looks v2 accessories (facial hair, scarf, gloves, mask, jewellery), drawn by props.ts. */
 export const ACCESSORY_SLOTS = ['facialHair', 'scarf', 'gloves', 'mask', 'jewellery'] as const;
-export const COLOR_KEYS = ['skin', 'hair1', 'brows', 'eyes', 'top1', 'top2', 'bottom1', 'shoes1', 'soles', 'accent', 'gear', 'accessory'] as const;
+export const COLOR_KEYS = ['skin', 'hair1', 'beard', 'brows', 'eyes', 'top1', 'top2', 'bottom1', 'shoes1', 'soles', 'accent', 'gear', 'accessory'] as const;
 /** Params added after looks v1: a look with all of them at their defaults keeps its v1 template key (lookKey). */
 /** Looks v2 body shape: shoulder width, chest and hip girth, weight (belly and limbs); 1 = today's body. */
 export const SHAPE_KEYS = ['shoulders', 'chest', 'hips', 'weight'] as const;
-export const V2_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS] as const;
+export const V2_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS, 'beardLength'] as const;
+/** The facial hair's colour follows hair1 unless set: a look whose `beard` equals its `hair1` stores and keys without it. */
+const followsHair = (look: Pick<Look, 'beard' | 'hair1'>) => look.beard === look.hair1;
 export type Look = {
   preset: 'none' | 'casual' | 'punk' | 'woman'; frame: 'masc' | 'fem';
   face: string; hair: string; top: string; bottom: string; shoes: string;
   hat: string; glasses: string; bag: string; pattern: 'plain' | 'stripes' | 'checks' | 'knit';
   shoulders: number; chest: number; hips: number; weight: number;
-  facialHair: 'none' | 'mustache' | 'goatee' | 'beard'; scarf: 'none' | 'scarf'; gloves: 'none' | 'gloves'; mask: 'none' | 'cloth'; jewellery: 'none' | 'earrings' | 'necklace' | 'both'; accessory: string;
+  facialHair: FacialHair; beardLength: number; beard: string; scarf: 'none' | 'scarf'; gloves: 'none' | 'gloves'; mask: 'none' | 'cloth'; jewellery: 'none' | 'earrings' | 'necklace' | 'both'; accessory: string;
   /** Physical/size params (engine bodies/humanoid.ts): head size (drawn only), height m, build (girth), walking speed m/s. */
   headSize: number; height: number; build: number; walkSpeed: number;
   skin: string; hair1: string; brows: string; eyes: string; top1: string; top2: string; bottom1: string; shoes1: string; soles: string; accent: string; gear: string;
 };
+export type FacialHair = 'none' | 'stubble' | 'mustache' | 'handlebar' | 'walrus' | 'goatee' | 'vandyke' | 'soulpatch' | 'chinstrap' | 'muttonchops' | 'beard';
 export const PRESETS = ['casual', 'punk', 'woman'] as const;
 /** The size params: they combine with a preset (a classic look can be taller, broader or walk slower). */
 export const SIZE_KEYS = ['headSize', 'height', 'build', 'walkSpeed'] as const;
@@ -43,16 +46,16 @@ const SIZE_STEP: Record<SizeKey, number> = {headSize: 0.005, height: 0.01, build
 const round = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(4);
 export type Preset = typeof PRESETS[number];
 
-const NO_ACCESSORIES = {facialHair: 'none', scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1} as const;
+const NO_ACCESSORIES = {facialHair: 'none', beardLength: 0.35, scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1} as const;
 /** Legacy looks as explicit params (sRGB hex of the shipped GLBs' baseColorFactor). The viewer uses the kit's
  *  exact linear factors while `preset` is set; these hex values are what an owner edits from. */
 export const PRESET_LOOKS: Readonly<Record<Preset, Omit<Look, 'preset'>>> = Object.freeze({
   casual: {frame: 'masc', face: 'open', hair: 'short', top: 'shirt', bottom: 'jeans', shoes: 'sneakers', hat: 'none', glasses: 'none', bag: 'none', pattern: 'plain', headSize: 1, height: 1.75, build: 1, walkSpeed: 1.35,
-    skin: '#cead86', hair1: '#492e18', brows: '#3e3429', eyes: '#31251c', top1: '#969083', top2: '#b4b4b4', bottom1: '#333f47', shoes1: '#7d2734', soles: '#b4b4b4', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
+    skin: '#cead86', hair1: '#492e18', beard: '#492e18', brows: '#3e3429', eyes: '#31251c', top1: '#969083', top2: '#b4b4b4', bottom1: '#333f47', shoes1: '#7d2734', soles: '#b4b4b4', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
   punk: {frame: 'masc', face: 'pierced', hair: 'mohawk', top: 'jacket', bottom: 'ripped', shoes: 'boots', hat: 'none', glasses: 'none', bag: 'none', pattern: 'plain', headSize: 1, height: 1.75, build: 1, walkSpeed: 1.35,
-    skin: '#cead86', hair1: '#7c0f1f', brows: '#3e3429', eyes: '#31251c', top1: '#242424', top2: '#b4b4b4', bottom1: '#333f47', shoes1: '#242424', soles: '#242424', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
+    skin: '#cead86', hair1: '#7c0f1f', beard: '#7c0f1f', brows: '#3e3429', eyes: '#31251c', top1: '#242424', top2: '#b4b4b4', bottom1: '#333f47', shoes1: '#242424', soles: '#242424', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
   woman: {frame: 'fem', face: 'soft', hair: 'bob', top: 'tank', bottom: 'slacks', shoes: 'flats', hat: 'none', glasses: 'none', bag: 'none', pattern: 'plain', headSize: 1, height: 1.75, build: 1, walkSpeed: 1.35,
-    skin: '#cead86', hair1: '#8b7547', brows: '#3e3429', eyes: '#31251c', top1: '#b4b4b4', top2: '#b4b4b4', bottom1: '#9e6238', shoes1: '#3f3f3f', soles: '#3f3f3f', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
+    skin: '#cead86', hair1: '#8b7547', beard: '#8b7547', brows: '#3e3429', eyes: '#31251c', top1: '#b4b4b4', top2: '#b4b4b4', bottom1: '#9e6238', shoes1: '#3f3f3f', soles: '#3f3f3f', accent: '#af8749', gear: '#3c5a6e', ...NO_ACCESSORIES},
 });
 
 export class LookError extends Error {}
@@ -71,22 +74,25 @@ export function resolveLook(params: unknown): Look {
   const filled = checkFields(HUMANOID_PARAMS as Record<string, Field>, p as Record<string, Value>, true);
   if (!filled.ok) throw new LookError(filled.detail);
   const v = filled.values as unknown as Look;
-  const size = {...Object.fromEntries(SIZE_KEYS.map(k => [k, round(v[k], SIZE_STEP[k])])), ...Object.fromEntries(SHAPE_KEYS.map(k => [k, round(v[k], 0.01)]))} as Record<SizeKey | typeof SHAPE_KEYS[number], number>;
-  // a preset keeps its exact parts and colours; sizes and the v2 accessories still apply
-  if (v.preset !== 'none') return {preset: v.preset, ...PRESET_LOOKS[v.preset], ...Object.fromEntries(V2_KEYS.map(k => [k, v[k]])), ...size};
-  return {...v, ...size};
+  const size = {...Object.fromEntries(SIZE_KEYS.map(k => [k, round(v[k], SIZE_STEP[k])])), ...Object.fromEntries([...SHAPE_KEYS, 'beardLength' as const].map(k => [k, round(v[k], 0.01)]))} as Record<SizeKey | typeof SHAPE_KEYS[number] | 'beardLength', number>;
+  // a preset keeps its exact parts and colours; sizes and the v2 accessories still apply; the beard colour follows hair1 unless set
+  const out: Look = v.preset !== 'none' ? {preset: v.preset, ...PRESET_LOOKS[v.preset], ...Object.fromEntries(V2_KEYS.map(k => [k, v[k]])), ...size} as Look : {...v, ...size};
+  out.beard = p.beard ?? out.hair1;
+  return out;
 }
 /** The minimal stored form: only keys that differ from the def defaults (a preset look stores just `preset`). */
 export function compactLook(look: Look): Partial<Look> {
   const out: Record<string, Value> = {};
-  if (look.preset !== 'none') { out.preset = look.preset; for (const k of [...SIZE_KEYS, ...V2_KEYS]) if (look[k] !== HUMANOID_PARAMS[k].default) out[k] = look[k]; return out as Partial<Look>; }
-  for (const [k, f] of Object.entries(HUMANOID_PARAMS)) if ((look as Record<string, unknown>)[k] !== f.default) out[k] = (look as Record<string, Value>)[k];
+  if (look.preset !== 'none') { out.preset = look.preset; for (const k of [...SIZE_KEYS, ...V2_KEYS]) if (look[k] !== HUMANOID_PARAMS[k].default) out[k] = look[k]; }
+  else for (const [k, f] of Object.entries(HUMANOID_PARAMS)) if (k !== 'beard' && (look as Record<string, unknown>)[k] !== f.default) out[k] = (look as Record<string, Value>)[k];
+  if (!followsHair(look)) out.beard = look.beard;
   return out as Partial<Look>;
 }
 /** Template key: equal looks share one composed template. */
 export function lookKey(params: unknown): string {
   const look: Record<string, unknown> = {...resolveLook(params)};
   for (const k of V2_KEYS) if (look[k] === HUMANOID_PARAMS[k].default) delete look[k]; // v1 looks keep their keys
+  if (followsHair(look as Look)) delete look.beard;
   return LOOK_KEY_PREFIX + sha256Hex(stableStringify(look)).slice(0, 16);
 }
 /** Apply owner edits on top of a current look: a preset is expanded first, so editing one part keeps the rest.
@@ -95,10 +101,13 @@ export function lookKey(params: unknown): string {
 export function editLook(current: unknown, edits: unknown): Look {
   const base = resolveLook(current ?? {}), e = checkLook(expandOutfit(edits));
   const sizes = Object.fromEntries(SIZE_KEYS.map(k => [k, base[k]]));
-  const keepsPreset = (k: string) => (SIZE_KEYS as readonly string[]).includes(k) || (V2_KEYS as readonly string[]).includes(k);
+  const keepsPreset = (k: string) => (SIZE_KEYS as readonly string[]).includes(k) || (V2_KEYS as readonly string[]).includes(k) || k === 'beard';
   if (e.preset && e.preset !== 'none') return resolveLook({...pickSizes(e), preset: e.preset});
-  if (base.preset !== 'none' && Object.keys(e).every(keepsPreset)) return resolveLook({...pickV2(base), preset: base.preset, ...sizes, ...e});
-  return resolveLook({...base, preset: 'none', ...e});
+  // the beard colour keeps following hair1 through an edit unless it was set apart (or this edit sets it)
+  const beard = followsHair(base) ? {} : {beard: base.beard};
+  if (base.preset !== 'none' && Object.keys(e).every(keepsPreset)) return resolveLook({...pickV2(base), preset: base.preset, ...sizes, ...beard, ...e});
+  const {beard: _b, ...rest} = base; void _b;
+  return resolveLook({...rest, preset: 'none', ...beard, ...e});
 }
 // ---------- outfits ----------
 
@@ -151,6 +160,9 @@ const GEAR = ['#3c5a6e', '#7d5a3a', '#4e6b3c', '#a8743f', '#3a3a3a', '#8c3a3a', 
 const ACCENT = ['#af8749', '#c5a154', '#adb7bc', '#2a2a2a', '#8c3a3a'];
 const pickW = <T,>(r: () => number, items: readonly (readonly [T, number])[]) => { let x = r() * items.reduce((a, [, w]) => a + w, 0); for (const [v, w] of items) { if ((x -= w) < 0) return v; } return items[items.length - 1][0]; };
 const pick = <T,>(r: () => number, items: readonly T[]) => items[Math.floor(r() * items.length) % items.length];
+const GREYS = ['#8e8a85', '#b5b0a8', '#cfccc6', '#6f6a64'];
+const NEW_HATS = ['bucket', 'bandana', 'headband', 'helmet', 'brim', 'headwrap'] as const, NEW_GLASSES = ['aviator', 'bold'] as const;
+const lighten = (hex: string, k: number) => '#' + [1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 18)).toString(16).padStart(2, '0')).join('');
 const darken = (hex: string, k: number) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
 /** A complete, varied, plausible look from a seed (births and `body look --random`). Owner choices override;
  *  the stored params are the truth, never the seed. */
@@ -171,7 +183,7 @@ export function appearanceFromSeed(seed: number): Look {
     bag: pickW(r, [['none', 6], ['backpack', 2], ['satchel', 1.5]] as const),
     pattern: pickW(r, [['plain', 5.5], ['stripes', 2], ['checks', 1.5], ['knit', 1]] as const),
     headSize: Math.round((0.98 + r() * 0.04) * 200) / 200,
-    skin: pick(r, SKIN), hair1, brows: darken(hair1, 0.8), eyes: pick(r, EYES), top1, top2, bottom1: pick(r, BOTTOMS), shoes1: pick(r, SHOES), soles: pick(r, SOLES), accent: pick(r, ACCENT), gear: pick(r, GEAR),
+    skin: pick(r, SKIN), hair1, beard: hair1, brows: darken(hair1, 0.8), eyes: pick(r, EYES), top1, top2, bottom1: pick(r, BOTTOMS), shoes1: pick(r, SHOES), soles: pick(r, SOLES), accent: pick(r, ACCENT), gear: pick(r, GEAR),
     height: 1.75, build: 1, walkSpeed: 1.35, ...NO_ACCESSORIES};
   // sizes are drawn last so the seeded parts and colours above stay what they were: a subtle spread of heights
   // (fem frame a little shorter; 1.65–1.81 m) and builds (0.97–1.03); the walking speed stays today's
@@ -182,6 +194,15 @@ export function appearanceFromSeed(seed: number): Look {
   look.scarf = r() < 0.06 ? 'scarf' : 'none'; look.gloves = 'none'; look.mask = 'none';
   look.jewellery = pickW(r, [['none', 8], ['earrings', frame === 'fem' ? 1.5 : 0.5], ['necklace', 0.6]] as const);
   if (look.scarf !== 'none') look.accessory = pick(r, CLOTH);
+  // looks T2, drawn after all of the above (whose values stay what they were): masc facial hair in the proportions of the
+  // reference set (about 45 % bare, 20 % stubble, 25 % full beards of varied length, 10 % the other styles), a beard colour
+  // apart from the hair 15 % of the time (grey or lighter), and the new hats and glasses within the same 'none' odds
+  const styled = pickW(r, [['none', 45], ['stubble', 20], ['beard', 25], ['mustache', 1.5], ['handlebar', 1], ['walrus', 1], ['goatee', 1.5], ['vandyke', 1.5], ['soulpatch', 1], ['chinstrap', 1.2], ['muttonchops', 1.3]] as const);
+  const length = round(r() ** 1.5, 0.05), apart = r() < 0.15, grey = r() < 0.6, lighter = lighten(hair1, 1.35), greyTone = pick(r, GREYS);
+  if (frame === 'masc') { look.facialHair = styled; if (styled === 'beard') look.beardLength = length; if (styled !== 'none' && apart) look.beard = grey ? greyTone : lighter; }
+  const newHat = pick(r, NEW_HATS), newGlasses = pick(r, NEW_GLASSES);
+  if (look.hat !== 'none' && r() < 0.55) look.hat = newHat;
+  if (look.glasses !== 'none' && r() < 0.3) look.glasses = newGlasses;
   return resolveLook(look);
 }
 
@@ -218,7 +239,10 @@ export function legacyPreset(entityId: string): Preset {
 // ---------- palette ----------
 
 /** Palette slot order of the kit (kit.json `slots`; asserted equal in the kit test). */
-export const SLOTS = ['skin', 'skinShade', 'hair', 'hairShade', 'brows', 'eyes', 'top1', 'top2', 'bottom', 'shoes', 'soles', 'accent', 'gear', 'gearDark', 'lens', 'spare'] as const;
+export const KIT_SLOTS = ['skin', 'skinShade', 'hair', 'hairShade', 'brows', 'eyes', 'top1', 'top2', 'bottom', 'shoes', 'soles', 'accent', 'gear', 'gearDark', 'lens', 'spare'] as const;
+/** The material's slots: the kit's, then the ones only code-built geometry writes. 'beard' (16) colours all facial hair:
+ *  the kit's 'spare' (15) already carries the accessory colour (mask, scarf), so the beard has a slot of its own. */
+export const SLOTS = [...KIT_SLOTS, 'beard'] as const;
 export type Slot = typeof SLOTS[number];
 const lin = (hex: string): [number, number, number] => [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }) as [number, number, number];
 const LEGACY_SKIN_SHADE = [0.486888 / 0.617207, 0.33064 / 0.417885, 0.189617 / 0.238398]; // Skin_Darker / Skin (presets.mjs rule)
@@ -228,8 +252,11 @@ export function paletteOf(look: Look, legacy?: Partial<Record<Slot, readonly num
   const c: Record<Slot, readonly number[]> = {
     skin: lin(look.skin), skinShade: lin(look.skin).map((v, i) => v * LEGACY_SKIN_SHADE[i]), hair: lin(look.hair1), hairShade: lin(look.hair1).map(v => v * 0.62),
     brows: lin(look.brows), eyes: lin(look.eyes), top1: lin(look.top1), top2: lin(look.top2), bottom: lin(look.bottom1), shoes: lin(look.shoes1), soles: lin(look.soles),
-    accent: lin(look.accent), gear: lin(look.gear), gearDark: lin(look.gear).map(v => v * 0.35), lens: lin('#16191d'), spare: lin(look.accessory)}; // 'spare' (unused by every kit part) carries the accessory colour
-  if (look.preset !== 'none' && legacy) for (const [k, v] of Object.entries(legacy)) if (v) c[k as Slot] = v;
+    accent: lin(look.accent), gear: lin(look.gear), gearDark: lin(look.gear).map(v => v * 0.35), lens: lin('#16191d'), spare: lin(look.accessory), // 'spare' (unused by every kit part) carries the accessory colour
+    beard: lin(look.beard)};
+  if (look.preset !== 'none' && legacy) { for (const [k, v] of Object.entries(legacy)) if (v) c[k as Slot] = v; if (look.beard === look.hair1) c.beard = c.hair; }
+  // stubble is skin showing through short hair: the skin mixed halfway toward the beard colour
+  if (look.facialHair === 'stubble') c.beard = c.skin.map((v, i) => (v + c.beard[i]) / 2);
   const palette = new Float32Array(SLOTS.length * 3);
   SLOTS.forEach((s, i) => palette.set(c[s], i * 3));
   return {palette, pattern: PATTERN_ID[look.pattern]};
@@ -240,6 +267,7 @@ export function describeLook(look: Look): string {
     ...SHAPE_KEYS.filter(k => look[k] !== 1).map(k => `${k} ${Math.round(look[k] * 100)} %`)].filter(Boolean);
   if (look.preset !== 'none') return `preset ${look.preset}${size.length ? ', ' + size.join(', ') : ''}`;
   const extras = [look.hat !== 'none' ? look.hat : '', look.glasses !== 'none' ? `${look.glasses} glasses` : '', look.bag !== 'none' ? look.bag : '', look.pattern !== 'plain' ? `${look.pattern} top` : '',
-    look.facialHair !== 'none' ? look.facialHair : '', look.scarf !== 'none' ? 'scarf' : '', look.gloves !== 'none' ? 'gloves' : '', look.mask !== 'none' ? `${look.mask} mask` : '', look.jewellery !== 'none' ? (look.jewellery === 'both' ? 'earrings and necklace' : look.jewellery) : ''].filter(Boolean);
+    look.facialHair === 'beard' && look.beardLength !== 0.35 ? `${look.beardLength < 0.2 ? 'short' : look.beardLength < 0.5 ? 'medium' : 'long'} beard` : look.facialHair !== 'none' ? look.facialHair : '',
+    look.facialHair !== 'none' && look.beard !== look.hair1 ? `beard ${look.beard}` : '', look.scarf !== 'none' ? 'scarf' : '', look.gloves !== 'none' ? 'gloves' : '', look.mask !== 'none' ? `${look.mask} mask` : '', look.jewellery !== 'none' ? (look.jewellery === 'both' ? 'earrings and necklace' : look.jewellery) : ''].filter(Boolean);
   return `${look.frame} frame, ${look.face} face, ${look.hair} hair, ${look.top}, ${look.bottom}, ${look.shoes}${extras.length ? ', ' + extras.join(', ') : ''}${size.length ? ', ' + size.join(', ') : ''}`;
 }
