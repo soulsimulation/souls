@@ -5581,6 +5581,8 @@ impl Clock {
         }
         // Near: a thing with places has one free on the floor the body stands on (the walk's own floor, as a sit by
         // kind keeps to its room); every place held, or on another floor, it is passed over before any try.
+        // A seated or lying body's frame is its seat's thing: its floor is that seat's.
+        let floor = b.slots.held_place(body).map_or(frame, |p| p.floor);
         let open = |t: Id| match b.slots.place(t) {
             None => true,
             Some(_) => b
@@ -5589,7 +5591,7 @@ impl Clock {
                     self.forms.seat_reserved(b, t, s, body, now)
                 })
                 .and_then(|s| b.slots.place_in(t, s))
-                .is_some_and(|p| p.floor == frame),
+                .is_some_and(|p| p.floor == floor),
         };
         let near: Vec<_> = all.iter().filter(|(_, t, _)| open(*t)).cloned().collect();
         let metres = |gap: i128| {
