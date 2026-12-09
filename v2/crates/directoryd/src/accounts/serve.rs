@@ -507,6 +507,7 @@ impl AccountRates {
     }
 }
 
+#[cfg(test)]
 fn handle(stream: TcpStream, app: &App) {
     handle_on(stream, app, false);
 }
