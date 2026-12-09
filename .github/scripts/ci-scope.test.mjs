@@ -89,7 +89,7 @@ test('launcher-fast files: measured under 10 s, the three named, and what the ch
 
 test('A3: the release tools, v2\'s release and proxy tools and the release workflows run ops-tools (#6362)', () => {
   for (const f of ['tools/release/post-check.mjs', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/proxy/routes.mjs', 'tools/ci/setup-runners.sh',
-    '.github/workflows/release.yml', '.github/workflows/release-v2.yml']) assert.ok(names([f]).includes('ops-tools'), f);
+    '.github/workflows/release.yml', '.github/workflows/release-v2.yml', 'tools/kit/pack.mjs', '.github/workflows/kit.yml']) assert.ok(names([f]).includes('ops-tools'), f);
   assert.deepEqual(outputsFor(['tools/release/post-check.mjs']).matrix.map(j => j.name), ['ops-tools']);
   for (const f of ['tools/releases/x.mjs', 'v2/tools/ops/other/x.sh', 'apps/web/src/main.ts']) assert.ok(!names([f]).includes('ops-tools'), f);
   // the case block runs every test file under the paths that select it
