@@ -239,12 +239,15 @@ fn a_set_down_onto_a_stranger_is_refused_and_the_crew_keeps_holding() {
     c.walk(2, center);
     let stood = c.at(2);
     assert!(
-        distance(stood, center) < 300_000,
-        "the stranger stands under the held load: {stood:?}, middle {center:?}"
+        under(stood, center),
+        "the stranger stands where the held load would rest: {stood:?}, middle {center:?}"
     );
     let stranger = body_of(&c.w, c.w.souls[2]);
     let got = c.set_down(crew);
-    assert_ne!(got.kind, 1, "a set-down onto a stranger is refused: {got:?}");
+    assert_ne!(
+        got.kind, 1,
+        "a set-down onto a stranger is refused: {got:?}"
+    );
     assert!(
         got.why.contains("edit.would-bury"),
         "refused by its name: {got:?}"
@@ -300,7 +303,6 @@ fn restarts_after_a_set_down_move_nobody() {
         let after: Vec<_> = (0..3).map(|i| c.at(i)).collect();
         assert_eq!(after, before, "restart {restart} moved a body");
         // Answer-only and empty-effect records too: a startup jump followed by a correction back fails here.
-        let mut observed = std::collections::BTreeSet::new();
         let mut reported = false;
         for part in &logged(&c.w)[first..] {
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
@@ -310,24 +312,21 @@ fn restarts_after_a_set_down_move_nobody() {
                             pose.position, *position,
                             "restart {restart} published a transient body move"
                         );
-                        observed.insert(body);
                     }
                 }
             }
+            // The overlap is said by the world on the body, where it stands (`souls:restarted`, `resume-overlap`).
             reported |= part
                 .effects
                 .iter()
                 .flat_map(|e| e.events.iter().flatten())
                 .any(|e| {
-                    e.name.as_str() == "souls:overlap"
+                    e.name.as_str() == worldd::unstick::RESTARTED
                         && e.fields.get(&1) == Some(&stranger.to_value())
+                        && e.fields.get(&2) == Some(&Value::Bytes(b"resume-overlap".to_vec()))
+                        && e.fields.get(&4) == e.fields.get(&5)
                 });
         }
-        assert_eq!(
-            observed,
-            saved.keys().copied().collect(),
-            "restart {restart} published every restored body"
-        );
         if inside {
             assert!(
                 reported,

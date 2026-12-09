@@ -1073,13 +1073,21 @@ fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
 
 /// The bodies on `ground` outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame),
 /// each by its own class's radius (#7129: where a load would land on a body that does not hold it).
-fn under(c: &Controller, ground: Id, outline: &sim::activity::carry::Quad, holders: &[Id]) -> BTreeSet<Id> {
+fn under(
+    c: &Controller,
+    ground: Id,
+    outline: &sim::activity::carry::Quad,
+    holders: &[Id],
+) -> BTreeSet<Id> {
     c.ids()
         .filter(|id| !holders.contains(id))
         .filter(|id| {
             let Some(m) = c.body(*id) else { return false };
             let (on, p) = sim::index::place_of(m);
-            let r = c.build(*id).map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm()) * 1000;
+            let r = c
+                .build(*id)
+                .map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm())
+                * 1000;
             let square = [
                 [p[0] - r, p[1] - r],
                 [p[0] + r, p[1] - r],
@@ -2563,8 +2571,8 @@ impl Engine {
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
-                    // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name before
-                    // the load moves, naming who stands there and the next step; the crew keeps holding.
+                    // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
+                    // before the load moves, naming who stands there and the next step; the crew keeps holding.
                     let in_way = under(c, ground, &carry.landing(f, k)?, &holders);
                     if !in_way.is_empty() {
                         return Err(refusal(

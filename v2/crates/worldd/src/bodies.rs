@@ -1064,7 +1064,7 @@ impl Bodies {
             let to = b.pose.position;
             self.restarted_as(id, "resume-lifted", floor, was, to);
         }
-        // Found inside a thing's boxes (#7129): never moved to resolve the overlap; the overlap is said, where it stands.
+        // Found inside a thing's boxes (#7129): never moved to resolve the overlap, said where it stands.
         if let Some((floor, at)) = overlaps {
             self.restarted_as(id, sim::slots::Resumed::Overlaps.name(), floor, at, at);
         }

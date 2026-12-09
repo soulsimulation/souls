@@ -2296,7 +2296,9 @@ impl Carry {
         let o = q.then(self.load.turn).map_err(pose_refusal)?;
         let h = self.load.half;
         let corner = |x: i64, y: i64, z: i64| -> R<Xz> {
-            let v = o.rotate(Vec3::new(x * h.x, y * h.y, z * h.z)).map_err(pose_refusal)?;
+            let v = o
+                .rotate(Vec3::new(x * h.x, y * h.y, z * h.z))
+                .map_err(pose_refusal)?;
             Ok([c.x + v.x, c.z + v.z])
         };
         let [_, ox, _, oz] = o.parts();
@@ -2312,7 +2314,12 @@ impl Carry {
         for k in 0..8 {
             let s = |bit: i64| if k & bit == 0 { 1 } else { -1 };
             let p = corner(s(1), s(2), s(4))?;
-            b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+            b = [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ];
         }
         Ok([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]])
     }

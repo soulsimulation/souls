@@ -1043,8 +1043,8 @@ impl Slots {
             return Resumed::Stood;
         }
         let over = self.over(frame.node, at, build);
-        // #7129: off its floor over no seat it could be climbing out of (inside a thing's boxes: a load set down where it
-        // stood, say), it is left where it is, named; a restart never moves a body to resolve an overlap.
+        // #7129: off its floor over no seat it could be climbing out of (inside a thing's boxes: a load set down where
+        // it stood, say), it is left where it is, named; a restart never moves a body to resolve an overlap.
         if placed.is_err() && over.is_empty() {
             return Resumed::Overlaps;
         }
