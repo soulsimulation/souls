@@ -44,3 +44,19 @@ with such an act the share the world places at least once. Given the every-act s
 and purpose also counts the things with an act seen done or refused. Scenery is the list beside the command,
 `tools/worlds/scenery.json`: each line a def or an entry, its class (structure, ground, water, paths, planting) and
 why; nothing is on it because an entry was not written.
+
+## What leaves (#7203)
+
+After the forms of #7202 and the places of #7204, the audit finds 16 definitions (33 things) placed, not scenery and
+with no act a Soul can start. One plan, `worlds/patches/eden-2026-showcase-no-purpose-20261209/batch.json`, removes
+the four that are objects with nothing to do: the barn's ladder, timber pile and plywood stack, and the totem on the
+artists' green (its note holds the undo: each placed back as the template places it). Purpose on paper goes from
+99.2 % (4,269 of 4,302) to 99.3 % (4,269 of 4,298); coverage does not move (no removed thing has an entry). The other
+29 stay, each for a reason:
+
+- **Animals** (ducks 6, koi 6, swans 3, cows 3, sheep 2): living things, not objects; the scenery list has no class
+  for them. They stay until they get an entry with an act (feeding, say) or the list gets a class for living things.
+- **Acts the audit does not count:** the round carpets (2) and the football pitch are sat and lain on by their areas;
+  the sawhorse and the piano bench are carried (the bench has no seat of its own yet: an entry's work, not a
+  removal); the carry weights (2) are the carry course's load; the creel is where the angling pool's catch goes;
+  the carving bench holds the wooden blank that is carved on it.
