@@ -254,6 +254,11 @@ impl<G: Reach> Reach for Over<'_, G> {
     }
 }
 
+/// How far apart `a` and `b` are across the floor, as a glide between them is timed: the larger of the x and z gaps, µm.
+fn far_between(a: Vec3, b: Vec3) -> i64 {
+    a.minus(b).map_or(i64::MAX, |d| d.x.abs().max(d.z.abs()))
+}
+
 /// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
 /// the seat faces, at the stand point's height.
 fn spot_stand(at: &PlaceAt, k: u32) -> Option<Vec3> {
@@ -1747,7 +1752,9 @@ impl Slots {
     /// leaves it. The hold is this table's again, so a rise or another sit sees the seat taken. In a slot of several
     /// places (E16) it is the place at `was`, the body's position in the slot's frame as the checkpoint had it, so a
     /// restart never moves a body to another place; the lowest free place only when that one is gone or taken, or no
-    /// position was kept. `place-unknown`, `place-taken` or `place-already-held` as for a sit.
+    /// position was kept; a `was` that is no place's (a move over the restart cut, #7265) keeps the free place nearest
+    /// it. A body the log had away from its place is held there and glides to the place, never moved at once.
+    /// `place-unknown`, `place-taken` or `place-already-held` as for a sit.
     pub fn restore(
         &mut self,
         c: &mut Controller,
@@ -1765,9 +1772,12 @@ impl Slots {
             return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
+        // The free place nearest `was` (its own place when that is free, at no distance); with no position kept, the
+        // lowest free place.
         let own = was.and_then(|p| {
             (0..place.most())
-                .find(|&k| place.spot(k) == p && !self.held.contains_key(&(thing, n, k)))
+                .filter(|&k| !self.held.contains_key(&(thing, n, k)))
+                .min_by_key(|&k| far_between(place.spot(k), p))
         });
         let Some(spot) = own.or_else(|| self.free_spot((thing, n))) else {
             let by: Vec<String> = self.holders_in(thing, n).into_iter().map(show).collect();
@@ -1782,6 +1792,25 @@ impl Slots {
         let key = (thing, n, spot);
         let d = c.claim(body, &seated_shape())?;
         hand_in(c, place, key, body, d, at)?;
+        // A body the log had away from its place's spot (a move over cut by the restart, #7265) is held where the log
+        // had it and glides to the spot, as a move over given back does: a restart never moves a body at once.
+        let to = place.spot(spot);
+        if let Some(p) = was.filter(|&p| p != to) {
+            let frame = Frame {
+                node: thing,
+                slot: Some(n),
+            };
+            c.slot_over(body, d, frame, p, place.turn(spot)?, at)?;
+            c.glide(
+                body,
+                crate::controller::Glide {
+                    to,
+                    from_at: at,
+                    by: at.saturating_add(step_off_time(far_between(to, p))),
+                    land: None,
+                },
+            )?;
+        }
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
             key,
@@ -2271,13 +2300,7 @@ impl Slots {
             let to = at.spot(left.2);
             let far = c
                 .body(h.body)
-                .map(|b| {
-                    b.pose
-                        .position
-                        .minus(to)
-                        .map_or(0, |d| d.x.abs().max(d.z.abs()))
-                })
-                .unwrap_or(0);
+                .map_or(0, |b| far_between(b.pose.position, to));
             let _ = c.glide(
                 h.body,
                 crate::controller::Glide {

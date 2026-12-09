@@ -3428,8 +3428,9 @@ fn i7265_a_move_over_through_a_body_or_another_cut_is_refused_and_the_body_stays
 }
 
 /// #7265: a world restarted while a body glides from one place of its thing to another comes back with the body in
-/// one seat, the one it sat in (the world's tree has it there until contact, and its logged frame is that place's),
-/// its pose agreeing (at that place), never between seats; the place it was moving to is free. The restart hands back what the log had (`restore`, K18c): the pose's slot and position.
+/// one seat, the one it sat in (the world's tree has it there until contact, and its logged frame is that place's);
+/// the place it was moving to is free. The restart hands back what the log had (`restore`, K18c): the pose's slot and
+/// position. The body comes back where the log had it, mid-way, and glides to its place: never moved at once.
 #[test]
 fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agreeing() {
     let sit = mv("souls:sit");
@@ -3474,11 +3475,15 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
     .1
     .as_ref()
     .expect("moves over");
-    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let mut t = 2_000_000;
+    while w.c.body(b).expect("a body").pose.position.x > -200_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
     // What the log has mid-glide: the body in slot 1's frame, between its old place and its new one.
     let logged = w.c.body(b).expect("a body").pose;
     assert!(
-        logged.position.x < 0 && logged.position.x > -600_000,
+        logged.position.x <= -200_000 && logged.position.x > -600_000,
         "mid-glide: {logged:?}"
     );
     let stance = w.slots.stance(b);
@@ -3505,18 +3510,31 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
         None,
         "the place it was moving to is free"
     );
+    let frame = Frame {
+        node: w.chair,
+        slot: Some(1),
+    };
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(
         (p.support, p.frame, p.position),
-        (
-            Support::Slot,
-            Frame {
-                node: w.chair,
-                slot: Some(1)
-            },
-            Vec3::ZERO
-        ),
-        "its pose at that place, never between places"
+        (Support::Slot, frame, logged.position),
+        "restored where the log had it, never moved at once"
+    );
+    let mut last = p.position.x;
+    for t in (3_050_000..=6_000_000).step_by(50_000) {
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        let x = w.c.body(b).expect("a body").pose.position.x;
+        assert!(
+            x >= last && x - last <= 100_000,
+            "glides back a little each step: {last} -> {x}"
+        );
+        last = x;
+    }
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.support, p.frame, p.position),
+        (Support::Slot, frame, Vec3::ZERO),
+        "then at its place"
     );
     assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
 }
