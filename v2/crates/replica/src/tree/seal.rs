@@ -7,10 +7,11 @@
 //!   that share its audience, in id order. Its hash is T3's: `souls/state-public/1` for a public node,
 //!   `souls/state-private/1` for a private one, over the record's bytes, so it covers its children's hashes.
 //! - **A long child list is chunked** (#6675, while [`CHUNKED`] or [`Tree::chunk_children`] says so): past [`CHUNK`] children, field 10 lists the hashes of chunk records
-//!   `{5: audience, 10: [hash, ...]}`, each the next run of up to [`CHUNK`] children's hashes in id order (and chunks
-//!   of chunks past [`CHUNK`] chunks), hashed with the node's audience's label. A chunk has no id (key 1): a reader
-//!   that walks field 10 reads its hashes as the node's children. A child that moves changes its chunk's record and
-//!   its parent's short list, not a record of every sibling's hash.
+//!   `{5: audience, 10: [hash, ...]}`, each the next run of children's hashes in id order (and chunks of chunks past
+//!   [`CHUNK`] chunks), hashed with the node's audience's label. A chunk has no id (key 1): a reader that walks field
+//!   10 reads its hashes as the node's children. A child that moves changes its chunk's record and its parent's short
+//!   list, not a record of every sibling's hash. Where a run ends is chosen by the children's ids, not their places
+//!   (#6689, [`cuts`]): a child that joins or leaves mid-list changes its own chunk, not every chunk after it.
 //! - **A big field is a record of its own** (#4713): a field whose value takes [`BIG_FIELD`] bytes or more (the open
 //!   ground's terrain tiles, megabytes) is left out of field 6, and the record's key 0 names it, `[[field, hash],
 //!   ...]` in field order. Its record is `{1: id, 5: audience, 6: {field: value}}`, hashed with the node's audience's
@@ -67,10 +68,10 @@ pub const BIG_FIELD: usize = 64 * 1024;
 /// Each of a node's big fields' record hashes, by field ([`BIG_FIELD`]).
 type Bigs = BTreeMap<u64, Hash>;
 
-/// A record lists at most this many child hashes (field 10) (#6675): a node with more lists the hashes of chunk
-/// records instead, each `{5: audience, 10: [hash, ...]}` holding the next run of up to this many, in id order, and
-/// chunks of chunks past this many chunks. One child that moves changes its chunk's record, not a list of every
-/// sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
+/// A node lists at most this many child hashes (field 10) (#6675): a node with more lists the hashes of chunk
+/// records instead, each `{5: audience, 10: [hash, ...]}` holding the next run of about this many ([`cuts`]), in id
+/// order, and chunks of chunks past this many chunks. One child that moves changes its chunk's record, not a list of
+/// every sibling: a step on Eden's open ground (2,226 children) re-sends a chunk of about 2.3 KB, not 80 KB.
 pub const CHUNK: usize = 64;
 
 /// Whether a new tree chunks its child lists ([`CHUNK`]). Off until every client a world serves reads chunk records:
@@ -94,27 +95,85 @@ fn chunk_record(a: Audience, hashes: &[Hash]) -> R<(Hash, Vec<u8>)> {
     Ok((Hash::of(purpose(a), &bytes), bytes))
 }
 
+/// A chunk holds at least this many hashes, but the last of its list ([`cuts`]).
+const CHUNK_LEAST: usize = 8;
+
+/// A chunk holds at most this many hashes ([`cuts`]): a run with no cut by id is cut by count here.
+const CHUNK_MOST: usize = 4 * CHUNK;
+
+/// A child's id as a number spread over all 64 bits, a different one at each `level` of chunks: SplitMix64's
+/// finisher over the id's scope and counter. A fixed function of the id: no clock, no draw.
+fn spread(id: Id, level: u64) -> u64 {
+    let s = u128::from_be_bytes(id.scope().0);
+    let mut x = (s as u64) ^ ((s >> 64) as u64).rotate_left(29) ^ id.counter() ^ level.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Where a list of `ids` (in id order: children's, or at a level above each chunk's last child's) is cut into chunks
+/// (#6689): the end of each chunk, exclusive. A chunk ends after a child whose [`spread`] id is a multiple of
+/// [`CHUNK`] (one child in 64) and none of the [`CHUNK_LEAST`] − 1 before it is, so a cut depends on that child and
+/// its few neighbours, never on its place in the list: a child that joins or leaves mid-list moves only the cuts
+/// beside it, and every other chunk keeps its record. A chunk is also never under [`CHUNK_LEAST`] (but the last) nor
+/// over [`CHUNK_MOST`]: a long run with no such child is cut by count, the one place a place in the list counts. A
+/// child's id, not its hash, chooses: a body's step changes its hash, never its id, so a step never moves a cut.
+fn cuts(ids: &[Id], level: u64) -> Vec<usize> {
+    let mut ends = Vec::with_capacity(ids.len() / CHUNK + 1);
+    let (mut start, mut last_hit) = (0usize, None::<usize>);
+    for (i, id) in ids.iter().enumerate() {
+        let hit = spread(*id, level) % CHUNK as u64 == 0;
+        let alone = last_hit.is_none_or(|j| i - j >= CHUNK_LEAST);
+        if hit {
+            last_hit = Some(i);
+        }
+        let len = i + 1 - start;
+        if (hit && alone && len >= CHUNK_LEAST) || len == CHUNK_MOST {
+            ends.push(i + 1);
+            start = i + 1;
+        }
+    }
+    if start < ids.len() {
+        ends.push(ids.len());
+    }
+    ends
+}
+
 /// What a node of `id` and audience `a` lists in its field 10 for its children's `hashes` ([`CHUNK`]): the hashes
 /// themselves when they are at most [`CHUNK`], else its chunks' (and their chunks'), each chunk's record given to `out`.
+/// `ids` gives the children's ids, in the same order, when they are more than [`CHUNK`] and chunks are on: where
+/// each chunk ends is chosen by them ([`cuts`]).
 fn chunked(
     on: bool,
     id: Id,
     a: Audience,
     mut hashes: Vec<Hash>,
+    ids: impl FnOnce() -> Vec<Id>,
     mut out: Option<Giving<'_>>,
 ) -> R<Vec<Hash>> {
+    if !on || hashes.len() <= CHUNK {
+        return Ok(hashes);
+    }
+    let mut keys = ids();
+    debug_assert_eq!(keys.len(), hashes.len());
     let mut level = 0u64;
-    while on && hashes.len() > CHUNK {
-        let mut up = Vec::with_capacity(hashes.len().div_ceil(CHUNK));
-        for (k, run) in hashes.chunks(CHUNK).enumerate() {
-            let (h, bytes) = chunk_record(a, run)?;
+    while hashes.len() > CHUNK {
+        let ends = cuts(&keys, level);
+        let mut up = Vec::with_capacity(ends.len());
+        let mut up_keys = Vec::with_capacity(ends.len());
+        let mut from = 0;
+        for (k, to) in ends.into_iter().enumerate() {
+            let (h, bytes) = chunk_record(a, &hashes[from..to])?;
             if let Some((o, ids)) = out.as_mut() {
                 o.push((h, bytes));
                 ids.push((id, CHUNK_KEY + (level << 32) + k as u64));
             }
             up.push(h);
+            // A chunk is known one level up by its last child's id: where its own run ends is chosen by those.
+            up_keys.push(keys[to - 1]);
+            from = to;
         }
-        hashes = up;
+        (hashes, keys) = (up, up_keys);
         level += 1;
     }
     Ok(hashes)
@@ -296,7 +355,7 @@ impl Tree {
         out: Option<Giving<'_>>,
     ) -> R<(Hash, Vec<u8>)> {
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(self.chunked, rec.id, rec.audience, children, out)?;
+        let listed = chunked(self.chunked, rec.id, rec.audience, children, || self.covered_ids(slot), out)?;
         let Value::Map(mut m) = self.record(rec, self.parent_id(rec), bigs) else {
             unreachable!("a record is a map")
         };
@@ -306,6 +365,14 @@ impl Tree {
         );
         let bytes = bytes_of(&Value::Map(m))?;
         Ok((Hash::of(purpose(rec.audience), &bytes), bytes))
+    }
+
+    /// The ids of [`Tree::covered`]'s children, in the same order: what chooses where their chunks end ([`cuts`]).
+    fn covered_ids(&self, slot: u32) -> Vec<Id> {
+        self.covered(slot)
+            .into_iter()
+            .map(|c| self.nodes[c as usize].id)
+            .collect()
     }
 
     /// The children of a node that share its audience, in id order: those its hash covers.
@@ -382,7 +449,7 @@ impl Tree {
             hashes.push(self.state_node(c)?);
         }
         let rec = &self.nodes[slot as usize];
-        let listed = chunked(self.chunked, rec.id, rec.audience, hashes, None)?;
+        let listed = chunked(self.chunked, rec.id, rec.audience, hashes, || self.covered_ids(slot), None)?;
         // The children's array as `bytes_of` writes it (each hash a byte string of 34), written straight from the
         // hashes: a node such as the ground has thousands of children, and one walking Soul rehashes it every tick.
         let mut children = crate::encode::head(4, listed.len() as u64);
