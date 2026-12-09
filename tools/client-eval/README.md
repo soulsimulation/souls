@@ -67,6 +67,23 @@ records `maxUsd` and `spentUsd`.
 keeps each episode's seat folder and transcript: it stays local. Check a results file with
 `node tools/proof/publication.mjs <file>` before it leaves the machine.
 
+## Every act a world offers (#7172)
+
+`every-act.mjs` tries each act every kind of thing in a world offers, once, through the pinned client
+(`v2/client/release.json`), as an agent would: `catalog` for the kinds and their offers, `find <kind words>` for the
+nearest one, `find <its name>` to check the name finds it again, a walk there, then `act <offer>:<id> --wait`. A
+refusal before the thing's last act is tried once more after the rest (`lie` before `get_up`). Each try is `done`,
+`refused` by a rule the world states (a code in `RULES`, with its reason) or a `defect` (no usable reason, a code not
+in `RULES`, an act offered to nobody, a hang, a walk that does not arrive, a thing `find` cannot name). Fake minds,
+loopback only, the engine from the shared build; eight Souls sweep Eden in about seventeen minutes. A running act is read to its end from its receipt (up to four minutes past the client's own wait).
+
+```sh
+node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 8 --out .local/every-act/eden.json --md .local/every-act/eden.md
+# another world: --template worlds/templates/<t>.json; a few kinds: --kinds eden:bed,eden:sofa
+# RULES changed: judge a finished run again from its seats' command logs
+node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
+```
+
 ## The day soak (#7158)
 
 `day-soak.mjs` runs one Soul for a day on a local new-engine world (`v2/tools/dev/run.sh`, no mind), paired through

@@ -1581,14 +1581,15 @@ impl Slots {
         };
         // A body seated in another place of this same thing moves over to it (#7265: a passenger taking the helm of the
         // boat it sits in): it never stands up in between, so it never leaves the thing. Only from a finished sit, and
-        // never from or to a seat that moves with its cabin (N14); a body still lowering or rising, or held by another
-        // thing, is refused as before.
+        // never from or to a seat that moves with its cabin (N14), and only in the posture it holds (#7272); a body
+        // still lowering or rising, or held by another thing, is refused as before.
         let over = match self.by_body.get(&r.body) {
             Some(&t)
                 if t.0 == r.thing
                     && t.1 != slot
                     && !self.runs.contains_key(&(r.thing, slot))
-                    && self.seated_in(r.body) == Some(seat_of(t)) =>
+                    && self.seated_in(r.body) == Some(seat_of(t))
+                    && self.held.get(&t).map(|h| h.stance) == Some(r.stance) =>
             {
                 Some(t)
             }
