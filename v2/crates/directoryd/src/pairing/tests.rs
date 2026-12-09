@@ -369,7 +369,9 @@ fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_
     let p = app.pairing.as_ref().unwrap();
     let (secret, code) = ask(p, "studio laptop", None, false, now());
     let soul = p.approve("acct_owner", &code, now()).expect("approved");
-    // The daemon polls and stops waiting before the answer comes: it never reads it, and lets the connection go.
+    // Past the first interval, the daemon polls and stops waiting before the answer comes: it never reads it, and lets
+    // the connection go.
+    std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
     let body = json!({ "secret": secret }).to_string();
     let mut s = std::net::TcpStream::connect(&addr).unwrap();
     write!(
