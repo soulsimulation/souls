@@ -103,13 +103,13 @@ fn i7374_one_turn_round_a_point_on_open_ground_ends_where_it_started() {
 
 #[test]
 fn i7374_a_round_into_a_solid_ends_round_blocked_with_the_body_on_the_ground() {
-    // The ring's solid middle is 22 m across round x = 75 m: a body on its walkway 0.3 m from it goes round a point
-    // 0.5 m nearer the middle, whose circle runs 0.2 m into it.
-    let at = Vec3::new(75_000_000 - 11_300_000, 0, -500_000);
+    // The ring's solid middle is a block 22 m across round x = 75 m: a body on its walkway 0.8 m from it goes round a
+    // point 0.64 m away and 0.4 m nearer the block, whose circle runs 0.24 m into it.
+    let at = Vec3::new(75_000_000 - 11_800_000, 0, -500_000);
     let (how, seen) = go(
         b"souls/round-7374/blocked",
         at,
-        [0, 500_000],
+        [400_000, 500_000],
         Turn::Left,
         4_000_000,
     );
