@@ -4355,7 +4355,7 @@ impl Clock {
                     entries: self.receipts.entries(id).to_vec(),
                     names: BTreeMap::new(),
                 },
-                Err(r) => self.refusal(intent.actor, intent.sequence, r.name),
+                Err(r) => self.refused(intent.actor, intent.sequence, &r),
             };
             self.answered(
                 key,

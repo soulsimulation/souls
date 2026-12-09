@@ -2477,7 +2477,7 @@ impl Forms {
             return self.finish(w, run, name("timer-refused"), now);
         }
         if let Err(r) = effect {
-            return self.finish(w, run, name(r.name), now);
+            return self.end_refused(w, run, r, now);
         }
         // A run a new act waits on is left once its posture step is done (#4187).
         if !matches!(next, Next::End(_))
@@ -2499,9 +2499,37 @@ impl Forms {
         r: Refusal,
         now: Micros,
     ) {
+        self.woken_by(w, run, r, now, Woke::Moved);
+    }
+
+    /// Run `run` is woken by the world's refusal `r` as `woke` (a move refused, a walk whose legs are held by another
+    /// run, #7192): an end by that name in this wake keeps the refusal's words for the act's answer.
+    fn woken_by<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        r: Refusal,
+        now: Micros,
+        woke: fn(Name) -> Woke,
+    ) {
         let how = name(r.name);
         self.refusal = Some((run, how.clone(), r.detail));
-        self.wake(w, run, Woke::Moved(how), now);
+        self.wake(w, run, woke(how), now);
+        self.refusal = None;
+    }
+
+    /// Run `run` ends by the world's refusal `r` (its effect refused, its walk's legs held by another run), its words
+    /// kept for the act's answer (#7192).
+    fn end_refused<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        r: Refusal,
+        now: Micros,
+    ) {
+        let how = name(r.name);
+        self.refusal = Some((run, how.clone(), r.detail));
+        self.finish(w, run, how, now);
         self.refusal = None;
     }
 
@@ -2538,7 +2566,7 @@ impl Forms {
                         .claim(body, &skills::route::Route::sent(0, 0).shape())
                     {
                         Ok(driver) => fr.walk = Some(driver),
-                        Err(r) => return self.finish(w, run, name(r.name), now),
+                        Err(r) => return self.end_refused(w, run, r, now),
                     }
                 }
                 self.planning.insert(run);
@@ -2558,7 +2586,7 @@ impl Forms {
                         skill,
                     });
                 }
-                Err(r) => self.wake(w, run, Woke::Walked(Progress::Failed(name(r.name))), now),
+                Err(r) => self.woken_by(w, run, r, now, |n| Woke::Walked(Progress::Failed(n))),
             },
             // A standing slot (C33, #3598) is taken by the same hand-off on the body's feet: B2's rise move (the body
             // stays upright; its contact hands it into the slot) held in the standing stance.
@@ -2653,7 +2681,7 @@ impl Forms {
                         self.settled.insert(body, d);
                         self.wake(w, run, Woke::Moved(name("done")), now);
                     }
-                    Err(r) => self.wake(w, run, Woke::Moved(name(r.name)), now),
+                    Err(r) => self.refused(w, run, r, now),
                 }
             }
             // Out of a seat by B3's rise (its end wakes the run, [`Forms::fire`]); up from a ground posture, or a body
@@ -2992,7 +3020,8 @@ impl Forms {
             .take()
             .filter(|(r, n, _)| *r == run && *n == how)
             .map(|(.., why)| why)
-            .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"));
+            .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
+            .or_else(|| fr.runner.words(&how).map(str::to_owned));
         self.ended.push(Ended {
             run,
             body: fr.body,
@@ -3022,7 +3051,7 @@ impl Forms {
                     body,
                     at: now,
                     how: name(r.name),
-                    why: None,
+                    why: Some(r.detail).filter(|d| !d.is_empty()),
                 }),
             }
         }
@@ -3181,7 +3210,7 @@ impl Forms {
                         match refused {
                             Some(r) => {
                                 fr.mv = None;
-                                self.wake(w, run, Woke::Moved(name(r.name)), t.due);
+                                self.refused(w, run, r, t.due);
                             }
                             None => {
                                 // A step off the seat is written again with its landing (#6951).
