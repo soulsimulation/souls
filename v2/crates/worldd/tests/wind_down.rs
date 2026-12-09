@@ -544,9 +544,9 @@ mod served {
         // the ground, then (-0.2, 2.0) on the deck, is one step, not a 70 m jump). So each row is measured against the
         // last row in the same frame, the time between them giving the reach: a walk across another frame and back is
         // held to how far it could go in that time.
-        let mut last: Vec<(Id, (i64, i64, i64))> = Vec::new();
+        let mut in_frame: Vec<(Id, (i64, i64, i64))> = Vec::new();
         for &(t, x, z, frame, _) in &rows {
-            match last.iter_mut().find(|(f, _)| *f == frame) {
+            match in_frame.iter_mut().find(|(f, _)| *f == frame) {
                 Some((_, before)) => {
                     let (dt, d) = (
                         t - before.0,
@@ -558,7 +558,7 @@ mod served {
                     );
                     *before = (t, x, z);
                 }
-                None => last.push((frame, (t, x, z))),
+                None => in_frame.push((frame, (t, x, z))),
             }
         }
         let changes = rows.windows(2).filter(|w| w[0].3 != w[1].3).count();
