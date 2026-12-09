@@ -8,10 +8,13 @@ import { dirname, join, resolve } from 'node:path';
 import { createConnection, createServer } from 'node:net';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { request } from '../src/daemon/client.mjs';
-import { runtimeOf } from '../src/home/home.mjs';
-import { decode, idText, sequenceOf } from '../src/brief/copy.mjs';
-import { QUOTED_NOTE } from '../src/brief/brief.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+// #6739: the client the world serves, the pinned release, never v2/client/src.
+const client = await pinnedClient();
+const { request } = await client.module('daemon/client.mjs');
+const { runtimeOf } = await client.module('home/home.mjs');
+const { decode, idText, sequenceOf } = await client.module('brief/copy.mjs');
+const { QUOTED_NOTE } = await client.module('brief/brief.mjs');
 
 const v2=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const scratch=process.env.SPEECH_SCRATCH??resolve(v2,'../.local/served-speech');mkdirSync(scratch,{recursive:true});
@@ -19,7 +22,7 @@ const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const bin=name=>process.env[name.toUpperCase()]??join(v2,'target/debug',name);
 const pkg=process.env.SOULS_REPLICA_PKG??join(v2,'target/wasm-load/pkg');
-const CLI=join(v2,'client/src/cli/souls.mjs'),DAEMON=join(v2,'client/src/daemon/daemon.mjs');
+const CLI=client.cli,DAEMON=client.daemon;
 const heard=answer=>(answer.events??[]).filter(e=>e.kind==='heard');
 
 // All assertions, including negative observations, have one owner and a retained private receipt.
