@@ -803,13 +803,14 @@ fn sofa_at() -> Vec3 {
     Vec3::new(-45_000_000, 0, 30_000_000)
 }
 fn sofa_entry() -> Json {
-    let take = |event: &str| {
+    // `posture`: the step that takes the seat, a sit, or a lie along it (#7272).
+    let take = |event: &str, posture: &str| {
         format!(
             r#"{{ "who": "anyone", "starts": "act",
           "takes": {{ "seat": {{ "type": "slot",
             "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
           "needs": [{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
-          "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
+          "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "{posture}", "slot": {{ "arg": "seat" }} }}],
           "effects": [{{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "{event}" }}] }}"#
         )
     };
@@ -820,9 +821,10 @@ fn sofa_entry() -> Json {
       "slots": {{ "seat_1": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [-500, 450, 100], "stand": "front_1" }},
         "seat_2": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [500, 450, 100], "stand": "front_2" }} }},
       "geometry": {{ "bounds_mm": [1800, 900, 880] }},
-      "forms": {{ "sit": {}, "flop": {} }} }}"#,
-        take("sat_down"),
-        take("flopped_down")
+      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {} }} }}"#,
+        take("sat_down", "sit"),
+        take("flopped_down", "sit"),
+        take("stretched_out", "lie")
     ))
     .unwrap()
 }

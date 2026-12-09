@@ -84,5 +84,40 @@ node tools/client-eval/day-soak.mjs run --out .local/day-soak/pilot --hours 1 --
 node tools/client-eval/day-soak.mjs count .local/day-soak/<name>   # counts.json and counts.md again from events.jsonl
 ```
 
+An owner's laptop is not steady (#7217). `--faults default` adds, each at its hour and counted apart: the machine
+asleep (every client process stopped) for 10 minutes and for 2 hours, the network dropped for 30 seconds and for 5
+minutes (`fault-proxy.mjs` `startDropGate`, between the client and its world), the world restarted once, and the
+listener ended as an agent app ends it (SIGTERM to its process group) every 30 minutes; `--faults` also takes a list
+(`sleep@2h/10m,drop@4h/30s,restart@12h,listener~30m`). `--routine 15m` keeps a routine of waves. Per fault,
+`counts.md`'s second table gives the seconds from its lift until the owner's next message is answered, what was said
+and lost or served twice, the routine's repeats due and how many ran, were missed and listed, or missed and not listed,
+and what a listener's end left running.
+
+```sh
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/<name> --hours 24 --remind 20m --faults default --routine 15m
+# a pilot of each fault, shortened
+node tools/client-eval/day-soak.mjs run --out .local/day-soak/faults-pilot --hours 0.4 --min 2m --max 5m --remind 3m --sample 1m \
+  --routine 2m --faults 'sleep@3m/3m,drop@8m/30s,drop@11m/90s,restart@15m,listener~4m'
+```
+
 The run folder (`events.jsonl`, `counts.json`, `counts.md`, the world and the client's home) holds local addresses
 and stays local; `counts.md` is the table for the issue, checked with `node tools/proof/publication.mjs` first.
+
+## A crowd in Eden (#7205)
+
+`crowd.mjs` brings n scripted Souls (the served client, no model) into a local Eden 2026 with every showcase plan
+applied (`worlds/patches/eden-2026-showcase-*`, the crowd batch among them), all at once (`--arrive burst`, the uneven
+arm) or one every ten minutes / n (`--arrive spread`, the even arm). Each looks for somewhere to sit by use
+(`find somewhere to sit --state free`, nearest first; `find a free seat` ranks things named "seat" first, wherever they
+are) and sits, then joins the nearest open activity, or opens one (`find something to host`) when none is. A refused
+Soul looks again until five minutes after its arrival, skipping what refused it: no cap, no queue, no redirect.
+
+```sh
+node tools/client-eval/crowd.mjs run --out .local/crowd/<name> --souls 100 --arrive burst [--repeat 1]
+node tools/client-eval/crowd.mjs run --out .local/crowd/<name> --souls 100 --arrive spread --over 10m
+node tools/client-eval/crowd.mjs table .local/crowd/<a> .local/crowd/<b> ...   # the issue's table
+```
+
+Counted: refusals by step and code, seats by area against the Souls who wanted them, each Soul's wait from arrival to
+seated or joined (the last one's too), and its process's bytes a minute (over its stay and over a settled minute, from
+`ss`: Linux only). Waits and bytes are only reported from a quiet machine; refusal counts do not depend on load.

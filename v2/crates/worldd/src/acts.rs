@@ -232,6 +232,36 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether form `f` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie,
+/// given as that step's name. Such a form asked by a body already in the slot it would take, in the posture it asks,
+/// is done where it is (#7193, `sim::forms`); one that rises and sits again (sit-ups) is not.
+fn seats_once(f: &Json) -> Option<&str> {
+    let posture: Vec<&str> = f
+        .get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("step").and_then(Json::str))
+        .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
+        .collect();
+    match posture.as_slice() {
+        [one @ ("sit" | "lie")] => Some(one),
+        _ => None,
+    }
+}
+
+/// Whether a `step` ("sit" or "lie") into slot `slot` of an entry whose slots are `names` lays the body down, as the
+/// form runner reads it: a `lie` step, or a sit into a slot whose posture is `lie` (a bed's).
+fn lays(step: &str, names: &[(String, Json)], slot: u64) -> bool {
+    step == "lie"
+        || usize::try_from(slot)
+            .ok()
+            .and_then(|s| s.checked_sub(1))
+            .and_then(|i| names.get(i))
+            .and_then(|(_, d)| d.get("posture").and_then(Json::str))
+            == Some("lie")
+}
+
 /// Whether slot `slot` (1, 2, ... in the entry's order of `names`) is one of slot argument `take`'s choices: any, when
 /// it lists none; else one its `of` names (a role's own places, #7036).
 pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool {
@@ -3547,13 +3577,34 @@ impl Acts {
                     // Only the argument's own choices, when it lists them (a role's own places, #7036).
                     let forms = &self.forms;
                     let unlisted = |s: u64| !a_choice(take, names, s);
-                    let free = b
+                    // A body seated or lying in one of this thing's slots the argument may choose is given that
+                    // slot: it is where it is (a sleep asked by a Soul lying in the bed, #7193), never moved to
+                    // another. One standing in a place keeps the pick as before (a step from spot to spot), and so
+                    // does one held in another posture than the form's (a sit asked lying there, #7272): it is never
+                    // answered done in the posture it did not ask for.
+                    let stance = b.slots.stance(body);
+                    let held = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            forms.seat_taken(&b.slots, *node, s, body)
-                                || !b.slots.at_own_stop(*node, s, now)
-                                || unlisted(s)
-                        });
+                        .held_place(body)
+                        .filter(|p| p.thing == *node && !unlisted(p.place.slot))
+                        .filter(|p| match (seats_once(f), stance) {
+                            (Some(step), Some(sim::controller::Stance::Lie)) => {
+                                lays(step, names, p.place.slot)
+                            }
+                            (Some(step), Some(sim::controller::Stance::Sit)) => {
+                                !lays(step, names, p.place.slot)
+                            }
+                            _ => false,
+                        })
+                        .map(|p| p.place.slot);
+                    let free = held.or_else(|| {
+                        b.slots
+                            .free_unless(&b.runner.controller, body, *node, &|s| {
+                                forms.seat_taken(&b.slots, *node, s, body)
+                                    || !b.slots.at_own_stop(*node, s, now)
+                                    || unlisted(s)
+                            })
+                    });
                     match free.and_then(|s| names.get(usize::try_from(s).ok()?.checked_sub(1)?)) {
                         Some((n, _)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Name(n.clone()));
