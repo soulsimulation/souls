@@ -1557,6 +1557,8 @@ impl Runner {
             match m {
                 WalkMarks::Began(body) => self.clear_marks(body),
                 WalkMarks::Set(e) => self.set_marks(std::slice::from_ref(&e)),
+                // A body's own walk that took over from the form's keeps the marks it set.
+                WalkMarks::Over(body) if self.running(body) => {}
                 WalkMarks::Over(body) => {
                     if let Some(f) = self.fields.get_mut(&body) {
                         f.remove(&F_WAITING);
