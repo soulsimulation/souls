@@ -69,7 +69,9 @@ pub const NO_WAY: &str = "souls:no-way";
 fn no_way(why: String) -> Refusal {
     Refusal {
         name: NO_WAY,
-        detail: format!("{why}; try a place a body can walk to, or an act done from where it stands"),
+        detail: format!(
+            "{why}; try a place a body can walk to, or an act done from where it stands"
+        ),
     }
 }
 

@@ -230,6 +230,8 @@ impl Body {
     /// holding a resource of that class is cancelled the same way, or refuses it (`resource-blocked`). Also
     /// `resource-missing` (the family has none) and `instance-duplicate`.
     pub fn plan(&self, n: u64, shape: &SkillShape) -> R<Started> {
+        /// What would work, after a refusal's words for what holds or blocks the resource (#7192).
+        const HELD_TRY: &str = "try again once that ends: a stop, a leave or a rise ends it";
         if self.running.contains_key(&n) {
             return refuse("instance-duplicate", format!("instance {n}"));
         }
@@ -246,11 +248,7 @@ impl Body {
                 } else {
                     refuse(
                         why,
-                        format!(
-                            "{what} by {} (instance {m}); try again once that ends: a stop, a leave or a rise \
-                             ends it",
-                            i.shape.name.as_str()
-                        ),
+                        format!("{what} by {} (instance {m}); {HELD_TRY}", i.shape.name.as_str()),
                     )
                 }
             };

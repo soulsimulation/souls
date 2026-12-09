@@ -585,8 +585,7 @@ fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
             "on no floor a body walks; try ...",
         ),
     ] {
-        let steps =
-            bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).unwrap();
+        let steps = bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).unwrap();
         let mut host = Refusing(
             Fake {
                 places: BTreeMap::from([(other(), mm(5, 0, 5))]),
