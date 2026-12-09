@@ -342,11 +342,20 @@ fn restarts_after_a_set_down_move_nobody() {
     }
     // Never stuck: its own next walk takes it out and on.
     let goal = Vec3::new(before[2].x + 3 * M, 0, before[2].z);
-    c.walk(2, goal);
+    let first = logged(&c.w).len();
+    let got = c.aim(2, goal);
     c.settle();
+    let said: Vec<String> = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| e.envelope.node == stranger)
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|e| e.name.as_str().to_owned())
+        .collect();
+    assert_eq!(got.kind, 1, "its walk is done: {got:?}, said {said:?}");
     assert!(
         !under(c.at(2), at),
-        "its own walk took it out of the load: {:?}",
+        "its own walk took it out of the load: {:?}, said {said:?}",
         c.at(2)
     );
 }
