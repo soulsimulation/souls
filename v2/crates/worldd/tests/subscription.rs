@@ -1700,3 +1700,64 @@ fn i5880_cost_of_a_say_in_a_circle_of_500() {
     assert_eq!(got[&last].len(), lines as usize);
     assert_eq!(got[&speaker][0].1, Some(n - 1));
 }
+
+/// #7239: an entry that changes two bodies is each one's. A Soul near only the second gets it, and a Soul near both
+/// gets it once.
+#[test]
+fn an_entry_of_two_bodies_reaches_a_soul_near_either_once() {
+    let (hall, me, near, far) = (id(1), id(10), id(11), id(12));
+    let mut w = w();
+    let mut hub = Hub::new();
+    let e = vec![
+        w.body(me, hall, 0),
+        w.body(near, hall, 1_000_000),
+        w.body(far, hall, 4 * LEAVE),
+    ];
+    hub.tick(&w.part(e)).expect("a tick");
+    let sub = |hub: &mut Hub, level| {
+        hub.subscribe(Request {
+            scopes: vec![Scope::Follow(me)],
+            level,
+            budget: 8_000,
+        })
+        .expect("subscribed")
+    };
+    let (full, sampled) = (sub(&mut hub, Level::Full), sub(&mut hub, Level::Sampled));
+    let e = vec![w.walk(me, hall, 0)];
+    hub.tick(&w.part(e)).expect("a tick");
+    hub.drain(full);
+    hub.drain(sampled);
+    assert!(hub.interest(full).expect("a set").contains(&near));
+    assert!(!hub.interest(full).expect("a set").contains(&far));
+    // One entry stops both: the far body first, then the near one (a group's stop names its members in any order).
+    let stop = |b: Id, x: i64| ChangeRec {
+        change: Change::Reparent {
+            node: b,
+            from: Frame {
+                node: hall,
+                slot: None,
+            },
+            pose: pose(hall, x),
+        },
+        rest: Rest::new(),
+    };
+    let mut both = w.entry(hall, Change::Unlink { link: id(999) });
+    both.body = Body::Changes(vec![
+        stop(far, 4 * LEAVE),
+        stop(near, 1_000_000),
+        stop(me, 0),
+    ]);
+    hub.tick(&w.part(vec![both])).expect("a tick");
+    for s in [full, sampled] {
+        let got: Vec<_> = hub
+            .drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .collect();
+        assert_eq!(
+            got.len(),
+            1,
+            "the stop arrives once, though it changes two bodies in the set"
+        );
+    }
+}

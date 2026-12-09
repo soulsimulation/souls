@@ -994,12 +994,17 @@ impl Hub {
                 };
                 readers = Some(Arc::new(kept));
             }
-            if let Some((body, keep)) = self.body_of(e) {
+            // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
+            // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two.
+            let bodies = self.bodies_of(e);
+            if !bodies.is_empty() {
                 let bytes = bytes_of(map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
-                by_body
-                    .entry(body)
-                    .or_default()
-                    .push((bytes, keep, readers.clone()));
+                for (body, keep) in bodies {
+                    by_body
+                        .entry(body)
+                        .or_default()
+                        .push((bytes.clone(), keep, readers.clone()));
+                }
             }
             for ev in e.events.iter().flatten() {
                 if ev.name.as_str() == SAID {
@@ -1103,16 +1108,17 @@ impl Hub {
         Ok(())
     }
 
-    /// The body an entry is of, if any, and whether `sampled` keeps it in any second (all but a plain motion sample).
-    /// An entry that changes no body but names one in an event's field 1 is that body's, kept: a move's start and end
-    /// (`souls:move-started`, `souls:move-ended`, written on the zone with no changes), which a Soul near it reads as
-    /// that body arriving (0.134 I3).
-    fn body_of(&self, e: &Effect) -> Option<(Id, bool)> {
+    /// The bodies an entry is of, each once, and whether `sampled` keeps it in any second for that body (all but a
+    /// plain motion sample). An entry that changes no body but names one in an event's field 1 is that body's, kept: a
+    /// move's start and end (`souls:move-started`, `souls:move-ended`, written on the zone with no changes), which a
+    /// Soul near it reads as that body arriving (0.134 I3).
+    fn bodies_of(&self, e: &Effect) -> Vec<(Id, bool)> {
         let Body::Changes(cs) = &e.body else {
-            return self
-                .places
-                .is_body(e.envelope.node)
-                .then_some((e.envelope.node, true));
+            return if self.places.is_body(e.envelope.node) {
+                vec![(e.envelope.node, true)]
+            } else {
+                Vec::new()
+            };
         };
         if cs.is_empty() {
             return e
@@ -1121,8 +1127,10 @@ impl Hub {
                 .flatten()
                 .filter_map(|ev| read_id(ev.fields.get(&1)?).ok())
                 .find(|b| self.places.is_body(*b))
-                .map(|b| (b, true));
+                .map(|b| vec![(b, true)])
+                .unwrap_or_default();
         }
+        let mut out: Vec<(Id, bool)> = Vec::new();
         for c in cs {
             let (node, keep) = match &c.change {
                 Change::Motion(h) => (h.node, h.from != h.to || h.linear == Vec3::ZERO),
@@ -1132,11 +1140,15 @@ impl Hub {
                 | Change::Set { node, .. } => (*node, true),
                 _ => continue,
             };
-            if self.places.is_body(node) {
-                return Some((node, keep));
+            if !self.places.is_body(node) {
+                continue;
+            }
+            match out.iter_mut().find(|(b, _)| *b == node) {
+                Some(o) => o.1 |= keep,
+                None => out.push((node, keep)),
             }
         }
-        None
+        out
     }
 
     /// Every node's items for a new world second, and its counts by cell kept for the next.
@@ -1209,6 +1221,9 @@ impl Hub {
         // 3. What each level would send this tick, and its cost.
         let mut full: Vec<Out> = Vec::new();
         let mut sampled: Vec<Out> = Vec::new();
+        // An entry of two bodies in the set goes once at each level.
+        let (mut in_full, mut in_sampled): (BTreeSet<*const u8>, BTreeSet<*const u8>) =
+            Default::default();
         for id in &s.interest.set {
             for (bytes, keep, readers) in by_body.get(id).into_iter().flatten() {
                 if !s.sees(readers) {
@@ -1218,11 +1233,15 @@ impl Hub {
                     kind: Kind::Entry,
                     bytes: bytes.clone(),
                 };
-                if *keep || s.sampled.get(id) != Some(&second) {
+                let p = bytes.as_ptr();
+                if !in_sampled.contains(&p) && (*keep || s.sampled.get(id) != Some(&second)) {
                     s.sampled.insert(*id, second);
+                    in_sampled.insert(p);
                     sampled.push(o.clone());
                 }
-                full.push(o);
+                if in_full.insert(p) {
+                    full.push(o);
+                }
             }
         }
         s.sampled.retain(|id, _| s.interest.set.contains(id));
