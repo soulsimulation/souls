@@ -1073,7 +1073,7 @@ fn here_all(s: &Served) -> Vec<Vec3> {
         .collect()
 }
 
-/// `CROWD_GATE_FOLLOW=<scene>-<seed>:<body>[,<body>][;…]` prints those bodies' points once a second (a diagnosis aid).
+/// `CROWD_GATE_FOLLOW=<scene>-<seed>:<body>[,<body>][+…]` prints those bodies' points once a second (a diagnosis aid).
 fn follow(s: &Served, tag: &str, t: i64) {
     let Ok(f) = std::env::var("CROWD_GATE_FOLLOW") else {
         return;
@@ -1082,7 +1082,7 @@ fn follow(s: &Served, tag: &str, t: i64) {
         return;
     }
     let mine: Vec<usize> = f
-        .split(';')
+        .split('+')
         .filter_map(|x| x.split_once(':'))
         .filter(|(at, _)| *at == tag)
         .flat_map(|(_, b)| b.split(',').filter_map(|b| b.parse::<usize>().ok()))
