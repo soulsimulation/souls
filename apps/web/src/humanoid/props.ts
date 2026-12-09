@@ -49,6 +49,17 @@ function drape(geo: THREE.BufferGeometry, pts: [number, number][], side: 1 | -1,
 const dome = (rx: number, ry: number, rz: number, seg = 12, rings = 4) => { const g = new THREE.SphereGeometry(1, seg, rings, 0, Math.PI * 2, 0, Math.PI / 2); g.scale(rx, ry, rz); return g; };
 const ring = (r: number, h: number, seg = 12, open = true) => new THREE.CylinderGeometry(r, r, h, seg, 1, open);
 
+/** What each hat hides of the hair: 'top' the crown, 'top-sides' the crown and the sides, 'none' nothing. A kit hairstyle
+ *  drops its flagged strands (compose.ts HIDE_UNDER_HAT) under any hat that hides something; procedural hair reads the rest. */
+export const HAT_HIDES: Readonly<Record<string, 'none' | 'top' | 'top-sides'>> = Object.freeze({
+  none: 'none', cap: 'top-sides', beanie: 'top-sides', sunhat: 'top', bucket: 'top', bandana: 'top', headband: 'none', helmet: 'top-sides', brim: 'top', headwrap: 'top-sides'});
+/** A flat brim ring around the crown (inner radius 1 = the crown's), its outer edge dropped by `droop` (m). */
+function brimRing(rx: number, rz: number, outer: number, droop: number, seg = 18) {
+  const brim = new THREE.RingGeometry(1, outer, seg, 1); brim.scale(rx, rz, 1);
+  const pos = brim.attributes.position; for (let i = 0; i < pos.count; i++) { const r = Math.hypot(pos.getX(i) / rx, pos.getY(i) / rz); pos.setZ(i, -(r - 1) / (outer - 1) * droop); }
+  return brim;
+}
+
 /** Hat pieces around the head: rim height just above the brows, dome enclosing hair. */
 export function hatPieces(kind: Look['hat'], fit: HeadFit, headBone: number): Piece[] {
   if (kind === 'none') return [];
@@ -63,6 +74,35 @@ export function hatPieces(kind: Look['hat'], fit: HeadFit, headBone: number): Pi
     const cuff = ring(1, 0.04, 14, false); cuff.scale(rx * 1.035, 1, rz * 1.035);
     return [cloth(at(dome(rx * 0.99, ry * 1.12, rz * 0.99, 12, 5), 0, rim + 0.02, cz)), cloth(at(cuff, 0, rim + 0.012, cz), 'gearDark')];
   }
+  if (kind === 'bucket') { // soft round crown, short brim sloping steeply down all round
+    const band = ring(1, 0.02, 14); band.scale(rx * 1.035, 1, rz * 1.035);
+    return [cloth(at(dome(rx * 1.03, ry * 0.98, rz * 1.03, 14, 4), 0, rim, cz)), cloth(at(band, 0, rim + 0.01, cz), 'gearDark'), cloth(at(brimRing(rx * 1.03, rz * 1.03, 1.42, 0.05, 16), 0, rim, cz, -Math.PI / 2, 0, 0))];
+  }
+  if (kind === 'bandana') { // a tied cloth over the crown, knotted at the back of the head
+    const knot = new THREE.OctahedronGeometry(0.02, 0); knot.scale(1.3, 0.9, 0.8);
+    const tails = [-1, 1].map(sx => at(new THREE.BoxGeometry(0.022, 0.07, 0.006), sx * 0.014, rim - 0.03, cz - rz - 0.012, 0.25, 0, sx * 0.3));
+    return [cloth(at(dome(rx * 0.985, ry * 1.02, rz * 0.985, 12, 4), 0, rim + 0.012, cz)), cloth(at(knot, 0, rim + 0.012, cz - rz - 0.008)), ...tails.map(t => cloth(t))];
+  }
+  if (kind === 'headband') { // a band round the forehead: the hair shows above and below it
+    const band = ring(1, 0.028, 16, false); band.scale(rx * 1.04, 1, rz * 1.04);
+    return [cloth(at(band, 0, rim + 0.025, cz))];
+  }
+  if (kind === 'helmet') { // a bike helmet: a high faceted shell with vents and a short peak
+    const shell = dome(rx * 1.13 + 0.008, ry * 1.18 + 0.012, rz * 1.12 + 0.008, 10, 4), peak = new THREE.CircleGeometry(1, 8, 0, Math.PI); peak.scale(rx * 0.7, 0.035, 1);
+    const vents = [-1, 0, 1].map(k => at(new THREE.BoxGeometry(0.012, 0.008, rz * 1.5), k * rx * 0.42, rim + 0.012 + (ry * 1.18 + 0.012) * (k ? 0.93 : 1.0), cz, 0, 0, -k * 0.45));
+    return [cloth(at(shell, 0, rim + 0.012, cz)), cloth(at(peak, 0, rim + 0.02, cz + rz * 1.06, Math.PI / 2 + 0.35, 0, 0), 'gearDark'), ...vents.map(v => cloth(v, 'gearDark'))];
+  }
+  if (kind === 'brim') { // a small-brim felt hat: taller, pinched crown, band, narrow brim
+    const crown = dome(rx * 1.02, ry * 1.32, rz * 1.02, 12, 4), cp = crown.attributes.position;
+    for (let i = 0; i < cp.count; i++) { const y = cp.getY(i); if (y > ry * 1.1) cp.setY(i, ry * 1.1 + (y - ry * 1.1) * 0.35); } // flattened, slightly dented top
+    const band = ring(1, 0.024, 14); band.scale(rx * 1.035, 1, rz * 1.035);
+    return [cloth(at(crown, 0, rim, cz)), cloth(at(band, 0, rim + 0.012, cz), 'gearDark'), cloth(at(brimRing(rx * 1.03, rz * 1.03, 1.38, 0.012, 16), 0, rim, cz, -Math.PI / 2, 0, 0))];
+  }
+  if (kind === 'headwrap') { // cloth wound high over the crown, a twisted band and a knot at the front
+    const twist = new THREE.TorusGeometry(1, 0.15, 5, 14); twist.rotateX(Math.PI / 2); twist.scale(rx * 1.07, 0.13, rz * 1.07); // a 4 cm roll
+    const knot = new THREE.OctahedronGeometry(0.024, 0); knot.scale(1.2, 1, 0.7);
+    return [cloth(at(dome(rx * 1.06, ry * 1.5, rz * 1.08, 12, 5), 0, rim + 0.005, cz)), cloth(at(twist, 0, rim + 0.02, cz), 'gearDark'), cloth(at(knot, 0, rim + ry * 0.75, cz + rz * 0.98))];
+  }
   // sunhat: soft crown, band, wide brim with a slight droop
   const crown = dome(rx * 1.02, ry * 1.05, rz * 1.02, 14, 4), band = ring(1, 0.022, 14); band.scale(rx * 1.035, 1, rz * 1.035);
   const brim = new THREE.RingGeometry(1, 1.9, 18, 1); brim.scale(rx * 1.03, rz * 1.03, 1);
@@ -76,12 +116,19 @@ export function glassesPieces(kind: Look['glasses'], fit: HeadFit, headBone: num
   const [, ey, ez] = fit.eye, z = ez + 0.016, ex = Math.max(0.03, fit.eyeX - 0.018), lr = 0.021, t = 0.0032;
   const frame = (geo: THREE.BufferGeometry): Piece => ({geo, slot: 'accent', role: ROLE.trinket, rough: .36, bone: headBone});
   const out: Piece[] = [];
+  const lens = (geo: THREE.BufferGeometry): Piece => ({geo, slot: 'lens', role: ROLE.eye, rough: .15, bone: headBone});
   for (const sx of [-1, 1]) {
     if (kind === 'round') out.push(frame(at(new THREE.TorusGeometry(lr, t, 4, 14), sx * ex, ey, z)));
-    else { // square / shades: four bars
-      const w = lr * 2.1, h = lr * (kind === 'shades' ? 1.75 : 1.6);
-      for (const [bw, bh, dx, dy] of [[w, t * 2, 0, h / 2], [w, t * 2, 0, -h / 2], [t * 2, h, w / 2, 0], [t * 2, h, -w / 2, 0]] as const)
-        out.push(frame(at(new THREE.BoxGeometry(bw, bh, t * 2), sx * ex + dx, ey + dy, z)));
+    else if (kind === 'aviator') { // teardrop lenses, wider low on the outer side, thin wire rim and a double bridge; tinted
+      const pts = Array.from({length: 12}, (_, i) => { const a = i / 12 * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), low = sn < 0 ? 1 : 0;
+        return new THREE.Vector2(sx * (c * lr * 1.12 + low * -sn * c * lr * 0.35 * (c > 0 ? 1 : 0.2)), sn * lr * (low ? 1.2 : 0.82)); });
+      const shape = new THREE.ShapeGeometry(new THREE.Shape(sx > 0 ? pts : [...pts].reverse()));
+      out.push(lens(at(shape, sx * ex, ey, z - 0.001)));
+      pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; out.push(frame(bar(new THREE.Vector3(sx * ex + p.x, ey + p.y, z), new THREE.Vector3(sx * ex + q.x, ey + q.y, z), t * 1.6, t * 1.6, new THREE.Vector3(0, 0, 1)))); });
+    } else { // square / shades / bold: four bars (bold: thick and a little taller, clear like square: thick-rimmed glasses, not shades)
+      const bold = kind === 'bold', w = lr * (bold ? 2.2 : 2.1), h = lr * (kind === 'shades' ? 1.75 : bold ? 1.7 : 1.6), tb = bold ? t * 2.4 : t;
+      for (const [bw, bh, dx, dy] of [[w + (bold ? tb * 2 : 0), tb * 2, 0, h / 2], [w + (bold ? tb * 2 : 0), tb * 2, 0, -h / 2], [tb * 2, h, w / 2, 0], [tb * 2, h, -w / 2, 0]] as const)
+        out.push(frame(at(new THREE.BoxGeometry(bw, bh, tb * 2), sx * ex + dx, ey + dy, z)));
     }
     if (kind === 'shades') out.push({geo: at(new THREE.PlaneGeometry(lr * 2.05, lr * 1.7), sx * ex, ey, z - 0.001), slot: 'lens', role: ROLE.eye, rough: .15, bone: headBone});
     // temple arm back to the ear
@@ -90,6 +137,7 @@ export function glassesPieces(kind: Look['glasses'], fit: HeadFit, headBone: num
     out.push(frame(at(new THREE.BoxGeometry(Math.abs(tx - sx * (ex + lr)) + t, t * 2, t * 2), (tx + sx * (ex + lr)) / 2, ey + 0.004, z)));
   }
   out.push(frame(at(new THREE.BoxGeometry(Math.max(0.006, 2 * (ex - lr)), t * 2, t * 2), 0, ey + 0.006, z)));
+  if (kind === 'aviator') out.push(frame(at(new THREE.BoxGeometry(Math.max(0.006, 2 * (ex - lr)) + 0.01, t * 1.6, t * 1.6), 0, ey + lr * 0.78, z)));
   return out;
 }
 
@@ -155,21 +203,74 @@ export function shell(g: THREE.BufferGeometry, keep: (i: number, p: THREE.Vector
 }
 const isSkin = (g: THREE.BufferGeometry, i: number) => { const s = g.attributes.hinfo.getX(i); return s === 0 || s === 1; };
 
+const HAIR_ROLE = 6;
+const beardPiece = (geo: THREE.BufferGeometry, bone: number): Piece => ({geo, slot: 'beard', role: HAIR_ROLE, rough: .8, bone});
 /** A mustache: two tapered bars under the nose, on the face's own surface (low-poly faces have no lip band to follow). */
 export function mustachePieces(face: THREE.BufferGeometry, fit: HeadFit, headBone: number): Piece[] {
   const y = fit.eye[1] - 0.08, z = (surfaceZ(face, 0, y, 1, 0.002, 0.03) ?? fit.eye[2] + 0.02);
-  return [-1, 1].map(sx => { const g = new THREE.BoxGeometry(0.042, 0.013, 0.012); g.translate(sx * 0.021, 0, 0); return {geo: at(g, sx * 0.004, y, z, 0, -sx * 0.35, -sx * 0.32), slot: 'hair' as const, role: 6, rough: .8, bone: headBone}; });
+  return [-1, 1].map(sx => { const g = new THREE.BoxGeometry(0.042, 0.013, 0.012); g.translate(sx * 0.021, 0, 0); return beardPiece(at(g, sx * 0.004, y, z, 0, -sx * 0.35, -sx * 0.32), headBone); });
 }
-/** Facial hair over the face part's skin: goatee or full beard (with the mustache). */
-export function facialHairLayers(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number): THREE.BufferGeometry[] {
+/** A point on the face's front surface at (x, y), pushed out by `gap` (falls back to the eye plane). */
+const onFace = (face: THREE.BufferGeometry, fit: HeadFit, x: number, y: number, gap = 0.003) => new THREE.Vector3(x, y, surfaceZ(face, x, y, 1, gap, 0.02) ?? fit.eye[2] + 0.01 - Math.abs(x) * 0.6);
+/** A bar of hair along points on the face (handlebar, walrus), tapering from `w0` to `w1`. */
+function strand(pts: THREE.Vector3[], w0: number, w1: number, t: number, bone: number): Piece[] {
+  return pts.slice(1).map((b, i) => { const k = i / Math.max(1, pts.length - 2), w = w0 + (w1 - w0) * k; return beardPiece(bar(pts[i], b, w, t, new THREE.Vector3(0, 0, 1)), bone); });
+}
+/** The face's chin: its lowest front skin point (near the middle). */
+function chinOf(face: THREE.BufferGeometry, fit: HeadFit) {
+  const P = face.attributes.position, H = face.attributes.hinfo; let y = Infinity, z = fit.eye[2];
+  for (let i = 0; i < P.count; i++) { if (H.getX(i) > 1 || Math.abs(P.getX(i)) > 0.03 || P.getZ(i) < fit.eye[2] - 0.02 || P.getY(i) > fit.eye[1] - 0.08) continue; if (P.getY(i) < y) { y = P.getY(i); z = P.getZ(i); } }
+  return Number.isFinite(y) ? {y, z} : {y: fit.eye[1] - 0.15, z: fit.eye[2] - 0.01};
+}
+/** A long beard's tapered, slightly rounded wedge hanging from the jaw line under the chin (rigid to the head). */
+function beardWedge(face: THREE.BufferGeometry, fit: HeadFit, length: number, bone: number): Piece[] {
+  const chin = chinOf(face, fit), len = (length - 0.35) / 0.65 * 0.2; if (len <= 0.004) return [];
+  const seg = 10, levels = [0, 0.45, 0.8, 1], rings = levels.map(t => {
+    const w = 0.068 * (1 - 0.62 * t * t) * (t === 1 ? 0.75 : 1), d = 0.05 * (1 - 0.45 * t), y = chin.y + 0.035 - t * (len + 0.035), zc = chin.z - d * 0.85 + t * len * 0.35;
+    return Array.from({length: seg}, (_, i) => { const a = i / seg * Math.PI * 2; return new THREE.Vector3(Math.sin(a) * w, y, zc + Math.cos(a) * d); });
+  });
+  const pos: number[] = [], push = (...v: THREE.Vector3[]) => v.forEach(p => pos.push(p.x, p.y, p.z));
+  for (let l = 0; l < rings.length - 1; l++) for (let i = 0; i < seg; i++) { const j = (i + 1) % seg, a = rings[l][i], b = rings[l][j], c = rings[l + 1][j], d = rings[l + 1][i]; push(a, d, c, a, c, b); }
+  const last = rings[rings.length - 1], tip = last.reduce((m, p) => m.add(p), new THREE.Vector3()).divideScalar(seg).add(new THREE.Vector3(0, -0.012, 0));
+  for (let i = 0; i < seg; i++) push(last[i], tip, last[(i + 1) % seg]);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return [beardPiece(g, bone)];
+}
+/** Code-built facial hair: the mustache every bearded style has, the handlebar's and walrus's own, the soul patch,
+ *  the Van Dyke's point and a long beard's wedge (`length` > 0.35). */
+export function facialHairPieces(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number, length = 0.35): Piece[] {
+  const ey = fit.eye[1], y = ey - 0.08;
+  switch (kind) {
+    case 'mustache': case 'goatee': return mustachePieces(face, fit, headBone);
+    case 'beard': return [...mustachePieces(face, fit, headBone), ...(length > 0.35 ? beardWedge(face, fit, length, headBone) : [])];
+    case 'vandyke': { const chin = chinOf(face, fit), tip = new THREE.ConeGeometry(0.014, 0.03, 5); tip.rotateX(Math.PI); tip.scale(1, 1, 0.6);
+      return [...mustachePieces(face, fit, headBone), beardPiece(at(tip, 0, chin.y - 0.008, chin.z - 0.002, 0.25, 0, 0), headBone)]; }
+    case 'handlebar': return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.004, y), onFace(face, fit, sx * 0.026, y - 0.004), onFace(face, fit, sx * 0.044, y - 0.001), onFace(face, fit, sx * 0.054, y + 0.012, 0.006), onFace(face, fit, sx * 0.05, y + 0.024, 0.008)], 0.013, 0.005, 0.009, headBone));
+    case 'walrus': { const z = onFace(face, fit, 0, y, 0.002).z; return [-1, 1].flatMap(sx => [[0.052, 0.026, 0.016, 0, 0.12], [0.046, 0.02, 0.012, -0.014, 0.3]].map(([w, h, d, dy, droop]) => { // bushy, drooping over the mouth
+      const g = new THREE.BoxGeometry(w, h, d); g.translate(sx * w / 2, -h / 2, 0); return beardPiece(at(g, sx * 0.002, y + 0.012 + dy, z - 0.002 + (dy ? 0.003 : 0), 0, sx * 0.55, -sx * droop), headBone); })); }
+    case 'soulpatch': { const p = onFace(face, fit, 0, ey - 0.128, 0.002), g = new THREE.ConeGeometry(0.01, 0.024, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.45);
+      return [beardPiece(at(g, p.x, p.y, p.z, 0.15, Math.PI / 4, 0), headBone)]; }
+    default: return [];
+  }
+}
+/** Facial hair over the face part's skin (the shells; `facialHairPieces` adds the code-built parts): stubble, goatee,
+ *  Van Dyke, chin strap, mutton chops or the full beard, whose thickness follows `length` (0.35: today's beard). */
+export function facialHairLayers(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number, length = 0.35): THREE.BufferGeometry[] {
   if (kind === 'none') return [];
   const ey = fit.eye[1], front = fit.cz;
   const lower = (p: THREE.Vector3) => p.y < ey - 0.05 && p.y > ey - 0.2;
   const goatee = (p: THREE.Vector3) => p.y < ey - 0.098 && p.y > ey - 0.2 && Math.abs(p.x) < 0.042 && p.z > front + 0.02;
-  const beard = (p: THREE.Vector3) => lower(p) && p.z > front - 0.05 && !(p.y > ey - 0.115 && p.y < ey - 0.095 && Math.abs(p.x) < 0.028 && p.z > front + 0.05); // leaves the lips
-  if (kind === 'mustache') return [];
-  const region = kind === 'goatee' ? goatee : beard;
-  const layer = shell(face, (i, _p, bone) => bone === headBone && isSkin(face, i), kind === 'beard' ? 0.008 : 0.005, 'hair', 6, 0.8, region);
+  const vandyke = (p: THREE.Vector3) => p.y < ey - 0.115 && p.y > ey - 0.2 && Math.abs(p.x) < 0.03 && p.z > front + 0.02;
+  const lips = (p: THREE.Vector3) => p.y > ey - 0.115 && p.y < ey - 0.095 && Math.abs(p.x) < 0.028 && p.z > front + 0.05;
+  const beard = (p: THREE.Vector3) => lower(p) && p.z > front - 0.05 && !lips(p); // leaves the lips
+  const chin = chinOf(face, fit).y;
+  const chinstrap = (p: THREE.Vector3) => beard(p) && (p.y < chin + 0.045 || Math.abs(p.x) > 0.058);
+  const chops = (p: THREE.Vector3) => p.y < ey - 0.01 && p.y > chin + 0.02 && Math.abs(p.x) > 0.06 && p.z > front - 0.06;
+  const region = {stubble: beard, goatee, vandyke, chinstrap, muttonchops: chops, beard}[kind as string];
+  if (!region) return [];
+  // a full beard's thickness: 4.5 mm short boxed (0), 8 mm today's medium (0.35), 12 mm long (1)
+  const offset = kind === 'beard' ? (length <= 0.35 ? 0.008 - (0.35 - length) / 0.35 * 0.0035 : 0.008 + (length - 0.35) / 0.65 * 0.004) : kind === 'stubble' ? 0.0015 : kind === 'goatee' ? 0.005 : 0.006;
+  const layer = shell(face, (i, _p, bone) => bone === headBone && isSkin(face, i), offset, 'beard', HAIR_ROLE, 0.8, region);
   return layer ? [layer] : [];
 }
 /** A cloth mask over the nose, mouth and chin (accessory colour). */

@@ -22,7 +22,7 @@ edenHumanRole=hinfo.y;hSlot=hinfo.x;hRough=hinfo.z/255.;`;
 const FRAGMENT_DECL = /* glsl */`varying float edenHumanRole;
 varying float hSlot;
 varying float hRough;
-uniform vec3 hPalette[16];
+uniform vec3 hPalette[17];
 uniform float hPattern;`;
 // Palette colour, then an optional procedural pattern on the cloth of the top (bind space: glued to the garment).
 const PALETTE = /* glsl */`

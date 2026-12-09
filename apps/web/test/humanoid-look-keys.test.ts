@@ -29,6 +29,7 @@ function everyKeyChanged(): Record<string, unknown> {
     else if (f.type === 'color') out[k] = f.default === '#123456' ? '#654321' : '#123456';
     else throw Error(`no non-default value for ${k} (${f.type})`);
   }
+  out.beard = '#abcdef'; // the beard colour is stored only when it differs from hair1
   return out;
 }
 
