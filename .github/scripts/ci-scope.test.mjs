@@ -7,7 +7,7 @@ import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredO
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
-import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, unscopedFiles } from './ci-scope.mjs';
+import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -135,6 +135,9 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   assert.deepEqual(unscopedFiles(['tools/world-launcher/launcher.mjs', 'tools/world-launcher/clerk-session.mjs', 'tools/release/post-check.mjs'], 'pull_request'), []);
   // a heavy leg left to the daily run checks nothing on the pull request; the repo job's tests check their sources
   assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/god-skill/a.mjs']);
+  // and the sources they import from their own folder (#6679), not a sibling they do not import
+  assert.deepEqual(unscopedFiles(['tools/first-day/report.mjs', 'tools/first-day/script.mjs', 'tools/first-day/no-such.mjs'], 'pull_request'), ['tools/first-day/no-such.mjs']);
+  assert.deepEqual(repoTestImports('tools/x/x.test.mjs', () => "import { a } from './a.mjs';\nimport { b } from '../y/b.mjs';\n"), ['tools/x/a.mjs']);
   assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'schedule'), []);
   assert.deepEqual(unscopedFiles(null, 'pull_request'), [], 'no diff: a full run');
   const repo = workflow.slice(workflow.indexOf('\n  repo:'), workflow.indexOf('\n  codex-files:'));
