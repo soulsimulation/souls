@@ -2455,21 +2455,11 @@ impl Runner {
                     walk.arrive = crate::route::AT_SPOT;
                 }
                 // #7261: a walk before a step that needs its place within reach ends short in a crowd only where
-                // that step still reaches. A sit reaches its stand point from SIT_REACH + AT_GOAL (and the body's
-                // more), so the walk may end short by what is left of that past its own goal (a body standing on
-                // the stand point); a move or a hand's contact, only within AT_GOAL, as its walk ends anyway.
-                if matches!(next, Some(Step::Sit { .. })) {
-                    let goal = walk.legs.last().map_or(to, |l| l.to);
-                    let (dx, dz) = (
-                        i128::from(goal.x) - i128::from(to.x),
-                        i128::from(goal.z) - i128::from(to.z),
-                    );
-                    let off = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
-                    walk.short_within = reach
-                        .saturating_add(crate::route::AT_GOAL)
-                        .saturating_sub(off)
-                        .max(crate::route::AT_GOAL);
-                } else if matches!(next, Some(Step::Move { .. } | Step::Hand)) {
+                // that step still reaches (a walk's own goal is within the step's reach less AT_GOAL).
+                if matches!(
+                    next,
+                    Some(Step::Sit { .. } | Step::Move { .. } | Step::Hand)
+                ) {
                     walk.short_within = crate::route::AT_GOAL;
                 }
                 Next::Walk(Box::new(walk))
