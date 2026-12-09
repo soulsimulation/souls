@@ -7,6 +7,8 @@
 #   sudo bash frontdoor-install.sh               # check, install, check through the front door; undoes itself on a failure
 #   sudo bash frontdoor-install.sh undo          # the file the last install replaced back, validated, reloaded
 #   bash frontdoor-install.sh render <out>       # the file an install would write, at <out>; changes nothing
+#   bash frontdoor-install.sh check              # checks 2 to 4 below, read only: the line an install would refuse
+#                                                # with, or that it would go on; never root, never a write (#7336)
 #
 # install stops with nothing changed at the first of these that fails:
 #   1. it runs as root;
@@ -97,12 +99,13 @@ undo)
   say "undone: the file the last install replaced is back at $LIVE, and Caddy reloaded"
   exit 0
   ;;
-install) ;;
-*) echo "usage: frontdoor-install.sh [install] | undo | render <out>" >&2; exit 2 ;;
+install | check) ;;
+*) echo "usage: frontdoor-install.sh [install] | undo | render <out> | check" >&2; exit 2 ;;
 esac
+mode="${1:-install}"
 
-# 1. root
-[ "$(id -u)" = "$ROOT_UID" ] || unchanged "run it as root: sudo bash $0"
+# 1. root (a check reads only, and the install it stands for runs under sudo)
+[ "$mode" = check ] || [ "$(id -u)" = "$ROOT_UID" ] || unchanged "run it as root: sudo bash $0"
 
 # 2. the file, from the routes table; nothing to do when it is the live one
 rendered || unchanged "could not render the file (above)"
@@ -138,6 +141,10 @@ if [ -n "$untrusted" ]; then
   unchanged "Caddy's global options do not trust the CDN (servers { trusted_proxies … } from cdn-trust.snippet): add the line above, then run this again"
 fi
 say "Caddy's global options trust the CDN (trusted_proxies static on every server)"
+if [ "$mode" = check ]; then
+  say "OK: checks 2 to 4 pass; an install would write the file and check it through the front door"
+  exit 0
+fi
 
 # 5. the install, then the front door
 before="$(cksum < "$LIVE")"
