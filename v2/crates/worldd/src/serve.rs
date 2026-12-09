@@ -1532,6 +1532,26 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
+/// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
+/// canonical starting replica, the log mark and the checkpoint selection stay as they are.
+fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
+    let engine = worldd::engine::Engine::new(
+        built.header.clone(),
+        built.rules.clone(),
+        Vec::new(),
+        built.root.scope(),
+    )
+    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    for (offset, effect) in geometry.iter_mut().enumerate() {
+        effect.envelope.sequence = live.version() + offset as u64;
+    }
+    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+        .map_err(refusal)?;
+    live.apply(&projected).map_err(refusal)
+}
+
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
@@ -1550,22 +1570,7 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
-    // Project missing admitted geometry into the map copy only. The writer records these same fields
-    // before body admission; replay/checkpoint selection and the canonical starting replica stay unchanged.
-    let engine = worldd::engine::Engine::new(
-        built.header.clone(),
-        built.rules.clone(),
-        Vec::new(),
-        built.root.scope(),
-    )
-    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
-    for (offset, effect) in geometry.iter_mut().enumerate() {
-        effect.envelope.sequence = live.version() + offset as u64;
-    }
-    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
-        .map_err(refusal)?;
-    live.apply(&projected).map_err(refusal)?;
+    project_resting(built, &mut live, entries)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -4523,23 +4528,7 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
-        // Project missing admitted geometry into the map copy only. The writer records these same fields
-        // before body admission; replay/checkpoint selection and the canonical starting replica stay unchanged.
-        let engine = worldd::engine::Engine::new(
-            built.header.clone(),
-            built.rules.clone(),
-            Vec::new(),
-            built.root.scope(),
-        )
-        .with_loads(&Arc::new(Json::Obj(kinds.clone())));
-        let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
-        for (offset, effect) in geometry.iter_mut().enumerate() {
-            effect.envelope.sequence = live.version() + offset as u64;
-        }
-        let projected =
-            replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
-                .map_err(refusal)?;
-        live.apply(&projected).map_err(refusal)?;
+        project_resting(&built, &mut live, &kinds)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
