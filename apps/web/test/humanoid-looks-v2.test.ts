@@ -15,7 +15,7 @@ test('v1 looks keep their template keys and compact params', () => {
 });
 test('accessories validate, survive a preset, and describe themselves', () => {
   for (const [k, v] of [['facialHair', 'beard'], ['scarf', 'scarf'], ['gloves', 'gloves'], ['mask', 'cloth'], ['jewellery', 'both'], ['accessory', '#123456']] as const) assert.equal((L.checkLook({[k]: v}) as Record<string, unknown>)[k], v);
-  for (const bad of [{facialHair: 'stubble'}, {mask: 'gas'}, {jewellery: 'crown'}, {accessory: 'red'}]) assert.throws(() => L.checkLook(bad), L.LookError);
+  for (const bad of [{facialHair: 'stubble'}, {mask: 'gas'}, {jewellery: 'crown'}, {accessory: 'chartreuse'}]) assert.throws(() => L.checkLook(bad), L.LookError);
   const punk = L.editLook({preset: 'punk'}, {facialHair: 'beard', jewellery: 'earrings'});
   assert.equal(punk.preset, 'punk', 'an accessory keeps the classic preset'); assert.equal(punk.facialHair, 'beard');
   assert.deepEqual(L.compactLook(punk), {preset: 'punk', facialHair: 'beard', jewellery: 'earrings'});

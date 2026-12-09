@@ -56,10 +56,46 @@ export const PRESET_LOOKS: Readonly<Record<Preset, Omit<Look, 'preset'>>> = Obje
 });
 
 export class LookError extends Error {}
+
+// ---------- named colours (#7428) ----------
+
+/** Names an owner's agent may send for a colour setting instead of `#rrggbb`. They resolve to these fixed hex values
+ *  before validation, the same way every time; stored params keep what was sent. Hex still works everywhere. */
+export const COLOR_NAMES = Object.freeze({
+  /** Lightest to deepest, then three undertones. */
+  skin: {porcelain: '#f3d4bc', fair: '#ebc29f', light: '#dcae86', 'light-medium': '#cead86', medium: '#c99a6e', tan: '#b97750', brown: '#a8683f',
+    'dark-brown': '#7a4a30', deep: '#4e2c1a', deepest: '#3b2216', rosy: '#eebfaa', olive: '#c4a274', golden: '#d4a066'},
+  /** Head hair, brows and beard; the last six are dyed. */
+  hair: {black: '#1d1714', 'dark-brown': '#3d2617', brown: '#4f3320', 'light-brown': '#8a5a33', auburn: '#7c2a14', ginger: '#b5562a', copper: '#9a4a22',
+    'strawberry-blond': '#c9875a', blond: '#d2ae6e', platinum: '#e4d8b8', grey: '#8e8a85', 'salt-pepper': '#5c5853', white: '#dcdad5',
+    purple: '#5b3c8c', pink: '#b04a8a', blue: '#2c4f8c', green: '#2f6b4f', red: '#7c0f1f', teal: '#1f7a7a'},
+  eyes: {'dark-brown': '#31251c', brown: '#4a3020', hazel: '#5e4a2a', green: '#3e5a3a', blue: '#3f5f7a', grey: '#5a6670'},
+  /** The seeded cloth palette, named, with black, grey, denim and orange. */
+  cloth: {taupe: '#969083', petrol: '#356477', rust: '#bd623c', mustard: '#c58a2e', purple: '#7855a8', forest: '#26382e', green: '#4e8664', plum: '#784f75',
+    teal: '#307589', khaki: '#c0a554', red: '#a03a3a', cream: '#e0d8c8', navy: '#2d3a52', olive: '#6e7b4c', pink: '#d9a6a0', charcoal: '#3a3a3a',
+    white: '#f0eee6', brown: '#8c6b4a', sky: '#5f8fb0', terracotta: '#b5654a', 'steel-blue': '#4b6b8a', moss: '#9a9a52', lavender: '#c9b8d8',
+    'dark-teal': '#1f4f4f', black: '#242424', grey: '#8a8f96', denim: '#333f47', orange: '#d07a2a'},
+}) as Readonly<Record<'skin' | 'hair' | 'eyes' | 'cloth', Readonly<Record<string, string>>>>;
+/** The names a colour setting takes: skin, eyes, hair (hair1, brows, beard); every other colour setting takes cloth's. */
+export const colorNamesOf = (key: string) => COLOR_NAMES[key === 'skin' || key === 'eyes' ? key : /^(hair1|brows|beard)$/.test(key) ? 'hair' : 'cloth'];
+/** Params with every colour name replaced by its hex (`Dark Brown` reads as `dark-brown`); an unknown name is refused
+ *  with the names that setting takes. */
+export function resolveColorNames(params: unknown): unknown {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return params;
+  let out: Record<string, unknown> | undefined;
+  for (const [k, v] of Object.entries(params)) {
+    if (!Object.hasOwn(HUMANOID_PARAMS, k) || HUMANOID_PARAMS[k].type !== 'color' || typeof v !== 'string' || v.startsWith('#')) continue;
+    const names = colorNamesOf(k), name = v.trim().toLowerCase().replace(/[\s_]+/g, '-');
+    if (!Object.hasOwn(names, name)) throw new LookError(`${k} must be #rrggbb or one of: ${Object.keys(names).join(', ')}`);
+    (out ??= {...params})[k] = names[name];
+  }
+  return out ?? params;
+}
 /** Validate a (partial) params object against the def; unknown keys and bad values are refused. */
 export function checkLook(params: unknown): Partial<Look> {
   if (!params || typeof params !== 'object' || Array.isArray(params)) throw new LookError('look must be an object');
   if (Object.keys(params).length > 48) throw new LookError('look has at most 48 keys');
+  params = resolveColorNames(params);
   const r = checkFields(HUMANOID_PARAMS as Record<string, Field>, params as Record<string, Value>, false);
   if (!r.ok) throw new LookError(r.detail);
   return r.values as Partial<Look>;
