@@ -188,8 +188,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    it is left where the log had it and named (`resume-overlap`, #7129), held until its own next walk, which first
    walks it out at walking speed (the ladder's last rung: to the nearest point it may stand on that is out of every
    sealed pocket, at least a body's room from every other body and from where another walk-out or step aside is
-   going, by a straight line that never crosses ground it may stand on into another cut; with none within 5 m it
-   waits, held, and is asked again each tick, #7145); else, near a seat, seated again in the seat it was
+   going, by a straight line that leaves only the cut it stands in and never crosses ground it may stand on into
+   another; with none within 5 m it waits, held, and is asked again a second later, #7145); else, near a seat, seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else, still near a seat, placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat

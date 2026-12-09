@@ -8,8 +8,10 @@
 //!   9 s it passes with a shoulder turn; at 15 s its order ends by name, `goal-unreachable`, naming what it waited for.
 //!   The walk's receipt is that refusal by name.
 //! - **The last rung.** A body the runner found off the ground after an edit (`Runner::off_ground`, G3) walks out to
-//!   the nearest point it may stand on, at walking speed, collision off. One a restart found inside a thing's boxes
-//!   ([`Unstuck::found`], #7129) is never moved for the overlap: it walks out only when its own walk runs.
+//!   the nearest point it may stand on, at walking speed, collision off: never into ground sealed off from the main
+//!   ground, never within a body's room of another body or of where one is going (#7145); with none near, it waits
+//!   and is asked again a second later. One a restart found inside a thing's boxes ([`Unstuck::found`], #7129) is
+//!   never moved for the overlap: it walks out only when its own walk runs.
 //! - **Recorded.** Every rung climbed is one entry of the world's own, actor and cause the world, on the walker (on
 //!   the body moved for a step aside): an event named for the rung ([`event`]), with the walker and its order, and
 //!   what the rung names.
@@ -39,6 +41,8 @@ pub struct Unstuck {
     /// walked out stays in `Runner::off_ground` until a ground change finds it again (`Runner::reground`), as after an
     /// edit; its held mark is cleared when it lands, so its walks run.
     pub found: BTreeSet<Id>,
+    /// The bodies whose walk-out was refused `no-room` (#7145), by when each is asked again.
+    again: BTreeMap<Id, Micros>,
 }
 
 impl Default for Unstuck {
@@ -47,6 +51,7 @@ impl Default for Unstuck {
             ladder: Ladder::served(),
             asked_out: BTreeSet::new(),
             found: BTreeSet::new(),
+            again: BTreeMap::new(),
         }
     }
 }
@@ -83,10 +88,12 @@ impl Unstuck {
     pub fn after(&mut self, runner: &mut Runner, town: &mut Town) -> Vec<Effect> {
         self.asked_out.retain(|b| runner.off_ground.contains(b));
         self.found.retain(|b| runner.off_ground.contains(b));
+        self.again.retain(|b, _| runner.off_ground.contains(b));
         let off: Vec<Id> = runner
             .off_ground
             .iter()
             .filter(|b| !self.asked_out.contains(*b))
+            .filter(|b| self.again.get(*b).is_none_or(|&t| runner.now >= t))
             .filter(|b| !self.found.contains(*b) || runner.running(**b))
             .copied()
             .collect();
@@ -100,6 +107,12 @@ impl Unstuck {
                     .add(b, b, crate::bodies::WALK, node, at, Vec::new());
             }
             if let Err(r) = self.ladder.walk_out(runner, &*town, b) {
+                // No point near clear of the others (#7145): it waits, held, and is asked again a while later.
+                if r.name == sim::unstick::NO_ROOM {
+                    self.asked_out.remove(&b);
+                    self.again.insert(b, runner.now + sim::unstick::OUT_AGAIN);
+                    continue;
+                }
                 eprintln!(
                     "worldd: {} could not walk out: {}",
                     replica::world_model::show(b),

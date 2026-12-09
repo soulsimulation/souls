@@ -1529,8 +1529,9 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
     }
 }
 
-/// The pen of [`PEN`] with a box across its east wall (a thing with no seat, 1.0 to 2.2 m east, 0.5 m either side of
-/// its middle, 1 m high): a body inside the box is nearer the pen's sealed inside than the main ground outside it.
+/// The pen of [`PEN_GAP`] with a box in the gap of its east wall (a thing with no seat, 1.2 to 1.8 m east, 0.5 m either
+/// side of its middle, 1 m high), closing the gap: a body inside the box is nearer the pen's sealed inside than the
+/// main ground outside, and leaves the box east through the gap, crossing no wall.
 const PEN_AND_BOX: &str = r#"{
   "format": "souls/import-eden/1",
   "kinds": [{"ref": "core-fence@1", "hash": "ad", "name": "core:fence", "form": "point"},
@@ -1539,10 +1540,11 @@ const PEN_AND_BOX: &str = r#"{
     {"id": "e_pen", "def": "core-fence@1", "ref": "core-fence@1", "parent": null,
      "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "pen",
      "solids": [[0, -1500, 1600, 100, 0, 0, 1500, 0, 0], [0, 1500, 1600, 100, 0, 0, 1500, 0, 0],
-                [-1500, 0, 100, 1600, 0, 0, 1500, 0, 0], [1500, 0, 100, 1600, 0, 0, 1500, 0, 0]]},
+                [-1500, 0, 100, 1600, 0, 0, 1500, 0, 0],
+                [1500, 955, 100, 645, 0, 0, 1500, 0, 0], [1500, -955, 100, 645, 0, 0, 1500, 0, 0]]},
     {"id": "e_box", "def": "core-box@1", "ref": "core-box@1", "parent": null,
-     "pose": [1600, 0, 0, 0], "world": [1600, 0, 0, 0], "scale_ppm": 1000000, "name": "box",
-     "solids": [[0, 0, 600, 500, 0, 0, 1000, 0, 0]]}
+     "pose": [1500, 0, 0, 0], "world": [1500, 0, 0, 0], "scale_ppm": 1000000, "name": "box",
+     "solids": [[0, 0, 300, 500, 0, 0, 1000, 0, 0]]}
   ],
   "doors": [],
   "places": [{"id": "square.area", "of": "area", "kind": "square", "name": "the square",
@@ -1667,15 +1669,15 @@ fn resumed_at(town: Town, ground: Id, bodies: &[Id], at: Vec3, first: Vec3) -> B
 }
 
 /// #7145: a body a restart found inside a thing's boxes (`resume-overlap`, #7129) walks out when its own walk runs,
-/// never into ground sealed off from the main ground. Inside the box across the pen's east wall the nearest point it
-/// may stand on is in the pen, which no walk from the world's entry reaches; it walks out east instead, onto the main
-/// ground, and its walk to the entry is done.
+/// never into ground sealed off from the main ground. Inside the box in the gap of the pen's east wall the nearest
+/// point it may stand on is in the pen, which no walk from the world's entry reaches; it walks out east instead,
+/// through the gap (crossing no wall), onto the main ground, and its walk to the entry is done.
 #[test]
 fn a_walk_out_after_a_restart_never_ends_in_a_sealed_pocket() {
     let (mut town, nodes) = town_of(PEN_AND_BOX);
     let ground = nodes["ground"];
     town.set_entry(OUTSIDE);
-    let inside_box = Vec3::new(1_200_000, 0, 0);
+    let inside_box = Vec3::new(1_300_000, 0, 0);
     assert!(!on(&town, ground, inside_box), "inside the box is cut");
     let (_, nearest) =
         sim::ground::exits::nearest(town.surfaces[&ground].pieces(), inside_box).unwrap();
@@ -1694,8 +1696,12 @@ fn a_walk_out_after_a_restart_never_ends_in_a_sealed_pocket() {
     assert_eq!(outs.len(), 1, "it walked out once: {outs:?}");
     let to = outs[0].1;
     assert!(
-        !sim::mover::Floors::sealed(&b.town, ground, to, Build::STANDARD) && to.x > 1_600_000,
+        !sim::mover::Floors::sealed(&b.town, ground, to, Build::STANDARD) && to.x > 1_800_000,
         "out onto the main ground, east of the pen: {to:?}"
+    );
+    assert!(
+        to.z.abs() < 310_000,
+        "straight out through the gap, across no wall: {to:?}"
     );
     done[&id(100)]
         .clone()
@@ -1752,4 +1758,51 @@ fn two_walk_outs_in_one_tick_never_end_at_one_point() {
         let p = b.runner.controller.body(body).unwrap().pose.position;
         assert!(on_after(&b, ground, p), "it stands where it may: {p:?}");
     }
+}
+
+/// #7145 review: a body already walked out and standing still counts as taken. The first body a restart found inside
+/// the box walks out and its walk ends where it walked out to; the second, whose walk starts after, walks out at least
+/// the pair's least distance from where the first stands, and its walk is done.
+#[test]
+fn a_walk_out_never_ends_on_a_body_that_walked_out_before() {
+    let (mut town, nodes) = town_of(BOX);
+    let ground = nodes["ground"];
+    town.set_entry(Vec3::new(5_000_000, 0, 0));
+    let inside = Vec3::new(300_000, 0, 0);
+    let (a, c) = (id(1), id(2));
+    let mut b = resumed_at(town, ground, &[a, c], inside, Vec3::new(0, 0, 4_000_000));
+    assert_eq!(
+        b.resumed,
+        vec![(a, "resume-overlap"), (c, "resume-overlap")]
+    );
+    let mut now = 0;
+    // The first walks to the nearest point out of the box (where its walk-out goes) and stays there.
+    let (_, out) = sim::ground::exits::nearest(b.town.surfaces[&ground].pieces(), inside).unwrap();
+    let done = walk_all(&mut b, ground, &[(a, id(101), out)], &mut now);
+    done[&id(101)].clone().expect("the first walk is done");
+    let pa = b.runner.controller.body(a).unwrap().pose.position;
+    assert!(
+        on_after(&b, ground, pa),
+        "the first stands where it may: {pa:?}"
+    );
+    let done = walk_all(
+        &mut b,
+        ground,
+        &[(c, id(102), Vec3::new(3_000_000, 0, 1_500_000))],
+        &mut now,
+    );
+    let outs = walk_outs(&b);
+    println!("first at {pa:?}; walk-outs {outs:?}; walks {done:?}");
+    let tc = outs
+        .iter()
+        .find(|o| o.0 == c)
+        .map(|o| o.1)
+        .unwrap_or_else(|| panic!("the second walked out: {outs:?}"));
+    let apart = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let d = ((i128::from(pa.x - tc.x).pow(2) + i128::from(pa.z - tc.z).pow(2)).isqrt()) as i64;
+    assert!(
+        d >= apart,
+        "{d} µm from the first, at least {apart}: {tc:?}"
+    );
+    done[&id(102)].clone().expect("the second walk is done");
 }

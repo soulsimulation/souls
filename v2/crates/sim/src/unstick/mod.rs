@@ -42,8 +42,10 @@
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
-//!   change or a birth) walks at its own speed in a straight line to the nearest legal point, collision off: a
-//!   `walk-out` record that names it when it starts, `walked-out` when it stands on the ground again. The controller
+//!   change or a birth) walks at its own speed in a straight line to the nearest legal point, collision off
+//!   ([`Unstick::out_to`], #7145: never into ground sealed off from the main ground, never within a body's room of
+//!   another body or of where one is going, by a line that leaves only the cut it stands in; with none within
+//!   [`OUT_REACH`] it waits, refused [`NO_ROOM`]): a `walk-out` record that names it when it starts, `walked-out` when it stands on the ground again. The controller
 //!   carries it, by the world's own rule ([`crate::controller::Controller::carry`]), and its walk stands meanwhile.
 //!   Nothing teleports: no tick moves it further than its speed allows.
 //! - **Through the host** (T9c #3127). The walk is a skill (`skills::route`) run by the [`Runner`]; the ladder reaches
@@ -623,9 +625,16 @@ pub fn in_water(pieces: &[Piece], bodies: &[(Id, Mask, Vec3)]) -> Vec<Finding> {
         .collect()
 }
 
+/// How far from where it stands a walk-out looks for a point clear of other bodies, µm ([`Unstick::out_to`]).
+pub const OUT_REACH: i64 = 5_000_000;
+
 /// A walk-out's refusal when no point near is clear of other bodies, out of every pocket, by a clean line (#7145): the
-/// body waits where it is, held, and is asked again.
+/// body waits where it is, held, and is asked again ([`OUT_AGAIN`] later).
 pub const NO_ROOM: &str = "no-room";
+
+/// How long a walk-out refused [`NO_ROOM`] waits before it is asked again, µs: the others move on in that time, and
+/// the search is not run each tick.
+pub const OUT_AGAIN: Micros = 1_000_000;
 
 /// What the ladder reads of the world beyond walking's.
 pub trait Unstick: World {
@@ -1278,16 +1287,21 @@ impl Ladder {
         }
         // Never to where another body stands or is going (#7145): each other body on the node by where it stands, or
         // where the world is carrying it (a walk-out or a step aside under way), each pair by its least distance. A
-        // body itself off the ground stands nowhere a walk-out could go and is not counted.
+        // body still on ground no body may stand on (inside a thing's boxes, waiting to walk out) stands nowhere a
+        // walk-out could go and is not counted; one walked out and landed is, wherever it is listed. Only bodies
+        // within the search's reach are read.
         let size = size_of(runner, who);
         let c = &runner.controller;
+        let reach = OUT_REACH + size.apart_mm(Size::Large) * 1000;
         let taken: Vec<(Vec3, i64)> = c
             .bodies()
             .filter(|o| o.id != who)
             .filter_map(|o| match c.lands_at(o.id) {
                 Some((n, at)) => (n == node).then_some((at, o.id)),
-                None => (node_of(o) == node && !runner.off_ground.contains(&o.id))
-                    .then_some((o.pose.position, o.id)),
+                None => (node_of(o) == node
+                    && len(o.pose.position, from) <= reach
+                    && world.legal(node, o.pose.position))
+                .then_some((o.pose.position, o.id)),
             })
             .map(|(at, o)| (at, size.apart_mm(size_of(runner, o)) * 1000))
             .chain(

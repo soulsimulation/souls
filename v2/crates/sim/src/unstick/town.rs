@@ -11,7 +11,7 @@ use replica::pose::Vec3;
 use replica::time::Micros;
 
 /// How far from where it stands a walk-out looks for a point clear of other bodies, µm, and the grid it reads.
-const OUT_SEARCH: i64 = 5_000_000;
+const OUT_SEARCH: i64 = super::OUT_REACH;
 const OUT_STEP: i64 = 100_000;
 
 fn dist2(a: Vec3, b: Vec3) -> i128 {
@@ -62,7 +62,7 @@ impl Unstick for Town {
         let open = |p: Vec3| !Floors::sealed(self, node, p, build);
         let stands = |p: Vec3| s.holds([p.x, p.z]);
         let ok =
-            |p: Vec3| open(p) && super::leaves_only(at, p, &stands) && super::clear_of(p, taken);
+            |p: Vec3| super::clear_of(p, taken) && open(p) && super::leaves_only(at, p, &stands);
         if let Some((_, p)) = exits::nearest_where(s.pieces(), at, &open)
             && ok(p)
         {
