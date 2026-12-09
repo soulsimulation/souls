@@ -785,6 +785,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
     }
 }
 
+/// Entries by their plain kind name, as a start reads them.
+pub type Entries = Vec<(String, replica::rules::json::Value)>;
+
 pub struct Config {
     pub lineage: Scope,
     pub epoch: u64,
@@ -837,6 +840,9 @@ pub struct Config {
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
+    /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
+    /// so the clock writes them again when a creator defines one.
+    pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
     /// The view subscriptions' tier (#3292), handed each tick's part once it is on the disk.
     pub served: Option<crate::views::served::Feed>,
     /// K16's text store, where an intent's words are kept (V1b); a store in memory when none is given.
@@ -1128,6 +1134,7 @@ impl Config {
             batch_bytes: BATCH_BYTES,
             sky: None,
             define: Vec::new(),
+            served_activities: None,
             served: None,
             text: None,
             public_names: Arc::new(Default::default()),
@@ -1597,6 +1604,17 @@ struct Clock {
     sky: Option<Heavens>,
     /// The kinds this start defines at its first tick ([`Config::define`]), and the minter of their nodes' ids.
     define: Option<(Definitions, Minter)>,
+    /// The writer of the served activities ([`Config::served_activities`], [`served_writer`]): off the clock thread,
+    /// so serving the list never holds a tick (an edit's job waits at most [`FRESH_WAIT`] for its tick's bodies).
+    served_activities:
+        Option<std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)>>,
+    /// What the served activities were last written from ([`Clock::define_activities`]): their kinds and the entries
+    /// of the definitions that make them. An edit that leaves it as it was serves nothing again.
+    served_from: String,
+    /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
+    defined_seen: Vec<String>,
+    /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
+    serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
@@ -3571,6 +3589,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if weather {
                         self.weather_back(now);
                     }
@@ -3724,6 +3744,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -4960,6 +4982,17 @@ impl Clock {
         let Some((define, mut mint)) = self.define.take() else {
             return;
         };
+        if !define.is_empty() {
+            self.put_pins(now, define, &mut mint);
+        }
+        self.serve_activities();
+        // Kept for the activities a creator defines later (#7309, [`Clock::define_activities`]).
+        self.define = Some((Vec::new(), mint));
+    }
+
+    /// [`Clock::put_kinds`]' writing: each of `define` its world neither pins nor defines, a `souls:kind` node named by
+    /// it, its ids minted by `mint`.
+    fn put_pins(&mut self, now: Micros, define: Definitions, mint: &mut Minter) {
         let tree = self.replica.tree();
         let Some(root) = tree.node(tree.root()).map(|n| n.id()) else {
             return;
@@ -5026,6 +5059,95 @@ impl Clock {
             for part in &self.parts[first..] {
                 w.committed(Arc::clone(part), self.replica.version(), None);
             }
+        }
+    }
+
+    /// #7309: after a creator's edit or its undo, the activities of its definitions are made as the start makes its
+    /// entries' ([`crate::activity_kinds`]), when the definitions at the root changed: the engine takes each new one,
+    /// with its role parts, and its pin is defined at the next tick as an added kind's is ([`Clock::put_kinds`]), where
+    /// the served activities are written again, so the gateway hands them out with the entries. A changed definition
+    /// is a new revision with an activity of its own; a kind's newest is the one served. An undone definition's
+    /// activity stays known to the engine until the world starts again (its things may hold it); it is no longer served.
+    fn define_activities(&mut self) {
+        let tree = self.replica.tree();
+        let root = tree.root();
+        let fulls: Vec<String> = tree
+            .children(root)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| tree.node(*h))
+            .filter(|n| replica::kinds::defined::is_definition(n.kind().as_str()))
+            .filter_map(|n| replica::kinds::defined::named(n.fields()).map(str::to_owned))
+            .collect();
+        if fulls == self.defined_seen {
+            return;
+        }
+        self.defined_seen = fulls;
+        let definitions = crate::activity_kinds::definitions(tree);
+        let made = crate::activity_kinds::of_definitions(&definitions);
+        let Some(e) = self.engine.as_mut() else {
+            return;
+        };
+        let new = e.add_activities(tree, &definitions, made.clone(), import_eden::GROUND);
+        let header = self.replica.header();
+        let pins: Vec<Name> = new
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|n| !header.kinds.contains(n) && !replica::kinds::defined::defines(tree, n))
+            .collect();
+        if let Some((define, _)) = self.define.as_mut() {
+            define.extend(pins);
+        }
+        self.role_parts.0.extend(crate::parts::Parts::read(
+            &replica::rules::json::Value::Obj(definitions.clone()),
+        ));
+        if !new.is_empty() {
+            println!(
+                "activities defined in the world: {}",
+                new.iter()
+                    .map(|a| replica::world_model::plain(a.name.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        // Served: the start's, but in place of a defined kind's, its newest revision's.
+        let defined: Vec<&str> = definitions.iter().map(|(k, _)| k.as_str()).collect();
+        let kinds: Vec<replica::activity::ActivityKind> = e
+            .activity_kinds()
+            .into_iter()
+            .filter(|k| {
+                made.iter().any(|m| m.name == k.name)
+                    || !replica::world_model::plain(k.name.as_str())
+                        .strip_suffix("_activity")
+                        .is_some_and(|base| defined.contains(&base))
+            })
+            .collect();
+        // Served again only when what it is made from changed: a definition with no activity (a chair) serves nothing.
+        let from = kinds
+            .iter()
+            .map(|k| k.name.as_str().to_owned())
+            .chain(
+                definitions
+                    .iter()
+                    .filter(|(d, _)| {
+                        made.iter().any(|m| {
+                            replica::world_model::plain(m.name.as_str()) == format!("{d}_activity")
+                        })
+                    })
+                    .map(|(d, e)| format!("{d}={}", e.to_json())),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        if from != self.served_from {
+            self.served_from = from;
+            self.serve_again = Some((definitions, kinds));
+        }
+    }
+
+    /// [`Clock::define_activities`]' served activities, written once their pins are defined.
+    fn serve_activities(&mut self) {
+        if let (Some(again), Some(tx)) = (self.serve_again.take(), &self.served_activities) {
+            let _ = tx.send(again);
         }
     }
 
@@ -7904,6 +8026,38 @@ fn timeline(
     Ok((line, last, publish))
 }
 
+/// #7309: the thread that writes the served activities (`activities.json` at `path`) from the start's `entries`, the
+/// creator's definitions and the activity kinds the clock sends; when several wait, only the newest is written.
+/// Reading the move library and the entries takes about a tenth of a second, which never runs on the clock thread.
+fn served_writer(
+    (path, entries): (PathBuf, Entries),
+) -> std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<(Entries, Vec<replica::activity::ActivityKind>)>();
+    let spawned = thread::Builder::new()
+        .name("served-activities".into())
+        .spawn(move || {
+            while let Ok(mut next) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    next = newer;
+                }
+                let (definitions, kinds) = next;
+                let all = [entries.as_slice(), definitions.as_slice()].concat();
+                let moves = crate::moves::library().unwrap_or_default();
+                let served = crate::activity_kinds::served_activities(&all, &kinds, &moves);
+                let tmp = path.with_extension("json.tmp");
+                if let Err(e) = std::fs::write(&tmp, served.to_json())
+                    .and_then(|()| std::fs::rename(&tmp, &path))
+                {
+                    eprintln!("worldd: the activities were not served again: {e}");
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("worldd: the activities' writer did not start: {e}");
+    }
+    tx
+}
+
 /// Opens the log in `storage`, replays it onto `world` (the world as built, before any record), and starts the
 /// clock, answers and checker threads. The bodies are made where the log last had them, standing or seated, and the
 /// ticker resumes after the last tick logged.
@@ -8320,7 +8474,11 @@ pub fn start<S: Storage + 'static>(
         &header.kinds,
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
-    let role_parts = crate::parts::Parts::read(&rules.kinds);
+    let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7309: and the parts of the roles a creator defined, as a start's entries' (the clock adds later ones).
+    role_parts.extend(crate::parts::Parts::read(
+        &replica::rules::json::Value::Obj(crate::activity_kinds::definitions(world.tree())),
+    ));
     let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
@@ -8507,6 +8665,7 @@ pub fn start<S: Storage + 'static>(
         .map_err(io)?;
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
+    let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
@@ -8605,6 +8764,10 @@ pub fn start<S: Storage + 'static>(
         measures: clock_measures,
         sky,
         define,
+        served_activities,
+        served_from: String::new(),
+        defined_seen: Vec::new(),
+        serve_again: None,
         family_put: false,
         point_put: false,
         tick_us,
@@ -8998,6 +9161,12 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
             detail,
         };
         let d = defined::read(b, &|_| false).map_err(|(_, why)| no(why))?;
+        // #7309: its roles make its activity as a start's entry's do, or it is refused by why they do not.
+        crate::activity_kinds::activity_kinds(&[(
+            replica::world_model::plain(&d.full).to_owned(),
+            d.entry.clone(),
+        )])
+        .map_err(|why| no(format!("roles: {why}")))?;
         skills::form_runner::check(&d.entry)
             .map_err(|r| no(format!("{}: {}", r.name, r.detail)))?;
         for (form, f) in d

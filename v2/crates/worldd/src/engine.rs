@@ -34,7 +34,7 @@
 //!   as its own leave would, a membership change only; a part that would fall stays held, the world naming who is
 //!   missing. An activity whose last member goes ends.
 //!
-//! A served world reads its activity kinds from its entries (`crate::serve::activity_kinds`) and births its Souls'
+//! A served world reads its activity kinds from its entries (`crate::activity_kinds`) and births its Souls'
 //! bodies as tree nodes (C3), so these acts run there as in a world given them (0.135 A2's served test,
 //! `tests/edit_served.rs`).
 //!
@@ -1553,6 +1553,38 @@ impl Engine {
             self.joining = Some(Arc::clone(entries));
         }
         self
+    }
+
+    /// The activity kinds the engine writes: the start's and those defined since.
+    pub fn activity_kinds(&self) -> Vec<ActivityKind> {
+        self.kinds.clone()
+    }
+
+    /// #7309: the activities a creator defined after the start (`definitions`, from `tree`), taken as the start takes
+    /// its entries' ([`crate::activity_kinds::admit`]): each a kind of the rules, its activities written as theirs.
+    /// Returns those it did not have.
+    pub fn add_activities(
+        &mut self,
+        tree: &Tree,
+        definitions: &[(String, Json)],
+        kinds: Vec<ActivityKind>,
+        ground: &str,
+    ) -> Vec<ActivityKind> {
+        let new: Vec<ActivityKind> = kinds
+            .into_iter()
+            .filter(|k| !self.activities.has_kind(&k.name))
+            .collect();
+        if new.is_empty() {
+            return new;
+        }
+        for rules in [&mut self.rules, &mut self.activities.rules] {
+            crate::activity_kinds::admit(&mut rules.kinds, Some(tree), definitions, &new, ground);
+        }
+        for k in &new {
+            self.activities.add_kind(k.clone());
+            self.kinds.push(k.clone());
+        }
+        new
     }
 
     /// The activities `live` holds after a restart (their nodes and membership links are in the log), so a member can
