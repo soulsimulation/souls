@@ -2431,12 +2431,11 @@ impl Carry {
     /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
     /// it may rest (#7270; `rests`, given its outline there and the heights it spans resting there, judges the bodies
     /// about it, its carriers too, as its landing will for burying and contact), reached straight across at the height
-    /// it is held, each 100 mm of
-    /// the way meeting no body (`bodies`, those standing inside an outline) but those already under it and no fixed box
-    /// of `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135 C7; a box lower than that is one it
-    /// then comes down onto, as any release does): searched outward from there in rings 100 mm apart, sixteen ways
-    /// round each, out to the load's own length, the offset on the plan, µm. None when no such place is that near, or
-    /// the landing has no outline.
+    /// it is held, each 100 mm of the way meeting no body (`bodies`, those standing inside an outline) but those
+    /// already under it and no fixed box of `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135
+    /// C7; a box lower than that is one it then comes down onto, as any release does): searched outward from there in
+    /// rings 100 mm apart, sixteen ways round each, out to the load's own length, the offset on the plan, µm. None
+    /// when no such place is that near, or the landing has no outline.
     pub fn clear_aside(
         &self,
         here: Option<((Vec3, Quat), Option<i64>)>,
@@ -2451,7 +2450,8 @@ impl Carry {
             return Ok(None);
         };
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
-        // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side.
+        // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
+        // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
         let resting = |d: Xz| -> R<[i64; 2]> {
             let c = Vec3::new(under.x + d[0], under.y, under.z + d[1]);
             let low = under.y + self.up_on(fixed, &[], c, turn)?;
