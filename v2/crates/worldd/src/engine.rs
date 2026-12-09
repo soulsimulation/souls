@@ -387,6 +387,8 @@ pub struct Engine {
     /// The loads the world's entries state, by plain kind (0.135 C2, [`Engine::with_loads`]).
     loads: BTreeMap<String, Load>,
     held_boxes: BTreeSet<String>,
+    /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
+    unread: BTreeMap<String, Refusal>,
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -584,39 +586,69 @@ impl WayAsk {
 }
 
 /// The loads, their grips and the raises a world's entries state, by plain kind, read once at its start (0.135 C2,
-/// #7136). An entry that states none of them is left out; one whose load, grips or raise does not read refuses the
-/// start, `entry.unread` with the kind, what of it does not read and the reader's reason, so nothing is left out
-/// silently to fail later in a carry.
+/// #7136). An entry that states none of them is left out. One whose load, grips or raise does not read is kept as
+/// unread, `entry.unread` with the kind, what of it does not read and the reader's reason: the world runs, says so at
+/// its start, and refuses that kind's carries, lifts, takes and raises by that name, never failing later in a carry.
+/// The repository's own entries are read the same way before a release (`sim/tests/stated_loads.rs`).
 #[derive(Clone, Debug, Default)]
 pub struct Stated {
     loads: BTreeMap<String, Load>,
     grips: BTreeMap<String, Vec<Grip>>,
     raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
+    unread: BTreeMap<String, Refusal>,
 }
 
 impl Stated {
-    /// What `entries` (the world's kinds, an object of entries) state, or the first entry that does not read.
-    pub fn read(entries: &Json) -> R<Stated> {
+    /// What `entries` (the world's kinds, an object of entries) state, and why each that does not read does not.
+    pub fn read(entries: &Json) -> Stated {
         let mut stated = Stated::default();
         for (_, e) in entries.obj().unwrap_or(&[]) {
             let Some(kind) = e.get("kind").and_then(Json::str) else {
                 continue;
             };
             let unread = |what: &'static str| {
-                move |why: String| refusal("entry.unread", format!("kind {kind}: {what}: {why}"))
+                move |why: String| {
+                    refusal(
+                        "entry.unread",
+                        format!(
+                            "kind {kind}: {what}: {why}; it is not carried, lifted, taken or raised"
+                        ),
+                    )
+                }
             };
-            if let Some(spec) = sim::activity::carry::raise::Spec::stated(e)
-                .map_err(unread("its raise does not read"))?
-            {
-                stated.raises.insert(kind.to_owned(), spec);
-            }
-            if let Some(load) = Load::stated(e).map_err(unread("its load does not read"))? {
-                let g = grips::grips_of(e).map_err(unread("its grips do not read"))?;
-                stated.loads.insert(kind.to_owned(), load);
-                stated.grips.insert(kind.to_owned(), g);
+            let read = || -> R<_> {
+                let raise = sim::activity::carry::raise::Spec::stated(e)
+                    .map_err(unread("its raise does not read"))?;
+                let load = match Load::stated(e).map_err(unread("its load does not read"))? {
+                    Some(load) => Some((
+                        load,
+                        grips::grips_of(e).map_err(unread("its grips do not read"))?,
+                    )),
+                    None => None,
+                };
+                Ok((raise, load))
+            };
+            match read() {
+                Ok((raise, load)) => {
+                    if let Some(spec) = raise {
+                        stated.raises.insert(kind.to_owned(), spec);
+                    }
+                    if let Some((load, g)) = load {
+                        stated.loads.insert(kind.to_owned(), load);
+                        stated.grips.insert(kind.to_owned(), g);
+                    }
+                }
+                Err(why) => {
+                    stated.unread.insert(kind.to_owned(), why);
+                }
             }
         }
-        Ok(stated)
+        stated
+    }
+
+    /// Each kind whose entry does not read, with its `entry.unread`.
+    pub fn unread(&self) -> &BTreeMap<String, Refusal> {
+        &self.unread
     }
 }
 
@@ -1147,10 +1179,10 @@ impl Engine {
     }
 
     /// The engine carrying each load whose kind `entries` states as its entry says (0.135 C2): `entries` is the
-    /// world's kinds, an object of entries, read by [`Stated::read`], which refuses one whose load, grips or raise
-    /// does not read (#7136).
-    pub fn with_loads(self, entries: &Arc<Json>) -> R<Engine> {
-        Ok(self.with_stated(entries, Stated::read(entries)?))
+    /// world's kinds, an object of entries, read by [`Stated::read`] (#7136: one that does not read is not carried).
+    pub fn with_loads(self, entries: &Arc<Json>) -> Engine {
+        let stated = Stated::read(entries);
+        self.with_stated(entries, stated)
     }
 
     /// The engine carrying the loads `stated` read from `entries` (0.135 C2). The entries are kept, so a touch
@@ -1161,7 +1193,14 @@ impl Engine {
         self.loads = stated.loads;
         self.grips = stated.grips;
         self.raise_specs = stated.raises;
+        self.unread = stated.unread;
         self
+    }
+
+    /// #7136: `entry.unread` for a kind whose entry states a load, its grips or a raise that does not read
+    /// ([`Stated`]), so its carry, lift, take or raise is refused by that name; any other kind passes.
+    pub(crate) fn readable(&self, kind: &str) -> R<()> {
+        self.unread.get(kind).map_or(Ok(()), |why| Err(why.clone()))
     }
 
     /// Missing resting geometry from the same admitted entries the physical load reader uses. Creator definitions
@@ -1251,6 +1290,7 @@ impl Engine {
             .expect("a line from zero"),
             loads: BTreeMap::new(),
             held_boxes: BTreeSet::new(),
+            unread: BTreeMap::new(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             set_held: BTreeMap::new(),
@@ -2263,6 +2303,13 @@ impl Engine {
                     }
                     if self.carries.contains_key(&activity) {
                         return Err(refusal("carry-lifted", show(activity)));
+                    }
+                    // #7136: a part whose entry does not read is not taken ([`Engine::readable`]; the assembly is
+                    // borrowed here, so its field is read).
+                    let node = tree.handle(part).and_then(|h| tree.node(h));
+                    if let Some(why) = node.and_then(|n| self.unread.get(plain(n.kind().as_str())))
+                    {
+                        return Err(why.clone());
                     }
                     // A part is taken by as many as carry it (0.135 C6: its `carry_crew`, else its hold crew) and by no
                     // more than its grips take (C5): a shade cloth by four to six. Refused before anyone moves.
@@ -4471,7 +4518,8 @@ impl Engine {
             .handle(board)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
-        // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried.
+        // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried (#7136: and reads).
+        self.readable(plain(node.kind().as_str()))?;
         let mut load = *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
             refusal(
                 "lift-not-a-load",
@@ -4623,6 +4671,7 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
+        self.readable(&kind)?;
         if self.held_boxes.contains(&kind) || crate::assembly::stored_held_box(tree, load) {
             return Err(crate::assembly::held_part_unproven(
                 tree, activity, load, false, None,

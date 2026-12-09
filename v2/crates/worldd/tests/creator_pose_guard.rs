@@ -308,7 +308,6 @@ impl Commands {
         );
         let engine = Engine::new(header.clone(), rules.clone(), vec![kind], Scope([0x53; 16]))
             .with_loads(&entries)
-            .expect("the entries read")
             .with_structure(&entries);
         let far = 10_000;
         let corners = vec![

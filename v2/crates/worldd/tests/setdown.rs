@@ -1912,8 +1912,8 @@ fn board_entry(second: &str) -> Json {
     .expect("a board entry")
 }
 
-/// The world started with `extra` among its entries and the engine on: its start's refusal, if it is refused.
-fn start_with(extra: Json) -> Option<replica::effects::Refusal> {
+/// The world started with `extra` among its entries and the engine on, and stopped: whether it started.
+fn starts_with(extra: Json) -> Result<(), replica::effects::Refusal> {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     let Json::Obj(mut kinds) = entries() else {
@@ -1924,44 +1924,21 @@ fn start_with(extra: Json) -> Option<replica::effects::Refusal> {
         kinds: Json::Obj(kinds).into(),
         moves: Json::Obj(Vec::new()),
     };
-    match answers::start(world(), rules, Mem::with(Vec::new()), cfg) {
-        Ok(world) => {
-            world.stop();
-            None
-        }
-        Err(why) => Some(why),
-    }
+    answers::start(world(), rules, Mem::with(Vec::new()), cfg).map(|world| world.stop())
 }
 
-/// #7136: an entry that states a load whose grips or load do not read refuses the world's start by name
-/// (`entry.unread`, with the kind, what does not read and why), not left out to fail later in a carry; the same entry
-/// that reads starts.
+/// #7136: an entry that states a load whose grips or load do not read never stops a world's start (a world may hold
+/// entries an older release wrote): it starts, says the kind is unread by name, and refuses that kind's carries by
+/// name (`closed_held_admission.rs`). The same entry that reads starts too.
 #[test]
-fn a_load_entry_that_does_not_read_refuses_the_start_by_name() {
-    let good = r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#;
-    assert_eq!(
-        start_with(board_entry(good)),
-        None,
-        "the board that reads starts"
-    );
-    for (second, what, why) in [
+fn a_load_entry_that_does_not_read_never_stops_the_start() {
+    for second in [
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#,
         // The load reads; its grip's lying hand offsets are not centered.
-        (
-            r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
-            "its grips do not read",
-            "grip front: hand_offsets_mm",
-        ),
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
         // The load does not read: its two grips are at one place along its length.
-        (
-            r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
-            "its load does not read",
-            "apart along its longest side",
-        ),
+        r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
     ] {
-        let refused = start_with(board_entry(second)).expect("the start is refused");
-        assert_eq!(refused.name, "entry.unread", "{refused:?}");
-        for said in ["kind test:board", what, why] {
-            assert!(refused.detail.contains(said), "{said}: {refused:?}");
-        }
+        starts_with(board_entry(second)).expect("the world starts");
     }
 }

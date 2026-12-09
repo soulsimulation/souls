@@ -7958,12 +7958,14 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
-    // #7136: the loads, grips and raises the entries state are read here, before any thread starts: one that does not
-    // read refuses the start by name.
+    // #7136: the loads, grips and raises the entries state, read once. One that does not read never stops the world:
+    // it is said here by name, and its kind's carries are refused by that name.
     let stated = engine_parts
         .as_ref()
-        .map(|_| crate::engine::Stated::read(&engine_entries))
-        .transpose()?;
+        .map(|_| crate::engine::Stated::read(&engine_entries));
+    for why in stated.iter().flat_map(|s| s.unread().values()) {
+        eprintln!("worldd: {}: {}", why.name, why.detail);
+    }
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();

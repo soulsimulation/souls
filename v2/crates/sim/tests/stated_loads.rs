@@ -1,6 +1,7 @@
 //! #7136: every entry the repository ships reads as a world's start reads it. An entry that states a load, its grips
-//! or a raise ([`Load::stated`], [`grips::grips_of`], [`Spec::stated`]) and does not read would refuse the start of
-//! every world that holds it, so each one under `content/kinds` and the structure fixtures reads here first.
+//! or a raise ([`Load::stated`], [`grips::grips_of`], [`Spec::stated`]) and does not read is never carried in a world
+//! that holds it (worldd refuses its carries `entry.unread`), so each one under `content/kinds` and the structure
+//! fixtures reads here, before any release.
 
 use std::fs;
 use std::path::{Path, PathBuf};
