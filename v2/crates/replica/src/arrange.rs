@@ -192,12 +192,29 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     places_sized(a, most, space, &[])
 }
 
+/// How much more than their room two places of bodies wider than standard ones keep, µm (#7081): a walk ends within
+/// 50 mm of its spot (`skills::route::AT_SPOT`) and a shape turned into its activity's frame rounds each place by a few
+/// micrometres, so a member standing that far toward a co-member's place still leaves it its room. The spot tables
+/// refuse a place even a micrometre short of its room, and wide bodies packed close have no room to be stepped aside.
+const ROOM_SPARE: i64 = 50_000;
+
+/// The room places of a body of `a` and one of `b` keep, µm: [`Size::room_mm`], and [`ROOM_SPARE`] more when that is
+/// more than two standard bodies keep (two standard bodies keep theirs exactly, as shapes always have).
+fn room_um(a: Size, b: Size) -> i64 {
+    let room = a.room_mm(b) * 1000;
+    if room > Size::Standard.room_mm(Size::Standard) * 1000 {
+        room + ROOM_SPARE
+    } else {
+        room
+    }
+}
+
 /// The least distance two places of bodies of `sizes` keep, µm: the most room any two of them keep
-/// ([`Size::room_mm`]; a class with itself only when two are of it), and never less than two standard bodies keep.
+/// ([`room_um`]; a class with itself only when two are of it), and never less than two standard bodies keep.
 /// Room does not grow with size alone (a small and a standard body keep more than two standard ones), so every pair
 /// of the classes present is counted.
 fn widest(sizes: &[Size]) -> i64 {
-    let standard = Size::Standard.room_mm(Size::Standard);
+    let standard = Size::Standard.room_mm(Size::Standard) * 1000;
     let count = |c: Size| sizes.iter().filter(|s| **s == c).count();
     let mut most = standard;
     for (i, a) in Size::ALL.iter().enumerate() {
@@ -208,11 +225,11 @@ fn widest(sizes: &[Size]) -> i64 {
                 count(*a) >= 1 && count(*b) >= 1
             };
             if present {
-                most = most.max(a.room_mm(*b));
+                most = most.max(room_um(*a, *b));
             }
         }
     }
-    most * 1000
+    most
 }
 
 /// [`places`] for bodies of `sizes`, in fill order (#7081; none given: standard bodies). Rows, a line, pairs and a grid
@@ -341,14 +358,14 @@ fn ring(pitch: i64, n: u64, r: i64) -> Vec<(i64, i64)> {
 
 /// A ring of `n` places for bodies of `sizes`, in the ring's order (#7081): [`ring`]'s when they are all of one size
 /// (none given: standard), `pitch` or their room apart, whichever is more. Otherwise each two neighbours are given
-/// `pitch` or their own room ([`Size::room_mm`]), whichever is more, as their share of the turn, and the radius is
+/// `pitch` or their own room ([`room_um`]), whichever is more, as their share of the turn, and the radius is
 /// grown a hundredth at a time from those shares' sum over 2π (at least a ring's least) until every two members (of up
 /// to [`RING_PAIRS`]; of more, every two neighbours, as the ring is then nearly straight between them) stand their
 /// room apart.
 fn ring_sized(pitch: i64, n: u64, sizes: &[Size]) -> Vec<(i64, i64)> {
     let count = usize::try_from(n).unwrap_or(usize::MAX);
     let size = |k: usize| sizes.get(k).copied().unwrap_or(Size::Standard);
-    let room = |i: usize, j: usize| size(i).room_mm(size(j)) * 1000;
+    let room = |i: usize, j: usize| room_um(size(i), size(j));
     if count < 2 || (1..count).all(|k| size(k) == size(0)) {
         let need = room(0, 0);
         return ring(pitch.max(need), n, need / 2);
