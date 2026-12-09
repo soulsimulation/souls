@@ -66,7 +66,7 @@ use replica::host::{
     F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
-use replica::pose::{ControllerInput, Quat, Support, Vec3};
+use replica::pose::{ControllerInput, Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
@@ -1366,15 +1366,11 @@ pub(crate) fn near_bodies(
             continue;
         }
         if let Some(b) = controller.body(id) {
-            // A body held in a slot (seated) has its position in the slot's frame: it is near where the index holds
-            // it, its place's point on the floor (#6995), not at that frame's origin read in the walker's (#6185).
-            let position = match (b.pose.support, controller.near().body(id)) {
-                (Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
-                _ => b.pose.position,
-            };
+            // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
+            // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
             out.push(Near {
                 id: b.id,
-                position,
+                position: near_point(controller, b),
                 velocity: b.linear,
             });
         }
