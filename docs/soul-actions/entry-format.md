@@ -784,6 +784,12 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   `{"change": "transfer", "field": "green", "from": "this", "into": "this", "into_field": "well_green", "amount":
   {"arg": "green"}}`. It is two `set`s on the one thing that still sum to zero; to move a field's whole value, ask for
   its `max` (it moves what is there).
+  The other end may instead be a **`timed` field**, or a field in a **finer unit of the same quantity** (grams into
+  milligrams, the only pair today), [#7264](https://github.com/soulsimulation/souls/issues/7264): a watering can's
+  `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
+  room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
+  times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
+  timed field is never a transfer's source.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/souls/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole

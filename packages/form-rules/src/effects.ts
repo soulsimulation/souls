@@ -238,11 +238,19 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
     } else if (e.change === 'transfer') {
-      const m = measure(kinds, work, self, args, e);
+      const m = measure(kinds, work, self, args, e, state.now_us);
       if ('bad' in m) return refuse(i, 'bad_input', { what: m.bad, ...m.detail });
       if (m.room !== null && m.moved > m.room) return refuse(i, 'no_room', { node: m.into, field: m.intoField, room: m.room, amount: m.moved });
-      out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved, by: 0 - m.moved });
-      out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: m.has + m.moved, by: m.moved });
+      const lands = m.has + m.moved * m.scale;
+      // A timed target, or one in a finer unit, is written as two plain sets: the balance sums `by`s of one field in
+      // one unit, and the one number worked out here keeps the total. A timed one keeps its rate from now (#7264).
+      if (m.rate !== null || m.scale !== 1) {
+        out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved });
+        out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: m.rate === null ? lands : { value: lands, per_s: m.rate, set_us: state.now_us! } });
+      } else {
+        out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved, by: 0 - m.moved });
+        out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: lands, by: m.moved });
+      }
     } else if (e.change === 'link' || e.change === 'unlink') {
       const def = has(entry.links, e.link ?? '') ? entry.links![e.link!] : undefined;
       if (!def) return refuse(i, 'bad_input', { what: 'no_such_link', link: e.link ?? null });
