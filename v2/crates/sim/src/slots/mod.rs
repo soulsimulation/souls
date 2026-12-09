@@ -2736,16 +2736,29 @@ impl Slots {
         // on within LANDING_ROOM while held standing in this seat (#5883 review: a dancer on its place, in the slot's
         // frame, which the floor's index does not hold).
         let near = c.near();
-        let apart = |o: Id| build.size.apart_mm(c.build(o).map_or(Size::Standard, |b| b.size)) * 1000;
-        // Every point a rise or a climb out may land on lies within CLIMB_BOUND of the seat's point.
-        let reach = Size::Giant.apart_mm(build.size) * 1000 + CLIMB_BOUND;
-        let kept: Vec<(Id, i64)> = near
-            .bodies_within(at.floor, [from.point.x, from.point.z], reach)
+        let apart = |o: Id| {
+            build
+                .size
+                .apart_mm(c.build(o).map_or(Size::Standard, |b| b.size))
+                * 1000
+        };
+        // A climb out lands within CLIMB_BOUND of the body's place in the seat, a rise within its bound of a stand point
+        // nearer than that: the bodies a landing keeps its distance from are within this of that place.
+        let reach = Size::Giant.apart_mm(build.size) * 1000 + CLIMB_BOUND + rise_bound(build);
+        let kept: BTreeMap<Id, i64> = near
+            .bodies_within(at.floor, [here.point.x, here.point.z], reach)
             .into_iter()
             .filter(|(o, _)| *o != body)
             .map(|(o, _)| {
                 let seated = c.body(o).is_some_and(|m| m.pose.frame.slot.is_some());
-                (o, if seated { crate::controller::LANDING_ROOM } else { apart(o) })
+                (
+                    o,
+                    if seated {
+                        crate::controller::LANDING_ROOM
+                    } else {
+                        apart(o)
+                    },
+                )
             })
             .collect();
         let going: Vec<(Vec3, i64)> = c
@@ -2767,12 +2780,14 @@ impl Slots {
             dx * dx + dz * dz < i128::from(r) * i128::from(r)
         };
         let taken = |p: Vec3| {
-            let most = kept.iter().map(|k| k.1).max().unwrap_or(0);
-            let standing = near.bodies_within(at.floor, [p.x, p.z], most);
-            kept.iter()
-                .any(|(o, r)| standing.iter().any(|(s, d)| s == o && d < r))
+            let most = kept.values().copied().max().unwrap_or(0);
+            near.bodies_within(at.floor, [p.x, p.z], most)
+                .iter()
+                .any(|(o, d)| kept.get(o).is_some_and(|r| d < r))
                 || going.iter().any(|(q, r)| within(p, *q, *r))
-                || others.iter().any(|q| within(p, *q, crate::controller::LANDING_ROOM))
+                || others
+                    .iter()
+                    .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
         };
         if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;

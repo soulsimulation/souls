@@ -2083,7 +2083,12 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
 
 /// Where a body handed off its seat comes to stand: the end of its step off, or of its climb out, else where it is.
 fn landing(w: &mut World, b: Id) -> Vec3 {
-    let climbed = w.slots.climbs().into_iter().find(|cl| cl.body == b).map(|cl| cl.to);
+    let climbed = w
+        .slots
+        .climbs()
+        .into_iter()
+        .find(|cl| cl.body == b)
+        .map(|cl| cl.to);
     w.c.gliding_to(b)
         .or(climbed)
         .unwrap_or_else(|| w.c.body(b).unwrap().pose.position)
@@ -2136,7 +2141,12 @@ fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
     };
     let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
     let placed = w.floors[&fixture(1)]
-        .place(other, frame, Vec3::new(stand.x + 2_000_000, stand.y, stand.z), Quat::IDENTITY)
+        .place(
+            other,
+            frame,
+            Vec3::new(stand.x + 2_000_000, stand.y, stand.z),
+            Quat::IDENTITY,
+        )
         .expect("placed");
     w.c.add(family(), placed).expect("added");
     let glide = crate::controller::Glide {
@@ -2149,7 +2159,8 @@ fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
     let p = landing(&mut w, b);
-    let apart = (i128::from(p.x - stand.x).pow(2) + i128::from(p.z - stand.z).pow(2)).isqrt() as i64;
+    let apart =
+        (i128::from(p.x - stand.x).pow(2) + i128::from(p.z - stand.z).pow(2)).isqrt() as i64;
     assert!(
         apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
         "lands {apart} µm from where the other is going"

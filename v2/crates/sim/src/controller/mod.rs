@@ -1436,13 +1436,14 @@ impl Controller {
         s.glide.as_ref().map(|(g, _)| g.to)
     }
 
-    /// Where the world itself is moving bodies to, by node (#6718): each glide's end, and each carry of the world's own
-    /// (a climb out, a step down: no link) to its end. A body stepping off its seat still stands where it sat, and one
-    /// carried is out of the index of the near, so one choosing where to stand keeps its room from where they are going.
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
     pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
         self.bodies.iter().filter_map(|(id, s)| {
             if let Some((g, _)) = &s.glide {
-                return Some((*id, s.moved.pose.frame.node, g.to));
+                return g.land.map(|node| (*id, node, g.to));
             }
             let t = s.track.as_ref().filter(|t| t.link.is_none())?;
             Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
