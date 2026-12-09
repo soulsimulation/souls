@@ -29,7 +29,7 @@
 // take the cloth off, a holder on each bent, the rails out (each rail's crew stands outside its posts' line first, so
 // the rail comes down clear of the posts), each bent carried back to where it stood. The transcript is
 // `<dir>/shade.json`.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -48,6 +48,24 @@ export const AT = {
   // its slot), so its four to six carriers stay in line past the posts
   clothIn: [[17.5, 15], [14.6, 15]],
 };
+/** sim::activity::carry::GRIP_REACH: the farthest a carrier stands from its grip on the plan, µm. */
+const GRIP_REACH = 700_000;
+/** sim::ground: how near a walk box a standing body's middle comes (its radius and the ground's margin), µm. */
+const WALKER = 340_000;
+const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
+/** Where a rail's two carriers may stand from its middle along it, µm, from the carpentry entries (#7085): no further
+ *  than the world's reach from its outermost grip, and no nearer than a body's room beyond the
+ *  outer faces of the bents its ends sit on (the site's bent slots, a bent's posts). → [nearest, farthest] */
+export function railStance(rail = entry('timber_rail'), bent = entry('timber_bent'), site = entry('shade_site')) {
+  const grip = Math.max(...Object.values(rail.points).filter((p) => p.role === 'grip').map((p) => Math.abs(p.at_mm[2])));
+  const slot = Math.max(...Object.values(site.slots).filter((s) => s.kinds?.includes(bent.kind)).map((s) => Math.abs(s.at_mm[2])));
+  const face = slot + Math.max(...bent.geometry.solids_mm.map((b) => Math.abs(b[1]) + b[3]));
+  return [face * 1000 + WALKER, grip * 1000 + GRIP_REACH];
+}
+/** How far from a rail's middle each of its carriers stands to take it, seat it and unseat it, metres: the middle of
+ *  `railStance` (2.0 m for these entries; the window is 1.89 to 2.1 m). At 2.2 m a take was refused 795 mm from its
+ *  grip (#7085); at the rail's own end place, 1.89 m, a put's walk beside it was refused as not ground by a post. */
+export const RAIL_FROM = Math.round(railStance().reduce((a, b) => a + b) / 2 / 10_000) / 100;
 /** How far outside its posts' line a rail's crew stands to unseat it, metres: as far as `AT.railIn` sets it in from. */
 export const RAIL_OUT = 0.9;
 /** The fixed camera on the yard for the clip, from the south. */
@@ -77,7 +95,7 @@ async function raise(r, bodies, ids, bent, slot, a, b) {
 
 /** A rail seated by `a` and `b`, set in from beside the site at `stop`. → the crew */
 async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
-  await r.both([a, 'carry', 'grip', rail, 'back', '--from', '2.2'], [b, 'carry', 'grip', rail, 'front', '--from', '2.2']);
+  await r.both([a, 'carry', 'grip', rail, 'back', '--from', String(RAIL_FROM)], [b, 'carry', 'grip', rail, 'front', '--from', String(RAIL_FROM)]);
   crew ??= await crewOf(r, bodies, a, [b]);
   await r.run(a, 'part', 'take', crew, rail);
   await r.both([a, 'carry', 'to', crew, xz(stop)], [b, 'carry', 'to', crew, xz(stop)]);
@@ -146,7 +164,7 @@ export async function takeDown(r, bodies, ids) {
   }
   const crew = await crewOf(r, bodies, 'bo', ['di']);
   for (const k of [1, 0]) {
-    const out = ['--from', '2.2', '--out', String(RAIL_OUT)];
+    const out = ['--from', String(RAIL_FROM), '--out', String(RAIL_OUT)];
     await r.both(['bo', 'carry', 'grip', ids.rails[k], 'back', ...out], ['di', 'carry', 'grip', ids.rails[k], 'front', ...out]);
     await r.run('bo', 'part', 'unseat', crew, ids.rails[k]);
     await r.both(['bo', 'carry', 'to', crew, xz(AT.rails[k])], ['di', 'carry', 'to', crew, xz(AT.rails[k])]);
