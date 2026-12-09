@@ -23,8 +23,11 @@
 # its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
-# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), souls-mcp (the chat-app connector,
-# which each release moves and starts: release.sh mcp_move), and souls-cost (a service and its timer).
+# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), and souls-cost (a service and its timer).
+# One owner for each unit (#7304): souls-mcp (the chat-app connector) and souls-watch-look are the release's alone,
+# laid and started by each release (release.sh mcp_move, watch_move); this install never lays them. A unit both lay
+# (souls-directory, souls-origin, souls-host) that a release laid before any install is adopted only when its bytes are
+# this bundle's (recorded as the install's); any other copy is refused, as anything else not its own is.
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
 # (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
 # alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
@@ -47,7 +50,7 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.service souls-host.service souls-alarms.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
@@ -88,11 +91,22 @@ owned_exists() {
 recorded() { [ -f "$R$STATE" ] && grep -qxF "$1" "$R$STATE"; }
 record() { [ "$MODE" = plan ] || recorded "$1" || echo "$1" >> "$STATE"; }
 
-# Refuses, changing nothing, when something it would make is already there and not recorded as its own.
+# Refuses, changing nothing, when something it would make is already there and not recorded as its own. A unit a
+# release laid before any install (#7304) is adopted when its bytes are the bundle's `<from>/units/<unit>`: the unit
+# loop records it, and writes nothing.
 preflight() {
-  local item foreign=()
+  local from=$1 item foreign=()
   for item in "${OWNED[@]}"; do
-    if owned_exists "$item" && ! recorded "$item"; then foreign+=("$item"); fi
+    owned_exists "$item" && ! recorded "$item" || continue
+    case $item in
+      "file $UNITS/"*)
+        if cmp -s "$from/units/${item##*/}" "$R${item#file }"; then
+          echo "install: adopting ${item#file } (byte-identical to this bundle's, laid by a release)"
+          continue
+        fi
+        ;;
+    esac
+    foreign+=("$item")
   done
   if [ ${#foreign[@]} -gt 0 ]; then
     printf 'install: already there and not made by this install: %s\n' "${foreign[@]}" >&2
@@ -423,6 +437,25 @@ check() {
   printf '%s\n' "${OWNED[@]}" > "$tmp/placed$STATE"
   INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" > "$tmp/plan2" || die "check: the plan over a placed client refused"
   ! grep -q "^would client" "$tmp/plan2" || die "check: an install would replace a placed client"
+  # #7304: a released machine: installed before souls-mcp and souls-host were the install's to record, then released,
+  # so the release laid souls-mcp.service (and souls-watch-look.service) and souls-host.service with no install
+  # record. The plan goes past preflight: souls-mcp is never the install's (no line names it), souls-host is adopted
+  # since its bytes are the bundle's. A souls-host.service with other bytes is refused, naming it, nothing changed.
+  cp -R "$tmp/placed" "$tmp/released"
+  grep -vxF "file $UNITS/$HOST" "$tmp/placed$STATE" > "$tmp/released$STATE"
+  mkdir -p "$tmp/released$UNITS"
+  for u in souls-mcp.service souls-watch-look.service "$HOST"; do cp "$HERE/units/$u" "$tmp/released$UNITS/$u"; done
+  INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > "$tmp/plan3" 2> "$tmp/plan3.err" ||
+    die "check: the plan on a released machine refused: $(cat "$tmp/plan3.err")"
+  ! grep -q "souls-mcp\|souls-watch-look" "$tmp/plan3" || die "check: the install plans the release's own units"
+  grep -qxF "install: adopting $UNITS/$HOST (byte-identical to this bundle's, laid by a release)" "$tmp/plan3" ||
+    die "check: the release's identical souls-host.service is not adopted"
+  echo '# another copy' >> "$tmp/released$UNITS/$HOST"
+  ! INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > /dev/null 2> "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit was taken over"
+  grep -qxF "install: already there and not made by this install: file $UNITS/$HOST" "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit is not named in the refusal"
+  echo "check: a released machine: the release's units are not the install's; an identical shared unit is adopted, another refused"
   grep -qxF "would dir $ETC 751 root:root" "$tmp/plan" && grep -qxF "would perms $ETC 751 root:$ACCOUNT" "$tmp/plan" ||
     die "check: a fresh install does not make $ETC 751"
   (
@@ -451,7 +484,7 @@ check() {
     mkdir -p "$R$LIB" "$R$ETC"
     printf '%s\n' "${OWNED[@]}" > "$R$STATE"
     recorded "tree $LIB" || die "check: programs are not owned by the installation record"
-    preflight
+    preflight "$tmp/b"
     perms() {
       if [ -n "$(find "$1" -prune -perm 755)" ]; then echo '755 root root'; else echo '644 root root'; fi
     }
@@ -675,8 +708,8 @@ main() {
     plan)
       MODE=plan
       [ -n "$R" ] || machine
-      preflight
-      install_all "${from:?plan --from <bundle>}"
+      preflight "${from:?plan --from <bundle>}"
+      install_all "$from"
       [ "$CHANGES" -gt 0 ] && echo "plan: $CHANGES changes; nothing changed" || echo "plan: nothing to change"
       ;;
     apply)
@@ -684,8 +717,8 @@ main() {
       [ "$(id -u)" = 0 ] || die "apply runs as root"
       MODE=apply
       machine
-      preflight
-      install_all "${from:?apply --from <bundle>}"
+      preflight "${from:?apply --from <bundle>}"
+      install_all "$from"
       echo "applied: $CHANGES changes (nothing started but $ALARMS, $COST_TIMER and $HOST)"
       ;;
     uninstall)
