@@ -1039,8 +1039,9 @@ impl Pairing {
             ("refused", _) => Poll::Refused(refusal.unwrap_or_default(), refusal_device),
             ("delivered", Some(grant)) => {
                 match Self::again(&db, secret, &to_hex(&hash), &grant, now) {
-                    Some(token) => Poll::Token { token, grant },
-                    None => refused("delivered"),
+                    Ok(Some(token)) => Poll::Token { token, grant },
+                    Ok(None) => refused("delivered"),
+                    Err(_) => refused("store"),
                 }
             }
             ("approved", Some(grant)) => {
@@ -1174,8 +1175,8 @@ impl Pairing {
         secret_hash: &str,
         grant: &str,
         now: u64,
-    ) -> Option<String> {
-        let (code, token_hash, at, used): (String, String, i64, bool) = db
+    ) -> Result<Option<String>, rusqlite::Error> {
+        let found: Option<(String, String, i64, bool)> = db
             .query_row(
                 "SELECT r.code, h.token_hash, h.at, h.used FROM pair_requests_v1 r
                    JOIN pair_handed_v1 h ON h.secret_hash = r.secret_hash
@@ -1183,15 +1184,16 @@ impl Pairing {
                 params![secret_hash, grant],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
-            .optional()
-            .ok()
-            .flatten()?;
+            .optional()?;
+        let Some((code, token_hash, at, used)) = found else {
+            return Ok(None);
+        };
         if used || now >= (at.max(0) as u64).saturating_add(AGAIN_WITHIN) {
-            return None;
+            return Ok(None);
         }
         let token = token_of(secret, &code, grant);
         if to_hex(&sha256(token.as_bytes())) != token_hash {
-            return None;
+            return Ok(None);
         }
         let current: bool = db
             .query_row(
@@ -1199,9 +1201,8 @@ impl Pairing {
                      OR EXISTS(SELECT 1 FROM paired_world_tokens_v1 WHERE grant_text = ?1 AND token_hash = ?2)",
                 params![grant, token_hash],
                 |r| r.get(0),
-            )
-            .unwrap_or(false);
-        current.then_some(token)
+            )?;
+        Ok(current.then_some(token))
     }
 
     /// #7283: a token was used where the directory sees it; a poll is never handed it again.
