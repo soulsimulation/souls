@@ -2192,6 +2192,10 @@ fn a_rise_lands_clear_of_the_next_seats_way() {
     run_near(&mut w, i64::MAX);
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    assert!(
+        w.slots.climbs().into_iter().all(|cl| cl.body != b),
+        "it rises beside its seat, never climbs out for the way"
+    );
     let p = landing(&mut w, b);
     // The line runs along z at the second chair's x, from its seat (z 0) to its stand point (z 300 mm).
     assert_eq!((way.0.x, way.1.x), (300_000, 300_000), "the way, along z");
