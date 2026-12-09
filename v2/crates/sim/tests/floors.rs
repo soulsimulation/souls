@@ -434,11 +434,13 @@ fn inside(r: &[[i64; 2]], p: [i64; 2]) -> bool {
     near || c
 }
 
-/// #3227's A3: N5's 10,000 Eden routes (A1's seed, drawn from the largest part) before and after. The first run
-/// writes each pair (node and point, so that a renumbered map finds them again) and its route's length and waypoints
-/// to `.local/routes/a3-3227.tsv`; a later run routes the pairs again and counts the routes that changed, by why:
-/// now over a floor of a building on the terrain (newly joined), or before through such a building's footprint on
-/// the open ground (walked through at the plan's 0, now taken away), or over the step onto another thing's floor.
+/// #3227's A3: N5's 10,000 Eden routes (A1's seed, drawn from the largest part) before and after. Each run draws the
+/// pairs and writes each pair (node and point, so that a renumbered map finds them again) and its route's length and
+/// waypoints to `.local/routes/a3-3227.tsv`, then reads them back, routes them again and counts the routes that
+/// changed, by why: now over a floor of a building on the terrain (newly joined), or before through such a building's
+/// footprint on the open ground (walked through at the plan's 0, now taken away), or over the step onto another
+/// thing's floor. Before is this run's own file unless `A3_PAIRS` names an older one (#7166: a run never reads what an
+/// earlier run left).
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn a3_eden_routes_before_and_after() {
@@ -462,7 +464,9 @@ fn a3_eden_routes_before_and_after() {
             .collect::<Vec<_>>()
             .join(";")
     };
-    let Ok(before) = std::fs::read_to_string(path) else {
+    let before = if since.is_some() {
+        std::fs::read_to_string(path).expect("the pairs file A3_PAIRS names")
+    } else {
         let (pieces, ..) = map.counts();
         let parts = map.parts(ALL);
         let mut size: BTreeMap<u32, usize> = BTreeMap::new();
@@ -506,7 +510,7 @@ fn a3_eden_routes_before_and_after() {
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         std::fs::write(path, out).unwrap();
         println!("A3: {ROUTES} routes written to .local/routes/{name}");
-        return;
+        out
     };
     let ids: BTreeMap<String, Id> = {
         let (pieces, ..) = map.counts();
@@ -565,9 +569,10 @@ fn a3_eden_routes_before_and_after() {
     let mut again: BTreeMap<&str, usize> = BTreeMap::new();
     for row in before.lines() {
         let f: Vec<&str> = row.splitn(6, '\t').collect();
-        // A saved spot is a triangle's middle, rounded to the millimetre: a sliver's lies up to 1 mm off it.
+        // A saved spot is a triangle's middle, rounded to the millimetre: a sliver's lies up to 1 mm off it. The pairs
+        // are drawn from the part every ability joins, wading and swimming ground too, so they are found with all.
         let find = |n: &str, v: Vec3| {
-            map.spot(ids[n], v)
+            map.spot_for(ids[n], v, ALL)
                 .map(|s| (s, false))
                 .or_else(|| map.spot_near(ids[n], v, 1).map(|s| (s, true)))
         };
