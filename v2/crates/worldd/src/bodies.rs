@@ -1375,9 +1375,19 @@ impl Bodies {
                 at,
             );
             match r {
-                Ok(()) => {
+                Ok(held) => {
                     if let Some(b) = self.runner.controller.body(body) {
                         self.logged.insert(body, b.pose);
+                    }
+                    // Held where the log had it, off its place's spot, its way back taken (#7265): named on the body.
+                    if let Some(why) = held {
+                        self.restarted_as(
+                            body,
+                            why.name,
+                            pose.frame.node,
+                            pose.position,
+                            pose.position,
+                        );
                     }
                 }
                 // Its seat gone or taken: it stands where it was added, its seat's stand point or the nearest legal

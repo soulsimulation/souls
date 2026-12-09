@@ -3538,3 +3538,130 @@ fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agree
     );
     assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
 }
+
+/// #7265 review: a world restarted while a body moves over from one place of a slot of two comes back with the body in
+/// the place it held, even cut nearer the slot's other place, and glides back to it from where the log had it. With a
+/// body standing in that way back, it stays where the log had it, seated in that place, and the restart names why.
+#[test]
+fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
+    let sit = mv("souls:sit");
+    // Slot 1: place 0 at its point and place 1 450 mm west and 200 mm south of it; slot 2, 600 mm west.
+    let places = |w: &World| {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, more: Vec<Vec3>| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more,
+            turns: Vec::new(),
+        };
+        vec![
+            at(chair(), 0, vec![Vec3::new(-450_000, 0, 200_000)]),
+            at(second, -600_000, Vec::new()),
+        ]
+    };
+    for in_the_way in [false, true] {
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 0)), "in place 0");
+        let geo = w.geo();
+        let over = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[over],
+            2_000_000,
+        )[0]
+        .1
+        .as_ref()
+        .expect("moves over");
+        let mut t = 2_000_000;
+        while w.c.body(b).expect("a body").pose.position.x > -300_000 {
+            t += 50_000;
+            assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        }
+        let logged = w.c.body(b).expect("a body").pose;
+        let near = |k: Vec3| {
+            let d = logged.position.minus(k).expect("a gap");
+            i128::from(d.x).pow(2) + i128::from(d.z).pow(2)
+        };
+        assert!(
+            near(Vec3::new(-450_000, 0, 200_000)) < near(Vec3::ZERO),
+            "cut nearer the other place: {logged:?}"
+        );
+        let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
+        // The restart.
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        if in_the_way {
+            let id = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(-150_000, 0, 0), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+        }
+        let why = w
+            .slots
+            .restore(
+                &mut w.c,
+                b,
+                (logged.frame.node, logged.frame.slot),
+                Some(logged.position),
+                stance,
+                3_000_000,
+            )
+            .expect("restored");
+        assert_eq!(
+            w.slots.spot_of(b),
+            Some((w.chair, 1, 0)),
+            "in the place it held"
+        );
+        assert_eq!(w.slots.holder_in(w.chair, 2), None, "slot 2 is free");
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            logged.position,
+            "where the log had it"
+        );
+        let mut last = logged.position.x;
+        for t in (3_050_000..=6_000_000).step_by(50_000) {
+            assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+            let x = w.c.body(b).expect("a body").pose.position.x;
+            assert!(x >= last && x - last <= 100_000, "{last} -> {x}");
+            last = x;
+        }
+        let p = w.c.body(b).expect("a body").pose;
+        if in_the_way {
+            assert_eq!(
+                why.map(|r| r.name),
+                Some("place-way-taken"),
+                "the reason named"
+            );
+            assert_eq!(p.position, logged.position, "never moved");
+        } else {
+            assert_eq!(why, None);
+            assert_eq!(p.position, Vec3::ZERO, "back at the place it held");
+        }
+        assert_eq!(p.support, Support::Slot);
+        assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+    }
+}

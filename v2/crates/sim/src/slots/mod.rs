@@ -254,6 +254,24 @@ impl<G: Reach> Reach for Over<'_, G> {
     }
 }
 
+/// The square of how far `p` is from the line from `a` to `b` (its ends included), µm².
+fn off_line(p: Vec3, a: Vec3, b: Vec3) -> i128 {
+    let w = |v: Vec3| [i128::from(v.x), i128::from(v.y), i128::from(v.z)];
+    let (p, a, b) = (w(p), w(a), w(b));
+    let v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let u = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    let dot = |x: [i128; 3], y: [i128; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let (along, length) = (dot(u, v), dot(v, v));
+    if along <= 0 || length == 0 {
+        return dot(u, u);
+    }
+    if along >= length {
+        let e = [p[0] - b[0], p[1] - b[1], p[2] - b[2]];
+        return dot(e, e);
+    }
+    dot(u, u) - along * along / length
+}
+
 /// How far apart `a` and `b` are across the floor, as a glide between them is timed: the larger of the x and z gaps, µm.
 fn far_between(a: Vec3, b: Vec3) -> i64 {
     a.minus(b).map_or(i64::MAX, |d| d.x.abs().max(d.z.abs()))
@@ -1752,9 +1770,14 @@ impl Slots {
     /// leaves it. The hold is this table's again, so a rise or another sit sees the seat taken. In a slot of several
     /// places (E16) it is the place at `was`, the body's position in the slot's frame as the checkpoint had it, so a
     /// restart never moves a body to another place; the free place nearest `was` only when that one is gone or taken,
-    /// and the lowest free place when no position was kept. A `was` that is no place's (a move over the restart cut,
-    /// #7265) is held where the log had it and glides to the nearest free place, never moved at once.
-    /// `place-unknown`, `place-taken` or `place-already-held` as for a sit.
+    /// and the lowest free place when no position was kept. `place-unknown`, `place-taken` or `place-already-held` as
+    /// for a sit.
+    ///
+    /// A `was` that is no place's is a move over the restart cut (#7265): the body is held in the place it moved from
+    /// ([`Slots::moved_from`]), where the log had it, and glides back to that place's spot, as a move over given back
+    /// does; never moved at once, never into a place it did not hold. When a body stands in that way back, it stays
+    /// where the log had it, seated in that place, and the reason is returned (`place-way-taken` or
+    /// `place-way-crossing`, as a move over is refused).
     pub fn restore(
         &mut self,
         c: &mut Controller,
@@ -1763,7 +1786,7 @@ impl Slots {
         was: Option<Vec3>,
         stance: Stance,
         at: Micros,
-    ) -> R<()> {
+    ) -> R<Option<Refusal>> {
         let place = match slot {
             Some(s) => self.place_in(thing, s),
             None => self.place(thing),
@@ -1772,14 +1795,22 @@ impl Slots {
             return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
-        // The free place nearest `was` (its own place when that is free, at no distance); with no position kept, the
-        // lowest free place.
-        let own = was.and_then(|p| {
-            (0..place.most())
-                .filter(|&k| !self.held.contains_key(&(thing, n, k)))
-                .min_by_key(|&k| far_between(place.spot(k), p))
-        });
-        let Some(spot) = own.or_else(|| self.free_spot((thing, n))) else {
+        let free = |k: u32| !self.held.contains_key(&(thing, n, k));
+        let mid = was.filter(|&p| (0..place.most()).all(|k| place.spot(k) != p));
+        let own = match (mid, was) {
+            // The place it moved from, and only that one.
+            (Some(p), _) => Some(self.moved_from(place, p)).filter(|&k| free(k)),
+            // Its own place, else the free one nearest where it was.
+            (None, Some(p)) => (0..place.most())
+                .filter(|&k| free(k))
+                .min_by_key(|&k| far_between(place.spot(k), p)),
+            (None, None) => None,
+        };
+        let own = match mid {
+            Some(_) => own,
+            None => own.or_else(|| self.free_spot((thing, n))),
+        };
+        let Some(spot) = own else {
             let by: Vec<String> = self.holders_in(thing, n).into_iter().map(show).collect();
             return refuse(
                 "place-taken",
@@ -1789,29 +1820,40 @@ impl Slots {
         if self.by_body.contains_key(&body) {
             return refuse("place-already-held", show(body));
         }
+        let to = place.spot(spot);
+        let on_floor = |v: Vec3| {
+            place
+                .facing
+                .rotate(v)
+                .ok()
+                .and_then(|o| place.point.plus(o).ok())
+                .map(|w| [w.x, w.z])
+        };
+        let blocked = match mid.and_then(on_floor).zip(on_floor(to)) {
+            Some((a, b)) => self.in_the_way(c, place.floor, a, b, body),
+            None => None,
+        };
+        let turn = place.turn(spot)?;
         let key = (thing, n, spot);
         let d = c.claim(body, &seated_shape())?;
         hand_in(c, place, key, body, d, at)?;
-        // A body the log had away from its place's spot (a move over cut by the restart, #7265) is held where the log
-        // had it and glides to the spot, as a move over given back does: a restart never moves a body at once.
-        // A `was` that is another place's (that one taken) is the named move to another place it always was.
-        let to = place.spot(spot);
-        let between = |p: Vec3| (0..place.most()).all(|k| place.spot(k) != p);
-        if let Some(p) = was.filter(|&p| between(p)) {
+        if let Some(p) = mid {
             let frame = Frame {
                 node: thing,
                 slot: Some(n),
             };
-            c.slot_over(body, d, frame, p, place.turn(spot)?, at)?;
-            c.glide(
-                body,
-                crate::controller::Glide {
-                    to,
-                    from_at: at,
-                    by: at.saturating_add(step_off_time(far_between(to, p))),
-                    land: None,
-                },
-            )?;
+            c.slot_over(body, d, frame, p, turn, at)?;
+            if blocked.is_none() {
+                c.glide(
+                    body,
+                    crate::controller::Glide {
+                        to,
+                        from_at: at,
+                        by: at.saturating_add(step_off_time(far_between(to, p))),
+                        land: None,
+                    },
+                )?;
+            }
         }
         c.set(body, d, Part::Stance(stance))?;
         self.held.insert(
@@ -1824,7 +1866,29 @@ impl Slots {
         );
         self.by_body.insert(body, key);
         self.changed.push(key.0);
-        Ok(())
+        Ok(blocked.map(|w| way_refusal(thing, w)))
+    }
+
+    /// The place of slot `place` a body the log had at `p` (in the slot's frame, at no place's spot) moved over from
+    /// (#7265): a move over glides in a straight line from its place's spot to another slot's place of the same thing,
+    /// so the place whose line to one of those passes nearest `p`; with no other slot, the place nearest `p`.
+    fn moved_from(&self, place: &PlaceAt, p: Vec3) -> u32 {
+        let goals: Vec<Vec3> = self
+            .places_of(place.thing)
+            .filter(|o| o.place.slot != place.place.slot)
+            .flat_map(|o| (0..o.most()).map(move |j| (o, j)))
+            .filter_map(|(o, j)| {
+                let there = o.point.plus(o.facing.rotate(o.spot(j)).ok()?).ok()?;
+                place.facing.unrotate(there.minus(place.point).ok()?).ok()
+            })
+            .collect();
+        (0..place.most())
+            .min_by_key(|&k| {
+                let a = place.spot(k);
+                let line = goals.iter().map(|&b| off_line(p, a, b)).min();
+                (line.unwrap_or(0), far_between(a, p))
+            })
+            .unwrap_or(0)
     }
 
     /// Starts `body` rising from its seat by move `mv` at `now`: the seated driver ends and the rise claims the legs,
