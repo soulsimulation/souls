@@ -1,8 +1,8 @@
 // K43 (#6099): a world serves the client release a pin names by version and hash, with no Souls release and no
 // restart. One machine's served folder answers a world's address through the site's real routes (v2/tools/origin/
-// site.mjs, `siteRoutes`), which read it on each request. The releases are the two `soul` releases the pin names (the
-// pinned one and the supported one before it, fetched by hash once with pin.mjs, #7362), served from a stand-in release
-// host. A home on the client the machine served before upgrades to the switched release with `node eden.mjs upgrade`.
+// site.mjs, `siteRoutes`), which read it on each request. The releases are two real `soul` releases: the pinned one
+// and the one soul published before it (pin.mjs `previousRelease`, whatever the pin's `supported` holds), each fetched
+// and checked by hash once with pin.mjs (#7362), served from a stand-in release host. A home on the client the machine served before upgrades to the switched release with `node eden.mjs upgrade`.
 // Scratch under .local/.
 
 import { strict as assert } from 'node:assert';
@@ -14,7 +14,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { siteRoutes } from '../../tools/origin/site.mjs';
-import { fetchRelease, readPin } from '../pin.mjs';
+import { fetchRelease, previousRelease, readPin } from '../pin.mjs';
 import { answer } from './serve.mjs';
 import { switchRelease } from './switch.mjs';
 
@@ -23,8 +23,9 @@ const scratch = join(resolve(here, '../../..'), '.local', `switch-${randomBytes(
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const lib = join(scratch, 'lib'), served = join(lib, 'client'), releases = join(scratch, 'releases');
 const re = (v) => v.replaceAll('.', '\\.');
-// The release the machine served before (the pin's supported one), the pinned one, and the first again as a third switch.
-const PIN = readPin(), SOULS_RELEASE = PIN.supported[0].version, R1 = PIN.version, R2 = SOULS_RELEASE;
+// The release the machine served before (soul's release before the pinned one), the pinned one, and the first again as
+// a third switch.
+const PIN = readPin(), BEFORE = previousRelease(PIN), SOULS_RELEASE = BEFORE.version, R1 = PIN.version, R2 = SOULS_RELEASE;
 const pins = {}, clients = {}, commits = {};
 let server, origin, site;
 const untar = (tar, out) => {
@@ -35,7 +36,7 @@ const untar = (tar, out) => {
 
 before(async () => {
   for (const d of [releases, join(scratch, 'web'), join(scratch, 'data')]) mkdirSync(d, { recursive: true });
-  for (const r of [PIN.supported[0], PIN]) {
+  for (const r of [BEFORE, PIN]) {
     const file = await fetchRelease({ ...PIN, ...r }), tar = join(releases, `soul-client-${r.version}.tar`);
     writeFileSync(tar, readFileSync(file));
     const bytes = readFileSync(tar), set = join(scratch, `set-${r.version}`);

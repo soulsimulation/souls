@@ -123,15 +123,15 @@ const ran = (r, ...names) => names.map((n) => r.results.get(n));
 
 test('#5829: the jobs that activate, probe or walk the page all come after v2-move, and v2-move after none of them', () => {
   const ancestors = (j, seen = new Set()) => { for (const n of graph.get(j).needs) if (!seen.has(n)) { seen.add(n); ancestors(n, seen); } return seen; };
-  for (const j of ['ship', 'eyes', 'eden-check', 'controls', 'publish']) assert.ok(ancestors(j).has('v2-move'), `${j} needs v2-move`);
-  for (const j of ['ship', 'eyes', 'eden-check', 'controls', 'publish']) assert.ok(!ancestors('v2-move').has(j), `v2-move needs ${j}`);
+  for (const j of ['ship', 'eyes', 'eden-check', 'controls', 'look', 'publish']) assert.ok(ancestors(j).has('v2-move'), `${j} needs v2-move`);
+  for (const j of ['ship', 'eyes', 'eden-check', 'controls', 'look', 'publish']) assert.ok(!ancestors('v2-move').has(j), `v2-move needs ${j}`);
 });
 
 test('#5829: a real ship whose page needs a route only the new origin serves walks clean, with no manual step', () => {
   const r = play(graph, { dry_run: false });
   assert.deepEqual(r.log, [], 'no 404 and nothing moved under the eyes');
   assert.ok(r.order.indexOf('v2-move') < r.order.indexOf('ship') && r.order.indexOf('v2-move') < r.order.indexOf('eyes'), r.order.join(' '));
-  assert.deepEqual(ran(r, 'v2-move', 'ship', 'eyes', 'eden-check', 'controls', 'publish'), Array(6).fill('success'));
+  assert.deepEqual(ran(r, 'v2-move', 'ship', 'eyes', 'eden-check', 'controls', 'look', 'publish'), Array(7).fill('success'));
   assert.equal(r.page, 'new');
 });
 
@@ -151,7 +151,7 @@ test('#5829: v2=false, a dry run and eyes_only still run what they ran before', 
   assert.deepEqual(ran(r, 'v2', 'v2-move', 'ship', 'eyes', 'eden-check', 'controls', 'publish'), ['success', 'success', 'success', 'success', 'success', 'success', 'skipped']);
   assert.equal(r.engineMoved, false); assert.equal(r.page, 'old');
   r = play(graph, { eyes_only: true });
-  assert.deepEqual(r.order, ['preflight', 'eyes', 'controls']);
+  assert.deepEqual(r.order, ['preflight', 'eyes', 'controls', 'look']);
 });
 
 test('#5829: every job-level if: in the workflow is read, one line or a block scalar, and an unreadable one fails', () => {
@@ -172,4 +172,11 @@ test('#5829: with gate=required, a real ship needs clean receipts before Engine 
   r = play(graph, { dry_run: false, gate: 'required' }, ['receipts']);
   assert.deepEqual(ran(r, 'v2', 'v2-move', 'ship', 'eyes', 'publish'), Array(5).fill('skipped'));
   assert.equal(r.engineMoved, false); assert.equal(r.page, 'old');
+});
+
+test('#7383: a real ship whose look fails publishes nothing; the look runs in a dry run and with eyes_only', () => {
+  let r = play(graph, { dry_run: false }, ['look']);
+  assert.deepEqual(ran(r, 'ship', 'controls', 'look', 'publish'), ['success', 'success', 'failure', 'skipped']);
+  r = play(graph, {});
+  assert.equal(r.results.get('look'), 'success');
 });

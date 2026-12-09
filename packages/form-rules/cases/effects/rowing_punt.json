@@ -1,0 +1,129 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:rowing_punt: a punt two ride, boarded at either seat from its plank; whoever rows takes the nearest free seat (#3603).",
+  "cases": [
+    {
+      "name": "rowing_punt_two_row_then_it_is_full",
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "b2"
+            ]
+          },
+          "t1": {
+            "kind": "eden:rowing_punt"
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "row",
+            "args": {
+              "seat": "rider_a"
+            }
+          },
+          "receipt": "rrowing_punt_0",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "t1",
+                  "slot": "rider_a"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:boarded",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "row",
+            "args": {
+              "seat": "rider_b"
+            }
+          },
+          "actor": "b2",
+          "receipt": "rrowing_punt_1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "t1",
+                  "slot": "rider_b"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:boarded",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:rowing_punt",
+          "slots": {
+            "rider_a": [
+              "b1"
+            ],
+            "rider_b": [
+              "b2"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
