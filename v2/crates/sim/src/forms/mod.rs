@@ -1683,6 +1683,48 @@ impl Forms {
         // that moves the actor, `form_runner::rises_out`) is done from inside: its own walks to the thing's points are
         // dropped too (a phone box opened from inside, 0.135 E17), never walked by legs the slot holds.
         let in_its_slot = w.places.as_ref().and_then(|p| p.slots.held_by(body)) == Some(node);
+        // A form that seats the actor in the very slot of the thing it already holds (a sleep asked by a Soul lying
+        // in that bed, #7193) is done where it is: its sit is not made again, so nothing rises and its walk is dropped
+        // below, and a link of the actor's own it already holds on the thing is kept, not made a second time.
+        let held_slot = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.held_place(body))
+            .filter(|p| p.thing == node)
+            .map(|p| p.place.slot);
+        let at_own = held_slot.filter(|held| {
+            steps.iter().any(
+                |s| matches!(s, Step::Sit { slot, on: None, stand: false, .. } if slot == held),
+            )
+        });
+        // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
+        let seat_only =
+            at_own.is_some_and(|_| !slots_taken(node, &steps, &effects, long.is_some()).is_empty());
+        let mut effects = effects;
+        if let Some(held) = at_own {
+            steps.retain(
+                |s| !matches!(s, Step::Sit { slot, on: None, stand: false, .. } if *slot == held),
+            );
+            let soul = match intent.actor {
+                Actor::Soul(s) => s,
+                _ => body,
+            };
+            effects.retain(|e| match e {
+                form_runner::Effect::Link {
+                    ty,
+                    soul: s,
+                    next: None,
+                    ..
+                } => {
+                    let end = if *s { soul } else { body };
+                    !w.tree
+                        .links_at(node)
+                        .iter()
+                        .any(|l| w.tree.ty(l) == ty && l.other == end)
+                }
+                _ => true,
+            });
+        }
         let stays = in_its_slot
             && !steps
                 .iter()
@@ -1821,7 +1863,7 @@ impl Forms {
                     .filter(|p| p.thing == node)
                     .map(|p| (node, p.place.slot)),
             ),
-            false => None,
+            false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
         };
         let reserves = node != body
             && !self.shared.contains(&node)

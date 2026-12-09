@@ -1260,6 +1260,31 @@ fn a5759_a_tent_sleeper_away_too_long_stays_asleep() {
     world.stop();
 }
 
+/// #7193: a Soul lying in its tent goes to sleep there. Its `sleep` (a form that lays the actor in a slot of the thing
+/// and links it as a sleeper) is given the slot it already lies in, and is done where it is: no rise, no second
+/// sleeper link. It was refused `already_linked` for its own link, the sit made again after a rise.
+#[test]
+fn i7193_a_soul_lying_in_a_tent_sleeps_where_it_lies() {
+    let (world, store, initial, _) =
+        hall_gone("lie-sleep", true, Mem::default(), 600_000_000, None);
+    let lie = intent_bytes(w2(), 1, "eden:lie", Some(tent()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, 300, Some((1, lie)));
+    println!("#7193 tent lie {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "lying: {done:?}");
+    assert_eq!(seated, vec![(w2(), tent())]);
+    let sleep = intent_bytes(w2(), 2, "eden:sleep", Some(tent()), BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, sleep)));
+    let r = replay(&initial, &store);
+    println!(
+        "#7193 tent sleep from lying {done:?} by tick {t}, seated {seated:?}, sleepers {}",
+        sleepers(&r)
+    );
+    assert!(matches!(done, Some(Ok(_))), "asleep where it lay: {done:?}");
+    assert_eq!(seated, vec![(w2(), tent())], "still in the tent");
+    assert_eq!(sleepers(&r), 1, "one sleeper link, not two");
+    world.stop();
+}
+
 /// The links of type `ty` (its plain name) at `of`.
 fn linked(r: &Replica, of: Id, ty: &str) -> usize {
     r.tree()

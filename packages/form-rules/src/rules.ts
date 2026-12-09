@@ -126,7 +126,7 @@ export type Entry = {
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
   links?: Record<string, { n: number; most: number; most_per?: number; per?: string; audience: Audience }>;
   points?: Record<string, { at_mm: number[] }>;
-  slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string }>;
+  slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
   /** A closed kind: the fields it names take the container's audience and declare none of their own (SA-F8, #2849). */
   closed?: { audience: Audience; fields?: string[] };
@@ -342,6 +342,10 @@ export function decide(input: Input): Verdict {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
+      // The place the actor itself sits or lies in is not taken from it (a sleep asked by a Soul lying in the bed,
+      // #7193): it is where it is.
+      const mine = holder.slots?.[at.slot];
+      if (typeof def.posture === 'string' && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -802,6 +806,12 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     if (has(args, key) || !selectsBodySlot(form, key)) continue;
     // Only the argument's own choices, when it lists them (a role's own places, #7036).
     const of = form.takes[key]?.of;
+    // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
+    const own = Object.keys(entry.slots ?? {}).find((name) => {
+      const d = entry.slots![name], list = self.slots?.[name];
+      return d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+    });
+    if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
       const d = entry.slots![name], list = self.slots?.[name];
       return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));

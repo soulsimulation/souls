@@ -47,12 +47,13 @@ fn selects_body_slot(form: &Value, key: &str) -> bool {
 
 /// `chosenSlots`' body half: each body slot argument left out, the free one nearest the actor (from the slot's stand
 /// point, else the slot) when the input places both the actor and this thing, else the first free in the entry's
-/// order. `Err` names an argument with no slot free.
+/// order; the actor's own, when it sits or lies in one of them. `Err` names an argument with no slot free.
 fn chosen_slots(
     entry: &Value,
     form: &Value,
     this: &Value,
     actor: Option<&Value>,
+    me: Option<&str>,
     args: &mut Vec<(String, Value)>,
 ) -> Result<bool, String> {
     let mut changed = false;
@@ -79,6 +80,29 @@ fn chosen_slots(
             })
             .map(|(name, _)| name.as_str())
             .collect();
+        // A body seated or lying in one of these slots is given its own: it is where it is (a sleep asked by a Soul
+        // lying in the bed, worldd `Acts`, #7193).
+        let own = slots
+            .and_then(Value::obj)
+            .unwrap_or(&[])
+            .iter()
+            .find(|(name, d)| {
+                d.get("admits").and_then(Value::str) == Some("body")
+                    && d.get("posture").and_then(Value::str).is_some()
+                    && of
+                        .and_then(Value::arr)
+                        .is_none_or(|l| l.iter().any(|x| x.str() == Some(name.as_str())))
+                    && me.is_some_and(|me| {
+                        has(this.get("slots"), name)
+                            .and_then(Value::arr)
+                            .is_some_and(|l| l.iter().any(|x| x.str() == Some(me)))
+                    })
+            });
+        if let Some((name, _)) = own {
+            args.push((key.to_owned(), Value::s(name)));
+            changed = true;
+            continue;
+        }
         let Some(first) = free.first() else {
             return Err(key.to_owned());
         };
@@ -251,8 +275,16 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
         nodes,
         state.get("actor").and_then(Value::str).unwrap_or_default(),
     );
-    let mut changed = match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, &mut args))
-    {
+    let mut changed = match has(nodes, this).map(|n| {
+        chosen_slots(
+            entry,
+            form,
+            n,
+            actor,
+            state.get("actor").and_then(Value::str),
+            &mut args,
+        )
+    }) {
         Some(Ok(c)) => c,
         Some(Err(key)) => return Choice::NoSlot(key),
         None => false,
