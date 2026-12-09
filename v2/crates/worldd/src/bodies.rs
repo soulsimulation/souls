@@ -339,6 +339,8 @@ pub struct Bodies {
     reached: BTreeMap<ReachKey, [i64; 2]>,
     /// Sits and rises waiting for their reach, in the order asked.
     waiting: Vec<Waiting>,
+    /// The sits a still body in their way was stepped aside for (#6718), by order: once each.
+    made_way_sits: BTreeSet<Id>,
     /// Every body's interest set (B11, R4), kept as the bodies move.
     hearing: Hearing,
     /// The utterances started since the world last took them, each with its speaker, its record (hearers resolved
@@ -614,6 +616,7 @@ impl Bodies {
             forms_out: BTreeMap::new(),
             reached: BTreeMap::new(),
             waiting: Vec::new(),
+            made_way_sits: BTreeSet::new(),
             // The controller's input log is a test's: a served world keeps its inputs in its own log (#2803).
             runner: {
                 let mut runner = Runner::new(tick);
@@ -2444,9 +2447,32 @@ impl Bodies {
                 )
                 .pop()
                 .map_or_else(|| Err(refusal("place-unknown", thing)), |(_, r)| r);
+            // A still body in the sit's way (P4e R1, `place-way-taken`) is stepped aside once by the world, as one on a
+            // walk's only way is (0.132 A2-3, the ladder's one make-way): the sit waits while it goes and is asked again
+            // the next tick (#6718). Nothing stepped aside, it is refused by name as before.
+            let aside = if r.as_ref().is_err_and(|e| e.name == sim::slots::WAY_TAKEN)
+                && self.made_way_sits.insert(id)
+                && let Some(line) = self
+                    .slots
+                    .way_line(&self.runner.controller, body, thing, slot)
+            {
+                self.keep_in_place();
+                self.unstuck
+                    .ladder
+                    .make_way_for(&mut self.runner, &self.town, body, line)
+            } else {
+                Vec::new()
+            };
+            let made = !aside.is_empty();
+            self.wind_log.extend(
+                aside
+                    .into_iter()
+                    .map(|(s, from, to)| crate::answers::made_way_entry(now, body, s, from, to)),
+            );
             // P4e: a body moving across the sit's way holds it in place; it is asked again the next tick.
-            if r.as_ref()
-                .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
+            if made
+                || r.as_ref()
+                    .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
             {
                 self.waiting.push(Waiting {
                     id,
@@ -2456,6 +2482,7 @@ impl Bodies {
                 });
                 continue;
             }
+            self.made_way_sits.remove(&id);
             out.push((id, self.started(id, body, r)));
         }
         out

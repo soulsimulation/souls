@@ -12224,7 +12224,7 @@ mod tests {
 /// The world's entry for a still body it stepped aside for a walker whose only way it blocked (0.132 A2-3): the
 /// world is its actor, on the body moved, with a `souls:made-way` event naming the body (1), the walker (2), and
 /// where it stood and where it is going (3, 4: `[x, y, z]` µm, its node's frame). The steps are its motion.
-fn made_way_entry(at: Micros, walker: Id, body: Id, from: Vec3, to: Vec3) -> Effect {
+pub(crate) fn made_way_entry(at: Micros, walker: Id, body: Id, from: Vec3, to: Vec3) -> Effect {
     let point = |p: Vec3| {
         let i = |n: i64| {
             u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
