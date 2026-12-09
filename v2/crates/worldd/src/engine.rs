@@ -2127,8 +2127,10 @@ impl Engine {
                 {
                     return Err(refusal("crew.setting-in", show(activity)));
                 }
-                // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it.
-                if self.carries.get(&activity).is_some_and(Carry::lowering)
+                // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it;
+                // and (#7353) while its landing is judged, the load held.
+                if (self.carries.get(&activity).is_some_and(Carry::lowering)
+                    || self.probe_out(activity))
                     && self
                         .activities
                         .members(activity)
@@ -3352,7 +3354,23 @@ impl Engine {
             .activities
             .members(activity)
             .is_some_and(|m| m.len() == 1);
-        let Some(mut carry) = self.gone_down(c, tree, carry, here, why, w) else {
+        let kept = match self.gone_down(c, tree, carry, here, why, w) {
+            // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
+            // down as before when no body outside the crew is under it.
+            None if last && self.probe_out(activity) => match self.carries.remove(&activity) {
+                Some(k) if self.release_onto(c, &k, here.map(|h| h.0)).is_empty() => {
+                    self.kept.remove(&activity);
+                    Some(k)
+                }
+                Some(k) => {
+                    self.carries.insert(activity, k);
+                    None
+                }
+                None => None,
+            },
+            kept => kept,
+        };
+        let Some(mut carry) = kept else {
             // The last member going takes the crew's node with it: a load with no clear ground to come down on is left
             // where it is held, on the ground and out of the crew, unsupported.
             if last && let Some(mut carry) = self.carries.remove(&activity) {
@@ -6421,7 +6439,11 @@ impl Engine {
             return Ok(Judged::Clear);
         };
         let probes = self.probes.entry(activity).or_default();
-        probes.retain(|p| p.answer.as_ref().is_none_or(|(at, _)| now < at + PROBE_KEPT));
+        probes.retain(|p| {
+            p.answer
+                .as_ref()
+                .is_none_or(|(at, _)| now < at + PROBE_KEPT)
+        });
         if let Some(p) = probes.iter().find(|p| p.rest == h.rest) {
             return Ok(match &p.answer {
                 None => Judged::Pending,
@@ -6446,6 +6468,10 @@ impl Engine {
             ));
         }
         let effects: Vec<Effect> = copy.log.parts.drain(..).flatten().collect();
+        eprintln!(
+            "worldd: carry.landing-judged: {}'s landing is judged before it goes down",
+            show(carry.board)
+        );
         self.probes.entry(activity).or_default().push(Probe {
             rest: h.rest,
             answer: None,
@@ -6458,6 +6484,13 @@ impl Engine {
             holders: self.holders(activity),
         });
         Ok(Judged::Pending)
+    }
+
+    /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.
+    fn probe_out(&self, activity: Id) -> bool {
+        self.probes
+            .get(&activity)
+            .is_some_and(|p| p.iter().any(|x| x.answer.is_none()))
     }
 
     /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls, or

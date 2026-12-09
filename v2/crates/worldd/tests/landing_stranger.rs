@@ -960,13 +960,24 @@ fn a_set_down_that_would_cut_a_soul_off_is_refused_and_the_crew_walks_off() {
 }
 
 /// #7353: a restart while a landing is judged moves nothing and rests nothing. The set-down is sent and the world
-/// stopped before its answer is read; after the restart the crate is still held across the mouth, never at rest there,
+/// stopped once its landing is out to be judged, before its answer is read (it may have come back by then: either way
+/// nothing may rest); after the restart the crate is still held across the mouth, never at rest there,
 /// and the same set-down is refused again by the guard's rule.
 #[test]
 fn a_restart_while_a_landing_is_judged_rests_nothing() {
     let (mut c, crew, _, _) = pen("cut-off-restart");
     let stood = c.at(2);
     c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    // Its landing is out to be judged (said by name when it is sent), then the world stops.
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.landing-judged", 20);
+    assert!(
+        said.contains("judged"),
+        "the landing went out to be judged: {said}"
+    );
     c.restart();
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(
@@ -1015,5 +1026,35 @@ fn a_load_whose_every_landing_would_cut_a_soul_off_stays_held() {
     assert!(
         matches!(got.kind, 1 | 2),
         "the stranger's walk is answered: {got:?}"
+    );
+}
+
+/// #7353: both carriers leave at once with the ground below clear. The first leave's break-off sends its landing to be
+/// judged; the last carrier's leave waits for that answer (as for a lowering), never leaving the load hanging. Both
+/// leaves are answered and the crate comes down onto the ground.
+#[test]
+fn both_carriers_leaving_at_once_set_the_load_down() {
+    let mut c = Case::new("both-leave");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (_, _, held) = where_is(&c.w, c.nodes["crate"]);
+    c.hands[0].send_to("activity:leave", Some(crew), BTreeMap::new());
+    c.hands[1].send_to("activity:leave", Some(crew), BTreeMap::new());
+    for hand in [0, 1] {
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1, "carrier {hand}'s leave is answered: {got:?}");
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the crate never came down");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(
+        rest.y < held.y - 200_000,
+        "set down, not left where it was held: {rest:?}, held at {held:?}"
     );
 }
