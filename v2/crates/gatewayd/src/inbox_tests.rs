@@ -723,7 +723,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     replay.close(None).await.unwrap();
     drop(replay);
     // Reopen the durable store as a fresh process would; sending alone did not remove the item.
-    let restored = Runtime::open(scratch.join("kept"), profiles).unwrap();
+    let copy = runtime.settled_copy(&scratch.join("kept"), &scratch.join("kept-restarted"));
+    let restored = Runtime::open(copy, profiles).unwrap();
     let after = json::parse(&restored.frame(&gw, grant()).unwrap()).unwrap();
     assert_eq!(
         after

@@ -205,7 +205,11 @@ async fn main() {
             "{}.souls",
             token_path.file_name().unwrap_or_default().to_string_lossy()
         ));
-        match gatewayd::inbox::Runtime::open(PathBuf::from(path), profiles) {
+        // #7147: the folder is this gateway's alone; while another holds it (a restart that overlaps), it waits,
+        // before it listens, so no word said to an away Soul goes uncaptured or is discarded meanwhile.
+        match gatewayd::inbox::Runtime::open_when_free(PathBuf::from(path), profiles, &*gw.log)
+            .await
+        {
             Ok(runtime) => {
                 // The away bell (#5864) rings only endpoints an owner registers. `--bell-loopback` is for local
                 // tests: plain http to this machine's loopback. `--bell-grace-ms` is how long a word waits first.

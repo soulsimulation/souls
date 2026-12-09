@@ -212,11 +212,13 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
         "the key never leaves the gateway"
     );
     // It survives a restart.
-    let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+    let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted"));
+    let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
     assert_eq!(state(&reopened, &gw, grant), "registered");
     assert_eq!(off(&runtime, &gw, grant).get("bell"), Some(&Json::Null));
     assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
-    let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+    let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted-again"));
+    let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
     assert_eq!(
         bell_of(&reopened, &gw, grant),
         Json::Null,
@@ -344,7 +346,8 @@ async fn off_then_on_keeps_the_spent_budget() {
     }
     off(&runtime, &gw, grant);
     // Off, then on again, also across a restart: the four notices this hour still count.
-    let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+    let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted"));
+    let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
     reopened.bell_options(true, Duration::ZERO);
     let answered = register(&reopened, &gw, grant, &url);
     assert_eq!(
