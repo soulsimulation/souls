@@ -45,9 +45,9 @@ fn selects_body_slot(form: &Value, key: &str) -> bool {
     })
 }
 
-/// `seatsOnce` (worldd `seats_once`): the form's only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so a
-/// body already in the slot it takes is where it would be (#7193).
-pub(super) fn seats_once(form: Option<&Value>) -> bool {
+/// `seatsOnce` (worldd `seats_once`): the step by which the form takes one posture and keeps it, its only `sit`,
+/// `lie`, `rise` or `settle` step when that is a sit or a lie (#7193).
+fn seats_once(form: Option<&Value>) -> Option<&str> {
     let posture: Vec<&str> = form
         .and_then(|f| f.get("steps"))
         .and_then(Value::arr)
@@ -56,7 +56,26 @@ pub(super) fn seats_once(form: Option<&Value>) -> bool {
         .filter_map(|s| s.get("step").and_then(Value::str))
         .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
         .collect();
-    matches!(posture.as_slice(), ["sit" | "lie"])
+    match posture.as_slice() {
+        [one @ ("sit" | "lie")] => Some(one),
+        _ => None,
+    }
+}
+
+/// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
+/// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
+/// `lie` step, or a sit into a slot whose posture is `lie`, lays the body; it is held lying when its `posture` says so,
+/// or, with none, when the slot's own does.
+pub(super) fn held_as_asked(form: Option<&Value>, def: &Value, body: Option<&Value>) -> bool {
+    let (Some(step), Some(slot)) = (seats_once(form), def.get("posture").and_then(Value::str))
+    else {
+        return false;
+    };
+    let held = body
+        .and_then(|b| b.get("posture"))
+        .and_then(Value::str)
+        .unwrap_or(slot);
+    (step == "lie" || slot == "lie") == (held == "lie")
 }
 
 /// `chosenSlots`' body half: each body slot argument left out, the free one nearest the actor (from the slot's stand
@@ -101,9 +120,8 @@ fn chosen_slots(
             .unwrap_or(&[])
             .iter()
             .find(|(name, d)| {
-                seats_once(Some(form))
+                held_as_asked(Some(form), d, actor)
                     && d.get("admits").and_then(Value::str) == Some("body")
-                    && d.get("posture").and_then(Value::str).is_some()
                     && of
                         .and_then(Value::arr)
                         .is_none_or(|l| l.iter().any(|x| x.str() == Some(name.as_str())))

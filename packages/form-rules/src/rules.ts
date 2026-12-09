@@ -147,6 +147,9 @@ export type Node = {
   at_mm?: number[];
   /** Things resting loose in this node (on its ground or a surface), not in a slot or a hand. */
   loose?: string[];
+  /** A body held in a slot: the posture it holds it in, `sit` or `lie`, as the world holds it (its stance there,
+   *  #7272); left out, the slot's own posture. */
+  posture?: string;
   /** Pending timers this node owns (Engine v2 T6 rule 15): each named by the form it starts. */
   timers?: { id: string; form: string; due_us?: number }[];
 };
@@ -342,10 +345,11 @@ export function decide(input: Input): Verdict {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
-      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it
-      // (a sleep asked by a Soul lying in the bed, #7193): it is where it is.
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
+      // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
+      // #7272): it is where it is.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && typeof def.posture === 'string' && seatsOnce(form) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -779,11 +783,21 @@ export type WhoVerdict =
   | { verdict: 'unknown'; who: unknown; node: string; link: string; read: Read[] };
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
-/** Whether `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie, so
- *  a body already in the slot it takes is where it would be (worldd `seats_once`, #7193). */
-export function seatsOnce(form: Form | undefined): boolean {
+/** The step by which `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step, when that
+ *  is a sit or a lie (worldd `seats_once`, #7193); else null. */
+function seatsOnce(form: Form | undefined): string | null {
   const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
-  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
+ *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
+ *  step, or a sit into a slot whose posture is `lie`, lays the body; it is held lying when its `posture` says so, or,
+ *  with none, when the slot's own does. */
+export function heldAsAsked(form: Form | undefined, def: { posture?: string } | undefined, body: Node | undefined): boolean {
+  const step = seatsOnce(form);
+  if (step === null || typeof def?.posture !== 'string') return false;
+  return (step === 'lie' || def.posture === 'lie') === ((body?.posture ?? def.posture) === 'lie');
 }
 
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
@@ -816,7 +830,7 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
     const own = Object.keys(entry.slots ?? {}).find((name) => {
       const d = entry.slots![name], list = self.slots?.[name];
-      return seatsOnce(form) && d.admits === 'body' && typeof d.posture === 'string' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+      return heldAsAsked(form, d, actor) && d.admits === 'body' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
     });
     if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
