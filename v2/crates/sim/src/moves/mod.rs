@@ -423,6 +423,21 @@ impl Moves {
                 *w = Want::Named(hand);
             }
         }
+        // #7374: a move that goes round its contact holds it with the hand on the round's side, when that hand is free.
+        if let Some(round) = &mv.round
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+        {
+            let hand = match round.side {
+                replica::moves::Turn::Left => Side::Left.hand(),
+                replica::moves::Turn::Right => Side::Right.hand(),
+            };
+            if claims.family().resources.iter().any(|r| r.name == hand)
+                && claims.holder(&hand).is_none()
+                && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+            {
+                *w = Want::Named(hand);
+            }
+        }
         // #5608: a move that reaches with its hand (not aimed, not from a held point) takes the hand its content names
         // as its contact (a handshake's `hand_right`) when no running move holds it and it is one of `empty`; else, as
         // with none known empty (both hands full, [`Moves::start`]), the first free as before, then an empty one
