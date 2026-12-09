@@ -10,6 +10,7 @@ use replica::effects::{Actor, Header, schema_hash};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::intents::{Intent, Target};
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use sim::links::Doors;
 use sim::walk::town::Town;
@@ -25,29 +26,26 @@ fn name(s: &str) -> Name {
 fn id(n: u64) -> Id {
     Id::new(Scope([0x71; 16]), n).unwrap()
 }
-fn family(hands: bool) -> Family {
+fn family() -> Family {
     let r = |n: &str, class| Resource {
         name: name(n),
         class,
         slot: None,
     };
-    let mut resources = vec![
-        r("souls:leg-left", Class::Locomotion),
-        r("souls:leg-right", Class::Locomotion),
-    ];
-    if hands {
-        resources.push(Resource {
-            slot: Some(1),
-            ..r("souls:hand-left", Class::Manipulator)
-        });
-        resources.push(Resource {
-            slot: Some(2),
-            ..r("souls:hand-right", Class::Manipulator)
-        });
-    }
     Family {
         name: name("souls:humanoid"),
-        resources,
+        resources: vec![
+            r("souls:leg-left", Class::Locomotion),
+            r("souls:leg-right", Class::Locomotion),
+            Resource {
+                slot: Some(1),
+                ..r("souls:hand-left", Class::Manipulator)
+            },
+            Resource {
+                slot: Some(2),
+                ..r("souls:hand-right", Class::Manipulator)
+            },
+        ],
     }
 }
 
@@ -85,19 +83,22 @@ fn town() -> (Town, Id, Id) {
     )
 }
 
-/// A world with a leader (body 1, with hands) and a follower (body 2) standing where given, each on its node.
-fn world(leader: (bool, Vec3), follower: (bool, Vec3), hands: bool) -> (Bodies, Id, Id) {
-    let (town, ground, hall) = town();
-    let at = |on_hall: bool, p: Vec3, n: u64| {
+/// A world with a leader (body 1, today's walking size) and a follower (body 2, of `size`) standing where given, each
+/// on the hall's floor or the open ground.
+fn world(leader: (bool, Vec3), follower: (bool, Vec3), size: Size) -> (Bodies, Id, Id) {
+    let (mut town, ground, hall) = town();
+    town.prepare_classes([size]).unwrap();
+    let at = |on_hall: bool, p: Vec3, n: u64, size: Size| {
         let node = if on_hall { hall } else { ground };
-        town.surfaces[&node]
+        town.surfaces_for(size).unwrap()[&node]
             .place(id(n), Frame { node, slot: None }, p, Quat::IDENTITY)
             .unwrap()
     };
-    let (l, f) = (at(leader.0, leader.1, 1), at(follower.0, follower.1, 2));
+    let l = at(leader.0, leader.1, 1, Size::Standard);
+    let f = at(follower.0, follower.1, 2, size);
     let mut b = Bodies::new(town, TICK).unwrap();
-    b.add_body(family(true), l).unwrap();
-    b.add_body(family(hands), f).unwrap();
+    b.add_body(family(), l).unwrap();
+    b.add_body_built(family(), f, Build { size, ..Build::STANDARD }).unwrap();
     (b, ground, hall)
 }
 
@@ -176,7 +177,7 @@ fn ended(b: &Bodies) -> Option<String> {
 /// A gap under the walking clearance is refused by name, and nothing starts.
 #[test]
 fn a_gap_under_the_walking_clearance_is_refused() {
-    let (mut b, _, _) = world((false, Vec3::new(0, 0, 10 * M)), (false, Vec3::new(0, 0, 8 * M)), true);
+    let (mut b, _, _) = world((false, Vec3::new(0, 0, 10 * M)), (false, Vec3::new(0, 0, 8 * M)), Size::Standard);
     let near = BTreeMap::from([(1, Value::Uint(200_000))]);
     let r = worldd::orders::accept(&mut b, &follow(near), id(2), id(100), 0);
     assert_eq!(r.map_err(|r| r.name), Err("order-parameter-bad"));
@@ -190,7 +191,7 @@ fn a_gap_under_the_walking_clearance_is_refused() {
 /// stops, closes to the gap (1.2 m) and stands there.
 #[test]
 fn a_follower_catches_up_keeps_its_gap_over_turns_and_stops_with_its_leader() {
-    let (mut b, ground, _) = world((false, Vec3::new(0, 0, 10 * M)), (false, Vec3::new(0, 0, 3 * M)), true);
+    let (mut b, ground, _) = world((false, Vec3::new(0, 0, 10 * M)), (false, Vec3::new(0, 0, 3 * M)), Size::Standard);
     let mut walks = Walks::default();
     let (mut now, mut next) = (0, 1_000);
     worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
@@ -258,7 +259,7 @@ fn a_follower_catches_up_keeps_its_gap_over_turns_and_stops_with_its_leader() {
 /// 3 m of its leader, its order open and running, never having moved more than 0.2 m in a tick on one node.
 #[test]
 fn a_follower_goes_through_a_doorway_after_its_leader() {
-    let (mut b, _, hall) = world((false, Vec3::new(2 * M, 0, 36 * M)), (false, Vec3::new(2 * M, 0, 33 * M)), true);
+    let (mut b, _, hall) = world((false, Vec3::new(2 * M, 0, 36 * M)), (false, Vec3::new(2 * M, 0, 33 * M)), Size::Standard);
     let mut walks = Walks::default();
     let (mut now, mut next) = (0, 1_000);
     worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
@@ -296,12 +297,12 @@ fn a_follower_goes_through_a_doorway_after_its_leader() {
     assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
 }
 
-/// A way the follower cannot take. The leader is in the hall; the follower, outside, has no hands, and every door
-/// into the hall is shut. Its walk after the leader is refused or ends at a shut door: the follow ends by that
-/// reason, the follower stands where the walk left it, its legs free, while the leader walks on inside.
+/// A way the follower cannot take. The leader is in the hall; the follower, outside, is a giant (2.6 m across), and
+/// every doorway into the hall is narrower (2.4 m at most). Its walk after the leader is refused: the follow ends by
+/// that reason, the follower stands where it was, its legs free, while the leader walks on inside.
 #[test]
 fn a_follower_stops_by_name_at_a_way_it_cannot_take() {
-    let (mut b, _, hall) = world((true, Vec3::new(5 * M, 0, -14 * M)), (false, Vec3::new(2 * M, 0, 33 * M)), false);
+    let (mut b, _, hall) = world((true, Vec3::new(5 * M, 0, -14 * M)), (false, Vec3::new(2 * M, 0, 30 * M)), Size::Giant);
     let mut walks = Walks::default();
     let (mut now, mut next) = (0, 1_000);
     worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
@@ -309,16 +310,6 @@ fn a_follower_stops_by_name_at_a_way_it_cannot_take() {
     walk(&mut b, 11, hall, Vec3::new(5 * M, 0, -4 * M));
     while now < 60_000_000 && ended(&b).is_none() {
         tick(&mut b, &mut walks, &mut now, &mut next);
-        if now % 2_000_000 == 0 {
-            println!(
-                "DEBUG {} ms: follower {:?} moving {:?} paused {} open {}",
-                now / 1000,
-                at(&b, id(2)),
-                b.moving(id(2)),
-                b.orders.paused(id(2)),
-                b.orders.open(id(2)).is_some()
-            );
-        }
     }
     let why = ended(&b).expect("the follow ended");
     let stood = at(&b, id(2)).1;
