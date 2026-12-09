@@ -205,6 +205,14 @@ test('A1, A2: the box\'s message reaches a waiting agent within 2 s, twice; the 
     // is refused (the lamp is on already).
     const from = ada.states.length;
     assert.equal((await ask({ op: 'act', verb: 'r2:switch_on', target: LAMP, for: m.id })).ok, true);
+    if (k === 1) {
+      // soul 0.6 (souls#7290): an act refused before it ran leaves its message open; the box shows the refusal, and
+      // the agent's `ack --close` (or a later act --for it) closes it.
+      await waitFor(() => m.state === 'doing' && m.act?.phase === 'refused');
+      await sleep(300);
+      assert.equal(m.state, 'doing', 'still open after a refusal at its start');
+      assert.equal((await ask({ op: 'ack', id: m.id, reply: 'it is on already', close: 'failed' })).ok, true);
+    }
     await waitFor(() => m.state === 'done' || m.state === 'failed');
     shown.push(ada.states.slice(from).map((s) => s.split(' | ')[k]));
     assert.equal(m.state, k === 0 ? 'done' : 'failed');

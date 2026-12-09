@@ -1,7 +1,8 @@
 # The MCP endpoint on the new engine
 
 An app that takes only a URL (an MCP host, or a connector app) runs a Soul through `<origin>/w/<slug>/mcp`. The
-service behind it is `v2/client/src/mcp/server.mjs` (Engine v2 R21, #3334). Its tools, `eden_status`,
+service behind it is the client's `src/mcp/server.mjs` (Engine v2 R21, #3334), in production the pinned client
+release's (`v2/client/release.json`, #7361). Its tools, `eden_status`,
 `eden_look`, `eden_find`, `eden_act`, `eden_wait` and `eden_stop`, and since K31 (#6082) `eden_messages`
 (`pending`), `eden_reply` (`ack`) and `eden_news` (`news`), are R7's daemon requests and the home's news one to one.
 Each answers with exactly what the command `souls.mjs` prints for the same request; a second part of every answer
@@ -70,8 +71,8 @@ and `connector revoked`.
 ### Production (#6198)
 
 Each Engine v2 release puts the service in production (`v2/tools/ops/release/release.sh` `move`, its very last step,
-after the mailbox check: `mcp_move`): `mcp.tar` (`install.sh mcp`: the client's modules in the repository's layout,
-the daemon's library and the release's version) goes to `/usr/local/lib/souls/mcp`, its unit `souls-mcp.service`
+after the mailbox check: `mcp_move`): `mcp.tar` (`install.sh mcp`: the pinned client release, from the bundle's
+served set unpacked as it unpacks for a person (#7361), the daemon's library and the release's version) goes to `/usr/local/lib/souls/mcp`, its unit `souls-mcp.service`
 (`v2/tools/ops/units/`) is installed, it is restarted, and it must answer its card
 (`GET 127.0.0.1:7360/.well-known/mcp/server.json`, 200) within 30 s; then it is enabled at boot.
 

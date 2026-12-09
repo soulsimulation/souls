@@ -559,6 +559,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
+    /// through their frames, [`Controller::crossers`]).
+    crossing: BTreeSet<Id>,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
@@ -786,6 +789,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.crossing.remove(&body);
         let was = self
             .bodies
             .remove(&body)
@@ -1178,6 +1182,7 @@ impl Controller {
         s.track_activity = None;
         if across {
             self.near.remove_body(body);
+            self.crossing.insert(body);
         }
         Ok(())
     }
@@ -1573,6 +1578,12 @@ impl Controller {
         &self.near
     }
 
+    /// The bodies being carried across a link now, in id order (#6719): out of [`Controller::near`] while they cross,
+    /// each where the mover last left it in the frame it crosses in.
+    pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
+        self.crossing.iter().filter_map(|id| self.body(*id))
+    }
+
     /// The bodies as the mover last left them, in id order.
     pub fn bodies(&self) -> impl Iterator<Item = &Moved> {
         self.bodies.values().map(|s| &s.moved)
@@ -1928,6 +1939,13 @@ impl Controller {
                 .filter(|(_, put)| *put)
                 .map(|(s, _)| &s.moved),
         );
+        // Those whose crossing ended are back among the near.
+        let bodies = &self.bodies;
+        self.crossing.retain(|id| {
+            bodies
+                .get(id)
+                .is_some_and(|s| s.track.as_ref().is_some_and(|t| t.link.is_some()))
+        });
         out
     }
 }

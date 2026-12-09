@@ -784,6 +784,12 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   `{"change": "transfer", "field": "green", "from": "this", "into": "this", "into_field": "well_green", "amount":
   {"arg": "green"}}`. It is two `set`s on the one thing that still sum to zero; to move a field's whole value, ask for
   its `max` (it moves what is there).
+  The other end may instead be a **`timed` field**, or a field in a **finer unit of the same quantity** (grams into
+  milligrams, the only pair today), [#7264](https://github.com/soulsimulation/souls/issues/7264): a watering can's
+  `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
+  room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
+  times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
+  timed field is never a transfer's source.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/souls/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
@@ -830,7 +836,9 @@ not prove visible contact.
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
   starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
-  the role in its place and `while` holds, the world starts the act whenever the member does nothing else, ends it
+  the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
+  the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
+  holds, the world starts the act whenever the member does nothing else, ends it
   when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
   act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
   world does not have its parts run yet.

@@ -8,7 +8,7 @@
 // client's own `help start` give (never written here): pair (the test approves as the owner), look, find, one act,
 // and one message from the owner answered. Then words for an away Soul (#6535): the gateway runs with its kept inbox,
 // as every placed world's does, and a whisper to a Soul whose client is stopped reaches that client when it starts
-// again. Never this tree's client source (whose kept-words test, client/served/e2e/away-bell.test.mjs, no job runs).
+// again. Never an older copy of the client source.
 //
 // Run from v2/ after `cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked` (v2/tools/ci.sh's client
 // leg does it; WORLDD, GATEWAYD, DIRECTORYD and TESTWORLD name other builds). Fetching the release needs gh's sign-in
@@ -213,7 +213,8 @@ for (const r of [pin, ...pin.supported]) {
 
     // One act, the body's own, as the skill writes it.
     verb('act');
-    assert.match(skill, /`act wave`/, 'the served skill.md gives a body\'s act');
+    // 0.5 wrote `act wave`; 0.6 says a word alone is the body's act (`wave`).
+    assert.match(skill, /`act wave`|body's act \(`wave`\)/, 'the served skill.md gives a body\'s act');
     const act = await run(['act', 'wave', '--wait']);
     assert.equal(act.d?.phase, 'done', act.said);
 

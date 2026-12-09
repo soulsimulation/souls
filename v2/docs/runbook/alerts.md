@@ -319,32 +319,23 @@ worst seconds to the receipt, and the share of runs that woke the world. The las
 
 ### Making the test Soul (once, the owner)
 
-From any machine with Node 22.18 or later and `gh` signed in to this repository, in a checkout of it. The token goes
-from the client's home straight into the secret: it is never printed, and the folder is removed afterwards.
+One command on the owner's own computer does all of it but the approval. Run it in a checkout of this repository,
+with Node 22.18 or later and `gh` signed in with the admin right on the repository:
 
 ```bash
-CANARY_DIR=$(mktemp -d) && (cd "$CANARY_DIR" && curl -fsSO https://soul.game/w/release-probe/eden.mjs \
-  && curl -fsSO https://soul.game/w/release-probe/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 \
-  && node eden.mjs pair https://soul.game/w/release-probe/ --name Canary)
+v2/tools/ops/watch/canary-soul.sh
 ```
 
-It prints a request code. On the directory machine, approve it as an operator test Soul ([test-souls.md](test-souls.md)):
+It fetches the released client from `release-probe` into a new private folder and checks its `.sha256`, asks the
+ordinary pairing for a new Soul named Canary, and prints one line to paste on the production machine. That line
+approves the request as an operator test Soul ([test-souls.md](test-souls.md)) at the directory's loopback address,
+which it reads from `/etc/souls/directory.args`. Operator approval is refused anywhere but that address
+(`operator.direct-only`), so this step needs a shell on that machine. Back on the owner's computer the script waits
+(up to 15 minutes), starts the Soul, checks it stands in the world and waves once (`"phase":"done"`), and ends it. It
+then puts the Soul's home files into `CANARY_SOUL` (`canary.mjs --pack` piped into `gh secret set`, never printed). It
+asks for the Discord webhook for `WATCH_DISCORD_WEBHOOK` (read without echo; Enter skips it), removes the folder and
+starts one run of `watch.yml`. That run's `canary` job prints one line with `"ok":true`.
 
-```bash
-node v2/tools/ops/test-soul approve release-probe <code> --directory "$DIRECTORY_ORIGIN"
-```
-
-Back on the first machine: start it, see it stand in the world and wave once, end it, and make the secret.
-
-```bash
-(cd "$CANARY_DIR" && node eden.mjs start && sleep 5 && node eden.mjs status | grep -o '"in_world":[a-z]*' \
-  && node eden.mjs act wave --wait | grep -o '"phase":"[a-z]*"' && node eden.mjs quit)
-node v2/tools/ops/watch/canary.mjs --pack "$CANARY_DIR/.souls" | gh secret set CANARY_SOUL --repo soulsimulation/souls
-rm -rf "$CANARY_DIR"
-gh workflow run watch.yml --ref main
-```
-
-Expected: `"in_world":true`, then `"phase":"done"`; the dispatched run's `canary` job prints one line with `"ok":true`.
 Its messages go where the watcher's go: the Discord channel when `WATCH_DISCORD_WEBHOOK` is set, else the issue
 `Souls watcher`. Without `CANARY_SOUL` it prints `canary: not configured` and ends green. `--pack` refuses to print to a terminal. To retire the Soul:
 `node v2/tools/ops/test-soul retire <soul> --directory "$DIRECTORY_ORIGIN"` and `gh secret delete CANARY_SOUL`.

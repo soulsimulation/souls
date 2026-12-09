@@ -73,7 +73,7 @@ async function until(f, ms, every = 250) {
  */
 export async function run({ dir, idleMs = 120_000, makeHarness = null, log = console.log }) {
   const { startWorld, stopWorld } = await import('../../playtest/arena/new-engine/world.mjs');
-  const { pairSeat, seatClient } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient, REPLICA_PKG } = await import('../../playtest/arena/new-engine/seat.mjs');
   const CLI = (await seatClient()).cli;
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   makeHarness ??= (await import('./script.mjs')).makeHarness;
@@ -86,7 +86,7 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     const wren = await pairSeat({ world, dir: join(dir, 'seats'), label: 'wren', name: 'Wren' });
     const otto = await pairSeat({ world, dir: join(dir, 'seats'), label: 'otto', name: 'Otto' });
     seats.push(wren, otto);
-    for (const s of seats) Object.assign(s, { cliPath: CLI, env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: s.home, SOULS_REPLICA_PKG: process.env.SOULS_REPLICA_PKG ?? join(resolve(CLI, '../../../..'), 'target/wasm-load/pkg'), BRAIN_MODE: 'fake' } });
+    for (const s of seats) Object.assign(s, { cliPath: CLI, env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: s.home, SOULS_REPLICA_PKG: REPLICA_PKG, BRAIN_MODE: 'fake' } });
     const wrenBody = (await wren.join()).body, ottoBody = (await otto.join()).body;
     log(`world up; Wren ${wrenBody ? 'joined' : 'has no body'}, Otto ${ottoBody ? 'joined' : 'has no body'}`);
 
@@ -208,25 +208,30 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     // the rule has no cooldown (`every` 0s), so each of Otto's own acts ending is one firing.
     const onOtto = (words, o) => command(otto, [...words, '--soul', otto.soul], o);
     await onOtto(['listening', 'yes']);
-    const rule9 = (await onOtto(['wake', 'add', JSON.stringify({ when: { event: 'client:act-ended' }, why: 'kit check 9: my act ended', every: '0s' })])).lines.at(-1);
-    const delivered9 = [], held9 = [];
+    // souls#7394: added as the client teaches it since 0.6.0 (`rule`; `wake add` is answered `moved`), its cooldown none.
+    const rule9 = (await onOtto(['rule', 'add', 'act-ended', 'wake', 'kit check 9: my act ended', '--every', '0s'])).lines.at(-1);
+    const delivered9 = [], held9 = [], refused9 = [];
     for (let k = 1; k <= 6 && rule9?.ok !== false; k++) {
-      await onOtto(['act', 'life:wave']);
+      // souls#7394: an act refused ends nothing, so fires nothing; the row says so rather than counting it as held
+      if ((await onOtto(['act', 'wave'])).lines.at(-1)?.ok === false) refused9.push(k);
       const r = await onOtto(['next', '--within', '15s']);
       (r.lines.some((l) => l.kind === 'wake') ? delivered9 : held9).push(k);
+      // souls#7394: the turn serves what it was handed, as a harness does: a command takes it. Untaken, `next` hands it
+      // again (`again`) before anything newer, and the owner's message below waited behind the last act's end.
+      if (r.lines.length) await onOtto(['look']);
     }
     const m9 = await send('kit check 9: the owner writes', otto, 'otto');
     const r9 = await onOtto(['next', '--within', '30s']);
     const handed9 = r9.lines.some((l) => l.kind === 'mail' && l.id === m9.id) ? Date.now() - m9.at : null;
     await onOtto(['ack', m9.id, 'kit: seen', '--close', 'done']);
-    rows.push({ step: '9 wake budget', pass: delivered9.length === 4 && held9.join() === '5,6' && handed9 !== null && handed9 <= 30_000, startS: secs(handed9),
-      note: rule9?.ok === false ? `rule refused (${rule9.code})` : `firings delivered: ${delivered9.join(', ') || 'none'}; waited: ${held9.join(', ') || 'none'}; the owner's message ${handed9 === null ? 'not handed' : 'handed'}` });
+    rows.push({ step: '9 wake budget', pass: refused9.length === 0 && delivered9.length === 4 && held9.join() === '5,6' && handed9 !== null && handed9 <= 30_000, startS: secs(handed9),
+      note: rule9?.ok === false ? `rule refused (${rule9.code})` : `firings delivered: ${delivered9.join(', ') || 'none'}; waited: ${held9.join(', ') || 'none'}${refused9.length ? `; acts refused: ${refused9.join(', ')}` : ''}; the owner's message ${handed9 === null ? 'not handed' : 'handed'}` });
 
     // 10. `next` run 100 times while one open message is served.
     const m10 = await send('kit check 10: walk somewhere');
     const first10 = await until(async () => { const r = await next(['--now']); return r.lines.some((l) => l.id === m10.id) ? r : null; }, 30_000, 200);
     const far = ((await command(wren, ['find', 'bench', '--soul', wren.soul])).lines.at(-1)?.found ?? []).find((r) => r.id)?.id;
-    const served = await command(wren, ['act', far ? `walk:${far}` : 'life:wave', '--for', m10.id, '--soul', wren.soul]);
+    const served = await command(wren, ['act', far ? `walk:${far}` : 'wave', '--for', m10.id, '--soul', wren.soul]);
     let printed10 = first10 ? 1 : 0, runs = 0;
     for (; runs < 100; runs++) printed10 += (await next(['--now'])).lines.filter((l) => l.kind === 'mail' && l.id === m10.id).length;
     rows.push({ step: '10 loop', pass: printed10 === 1, note: `${runs} runs; printed ${printed10}; served ${served.lines.at(-1)?.ok === false ? `refused (${served.lines.at(-1)?.code})` : 'by an act'}` });
