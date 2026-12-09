@@ -252,7 +252,8 @@ standing reach above its feet. No carrier is exempt, at any step:
   why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
   own line at its pace, over ground it can stand on, so it is where its hold is all the way. A set-in that moves the
-  part less than 50 mm on the plan moves nobody but those walked to their places. Beyond that a side carrier walks with the part where the straight way
+  part less than 50 mm on the plan moves nobody but those walked to their places, and one a few centimetres out of reach
+  where it ends, who steps toward its hold, else is refused by name. Beyond that a side carrier walks with the part where the straight way
   beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
   both ends of the track, else they walk with it. A carrier who can neither stand within reach nor walk beside the part
   refuses the put by the same name before anyone moves. While the set-in runs, a carrier who moves out of reach stops

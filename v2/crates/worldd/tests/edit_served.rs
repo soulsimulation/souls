@@ -3704,7 +3704,7 @@ fn yard_world(d: &Path) -> (String, BTreeMap<String, u64>) {
 }
 
 /// [`yard_world`] on ground raised `raise_mm` everywhere: the open ground's terrain is flat tiles at that height
-/// (as import-eden reads Eden's), and every thing at the world's root stands on it.
+/// (as import-eden reads Eden's; at 0, the yard's own), and every thing at the world's root stands on it.
 fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -3824,7 +3824,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         }
     }
     if raise_mm != 0 {
-        let num = |v: i64| json::Value::Int(i128::from(v));
         for (k, v) in top.iter_mut() {
             if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
                 for t in a.iter_mut() {
@@ -3843,6 +3842,12 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
                 }
             }
         }
+    }
+    // #7128: the yard always has its terrain, flat at 0 unless raised. A world with no terrain has open ground only over
+    // the squares its things' boxes span: a crew taking frame A at that edge took the ground from under the yard, now
+    // that its take and its lift are written with the walkers' maps.
+    {
+        let num = |v: i64| json::Value::Int(i128::from(v));
         // Tiles 64 m a side, one cell each, flat at `raise_mm`: heights are four little-endian i32 mm, classes a byte.
         let mut bytes = Vec::new();
         for _ in 0..4 {
@@ -5431,13 +5436,6 @@ fn body_at(w: &Seeded, body: Id) -> Vec3 {
     last_row_in(&logged_all(w), body).expect("a body row").0
 }
 
-/// The old reader of [`body_at`], kept to show what it missed (#5620): `body`'s last row among the log's entries with
-/// effects only ([`logged`]), with its tick. A walk's last rows can sit in entries with none, so it can be short of
-/// where the body rests.
-fn body_at_last_effect(w: &Seeded, body: Id) -> (Vec3, u64) {
-    last_row_in(&logged(w), body).expect("a body row")
-}
-
 /// `body`'s last body row in `parts`: its place and the tick of the part that holds it.
 fn last_row_in(parts: &[replica::effects::Part], body: Id) -> Option<(Vec3, u64)> {
     let mut at = None;
@@ -6805,8 +6803,61 @@ struct StandCrew {
     slots: BTreeMap<String, u64>,
 }
 
-fn stand_crew(tag: &str) -> StandCrew {
-    stand_crew_in(tag, 2, None)
+/// A post 20 mm square and 1 m high, a kind of this test's own (not a rack's): what holds a crew's back up (#7128).
+const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+  "geometry": {"bounds_mm": [20, 1000, 20], "solids_mm": [[0, 0, 10, 10, 0, 0, 1000]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// #7128: [`stand_crew_in`] with a post ([`POST`]) in the back's way east: just west of frame A's west column, so the
+/// frame never comes to it, and 0.12 m to the frame's outer side, clear of the frame as it is lifted. North of the
+/// back's line is frame B's column. A take is on the walkers' map now, so frame A's old place no longer holds the back
+/// up (before, its stale box did, named as the stand); the post does. The crew and the post.
+fn stand_crew_held(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> (StandCrew, Id) {
+    let mut post = None;
+    let c = stand_crew_by(
+        tag,
+        souls,
+        bay_at,
+        &|d| std::fs::write(d.join("yard_post.json"), POST).unwrap(),
+        &mut |edit, y| {
+            post = Some(
+                edit(vec![on_ground(
+                    y.w,
+                    y.rules,
+                    "yard:post",
+                    (47_380_000, -24_270_000),
+                )])[&1],
+            );
+            None
+        },
+    );
+    (c, post.unwrap())
+}
+
+/// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
+fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
 }
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
@@ -6841,10 +6892,36 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
-    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+    stand_crew_env(tag, souls, bay_at, entries, build, &[], false)
 }
 
-/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+/// The one preset of the Small class a world offers when its crew is small ([`stand_crew_env`]): a body of a Small
+/// class's radius and a standard height, so it reaches a frame's grips as a standard body does.
+const SMALL: &str = "small";
+
+/// The Soul of `hand`, standing, puts on the world's Small body ([`SMALL`]), asked again while its last change is stale.
+fn wear_small(hand: &mut Hand) {
+    let words = BTreeMap::from([(
+        worldd::words::WORDS,
+        Value::Bytes(SMALL.as_bytes().to_vec()),
+    )]);
+    let worn = (0..10)
+        .map(|_| {
+            hand.send_to(
+                skills::wear::VERB,
+                None,
+                BTreeMap::from([(1, Value::Map(words.clone()))]),
+            );
+            socket_end(&mut hand.s)
+        })
+        .find(|got| got.reason != "body-change-stale")
+        .unwrap();
+    assert_eq!(worn.kind, 1, "SETUP: in a small body: {worn:?}");
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). With `small`, the crew's two put
+/// on a body of the Small class ([`SMALL`]) at the frame's edges, before the crew is made (#7221): a walker stops at
+/// its own class's cut, inside the standard body's cut a put judges, so such a crew can take a part short.
 fn stand_crew_env(
     tag: &str,
     souls: u64,
@@ -6852,11 +6929,23 @@ fn stand_crew_env(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
     envs: &[(&str, &str)],
+    small: bool,
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
+    if small {
+        // A catalogue of the one preset (the world prepares its class's ground at its start).
+        std::fs::write(
+            w.dir.join("bodies.json"),
+            format!(
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
+                "53".repeat(32)
+            ),
+        )
+        .unwrap();
+    }
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -6966,6 +7055,9 @@ fn stand_crew_env(
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
     assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
+    for hand in hands.iter_mut().take(2).filter(|_| small) {
+        wear_small(hand);
+    }
     let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
     let got = hands[0].act(
         "activity:offer",
@@ -7051,15 +7143,18 @@ impl StandCrew {
 
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
 /// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
-/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place runs through the
-/// stand (1.42 m long, 0.3 m high), so it is held against the stand's west face. Half a metre off its place the walk
-/// stops, refused `souls:crew-held-up` naming the back and the stand, and the crew keeps holding the frame (before,
+/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place is shut by a post
+/// and frame B's column in the stand, so it is held. Half a metre off its place the walk stops, refused
+/// `souls:crew-held-up` naming the back and the stand or the post, and the crew keeps holding the frame (before,
 /// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
 /// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
 /// back within 0.3 m of its span from the end of the step aside on.
 #[test]
-fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
-    let mut c = stand_crew("e311st");
+fn a_crew_held_up_by_a_post_and_a_column_keeps_holding_and_goes_on_from_a_step_aside() {
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand: a take
+    // is on the walkers' map now, so that place no longer holds anyone up. The post and frame B's column in the stand
+    // hold it together, so the refusal may name either.
+    let (mut c, post) = stand_crew_held("e311st", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
@@ -7084,10 +7179,15 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     // Held up within a second of world time: 20 ticks of 50 ms, each with a row for the front.
     assert!(ticks.len() <= 40, "held up at once: {} rows", ticks.len());
     let who = replica::world_model::show(c.bb);
-    let stand = replica::world_model::show(c.stand);
+    let (stand, post) = (
+        replica::world_model::show(c.stand),
+        replica::world_model::show(post),
+    );
     assert!(
-        end.detail.starts_with(&who) && end.detail.contains(&format!("in its way: {stand}")),
-        "the refusal names the back ({who}) and the stand: {}",
+        end.detail.starts_with(&who)
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {post}"))),
+        "the refusal names the back ({who}) and the stand or the post: {}",
         end.detail
     );
     let most = ticks
@@ -7130,14 +7230,17 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     );
 }
 
-/// #5441: the same crew held up by the stand, its front's walk sent again and again into it: each walk is held up
+/// #5441: the same crew held up by the post and frame B's column, its front's walk sent again and again: each walk is held up
 /// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is 1 m off its span and
 /// the carry breaks off `souls:carriers-apart` (the backstop), the frame set down. The refusal names the back, how far
-/// off its place, the stand in its way, where the frame was set down and the next step; the `souls:carry-set-down`
-/// says the back (field 4), how far (5) and the stand (6).
+/// off its place, the stand or the post in its way, where the frame was set down and the next step; the
+/// `souls:carry-set-down` says the back (field 4), how far (5) and the stand or the post (6).
 #[test]
-fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
-    let mut c = stand_crew("e311ap");
+fn a_crew_pushed_on_past_a_hold_up_breaks_off_naming_the_back_and_the_stand_or_the_post() {
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand, which a
+    // take now clears from the walkers' map. The refusal and the set-down (field 6) name the stand or the post, which
+    // hold it together.
+    let (mut c, post) = stand_crew_held("e311ap", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let mut ends = Vec::new();
@@ -7162,20 +7265,22 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
             .all(|e| e.reason == "souls:crew-held-up"),
         "held up till then: {ends:?}"
     );
-    let (who, stand) = (
+    let (who, stand, by) = (
         replica::world_model::show(c.bb),
         replica::world_model::show(c.stand),
+        replica::world_model::show(post),
     );
     assert!(
         end.detail.starts_with(&who)
-            && end.detail.contains(&format!("in its way: {stand}"))
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {by}")))
             && end.detail.contains("set down at ")
             && end.detail.contains(&format!(
                 "next: part take {} {}",
                 replica::world_model::show(c.crew),
                 replica::world_model::show(c.fa)
             )),
-        "the refusal names the back, the stand, the set-down and the next step: {}",
+        "the refusal names the back, the stand or the post, the set-down and the next step: {}",
         end.detail
     );
     let downs = c.set_downs();
@@ -7185,13 +7290,19 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
         other => panic!("field 5: {other:?}"),
     };
     assert_eq!(
-        (downs[0].get(&3), downs[0].get(&4), downs[0].get(&6)),
+        (downs[0].get(&3), downs[0].get(&4)),
         (
             Some(&Value::Text(Name::new("souls:carriers-apart").unwrap())),
             Some(&c.bb.to_value()),
-            Some(&c.stand.to_value())
         ),
         "{:?}",
+        downs[0]
+    );
+    assert!(
+        [c.stand.to_value(), post.to_value()]
+            .iter()
+            .any(|v| downs[0].get(&6) == Some(v)),
+        "field 6 names the stand or the post: {:?}",
         downs[0]
     );
     assert!(over > 1_000_000, "over 1 m off its span: {over} µm");

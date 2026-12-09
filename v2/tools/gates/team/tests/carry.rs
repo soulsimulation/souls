@@ -271,24 +271,25 @@ fn humanoid() -> Family {
 fn town() -> (Town, Id) {
     let w = testworld::generate(1, 0).expect("the test world");
     let Import {
-        tree, rules, nodes, ..
+        tree,
+        mut rules,
+        nodes,
+        ..
     } = import_eden::load(&w.text).expect("the test world loads");
-    let v = Value::Map(BTreeMap::from([
-        (
-            1,
-            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/c1-town/1").to_bytes()),
-        ),
-        (2, Value::Bytes(schema_hash().to_bytes())),
-        (3, Value::Bytes(nodes["world"].scope().0.to_vec())),
-        (4, nodes["world"].to_value()),
-        (5, Value::Uint(0)),
-        (6, Value::Array(Vec::new())),
-        (7, Value::Array(Vec::new())),
-    ]));
-    let header = Header::read(&encode(&v).unwrap()).unwrap();
+    // #7128: the town takes the crews' lifts and landings the world writes to it, so it has the world's header and
+    // kinds, and its ground admits what the world's does (its activities).
+    let world_rules = tree_rules();
+    let admits = world_rules.kinds[&full(GROUND)].children.clone();
+    for (name, kind) in &mut rules.kinds {
+        if name.starts_with(&format!("{GROUND}@")) {
+            kind.children.extend(admits.iter().cloned());
+        }
+    }
+    rules.kinds.extend(world_rules.kinds);
     let next = tree.to_state().next;
     let ground = nodes["ground"];
-    let town = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
+    let doors = Doors::new(header(id(100)), rules, next);
+    let town = Town::new(tree, ground, doors).expect("the town");
     (town, ground)
 }
 
@@ -477,6 +478,19 @@ fn world_of(souls: u64) -> Replica {
                 .collect(),
         )])
     };
+    // #7128: two posts at far corners of the open ground. A world with no terrain has open ground only over the
+    // squares its things' boxes span: without them, lifting a load that alone spans a square takes that square from
+    // the walkers' map, now that the lift is written to it, and the carry's way there has no ground.
+    for (post, at) in [
+        (id(90), Vec3::new(-64 * M, 0, 0)),
+        (id(91), Vec3::new(0, 0, 64 * M)),
+    ] {
+        let (parent, mut c) = create(post, WALL, g, at);
+        if let Change::Create { fields, .. } = &mut c {
+            fields.insert(F_SOLIDS, solid(50_000));
+        }
+        changes.push((parent, c));
+    }
     for (n, (at, hz)) in walls().into_iter().enumerate() {
         let (parent, mut c) = create(wall(n as u64 + 1), WALL, g, at);
         if let Change::Create { fields, .. } = &mut c {

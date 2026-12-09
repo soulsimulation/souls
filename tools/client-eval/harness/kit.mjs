@@ -73,7 +73,8 @@ async function until(f, ms, every = 250) {
  */
 export async function run({ dir, idleMs = 120_000, makeHarness = null, log = console.log }) {
   const { startWorld, stopWorld } = await import('../../playtest/arena/new-engine/world.mjs');
-  const { pairSeat, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const CLI = (await seatClient()).cli;
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   makeHarness ??= (await import('./script.mjs')).makeHarness;
   dir = resolve(dir);
