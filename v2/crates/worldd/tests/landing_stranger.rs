@@ -427,7 +427,8 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
         }
         // Held: nothing came down through the stranger, and the world says why it waits.
         None => assert!(
-            said.iter().any(|n| n.contains("waiting") || n.contains("blocked")),
+            said.iter()
+                .any(|n| n.contains("waiting") || n.contains("blocked")),
             "the load is held over the stranger without a word: said {said:?}"
         ),
     }
