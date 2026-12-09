@@ -1620,6 +1620,9 @@ struct Clock {
     defined_seen: Vec<String>,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
     serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
+    /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
+    /// or its undo is withdrawn ([`Engine::withdraw`]).
+    defined_kinds: BTreeSet<Name>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
@@ -3026,6 +3029,45 @@ impl Clock {
             }
         } else {
             acts::Args::default()
+        };
+        // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        let set_down = match &taken {
+            Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
+                a.candidates.first().and_then(|c| {
+                    self.forms
+                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
+                })
+            }
+            _ => None,
+        };
+        let taken = match (set_down, taken) {
+            (None, taken) => taken,
+            (Some(Err(reason)), _) => {
+                let a = self.refusal(actor, sequence, reason);
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok(_)), _) if self.edits.is_none() => {
+                let a = self.refusal(actor, sequence, "setdown-off");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
+                Taken::SetDown(crate::setdown::Ask {
+                    id,
+                    soul: match intent.actor {
+                        Actor::Soul(s) => s,
+                        _ => a.body,
+                    },
+                    body: a.body,
+                    thing,
+                    word,
+                    anchor,
+                    facing: replica::kinds::place::Facing::AsItWas,
+                    planned: self.replica.version(),
+                    at: now,
+                })
+            }
+            (Some(Ok(_)), taken) => taken,
         };
         if unnamed {
             let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
@@ -5250,8 +5292,10 @@ impl Clock {
     /// entries' ([`crate::activity_kinds`]), when the definitions at the root changed: the engine takes each new one,
     /// with its role parts, and its pin is defined at the next tick as an added kind's is ([`Clock::put_kinds`]), where
     /// the served activities are written again, so the gateway hands them out with the entries. A changed definition
-    /// is a new revision with an activity of its own; a kind's newest is the one served. An undone definition's
-    /// activity stays known to the engine until the world starts again (its things may hold it); it is no longer served.
+    /// is a new revision with an activity of its own; a kind's newest is the one served, and every revision's is known
+    /// (an activity started under an older one runs on, and after a restart). An undone definition's activity is
+    /// withdrawn at once (#7320): no new one is made, and each live one ends, its members let go as a leave does
+    /// ([`Engine::withdraw`]); its definition and pin keep their bytes.
     fn define_activities(&mut self) {
         let tree = self.replica.tree();
         let root = tree.root();
@@ -5269,10 +5313,25 @@ impl Clock {
         self.defined_seen = fulls;
         let definitions = crate::activity_kinds::definitions(tree);
         let made = crate::activity_kinds::of_definitions(&definitions);
+        let every = crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(tree));
         let Some(e) = self.engine.as_mut() else {
             return;
         };
-        let new = e.add_activities(tree, &definitions, made.clone(), import_eden::GROUND);
+        let new = e.add_activities(tree, &definitions, every.clone(), import_eden::GROUND);
+        let names: BTreeSet<Name> = every.iter().map(|a| a.name.clone()).collect();
+        let withdrawn: Vec<Name> = self.defined_kinds.difference(&names).cloned().collect();
+        if !withdrawn.is_empty() {
+            e.withdraw(&withdrawn);
+            println!(
+                "activities withdrawn from the world: {}",
+                withdrawn
+                    .iter()
+                    .map(|a| replica::world_model::plain(a.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        self.defined_kinds = names;
         let header = self.replica.header();
         let pins: Vec<Name> = new
             .iter()
@@ -5299,6 +5358,7 @@ impl Clock {
         let kinds: Vec<replica::activity::ActivityKind> = e
             .activity_kinds()
             .into_iter()
+            .filter(|k| e.knows(&k.name))
             .filter(|k| {
                 made.iter().any(|m| m.name == k.name)
                     || !replica::world_model::plain(k.name.as_str())
@@ -7198,6 +7258,7 @@ impl Clock {
             self.presence.extend(words);
         }
         self.take_presence(now);
+        self.take_withdrawn(now);
         at[2] = mark();
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
@@ -7531,6 +7592,8 @@ impl Clock {
             && self.scheduled_inputs.is_empty()
             // #5378: a Soul away is freed on time, never after a sleep that forgot it (at most two minutes awake).
             && self.away.next_due().is_none()
+            // #7320: a withdrawn kind's live activity is let go before the world sleeps.
+            && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
@@ -7539,6 +7602,17 @@ impl Clock {
     /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only, all on one copy
     /// of the tree); one holding a part alone is asked again when its crew changes ([`Engine::kept_changed`]), one
     /// refused for a passing reason (a part on its way up) shortly ([`crate::away::AGAIN`]).
+    /// #7320: each live activity of a kind withdrawn at a commit ends, its members let go as their leaves would
+    /// ([`Engine::withdraw_members`]).
+    fn take_withdrawn(&mut self, now: Micros) {
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+            return;
+        };
+        if e.withdrawing() {
+            e.withdraw_members(self.replica.tree(), &mut b.runner.controller, now);
+        }
+    }
+
     fn take_presence(&mut self, now: Micros) {
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
@@ -8659,6 +8733,13 @@ pub fn start<S: Storage + 'static>(
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
     let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7320: the activity kinds the world's definitions make at the start, every revision's: one an undo takes away
+    // is withdrawn.
+    let defined_kinds: BTreeSet<Name> =
+        crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(world.tree()))
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
     // #7309: and the parts of the roles a creator defined, as a start's entries' (the clock adds later ones).
     role_parts.extend(crate::parts::Parts::read(
         &replica::rules::json::Value::Obj(crate::activity_kinds::definitions(world.tree())),
@@ -8979,6 +9060,7 @@ pub fn start<S: Storage + 'static>(
         served_from: String::new(),
         defined_seen: Vec::new(),
         serve_again: None,
+        defined_kinds,
         family_put: false,
         point_put: false,
         tick_us,

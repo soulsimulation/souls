@@ -7596,9 +7596,9 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
 }
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A
-/// raises a rack frame into the bay's `upright_a`; 4 s later crew B, in the same square of the ground 7 m west, raises
-/// a 12 ft frame on the open ground: B's lifter is on its walking track (9 s at the raise's pace), then on its stance
-/// walk, all through A's end, so the walkers' maps A's seating was prepared with go stale every time it is tried. A waits and is seated in its slot, held,
+/// raises a rack frame into the bay's `upright_a`; once the world says A's raise has begun, crew B, in the same square
+/// of the ground 7 m west, raises a 12 ft frame on the open ground: B's lifter is on its walking track (9 s at the
+/// raise's pace), then on its stance walk, all through A's end, so the walkers' maps A's seating was prepared with go stale every time it is tried. A waits and is seated in its slot, held,
 /// and no word of crew A says it was turned back (`souls:raise-refused`).
 #[test]
 fn a_raise_into_a_slot_waits_out_another_crews_walk_and_is_never_turned_back() {
@@ -7757,24 +7757,16 @@ fn raise_beside_a_walking_crew(busy: bool) {
     );
     println!("frame A raised into upright_a: {got:?}");
     assert_eq!(got.kind, 1, "the raise begins: {got:?}");
-    // The long frame 4 s later, on the open ground: its lifter walks beside it for 9 s, past A's end.
-    std::thread::sleep(Duration::from_secs(4));
-    let got = hands[2].act(
-        "part:raise",
-        crew_b,
-        BTreeMap::from([(1, frame_b.to_value())]),
-    );
-    println!("the 12 ft frame raised: {got:?}");
-    assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let words = |crew: Id| -> Vec<String> {
         logged(&w)
             .iter()
             .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| ev.fields.get(&1) == Some(&crew.to_value()))
-            .map(|ev| {
+            .flat_map(|e| e.events.iter().flatten().map(move |ev| (e.envelope.at, ev)))
+            .filter(|(_, ev)| ev.fields.get(&1) == Some(&crew.to_value()))
+            .map(|(at, ev)| {
+                // Each word with its world time, µs, last: the order the test waits on is the world's.
                 format!(
-                    "{} {:?} {:?}",
+                    "{} {:?} {:?} @{at}",
                     ev.name.as_str(),
                     ev.fields.get(&3),
                     ev.fields.get(&6)
@@ -7782,6 +7774,43 @@ fn raise_beside_a_walking_crew(busy: bool) {
             })
             .collect()
     };
+    // The long frame 4 s of world time after the world says A's raise has begun (its track, `souls:carry-track`
+    // `souls:raise`), on the open ground: its lifter walks beside it for 9 s, then on its stance walk, past A's end. A's
+    // seating is tried about 7 s into its raise and waits 3 s here, so B's walk spans it with seconds to spare on both
+    // sides. World time, read from the log, not the test's clock: under load the two drift apart (#7404).
+    let raise_began = |said: &[String]| {
+        said.iter()
+            .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raise\""))
+            .and_then(|s| s.rsplit_once(" @"))
+            .map(|(_, at)| at.parse::<i64>().unwrap())
+    };
+    let world_now = || {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(0)
+    };
+    let waited = std::time::Instant::now();
+    loop {
+        if raise_began(&words(crew)).is_some_and(|at| world_now() >= at + 4_000_000) {
+            break;
+        }
+        assert!(
+            waited.elapsed() < Duration::from_secs(60),
+            "A's raise never began, or the world's clock stood still: {:?}",
+            words(crew)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let got = hands[2].act(
+        "part:raise",
+        crew_b,
+        BTreeMap::from([(1, frame_b.to_value())]),
+    );
+    println!("the 12 ft frame raised: {got:?}");
+    assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let grips_of = |crew: Id| {
         logged(&w)
             .iter()
@@ -7839,18 +7868,24 @@ fn raise_beside_a_walking_crew(busy: bool) {
             "never turned back: {said:?}"
         );
         assert_ne!(where_is(&w, frame).0, Some(bay), "not seated yet");
-        // Once crew B is still (its raise and its holders' stance walk over), A's lifter asks again.
-        let bodies = [body_of(&w, w.souls[2]), body_of(&w, w.souls[3])];
+        // Once crew B is still (its raise and its holders' stance walk over), A's lifter asks again. Still is the world's
+        // word: B holds its frame, and after it said so it said `souls:activity-ready`, which a crew says only once each
+        // of its holders stands where the next step takes it from, none walking (`Engine::ready_check`).
         let t1 = std::time::Instant::now();
-        let mut last = bodies.map(|b| body_at(&w, b));
         loop {
-            std::thread::sleep(Duration::from_secs(1));
-            let now = bodies.map(|b| body_at(&w, b));
-            let still = now == last && grips_of(crew_b).is_some_and(|h| h.phase == HELD);
-            last = now;
+            let said = words(crew_b);
+            let held_at = said
+                .iter()
+                .rposition(|s| s.starts_with("souls:carry-grips") && s.contains("\"souls:held\""));
+            let still = held_at.is_some_and(|i| {
+                said[i..]
+                    .iter()
+                    .any(|s| s.starts_with("souls:activity-ready"))
+            }) && grips_of(crew_b).is_some_and(|h| h.phase == HELD);
             if still {
                 break;
             }
+            std::thread::sleep(Duration::from_millis(200));
             assert!(
                 t1.elapsed() < Duration::from_secs(60),
                 "crew B never stood still: {:?}",

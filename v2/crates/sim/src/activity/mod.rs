@@ -294,6 +294,8 @@ pub const ENDED: &str = "souls:activity-ended";
 pub const THING_GONE: &str = "souls:thing-gone";
 /// Why: it did not start before it expired, and no offer or pair waits on it (or its offer did not survive a restart).
 pub const EXPIRED: &str = "souls:activity-expired";
+/// Why (#7320): its kind was withdrawn: a creator undid the definition that made it.
+pub const KIND_WITHDRAWN: &str = "souls:kind-withdrawn";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
@@ -369,17 +371,101 @@ pub struct Activities {
     /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
     /// once by [`Activities::take_unrestored`].
     unrestored: Vec<(Id, Name, Refusal)>,
+    /// Kinds withdrawn since the start (#7320: a creator undid the definition that made them): none is proposed,
+    /// offered or joined again, as a kind the world does not know; each live one ends ([`Activities::withdrawing`]).
+    /// Kept in `kinds` while a live activity of it is let go.
+    withdrawn: BTreeSet<Name>,
 }
 
 impl Activities {
-    /// Takes `kind` too (#7309: an activity a creator defined after the start), as `new` takes its kinds.
+    /// Takes `kind` too (#7309: an activity a creator defined after the start), as `new` takes its kinds; a kind
+    /// withdrawn before is known again (#7320: its definition's undo was redone).
     pub fn add_kind(&mut self, kind: ActivityKind) {
+        self.withdrawn.remove(&kind.name);
         self.kinds.insert(kind.name.clone(), kind);
     }
 
-    /// Whether an activity of `kind` can be written.
+    /// Whether an activity of `kind` can be written: known, and not withdrawn.
     pub fn has_kind(&self, kind: &Name) -> bool {
-        self.kinds.contains_key(kind)
+        self.kinds.contains_key(kind) && !self.withdrawn.contains(kind)
+    }
+
+    /// #7320: `kind` is withdrawn (the definition that made it is undone): no activity of it is proposed, offered or
+    /// joined again, refused `activity-kind-unknown` as after a restart; each live one is let go
+    /// ([`Activities::withdrawing`], [`Activities::end_withdrawn`]).
+    pub fn withdraw_kind(&mut self, kind: &Name) {
+        if self.kinds.contains_key(kind) {
+            self.withdrawn.insert(kind.clone());
+        }
+    }
+
+    /// #7320: the live activities of a withdrawn kind, by id, with their members.
+    pub fn withdrawing(&self) -> Vec<(Id, Vec<Member>)> {
+        self.live
+            .iter()
+            .filter(|(_, l)| self.withdrawn.contains(&l.kind))
+            .map(|(a, l)| (*a, l.node.members.clone()))
+            .collect()
+    }
+
+    /// #7320: `activity` of a withdrawn kind, once it has no member (its members left it as a leave does, or it never
+    /// had one: a proposal): what is left of it (its node and any role link) goes, with `souls:activity-ended` why
+    /// [`KIND_WITHDRAWN`] at its node. And each of `told` (bodies that have just left it) is told the same at its body,
+    /// by the world; a body gone from the tree is not told.
+    pub fn end_withdrawn(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        activity: Id,
+        told: &[Id],
+        at: Micros,
+    ) {
+        let by = (at, Actor::World, Cause::World);
+        let why =
+            |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(KIND_WITHDRAWN)))]);
+        if let Some(l) = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.members.is_empty())
+        {
+            for (b, d) in l.drivers.clone() {
+                let _ = c.release(b, d);
+            }
+            let audience = l.audience;
+            let mut changes: Vec<Change> = l
+                .node
+                .members
+                .iter()
+                .map(|m| Change::Unlink { link: m.link })
+                .collect();
+            changes.push(Change::Remove { node: activity });
+            let bound = self.role_unlinks(tree, activity);
+            match self.emit_with(
+                tree,
+                activity,
+                audience,
+                by,
+                ENDED,
+                why(activity),
+                changes,
+                bound,
+            ) {
+                Ok(()) => self.forgotten(activity),
+                Err(r) => eprintln!("a withdrawn activity {} did not end: {r}", show(activity)),
+            }
+        }
+        for &body in told {
+            let Some(audience) = tree
+                .handle(body)
+                .and_then(|h| tree.node(h))
+                .map(|n| n.audience())
+            else {
+                continue;
+            };
+            if let Err(r) = self.emit(tree, body, audience, by, ENDED, why(activity), Vec::new()) {
+                eprintln!("an activity's end was not told to {}: {r}", show(body));
+            }
+        }
     }
 
     /// A writer for activities of `kinds`, writing from sequence `next` under `header`, checked by `rules`.
@@ -411,6 +497,7 @@ impl Activities {
             to_face: Vec::new(),
             unplaced: Vec::new(),
             unrestored: Vec::new(),
+            withdrawn: BTreeSet::new(),
         }
     }
 
@@ -833,7 +920,11 @@ impl Activities {
         kind: &Name,
         place: Id,
     ) -> R<Id> {
-        let Some(k) = self.kinds.get(kind) else {
+        let Some(k) = self
+            .kinds
+            .get(kind)
+            .filter(|_| !self.withdrawn.contains(kind))
+        else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
         let audience = tree
@@ -900,6 +991,10 @@ impl Activities {
         };
         if let Some(m) = l.node.members.iter().find(|m| m.intent == ask.intent) {
             return Ok(m.link);
+        }
+        // #7320: its kind was withdrawn; it ends at the next tick.
+        if self.withdrawn.contains(&l.kind) {
+            return refuse("activity-kind-unknown", l.kind.as_str());
         }
         // #5372: open while it has a free place, proposed and not past its expiry, or started.
         if l.node.state == State::Proposed && ask.at >= l.node.expires {

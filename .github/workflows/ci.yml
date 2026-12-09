@@ -143,7 +143,7 @@ jobs:
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
   # anything else there fails here, with one line that names soul. By path, with no label. It reads the PR's files
-  # from the API, no checkout.
+  # from the API, no checkout. A file deleted here is not client work (#7317 removes the old copy), so it passes.
   client-moved:
     if: github.event_name == 'pull_request' || inputs.pr != ''
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
@@ -158,7 +158,7 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
           WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch|calendar|climb|ground-walk|safety|speech)\.test\.mjs|test/compat/.+)$'
         run: |
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | select(.status != "removed") | .filename, (.previous_filename // empty)')
           moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
           if [ -n "$moved" ]; then
             echo "::error title=The client moved::Change the Soul client in soulsimulation/soul, then pin its release here (node v2/client/pin.mjs pin <x.y.z>); under v2/client/ this repository keeps only the pin, pin.mjs, serve.mjs, switch.mjs, their tests and test/compat/. Changed here: $(printf '%s' "$moved" | tr '\n' ' ')"
@@ -293,8 +293,10 @@ jobs:
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
           # (contents: read on it) is what reads it.
-          # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient).
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast"]'), matrix.kind) || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient); #7360: so
+          # does worldd-nightly's step-out, which runs the pinned release's carry code.
+          # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -357,7 +359,7 @@ jobs:
             ops-tools)
               # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
               shopt -s globstar nullglob
-              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
               ;;
             client-cli)
               # V3-client-cli

@@ -1177,7 +1177,8 @@ fn near(
     let mut out = near_bodies(controller, body, node, p, radius);
     // #6719: and the bodies on the other walked surfaces within `radius` (a room and the ground outside its door,
     // two floors' frames), brought into this body's frame, so neither walks into the other unseen across the edge
-    let others = across.bodies(controller, body, node, me.pose.position, radius);
+    let mut others = across.bodies(controller, body, node, me.pose.position, radius);
+    others.extend(across.crossing(controller, body, node, me.pose.position, radius));
     if !others.is_empty() {
         out.extend(others);
         out.sort_by_key(|n| n.id);
@@ -1208,6 +1209,59 @@ pub struct Across<'a> {
 }
 
 impl Across<'_> {
+    /// The bodies being carried across a link within `radius` (x and z) of `at` on `node`, each with its position and
+    /// velocity brought from the frame it crosses in to `node`'s, in id order (#6719): two crossing one link from its
+    /// two ends, or one crossing and one at an end, see each other though each is in its own end's frame. None when
+    /// `node` is not a walked surface.
+    fn crossing(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
+        if !self.surfaces.contains_key(&node) {
+            return Vec::new();
+        }
+        let mut here = None;
+        let r = i128::from(radius).pow(2);
+        let mut out = Vec::new();
+        for b in controller.crossers().filter(|b| b.id != body) {
+            let on = b.pose.frame.node;
+            let (position, velocity) = if on == node {
+                (b.pose.position, b.linear)
+            } else {
+                // a node with no frame (under one moving) sees no crosser from another node, and still its own
+                let Some((o, q)) = *here.get_or_insert_with(|| self.frame(node)) else {
+                    continue;
+                };
+                let Some((oo, qq)) = self.frame(on) else {
+                    continue;
+                };
+                let position = qq
+                    .rotate(b.pose.position)
+                    .ok()
+                    .and_then(|v| oo.plus(v).ok())
+                    .and_then(|t| t.minus(o).ok())
+                    .and_then(|d| q.unrotate(d).ok());
+                let velocity = qq.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
+                let (Some(p), Some(v)) = (position, velocity) else {
+                    continue;
+                };
+                (p, v)
+            };
+            if i128::from(position.x - at.x).pow(2) + i128::from(position.z - at.z).pow(2) <= r {
+                out.push(Near {
+                    id: b.id,
+                    position,
+                    velocity,
+                });
+            }
+        }
+        out
+    }
+
     /// Node `node`'s frame in the tree's topmost frame: where its origin is, and the turn from its axes.
     fn frame(&self, node: Id) -> Option<(Vec3, Quat)> {
         let (mut on, mut origin, mut turn) = (node, Vec3::ZERO, Quat::IDENTITY);
@@ -1229,8 +1283,9 @@ impl Across<'_> {
     }
 
     /// The bodies on the walked surfaces other than `node` within `radius` (x and z) of `at` on `node`, each with its
-    /// position and velocity in `node`'s frame (its velocity turned only: the surfaces are taken as still), in id order of their nodes, then of bodies. None when `node` is not
-    /// a walked surface (a seat, a bed, a body being carried): only a walker on a surface looks across.
+    /// position and velocity in `node`'s frame (its velocity turned only: the surfaces are taken as still), in id
+    /// order of their nodes, then of bodies. None when `node` is not a walked surface (a seat, a bed, a body being
+    /// carried): only a walker on a surface looks across.
     fn bodies(
         &self,
         controller: &Controller,
