@@ -1147,6 +1147,77 @@ fn events_named(s: &Served, word: &str) -> Vec<(usize, i64)> {
     out
 }
 
+/// Diagnosis (#7342): an off stretch's rows, the body's orders around it and its events, and why its class's surface
+/// refuses it.
+fn trace_off(s: &Served, orders: &[Order], rows: &[Row], k: usize, t0: i64, t1: i64) {
+    let size = class_of(k);
+    println!(
+        "TRACE body {k} ({}) off {t0}..{t1} ({} ticks)",
+        size.name(),
+        t1 - t0
+    );
+    for o in orders.iter().filter(|o| o.body == k) {
+        let end = o.answered.as_ref().map(|(t, _)| *t);
+        if o.sent <= t1 + 5 * TPS && end.is_none_or(|e| e >= t0 - 30 * TPS) {
+            println!(
+                "TRACE   order {:?} to {} sent {} answered {:?}",
+                o.verb,
+                o.place,
+                o.sent,
+                o.answered.as_ref().map(|(t, a)| format!("{t} {a:?}"))
+            );
+        }
+    }
+    let surfaces = s.check.surfaces_for(size);
+    for r in rows
+        .iter()
+        .filter(|r| r.tick >= t0 - 3 * TPS && r.tick <= t1 + TPS)
+    {
+        let why = surfaces.and_then(|x| x.get(&r.frame)).map(|sf| {
+            sf.place_built(
+                body_id(9_997),
+                Frame {
+                    node: r.frame,
+                    slot: None,
+                },
+                r.local,
+                Quat::IDENTITY,
+                build_of(size),
+            )
+            .err()
+            .map(|e| format!("{e:?}"))
+        });
+        if r.tick % 10 == 0 || r.tick == t0 || r.tick == t1 {
+            println!(
+                "TRACE   t {} at ({:.0}, {:.0}, {:.0}) frame {:?} seated {} refused {:?}",
+                r.tick, r.at.x, r.at.y, r.at.z, r.frame, r.seated, why
+            );
+        }
+    }
+    let log = s.run.store.0.lock().unwrap().bytes.clone();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let t = e.envelope.at / TICK_US;
+            if t < t0 - 30 * TPS || t > t1 + 5 * TPS {
+                continue;
+            }
+            for v in e.events.iter().flatten() {
+                let body = v
+                    .fields
+                    .get(&1)
+                    .and_then(|x| replica::effects::read_id(x).ok())
+                    .unwrap_or(e.envelope.node);
+                if body == body_id(k) || e.envelope.node == body_id(k) {
+                    println!("TRACE   event t {t} {} {:?}", v.name.as_str(), v.fields);
+                }
+            }
+        }
+    }
+}
+
 fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let n = s.at.len();
     let tr = tracks(s);
@@ -1329,6 +1400,9 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 if t - t0 > PASSAGE_TICKS {
                     m.off_ground += (t - t0) as usize;
                     m.off_first.get_or_insert((k, t0, at));
+                    if std::env::var("CROWD_GATE_TRACE").is_ok() {
+                        trace_off(s, orders, &tr[k], k, t0, t);
+                    }
                 }
             }
         };
@@ -1642,7 +1716,13 @@ fn crowd_gate() {
     for scene in &scenes {
         let mut runs = Vec::new();
         let mut digests = Vec::new();
+        let only: Option<u64> = std::env::var("CROWD_GATE_ONLY_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok());
         for seed in 0..seeds {
+            if only.is_some_and(|o| o != seed) {
+                continue;
+            }
             let t0 = std::time::Instant::now();
             let m = run_scene(&e, scene, seed);
             println!(
