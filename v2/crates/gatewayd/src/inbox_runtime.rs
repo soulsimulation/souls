@@ -963,7 +963,11 @@ mod retention_tests {
             Some(before + 6),
             "the client reads the words let go as lost"
         );
-        assert!(runtime.gauge().contains("6 let go unproven"), "{}", runtime.gauge());
+        assert!(
+            runtime.gauge().contains("6 let go unproven"),
+            "{}",
+            runtime.gauge()
+        );
         runtime.settled();
         let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
         assert_eq!(
@@ -972,7 +976,10 @@ mod retention_tests {
             "the loss is on disk"
         );
         runtime.let_go(&gw, grant, &mut waiting);
-        assert!(runtime.gauge().contains("6 let go unproven"), "within the bound, nothing more is let go");
+        assert!(
+            runtime.gauge().contains("6 let go unproven"),
+            "within the bound, nothing more is let go"
+        );
     }
     fn contents(frame: &str) -> (Json, Json, Json) {
         let value = json::parse(frame).unwrap();
