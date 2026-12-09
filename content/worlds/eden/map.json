@@ -82,7 +82,7 @@
     {"def": "core/lilypad-pack@1", "placed": 12, "entry": "eden:lilypad", "forms": "base", "base": "scenery", "card": "description"},
     {"def": "core/market-stall@1", "placed": 12, "entry": "eden:market_stall", "forms": "own", "pr": 3038, "state": {"apples": "default", "open_times": "default"}},
     {"def": "core/sack@1", "placed": 12, "entry": "eden:sack", "forms": "own", "pr": 3043, "state": {"tied": "default"}},
-    {"def": "core/crate@1", "placed": 11, "entry": "eden:crate", "forms": "own", "pr": 3043, "state": {"apples": "default"}},
+    {"def": "core/crate@1", "placed": 11, "entry": "eden:crate", "forms": "own", "pr": 3043, "state": {"apples": "default", "open": "default"}},
     {"def": "core/easel@2", "placed": 11, "entry": "eden:mural_panel", "forms": "own", "state": {"picture": {"from": "media"}, "title": {"from": "title"}}, "dropped": {"maker": "the painter is credited by paint's painter link, not by text"}, "note": "today's easel is painted to leave a titled, credited picture, as the mural panel's paint does: its front point (0.7 m out, facing the canvas) is clear of the easel's legs and its face point (1.3 m up) is on the canvas's height; no seat or bed"},
     {"def": "core/parasol-table@1", "placed": 11, "entry": "eden:parasol_table", "forms": "own", "pr": 3038, "state": {"clean": "default"}},
     {"def": "core/barrel@1", "placed": 10, "entry": "eden:barrel", "forms": "own", "pr": 7232},
