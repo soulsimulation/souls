@@ -412,7 +412,9 @@ fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
         if let Some(column) = column {
             let db = p.db.lock().unwrap();
             let was: String = db
-                .query_row(&format!("SELECT {column} FROM pair_handed_v1"), [], |r| r.get(0))
+                .query_row(&format!("SELECT {column} FROM pair_handed_v1"), [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             // One bit of its first byte flipped.
             let mut bytes = from_hex(&was).unwrap();

@@ -262,8 +262,7 @@ fn seal_key(secret: &str, code: &str) -> ring::aead::LessSafeKey {
     let derived = hmac::sign(&key, format!("soul-pair-seal/2\n{code}").as_bytes());
     // An HMAC-SHA256 is 32 bytes, ChaCha20-Poly1305's key length: never refused.
     aead::LessSafeKey::new(
-        aead::UnboundKey::new(&aead::CHACHA20_POLY1305, derived.as_ref())
-            .expect("a 32-byte key"),
+        aead::UnboundKey::new(&aead::CHACHA20_POLY1305, derived.as_ref()).expect("a 32-byte key"),
     )
 }
 
@@ -274,7 +273,13 @@ fn seal_aad(grant: &str) -> ring::aead::Aad<Vec<u8>> {
 
 /// #7297: seals a token's 32 random bytes for its request with ChaCha20-Poly1305 under [`seal_key`] and `nonce`, bound
 /// to `grant`: the 32 bytes encrypted and the 16-byte tag after them.
-fn seal(secret: &str, code: &str, grant: &str, nonce: &[u8; SEAL_NONCE], bytes: &[u8; 32]) -> Vec<u8> {
+fn seal(
+    secret: &str,
+    code: &str,
+    grant: &str,
+    nonce: &[u8; SEAL_NONCE],
+    bytes: &[u8; 32],
+) -> Vec<u8> {
     let mut out = bytes.to_vec();
     // ChaCha20-Poly1305 refuses only an input past its 256 GiB limit: 32 bytes never are.
     seal_key(secret, code)
