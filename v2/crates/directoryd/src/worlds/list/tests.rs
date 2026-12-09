@@ -1813,6 +1813,19 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     let founder = made["creator"].as_str().unwrap().to_owned();
     stand_in.place("m2", "there", &lineage, &request, &instance, &founder);
     let ready = w.create(&there, person(2), 0, t).expect("placed on m2");
+    // Reached at the one address: this machine's agent wrote the world's route here, naming m2, its gateway's port and
+    // the paths m2's own route names.
+    let route = stand_in
+        .routes
+        .lock()
+        .unwrap()
+        .get(&("m1".to_owned(), "there".to_owned()))
+        .cloned();
+    assert_eq!(
+        route,
+        Some(json!({"name": "there", "machine": "m2", "port": 7500,
+            "stream": format!("/s/w/{instance}/views/v1/"), "history": format!("/s/w/{instance}/history/")}))
+    );
     assert_eq!(
         (
             ready["world"]["ready"].clone(),

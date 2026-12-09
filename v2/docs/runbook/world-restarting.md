@@ -235,8 +235,10 @@ that cannot be read, or a cap of `max`, is not checked. The directory's start lo
 With more than one machine (#6540), the machines fill in the machines list's order: a new world goes to the first
 machine marked accepting that has room by the same rule, `pending` counting that machine's own creates still being
 placed; another machine's numbers come from its host agent's `facts`, and a machine whose agent does not answer is
-passed over. Its machine is written once, at placement, in the world's row and the map of placed worlds. Only when no
-machine has room is the create refused.
+passed over. Its machine is written once, at placement, in the world's row and the map of placed worlds, and a world on
+another machine gets its route on this one (this machine's host agent's `route`: that machine's name, its gateway at
+that machine's listed address), so it is reached at the one address. Only when no machine has room is the create
+refused.
 
 - **The maker** reads one line on the page: `Every machine is full. Try again later.` (`world-limit-machine`, a 429).
 - **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal: a machine full while another has
