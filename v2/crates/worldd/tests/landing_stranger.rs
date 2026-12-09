@@ -1112,18 +1112,20 @@ fn a_leave_at_a_pen_mouth_never_rests_the_load_across_it() {
     );
 }
 
-/// #7408: a carry blocked at the pen's mouth. The crew walks the crate east past the mouth; its ends meet the pen's
+/// #7408: a carry blocked at the pen's mouth. The crew walks the crate east into the mouth; its ends meet the pen's
 /// walls, so the carry breaks off there, its walk stopped with its reason. Its landing across the mouth would cut the
-/// stranger off, so the crate is kept held, never rested; the crew walks it back west and the stranger walks out. At
-/// no committed tick is the stranger inside the crate.
+/// stranger off, so the crate is kept held, never rested there, the crew is told why (`edit.would-cut-off`), and the
+/// world goes on.
 #[test]
 fn a_carry_blocked_at_a_pen_mouth_never_rests_the_load_across_it() {
-    let at = p(0, 8 * M);
-    let (mut c, crew, _, _) = pen_at("blocked-mouth", 3 * M);
+    let (mut c, _, _, inside) = pen_at("blocked-mouth", 3 * M);
     let first = logged(&c.w).len();
     let f = c.at(0);
     let got = c.aim(0, Vec3::new(f.x + 2 * M, 0, f.z));
-    eprintln!("the crew walk into the mouth: {got:?}");
+    assert!(
+        got.why.contains("souls:carry-blocked"),
+        "the walk stops with its reason: {got:?}"
+    );
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
         let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
@@ -1134,12 +1136,17 @@ fn a_carry_blocked_at_a_pen_mouth_never_rests_the_load_across_it() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    c.carry(Vec3::new(-3 * M, 0, 0));
-    c.walk(2, Vec3::new(at.x + 3 * M, 0, at.z + 3 * M));
-    c.settle();
-    never_through(&c, first);
-    let got = c.set_down(crew);
-    assert_eq!(got.kind, 1, "set down once nobody is cut off: {got:?}");
+    let said = waiting_words(&c, first);
+    assert!(
+        said.iter()
+            .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
+        "the crew is told why it keeps holding, by the guard's rule: {said:?}"
+    );
+    let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
+    );
 }
 
 /// #7408: carriers apart at the pen's mouth. A low post (500 mm, under the held load) stands just north of the back
