@@ -223,8 +223,8 @@ async fn main() {
                 let _ = gw.inbox.set(runtime.clone());
                 runtime.restore(&gw);
             }
-            Err(_) => {
-                eprintln!("gatewayd: inbox-store-unreadable");
+            Err(e) => {
+                eprintln!("gatewayd: inbox-store-unreadable ({})", e.kind());
                 std::process::exit(2);
             }
         }

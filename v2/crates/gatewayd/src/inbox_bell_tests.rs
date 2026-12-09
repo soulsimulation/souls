@@ -211,10 +211,13 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
         !shown.to_json().contains(KEY),
         "the key never leaves the gateway"
     );
-    // It survives a restart.
+    // It survives a restart: the next gateway opens what this one wrote once its writer is done. #7147: a folder is
+    // never opened by two runtimes at once, so the restart opens a copy.
     let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted"));
     let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
     assert_eq!(state(&reopened, &gw, grant), "registered");
+    reopened.settled();
+    drop(reopened);
     assert_eq!(off(&runtime, &gw, grant).get("bell"), Some(&Json::Null));
     assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
     let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted-again"));
@@ -224,6 +227,8 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
         Json::Null,
         "removal is durable"
     );
+    reopened.settled();
+    drop(reopened);
     // Removed: a kept word rings nothing.
     keep(&runtime, grant, "w1");
     runtime.ring(&gw, grant);
