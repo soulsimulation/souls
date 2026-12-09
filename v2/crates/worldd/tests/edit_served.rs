@@ -11066,10 +11066,10 @@ fn an_old_humanoid_brought_up_to_the_release_takes_dance_for_60() {
     );
 }
 
-/// A change the world's state may no longer fit is refused by name, and nothing of that world changes: the release's
-/// humanoid without its `posture` state, which every body holds; so is a world that keeps no header, and a fork keeps
-/// its own. Staged and swapped in on two copies of one world, the upgrade gives the same bytes, and each copy starts at
-/// the same state.
+/// A change the world's state may no longer fit is kept out by name, and that entry of the world stays as it is: the
+/// release's humanoid without its `posture` state, which every body holds (#7412: held, not a refusal of the world); a
+/// world that keeps no header is refused, and a fork keeps its own. Staged and swapped in on two copies of one world,
+/// the upgrade gives the same bytes, and each copy starts at the same state.
 #[test]
 fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let d = scratch("entries-no");
@@ -11090,24 +11090,22 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let file = w.dir.join("entries/eden.humanoid.json");
     let seeded = std::fs::read(&file).unwrap();
     let (status, out) = entries_cmd("stage", &w.dir, &gone);
-    println!("refused: {out}");
-    assert_eq!(status, 3, "{out}");
+    println!("kept: {out}");
+    assert_eq!(status, 0, "{out}");
     let name = w.dir.file_name().unwrap().to_str().unwrap();
     assert!(
         out.contains(&format!(
-            "refused: entries.state-removed: {name}: eden:humanoid: state field posture is gone"
-        )) && out.contains("refused, nothing changed"),
+            "kept: entries.state-removed: {name}: eden:humanoid: state field posture is gone"
+        )) && out.contains("1 kept as they are")
+            && out.contains("nothing to stage"),
         "{out}"
     );
     assert_eq!(
         std::fs::read(&file).unwrap(),
         seeded,
-        "refused: nothing changed"
+        "kept: nothing changed"
     );
-    assert!(
-        !w.dir.join("entries.next").exists(),
-        "refused: nothing staged"
-    );
+    assert!(!w.dir.join("entries.next").exists(), "kept: nothing staged");
     // A world that keeps no header, and a fork, each by name.
     let cp = |to: &Path| {
         assert!(
@@ -11172,6 +11170,70 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     }
     assert_eq!(bytes[0], bytes[1], "the same entry on both");
     assert_eq!(starts[0], starts[1], "both start at the same state");
+}
+
+/// #7412: a library kind added after a world's boot reaches it with the release even when another of the release's
+/// changes does not fit the world's state. Production Eden on 0.159 held a dance floor whose release entry drops its
+/// spots, and that one refusal kept every new library kind (`eden:dance_hall`, `eden:band`, ...) out of it. Here: a
+/// world seeded with the humanoid alone; the release's humanoid drops `posture` (held, by name, the world's entry
+/// kept byte for byte) and the release adds `eden:part`, a kind the world never had. The stage adds it, the deploy's
+/// swap takes it, and the next start lists it to define at its first tick (the definition itself is
+/// `a_gesture_added_by_the_upgrade_starts`'s to check).
+#[test]
+fn a_library_kind_added_after_boot_reaches_a_world_whose_other_change_is_held() {
+    let d = scratch("entries-add");
+    let (old, release) = (d.join("entries"), d.join("release"));
+    for f in [&old, &release] {
+        std::fs::create_dir_all(f).unwrap();
+    }
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        old.join("humanoid.json"),
+    )
+    .unwrap();
+    let mut h =
+        json::parse(&std::fs::read_to_string(content.join("body/humanoid.json")).unwrap()).unwrap();
+    if let json::Value::Obj(o) = &mut h {
+        o.retain(|(k, _)| k != "state");
+    }
+    std::fs::write(release.join("humanoid.json"), h.to_json()).unwrap();
+    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+    let w = seeded_with(&d, &old);
+    let file = w.dir.join("entries/eden.humanoid.json");
+    let seeded = std::fs::read(&file).unwrap();
+    let name = w.dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let (status, out) = entries_cmd("plan", &w.dir, &release);
+    println!("plan: {out}");
+    assert_eq!(status, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "kept: entries.state-removed: {name}: eden:humanoid: "
+        )) && out.contains(&format!("entries: {name}: add eden:part "))
+            && out.contains("0 would change, 1 would be added, 0 unchanged"),
+        "{out}"
+    );
+    let (status, out) = entries_cmd("stage", &w.dir, &release);
+    println!("stage: {out}");
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("0 changed and 1 added staged"), "{out}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        seeded,
+        "the held kind's entry is the world's, byte for byte"
+    );
+    assert!(
+        w.dir.join("entries/eden.part.json").is_file(),
+        "the added kind is among the world's entries"
+    );
+    let s = serve_with(&w, &d.join("s1"), None);
+    let line = s.line("kinds added since the world's header: ", 60);
+    println!("start: {line}");
+    assert!(
+        line.contains("1 to define at the first tick [eden:part@"),
+        "the start defines the added kind: {line}"
+    );
 }
 
 /// The group gesture the upgrade tests add (#4954): one of those Eden lacked on 0.138.

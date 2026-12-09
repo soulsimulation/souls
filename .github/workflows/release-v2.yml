@@ -351,7 +351,7 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
         run: bash v2/tools/ops/release/release.sh remote eden-alias plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || echo "::warning::the Eden alias would not be set (above)"
       # Which library entries each world takes from this release's content/kinds (`worldd entries plan`), and which
-      # change is refused and why, read only; the move stages each world's just before its deploy, which takes them.
+      # change is kept out or refused and why, read only; the move stages each world's just before its deploy, which takes them.
       - name: The worlds' library entries (plan)
         if: ${{ inputs.part != 'stage' }}
         env:
