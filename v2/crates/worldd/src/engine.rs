@@ -2408,15 +2408,6 @@ impl Engine {
                         .collect::<R<Vec<_>>>()?;
                     let board = param_id(&a.params, 1, "lift-needs-a-thing")?;
                     let to = param_point(&a.params, 2, "lift-destination")?;
-                    let fixed = match to {
-                        Some(_) => Some(
-                            // #5571: the parts seated on the ground are in the load's way too.
-                            fixed_seated(&tree, &self.loads, ground)
-                                .map_err(|e| refusal("carry-geometry", e))?
-                                .0,
-                        ),
-                        None => None,
-                    };
                     // #5412: the lift's own checks, by which a crew's `ready` is judged too.
                     let (load, lay, facing) = self.lift_check(
                         &tree,
@@ -2427,6 +2418,36 @@ impl Engine {
                         crew,
                         board,
                     )?;
+                    let audience = tree
+                        .handle(activity)
+                        .and_then(|h| tree.node(h))
+                        .map(|n| n.audience())
+                        .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                    let fixed = match to {
+                        Some(_) => {
+                            // #5571: the parts seated on the ground are in the load's way too, but never the load's
+                            // own resting box (#6494: a creator's edit records it on a load it places).
+                            // The lift is made on a private copy first, so the scene reads the load as carried, and
+                            // every other obstacle stays; neither its effects nor that carry enter the engine.
+                            let mut projected = tree.frozen();
+                            let mut preview = Carry::new(
+                                activity,
+                                board,
+                                ground,
+                                audience,
+                                self.header.clone(),
+                                self.rules.clone(),
+                            );
+                            preview.load = load;
+                            preview.lift(&mut projected, now, f, k, lay, transfer)?;
+                            Some(
+                                fixed_seated(&projected, &self.loads, ground)
+                                    .map_err(|e| refusal("carry-geometry", e))?
+                                    .0,
+                            )
+                        }
+                        None => None,
+                    };
                     let xz = |v: Vec3| [v.x, v.z];
                     // 0.135 R2, off the clock: the way to a destination is swept, and when the straight way clips one
                     // that turns the load is searched, on the way thread; the lift waits for it, nothing written, and
@@ -2453,11 +2474,6 @@ impl Engine {
                         }
                         _ => None,
                     };
-                    let audience = tree
-                        .handle(activity)
-                        .and_then(|h| tree.node(h))
-                        .map(|n| n.audience())
-                        .ok_or_else(|| refusal("activity-missing", show(activity)))?;
                     let mut carry = Carry::new(
                         activity,
                         board,
