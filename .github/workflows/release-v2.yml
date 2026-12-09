@@ -219,21 +219,14 @@ jobs:
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
-      - name: The pinned body assets
-        if: ${{ inputs.part != 'move' }}
-        # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The new
-        # page is not built: its packages are installed for the preparation's renderer closure (three, zod) alone.
-        run: |
-          npm --prefix v2/web ci
-          node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
-          node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
-      - name: The chat-app connector's packages
+      - name: The pinned body assets and the chat-app connector's packages
         if: ${{ inputs.part != 'move' }}
-        # The bundle's mcp.tar (install.sh mcp, #6236) carries the connector's named imports, and refuses one that is
-        # not installed: zod, through @souls/ground. Only that package is installed.
-        run: pnpm install --frozen-lockfile --filter @souls/ground
+        # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The
+        # packages are the bodies' renderer closure (v2/web) and the connector's (@souls/ground) alone. ci's
+        # release-bundle job runs this same script and then this bundle, without cargo (#6367).
+        run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
         env:

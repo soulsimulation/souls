@@ -58,6 +58,7 @@ jobs:
       deferred: ${{ steps.scope.outputs.deferred }}
       green: ${{ steps.scope.outputs.green }}
       window: ${{ steps.scope.outputs.window }}
+      bundle: ${{ steps.scope.outputs.bundle }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -589,6 +590,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
+  # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
+  # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
+  # as an import the release's install set lacks (0.157: zod), fails here and not in a release. Picked by ci-scope.mjs
+  # (BUNDLE_PATHS) and on every daily and manual run. On the release job's runner image.
+  release-bundle:
+    needs: scope
+    if: needs.scope.outputs.bundle == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - name: The release's packages and page folder
+        run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
+      - name: The release's bundle and its manifest, without cargo
+        env:
+          # As release-v2.yml: while soulsimulation/soul is internal, SOUL_READ_TOKEN reads its pinned release.
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+        run: bash v2/tools/ops/release/bundle-check.sh "$RUNNER_TEMP/bundle-check" "$RUNNER_TEMP/page"
+
   # B1-8: in a merge group the combined code must still compile. Two PRs green at their own heads can combine into a red
   # main (#4220 + #4291: a struct field one added and the other did not set). Compile only, no tests: `cargo check` of
   # the v2 workspace and `tsc -p apps/web`, each only when the group changed what it builds from (ci-scope.mjs
@@ -674,7 +700,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -697,16 +723,20 @@ jobs:
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
           CLIENT_MOVED: ${{ needs.client-moved.result }}
+          BUNDLE: ${{ needs.release-bundle.result }}
+          BUNDLE_SELECTED: ${{ needs.scope.outputs.bundle }}
         run: |
           echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
           # #6362: changed files no job here checks (ci-scope.mjs unscopedFiles); with no job run at all, that fails.
           if [ -n "$UNSCOPED" ]; then
             echo "changed and checked by nothing:"; printf '  %s\n' $UNSCOPED
-            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
+            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ] && [ "$BUNDLE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
           fi
           test "$SCOPE" = success
           case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
+          echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
+          if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

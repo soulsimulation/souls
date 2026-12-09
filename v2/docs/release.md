@@ -37,6 +37,11 @@ that tree (`cargo check`).
 - `gitleaks`: no secrets
 <!-- /release-checks -->
 
+The bundle is built before any release too (#6367): `ci`'s `release-bundle` job, under `ci-ok`, runs the release
+job's own install (`tools/ops/release/prepare.sh`, the file `release-v2.yml` runs) and `release.sh bundle` without
+cargo (`tools/ops/release/bundle-check.sh`: the programs and the WASM are empty stand-ins), on every change that can
+move it (`ci-scope.mjs` `BUNDLE_PATHS`) and on the daily run. An import the install set lacks fails there.
+
 ## A release
 
 ```sh
