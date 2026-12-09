@@ -2884,6 +2884,10 @@ impl crate::mover::Floors for Town {
         self.geometry(build.size)
             .is_ok_and(|(m, ..)| sealed_on(m, self.entry, node, at))
     }
+
+    fn granted_on(&self, node: Id) -> Vec<(Id, Vec3, Size)> {
+        self.spots.granted_on(node).collect()
+    }
 }
 
 /// Whether `at` on `node` lies on dry ground of `map` (one body size's) that no walk from the world's `entry` reaches

@@ -919,6 +919,13 @@ pub trait Floors {
     fn sealed(&self, _node: Id, _at: Vec3, _build: replica::kinds::sizes::Build) -> bool {
         false
     }
+
+    /// The places granted on `node` to bodies the world is walking there, each holder with where it will stand (µm,
+    /// `node`'s frame) and its class (#6718): a body set down near one keeps its distance as from one standing there.
+    /// None known here.
+    fn granted_on(&self, _node: Id) -> Vec<(Id, Vec3, replica::kinds::sizes::Size)> {
+        Vec::new()
+    }
 }
 impl Floors for std::collections::BTreeMap<Id, Surface> {
     fn for_build(
