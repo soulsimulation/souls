@@ -806,7 +806,11 @@ impl Cx<'_> {
                         if (self.within_reach)(thing) == Some(false) {
                             return refuse(
                                 "not-held",
-                                format!("{} is not within reach of {}", show(thing), show(self.body)),
+                                format!(
+                                    "{} is not within reach of {}",
+                                    show(thing),
+                                    show(self.body)
+                                ),
                             );
                         }
                     }

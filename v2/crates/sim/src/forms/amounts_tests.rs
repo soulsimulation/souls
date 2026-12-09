@@ -2259,15 +2259,34 @@ fn i7235_a_loose_thing_is_put_only_from_within_reach() {
             b.tick();
             b.flush();
         }
-        b.p.forms.ended.pop().expect("ended").how.as_str().to_owned()
+        b.p.forms
+            .ended
+            .pop()
+            .expect("ended")
+            .how
+            .as_str()
+            .to_owned()
     };
-    assert_eq!(at(&b, far), (Some(id(1)), None), "loose on the body's ground");
+    assert_eq!(
+        at(&b, far),
+        (Some(id(1)), None),
+        "loose on the body's ground"
+    );
     b.near.beyond = Some(far);
     let how = put(&mut b, far, 1);
-    println!("#7235 put of a loose thing out of reach: {how}; it stands at {:?}", at(&b, far));
+    println!(
+        "#7235 put of a loose thing out of reach: {how}; it stands at {:?}",
+        at(&b, far)
+    );
     assert_eq!(how, "not-held");
     assert_eq!(at(&b, far), (Some(id(1)), None), "not moved from afar");
     let how = put(&mut b, near, 2);
-    println!("#7235 put of a loose thing within reach: {how}; it is at {:?}", at(&b, near));
-    assert_eq!((how.as_str(), at(&b, near)), ("done", (Some(vessel), Some(1))));
+    println!(
+        "#7235 put of a loose thing within reach: {how}; it is at {:?}",
+        at(&b, near)
+    );
+    assert_eq!(
+        (how.as_str(), at(&b, near)),
+        ("done", (Some(vessel), Some(1)))
+    );
 }
