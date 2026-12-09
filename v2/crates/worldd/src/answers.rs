@@ -1255,6 +1255,10 @@ fn test_step() -> Micros {
     0
 }
 
+/// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
+/// turns, and its place from the front (`Keeps::place`).
+type CarryFollow = (Id, Id, bool, [i64; 2]);
+
 /// The wall clock read once, at start, carried on by the monotonic clock (K7): µs from the Unix epoch, never a step.
 #[derive(Clone, Copy, Debug)]
 pub struct Real {
@@ -1495,7 +1499,7 @@ struct Clock {
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
     /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
     /// from the front it keeps (`Keeps::place`).
-    carry_follows: BTreeMap<(Id, Id), (Id, Id, bool, [i64; 2])>,
+    carry_follows: BTreeMap<(Id, Id), CarryFollow>,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
