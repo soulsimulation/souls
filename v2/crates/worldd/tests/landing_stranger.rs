@@ -370,14 +370,11 @@ fn restarts_after_a_set_down_move_nobody() {
 }
 
 /// #7250: a load the clock sets down. When a crew's partner leaves mid-carry, the carry breaks off and the world lowers
-/// the load on its own track (`souls:partner-left`); no ask is judged, so this is the clock's own set-down. A stranger
-/// stands where the load would rest. The world may hold the load (it never comes down while the stranger stands there)
-/// or land it, but never on the stranger, and never by moving the stranger.
-///
-/// Evidence for #7250, so ignored until the engine is fixed: on main the partner-left set-down is not judged, and the
-/// load lands with the stranger 431 mm off its middle across its 600 mm width, inside it.
+/// the load on its own track (`souls:partner-left`), with no set-down asked. A stranger stands where the load would rest:
+/// the leave is refused by name before anything moves, as an asked set-down is (#7129), naming the stranger and the next
+/// step; the crew keeps holding and the stranger is not moved. Once the stranger steps clear, the same leave sets the
+/// load down clear of every body. Before #7250 the leave was taken and the load came down on the stranger.
 #[test]
-#[ignore = "#7250: fails on main, the clock's set-down lands the load on the stranger"]
 fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     let mut c = Case::new("clock-set-down");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
@@ -390,46 +387,56 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
         under(stood, center),
         "the stranger stands where the held load would rest: {stood:?}, middle {center:?}"
     );
-    let first = logged(&c.w).len();
-    // Leave is always accepted; the crew of two breaks off and the clock sets its load down.
+    let stranger = body_of(&c.w, c.w.souls[2]);
     let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
-    assert_eq!(got.kind, 1, "a leave is accepted: {got:?}");
     c.settle();
-    // The set-down's track runs on the clock; wait for it to end (the load on the ground) or for a long hold.
+    assert_ne!(
+        got.kind, 1,
+        "a leave that would set the load down on a stranger is refused: {got:?}"
+    );
+    assert!(
+        got.why.contains("edit.would-bury"),
+        "refused by its name: {got:?}"
+    );
+    assert!(
+        got.why.contains(&replica::world_model::show(stranger)),
+        "the refusal names who is in the way: {got:?}"
+    );
+    assert!(
+        got.why.contains("next:"),
+        "the refusal names its next step: {got:?}"
+    );
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(
+        parent,
+        Some(c.w.ground),
+        "the load did not come down: the crew keeps holding it"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    // Once the stranger steps clear, the same leave is taken: the clock lowers the load, clear of every body.
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(
+        got.kind, 1,
+        "the leave is taken once the place is clear: {got:?}"
+    );
+    c.settle();
+    // The set-down's track runs on the clock: wait for it to end.
     let end = Instant::now() + Duration::from_secs(20);
-    let landed = loop {
+    let at = loop {
         let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
         if parent == Some(c.w.ground) {
-            break Some(at);
+            break at;
         }
-        if Instant::now() > end {
-            break None;
-        }
+        assert!(Instant::now() < end, "the load never came down");
         std::thread::sleep(Duration::from_millis(250));
     };
     c.settle();
-    let said: Vec<String> = logged(&c.w)[first..]
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .map(|e| e.name.as_str().to_owned())
-        .collect();
-    assert_eq!(c.at(2), stood, "the stranger was not moved: said {said:?}");
-    match landed {
-        Some(at) => {
-            for hand in 0..3 {
-                assert!(
-                    !under(c.at(hand), at),
-                    "the clock set the load down on body {hand}: {:?}, load {at:?}, said {said:?}",
-                    c.at(hand)
-                );
-            }
-        }
-        // Held: nothing came down through the stranger, and the world says why it waits.
-        None => assert!(
-            said.iter()
-                .any(|n| n.contains("waiting") || n.contains("blocked")),
-            "the load is held over the stranger without a word: said {said:?}"
-        ),
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), at),
+            "the clock set the load down on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
     }
 }
