@@ -2326,13 +2326,15 @@ impl Carry {
 
     /// The load's outline on the plan where breaking the carry off now would rest it, as [`Carry::release`] lowers it:
     /// straight down from its last sample, or from where its lift's track has the node (#7250: a leave that breaks a
-    /// carry off must find it clear of every body that does not hold it, as an asked set-down must). None when it keeps
-    /// a track already (on its way down, or back along its lift to where it lay) or has no sample.
-    pub fn release_landing(&self) -> R<Option<Quad>> {
+    /// carry off must find it clear of every body that does not hold it, as an asked set-down must; #7259: every
+    /// break-off). With no sample, from `here`, the node's pose as [`Carry::release`] is given it (a carry found riding
+    /// after a restart). None when it keeps a track already (on its way down, or back along its lift to where it lay) or
+    /// has no sample and no `here`.
+    pub fn release_landing(&self, here: Option<(Vec3, Quat)>) -> R<Option<Quad>> {
         let from = match self.hoist {
             Some(h) if h.phase == Phase::Lift && !self.back => Some(h.at),
             Some(_) => None,
-            None => self.track.last().map(|t| (t.1, t.2)),
+            None => self.track.last().map(|t| (t.1, t.2)).or(here),
         };
         from.map(|p| self.outline(p)).transpose()
     }
