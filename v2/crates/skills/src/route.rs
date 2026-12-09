@@ -931,24 +931,8 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        // #7261: a body at rest on the goal itself, beside the walker: no way round arrives there, and the guard slides
-        // the walk round it without cutting its step, so it is held there as surely as by a cut step. A walk to its
-        // own granted spot keeps its own rule for a spot taken (below).
-        let on_goal = |reach: i64| {
-            !self.spot
-                && near.iter().any(|n| {
-                    n.velocity.x == 0
-                        && n.velocity.z == 0
-                        && dist(n) <= reach
-                        && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < 2 * self.room
-                })
-        };
-        let reach = room + self.speed * self.tick / 1_000_000;
-        if last
-            && !in_mouth
-            && gap <= self.short_within
-            && (len(step) * 4 < len(want) || on_goal(reach))
-        {
+        if last && !in_mouth && gap <= self.short_within && len(step) * 4 < len(want) {
+            let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
             let held = near.iter().any(|n| {
