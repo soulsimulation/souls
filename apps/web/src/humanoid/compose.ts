@@ -292,7 +292,7 @@ export class HumanoidKit {
   /** Looks T4 (garments.ts): the shoes with their feet option, the top and the bottom cut, layered and fitted. */
   private shoes(look: Look) { return look.feet === 'shoes' ? this.part('shoes', look.shoes, look.frame) : this.cache(this.merged, `feet:${look.frame}:${look.shoes}:${look.feet}`, async () => dressShoes(await this.part('shoes', look.shoes, look.frame), look.feet, await this.rig(look.frame))); }
   private dressed(look: Look, slot: 'top' | 'bottom', geo: Promise<THREE.BufferGeometry>) {
-    if (slot === 'top' ? look.sleeves === 'auto' && look.hem !== 'crop' : look.legs === 'auto' && look.legFit === 'regular' && look.skirt === 'none' && look.hem !== 'tunic') return geo;
+    if (slot === 'top' ? look.sleeves === 'auto' && look.hem !== 'crop' && look.overshirt === 'none' : look.legs === 'auto' && look.legFit === 'regular' && look.skirt === 'none' && look.hem !== 'tunic') return geo;
     const key = slot === 'top' ? topKey(look) : ['bottom', look.frame, look.bottom, look.shoes, ...bottomGarments(look)];
     return this.cache(this.merged, ['dressed', ...key].join(':'), async () => { const [g, rig, m] = await Promise.all([geo, this.rig(look.frame), this.manifest()]), j = m.frames[look.frame].joints;
       return slot === 'top' ? dressTop(g, look, rig, j.chest[1]) : dressBottom(g, look, rig, j.hips[1]); });

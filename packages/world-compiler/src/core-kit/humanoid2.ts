@@ -50,4 +50,6 @@ export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid',
       bottomPattern: { type: 'enum', values: ['plain', 'stripes', 'checks', 'knit', 'floral', 'paisley', 'tiedye', 'camo', 'dots', 'print', 'animal'], default: 'plain' },
       // looks T7: two-tone hair (apps/web/src/humanoid/hair-tone.ts): the second colour follows hair1 unless set
       hair2: { type: 'color', default: '#492e18' }, hairTone: { type: 'enum', values: ['solid', 'tips', 'roots', 'streaks', 'top'], default: 'solid' },
+      // looks T7: an open shirt or cardigan over the top, in top2 (garments.ts)
+      overshirt: { type: 'enum', values: ['none', 'open'], default: 'none' },
     } };

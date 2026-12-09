@@ -31,7 +31,7 @@ export const GARMENT_KEYS = ['sleeves', 'hem', 'legs', 'feet', 'legFit', 'skirt'
  *  leaves them all at their defaults keeps its earlier template key. Every new param is appended here. (`beard`, the
  *  facial hair's colour, and `hair2`, the hair's second tone, are handled apart: each follows hair1 unless set, and is keyed
  *  only when it differs.) */
-export const ADDED_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS, ...FACE_KEYS, 'beardLength', 'hairTexture', ...GARMENT_KEYS, 'hairTone'] as const;
+export const ADDED_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS, ...FACE_KEYS, 'beardLength', 'hairTexture', ...GARMENT_KEYS, 'hairTone', 'overshirt'] as const;
 /** At most this many keys in a look (checkLook). */
 export const LOOK_KEYS_MOST = 64;
 /** Colours that follow hair1 unless set (the facial hair's, the hair's second tone): a look whose value equals its `hair1`
@@ -51,7 +51,7 @@ export type Look = {
   sleeves: 'auto' | 'long' | 'elbow' | 'short' | 'none'; hem: 'auto' | 'crop' | 'regular' | 'tunic'; legs: 'auto' | 'long' | 'knee' | 'shorts';
   feet: 'shoes' | 'sandals' | 'bare'; legFit: 'regular' | 'slim' | 'wide'; skirt: 'none' | 'mini' | 'knee' | 'midi' | 'maxi';
   shoulders: number; chest: number; hips: number; weight: number; faceWidth: number; faceLength: number; jaw: number;
-  facialHair: FacialHair; beardLength: number; beard: string; hairTexture: 'straight' | 'wavy' | 'curly' | 'coily'; hair2: string; hairTone: typeof HAIR_TONES[number]; scarf: 'none' | 'scarf'; gloves: 'none' | 'gloves'; mask: 'none' | 'cloth'; jewellery: 'none' | 'earrings' | 'necklace' | 'both'; accessory: string;
+  facialHair: FacialHair; beardLength: number; beard: string; hairTexture: 'straight' | 'wavy' | 'curly' | 'coily'; hair2: string; hairTone: typeof HAIR_TONES[number]; overshirt: 'none' | 'open'; scarf: 'none' | 'scarf'; gloves: 'none' | 'gloves'; mask: 'none' | 'cloth'; jewellery: 'none' | 'earrings' | 'necklace' | 'both'; accessory: string;
   /** Physical/size params (engine bodies/humanoid.ts): head size (drawn only), height m, build (girth), walking speed m/s. */
   headSize: number; height: number; build: number; walkSpeed: number;
   skin: string; hair1: string; brows: string; eyes: string; top1: string; top2: string; bottom1: string; shoes1: string; soles: string; accent: string; gear: string;
@@ -65,7 +65,7 @@ const SIZE_STEP: Record<SizeKey, number> = {headSize: 0.005, height: 0.01, build
 const round = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(4);
 export type Preset = typeof PRESETS[number];
 
-const NO_ACCESSORIES = {hairTexture: 'straight', hairTone: 'solid', facialHair: 'none', beardLength: 0.35, scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1, faceWidth: 1, faceLength: 1, jaw: 1,
+const NO_ACCESSORIES = {hairTexture: 'straight', hairTone: 'solid', overshirt: 'none', facialHair: 'none', beardLength: 0.35, scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1, faceWidth: 1, faceLength: 1, jaw: 1,
   sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', bottomPattern: 'plain'} as const;
 /** Legacy looks as explicit params (sRGB hex of the shipped GLBs' baseColorFactor). The viewer uses the kit's
  *  exact linear factors while `preset` is set; these hex values are what an owner edits from. */
@@ -198,7 +198,7 @@ export function expandOutfit(edits: unknown): unknown {
   const {outfit, ...rest} = edits as Record<string, unknown>;
   if (typeof outfit !== 'string' || !Object.hasOwn(OUTFITS, outfit)) throw new LookError(`outfit must be one of: ${Object.keys(OUTFITS).join(', ')}`);
   // the shape keys an outfit leaves out return to the part's own (a suit after a dress has no skirt)
-  return {sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', bottomPattern: 'plain', ...OUTFITS[outfit], ...rest};
+  return {sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', bottomPattern: 'plain', overshirt: 'none', ...OUTFITS[outfit], ...rest};
 }
 /** Body presets: `body=<id>` in a look edit sets shoulders, chest, hips, weight and build in one go; other keys of the
  *  same edit win (`body=heavy hips=1.1`). Not a stored param: the five numbers are. */
@@ -395,6 +395,6 @@ export function describeLook(look: Look): string {
     look.hairTexture !== 'straight' ? `${look.hairTexture} hair` : '', look.hairTone !== 'solid' ? `hair ${look.hairTone} in ${look.hair2}` : '', look.facialHair === 'beard' && look.beardLength !== 0.35 ? `${look.beardLength < 0.2 ? 'short' : look.beardLength < 0.5 ? 'medium' : 'long'} beard` : look.facialHair !== 'none' ? look.facialHair : '',
     look.facialHair !== 'none' && look.beard !== look.hair1 ? `beard ${look.beard}` : '', look.scarf !== 'none' ? 'scarf' : '', look.gloves !== 'none' ? 'gloves' : '', look.mask !== 'none' ? `${look.mask} mask` : '', look.jewellery !== 'none' ? (look.jewellery === 'both' ? 'earrings and necklace' : look.jewellery) : '',
     look.sleeves !== 'auto' ? (look.sleeves === 'none' ? 'sleeveless' : `${look.sleeves} sleeves`) : '', look.hem !== 'auto' ? `${look.hem} hem` : '', look.legs !== 'auto' ? (look.legs === 'long' ? 'long legs' : look.legs === 'knee' ? 'knee-length' : 'shorts') : '',
-    look.legFit !== 'regular' ? `${look.legFit} fit` : '', look.skirt !== 'none' ? `${look.skirt} skirt` : '', look.bottomPattern !== 'plain' ? `${look.bottomPattern} bottom` : '', look.feet !== 'shoes' ? (look.feet === 'bare' ? 'bare feet' : 'sandals') : ''].filter(Boolean);
+    look.legFit !== 'regular' ? `${look.legFit} fit` : '', look.skirt !== 'none' ? `${look.skirt} skirt` : '', look.bottomPattern !== 'plain' ? `${look.bottomPattern} bottom` : '', look.feet !== 'shoes' ? (look.feet === 'bare' ? 'bare feet' : 'sandals') : '', look.overshirt !== 'none' ? `open overshirt in ${look.top2}` : ''].filter(Boolean);
   return `${look.frame} frame, ${look.face} face, ${look.hair} hair, ${look.top}, ${look.bottom}, ${look.shoes}${extras.length ? ', ' + extras.join(', ') : ''}${size.length ? ', ' + size.join(', ') : ''}`;
 }

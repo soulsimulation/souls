@@ -54,3 +54,10 @@ for(const frame of P('frame')){let today=0,now=0,nw='';
  ok(`${frame}: heaviest garment bottom + shoes ≤ today's heaviest`,now<=today,`${now} vs ${today} (${nw})`);}
 // patterns: the top's id plus 16 × the bottom's, existing ids unchanged
 ok('pattern ids: existing kept, bottom ×16',L.paletteOf(L.resolveLook({pattern:'checks'})).pattern===2&&L.paletteOf(L.resolveLook({pattern:'knit',bottomPattern:'floral'})).pattern===3+16*4);
+// looks T7 overshirt: an open shirt over every top in top2, by repainting only (same triangles), the front strip left as the top
+{const T1=L.SLOTS.indexOf('top1'),T2=L.SLOTS.indexOf('top2'),slots=g=>{const H=g.attributes.hinfo,I=g.index,c={t1:0,t2:0};for(let t=0;t<I.count;t+=3){const s=H.getX(I.getX(t));if(s===T1)c.t1++;else if(s===T2)c.t2++;}return c;};
+ let n=0;for(const frame of P('frame'))for(const top of P('top')){const [,a]=await geos({frame,top}),[,b]=await geos({frame,top,overshirt:'open'}),ca=slots(a),cb=slots(b);
+  assert.equal(tris(b),tris(a),`${frame}/${top}: overshirt adds no triangle`);assert.ok(cb.t2>=ca.t2&&cb.t1+cb.t2===ca.t1+ca.t2,`${frame}/${top}: only top1 turns top2`);
+  if(ca.t1>50){assert.ok(cb.t2>ca.t2&&cb.t1>0,`${frame}/${top}: an open front stays top1 (${cb.t1} of ${ca.t1})`);n++;}}
+ ok('overshirt: every top repainted, same triangles, front strip kept',n>10,`${n} tops with top1 cloth`);
+ ok('overshirt none keeps old keys',L.lookKey({overshirt:'none',top:'tank'})===L.lookKey({top:'tank'}));}

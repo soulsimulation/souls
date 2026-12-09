@@ -12,9 +12,9 @@ const SKIN = 0, SKIN_ROLE = 1, SKIN_ROUGH = 158, SOLE_ROLE = 5, PULL = 0.2;
 const CLOTH = 2, DENIM = 3, BOTTOM = SLOTS.indexOf('bottom');
 const SIDES = ['L', 'R'] as const;
 const isSkinSlot = (s: number) => s === 0 || s === 1;
-type Garments = Pick<Look, 'sleeves' | 'hem' | 'legs' | 'feet' | 'legFit' | 'skirt'>;
+type Garments = Pick<Look, 'sleeves' | 'hem' | 'legs' | 'feet' | 'legFit' | 'skirt' | 'overshirt'>;
 /** Cache-key parts: what changes the top's and the bottom's geometry. */
-export const topGarments = (l: Garments) => [l.sleeves, l.hem];
+export const topGarments = (l: Garments) => [l.sleeves, l.hem, l.overshirt];
 export const bottomGarments = (l: Garments) => [l.legs, l.legFit, l.skirt, l.hem, l.feet];
 
 function dominant(g: THREE.BufferGeometry, i: number) {
@@ -124,7 +124,15 @@ export function dressTop(top: THREE.BufferGeometry, look: Garments, rig: Rig, ch
     const trunk = new Set(['Body', 'Hips', 'Abdomen', 'Torso', 'Chest'].map(n => rig.names.indexOf(n))), axis = rig.joints[rig.names.indexOf('Hips')];
     g = repaint(g, (p, bones) => bones.every(b => trunk.has(b)) && p.y < chestY - 0.09, p => scaleFrom(p, -0.12, null, axis));
   }
+  if (look.overshirt === 'open') g = openOvershirt(g, rig);
   return g;
+}
+/** Looks T7 overshirt: an open shirt or cardigan over the top, in top2: the top's top1 cloth repainted into top2 except a
+ *  front strip OPEN_HALF × 2 wide down the middle, where the top under it shows. No triangle is added. */
+const OPEN_HALF = 0.07, TOP1 = SLOTS.indexOf('top1'), TOP2 = SLOTS.indexOf('top2');
+function openOvershirt(g: THREE.BufferGeometry, rig: Rig) {
+  const z = rig.joints[rig.names.indexOf('Chest')].z;
+  return repaint(g, p => !(Math.abs(p.x) < OPEN_HALF && p.z > z), () => {}, {from: 'slots', slots: [TOP1], to: TOP2});
 }
 
 /** The bottom cut, layered and fitted: legs, a tunic hem over the hips (top colour), leg fit and a skirt. */
