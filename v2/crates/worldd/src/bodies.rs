@@ -980,6 +980,7 @@ impl Bodies {
         })?;
         let mut resume = None;
         let mut lifted = None;
+        let mut overlaps = None;
         let body = match placed.get(&body.id) {
             Some((p, _)) => match p.support {
                 Support::Surface { surface, .. } => match surfaces.get(&surface) {
@@ -1003,6 +1004,8 @@ impl Bodies {
                             sim::slots::Resumed::Stood => {}
                             // Below its floor (its ground corrected since, #5993): placed on it at once, named.
                             sim::slots::Resumed::Lifted(_) => lifted = Some((surface, p.position)),
+                            // #7129: inside a thing's boxes, over no seat: left where the log had it, named.
+                            sim::slots::Resumed::Overlaps => overlaps = Some((surface, p.position)),
                             sim::slots::Resumed::Held => resume = Some((surface, None, r)),
                             _ => resume = clean.map(|to| (surface, Some(to), r)),
                         }
@@ -1060,6 +1063,10 @@ impl Bodies {
         {
             let to = b.pose.position;
             self.restarted_as(id, "resume-lifted", floor, was, to);
+        }
+        // Found inside a thing's boxes (#7129): never moved to resolve the overlap; the overlap is said, where it stands.
+        if let Some((floor, at)) = overlaps {
+            self.restarted_as(id, sim::slots::Resumed::Overlaps.name(), floor, at, at);
         }
         match resume {
             // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised

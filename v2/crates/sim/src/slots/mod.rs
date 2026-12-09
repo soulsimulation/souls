@@ -470,6 +470,9 @@ pub enum Resumed {
     /// raised dry ground beside water to the covers' tops): placed on the floor at once, at this point, and named
     /// (`resume-lifted`) with where the log had it, never lifted silently.
     Lifted(Vec3),
+    /// Off its floor over no seat it could be climbing out of (#7129: inside a thing's boxes, as a load set down where
+    /// it stood): left where it is, never moved to resolve the overlap, and named (`resume-overlap`).
+    Overlaps,
 }
 
 impl Resumed {
@@ -477,7 +480,7 @@ impl Resumed {
     pub fn to(self) -> Option<Vec3> {
         match self {
             Resumed::Climbs(p) | Resumed::Nearest(p) => Some(p),
-            Resumed::Stood | Resumed::Held | Resumed::Lifted(_) => None,
+            Resumed::Stood | Resumed::Held | Resumed::Lifted(_) | Resumed::Overlaps => None,
         }
     }
 
@@ -488,6 +491,7 @@ impl Resumed {
             Resumed::Nearest(_) => "resume-nearest",
             Resumed::Held => "resume-held",
             Resumed::Lifted(_) => "resume-lifted",
+            Resumed::Overlaps => "resume-overlap",
         }
     }
 }
@@ -1022,7 +1026,8 @@ impl Slots {
         // A body the log had in ground sealed off from the main ground (a pocket no walk from outside reaches) is not
         // left there: it is placed out of it like a body off its floor.
         let sealed = |p: Vec3| floors.sealed(frame.node, p, build);
-        if let Ok(b) = floor.place_built(id, frame, at, facing, build)
+        let placed = floor.place_built(id, frame, at, facing, build);
+        if let Ok(b) = &placed
             && !sealed(at)
         {
             // Over its floor but above it (killed while the world carried it down from a raised standing slot,
@@ -1037,8 +1042,13 @@ impl Slots {
             }
             return Resumed::Stood;
         }
-        let own: Vec<[[i64; 2]; 4]> = self
-            .over(frame.node, at, build)
+        let over = self.over(frame.node, at, build);
+        // #7129: off its floor over no seat it could be climbing out of (inside a thing's boxes: a load set down where it
+        // stood, say), it is left where it is, named; a restart never moves a body to resolve an overlap.
+        if placed.is_err() && over.is_empty() {
+            return Resumed::Overlaps;
+        }
+        let own: Vec<[[i64; 2]; 4]> = over
             .into_iter()
             .flat_map(|t| self.footprints[&t].iter().copied())
             .collect();
