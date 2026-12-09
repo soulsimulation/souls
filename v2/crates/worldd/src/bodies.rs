@@ -2828,6 +2828,8 @@ impl Bodies {
                     self.away_of.remove(&id);
                     self.held_off_by.remove(&id);
                     if how.is_ok() {
+                        // Its reach is asked afresh from where the walk ended, not read from where it began.
+                        self.reached.retain(|k, _| k.3 != id);
                         self.waiting.push(Waiting {
                             id,
                             body,
