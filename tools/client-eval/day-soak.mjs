@@ -170,14 +170,19 @@ export function writeCounts(out, now) {
   return c;
 }
 
-/** Resident memory (KB) of each program under `rootPid` (run.sh's group), by name; `ps` on Linux and macOS alike. */
+/** Resident memory (KB) of each program under `rootPid` (run.sh's group), by name (a node program by its script's);
+ *  `ps` on Linux and macOS alike. */
 async function treeRss(rootPid) {
-  const { stdout } = await exec('ps', ['-A', '-o', 'pid=,ppid=,rss=,comm=']);
-  const procs = stdout.trim().split('\n').map((l) => l.trim().split(/\s+/)).map(([pid, ppid, rss, ...c]) => ({ pid: +pid, ppid: +ppid, rss: +rss, name: c.join(' ').split('/').pop() }));
+  const { stdout } = await exec('ps', ['-A', '-o', 'pid=,ppid=,rss=,args='], { maxBuffer: 16_000_000 });
+  const procs = stdout.trim().split('\n').map((l) => l.trim().split(/\s+/)).map(([pid, ppid, rss, ...args]) => {
+    let name = (args[0] ?? '').split('/').pop();
+    if (name === 'node') name = `node:${(args.slice(1).find((a) => /\.(m?js|ts)$/.test(a)) ?? '?').split('/').pop()}`;
+    return { pid: +pid, ppid: +ppid, rss: +rss, name };
+  });
   const kids = new Set([rootPid]);
   for (let grew = true; grew;) { grew = false; for (const p of procs) if (kids.has(p.ppid) && !kids.has(p.pid)) { kids.add(p.pid); grew = true; } }
   const out = {};
-  for (const p of procs) if (kids.has(p.pid) && p.pid !== rootPid && /^(worldd|gatewayd|directoryd|caddy|node)$/.test(p.name)) out[p.name] = (out[p.name] ?? 0) + p.rss;
+  for (const p of procs) if (kids.has(p.pid) && p.pid !== rootPid && !/^(bash|sh|sleep|tail|cat)$/.test(p.name)) out[p.name] = (out[p.name] ?? 0) + p.rss;
   return out;
 }
 const rssOf = async (pid) => { try { const { stdout } = await exec('ps', ['-o', 'rss=', '-p', String(pid)]); return Number(stdout.trim()) || null; } catch { return null; } };
@@ -367,7 +372,8 @@ export async function run(o) {
     // the owner, and the samples; until the run's end
     let nextMsg = Date.now() + Math.min(minMs, 60_000), nextSample = Date.now();
     // --chaos <every>: the pilot's proof of the counters, never a day's run. Each time, in turn: the stream killed and
-    // kept down 30 s while the owner writes (the replay must print it), or the client's daemon killed (a restart)
+    // kept down 30 s while the owner writes (the replay must print it), or the client's daemon killed and the owner writing
+    // 10 s later (a restart, and what the held stream does meanwhile)
     const chaosMs = o.chaos ? duration(o.chaos) : null;
     let nextChaos = chaosMs ? Date.now() + chaosMs : Infinity, chaosTurn = 0;
     const poll = setInterval(async () => {
@@ -395,7 +401,7 @@ export async function run(o) {
           nextChaos += chaosMs;
           const what = chaosTurn++ % 2 === 0 ? 'stream' : 'daemon';
           if (what === 'stream' && streamChild) { holdStream = 30_000; ev({ ev: 'chaos', what }); streamChild.kill('SIGKILL'); nextMsg = Date.now() + 10_000; }
-          else if (what === 'daemon' && daemonPid) { ev({ ev: 'chaos', what, pid: daemonPid }); try { process.kill(daemonPid, 'SIGKILL'); } catch { /* gone */ } }
+          else if (what === 'daemon' && daemonPid) { ev({ ev: 'chaos', what, pid: daemonPid }); try { process.kill(daemonPid, 'SIGKILL'); } catch { /* gone */ } nextMsg = Date.now() + 10_000; }
           log(`chaos: ${what}`);
         }
         if (Date.now() >= nextSample) {
