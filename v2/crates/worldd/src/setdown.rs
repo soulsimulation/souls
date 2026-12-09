@@ -233,17 +233,30 @@ pub type PutDown = (Id, Word, Option<Id>);
 /// body's `put thing=<id> at=<placement> [anchor=<id>]` is written (SA-F11, #2883). It is the set-down this module
 /// checks: the thing the step's `what` names (else the form's `reparent` effect's `what`, as the form runner reads a
 /// put with no `what`), the word its `at` gives (a word, or an argument holding one) and the thing its `anchor` names
-/// when the caller gave one. `None` for a form with no such step; refused `arg-missing` for a thing the caller left
-/// out and `setdown.unknown-word` for a word not in the placements list. Facing stays as it was.
+/// when the caller gave one. `None` for any other form (one with other steps, or effects besides its `reparent`);
+/// refused `arg-missing` for a thing the caller left out and `setdown.unknown-word` for a word not in the placements
+/// list. Facing stays as it was.
 pub fn of_form(
     form: &Json,
     things: &BTreeMap<String, Id>,
     values: &skills::form_runner::Args,
 ) -> Option<Result<PutDown, &'static str>> {
-    let step =
-        form.get("steps").and_then(Json::arr)?.iter().find(|s| {
-            s.get("step").and_then(Json::str) == Some("put") && s.get("slot").is_none()
-        })?;
+    // Only a form that is that one put and nothing more: a form with other steps or other effects is the form
+    // runner's, which would lose them here.
+    let [step] = form.get("steps").and_then(Json::arr)? else {
+        return None;
+    };
+    if step.get("step").and_then(Json::str) != Some("put") || step.get("slot").is_some() {
+        return None;
+    }
+    let effects = form.get("effects").and_then(Json::arr).unwrap_or(&[]);
+    if effects.len() > 1
+        || effects
+            .iter()
+            .any(|e| e.get("change").and_then(Json::str) != Some("reparent"))
+    {
+        return None;
+    }
     let place = step.get("place")?;
     fn arg(v: Option<&Json>) -> Option<&str> {
         v.and_then(|v| v.get("arg")).and_then(Json::str)
