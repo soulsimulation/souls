@@ -470,3 +470,67 @@ fn a_follow_cancelled_while_walking_after_its_leader_stops_the_walk() {
     }
     assert!(apart(f0, at(&b, id(2)).1) <= 20_000, "it stands");
 }
+
+/// A leader that goes in through the hall's door, out again and back in, before its follower has caught it up: each
+/// walk after it reaches the node it was sent to, so none counts against the follow, and the follow stays open through
+/// every crossing (a walk ended short of its node with no reason is what is bounded, not a leader that keeps going).
+#[test]
+fn a_follower_stays_on_a_leader_that_crosses_one_doorway_after_another() {
+    let (mut b, ground, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(2 * M, 0, 33 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    worldd::orders::accept(&mut b, &follow(BTreeMap::new()), id(2), id(100), now).unwrap();
+    let legs = [
+        (hall, Vec3::new(0, 0, -12 * M)),
+        (ground, Vec3::new(-3 * M, 0, 36 * M)),
+        (hall, Vec3::new(2 * M, 0, -10 * M)),
+        (ground, Vec3::new(3 * M, 0, 34 * M)),
+    ];
+    let (mut leg, mut theirs) = (0, std::collections::BTreeSet::new());
+    let mut crossed = 0;
+    let mut was = at(&b, id(1)).0;
+    while now < 240_000_000 {
+        if b.moving(id(1)).is_none() && leg < legs.len() {
+            walk(&mut b, 20 + leg as u64, legs[leg].0, legs[leg].1);
+            leg += 1;
+        }
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "the follow goes on at {} ms", now / 1000);
+        if b.orders.paused(id(2))
+            && let Some(w) = b.moving(id(2))
+        {
+            theirs.insert(w);
+        }
+        let l = at(&b, id(1)).0;
+        crossed += usize::from(l != was);
+        was = l;
+        if leg == legs.len()
+            && b.moving(id(1)).is_none()
+            && at(&b, id(2)).0 == l
+            && !b.orders.paused(id(2))
+            && b.moving(id(2)).is_none()
+        {
+            break;
+        }
+    }
+    for _ in 0..40 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+    println!(
+        "after {crossed} crossings by {} ms: {} walks after the leader; {} mm from it",
+        now / 1000,
+        theirs.len(),
+        apart(l.1, f.1) / 1000
+    );
+    assert_eq!(ended(&b), None, "the follow goes on");
+    assert!(crossed >= 4, "the leader crossed the doorway {crossed} times");
+    assert!(theirs.len() >= 2, "walked after it more than once: {theirs:?}");
+    assert_eq!((l.0, f.0), (ground, ground));
+    assert!(!b.orders.paused(id(2)), "the trail again");
+    assert!(apart(l.1, f.1) <= 3_000_000, "near its leader: {} µm", apart(l.1, f.1));
+}

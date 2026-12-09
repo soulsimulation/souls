@@ -12,6 +12,7 @@
 //! for its leader standing still, as it always has.
 use std::collections::BTreeMap;
 
+use replica::bodies::Class;
 use replica::ids::Id;
 use replica::pose::{Support, Vec3};
 use replica::time::Micros;
@@ -20,18 +21,19 @@ use sim::walk::node_of;
 
 use crate::bodies::{Ask, Asked, Bodies};
 
-/// Walks after a leader in a row that end with the follower still on another node than its leader (the leader went on
-/// again, or the walk ended short of its node): past this, the follow ends `souls:no-way`.
+/// Walks after a leader in a row that end short of the node they were sent to with no reason of their own: past this,
+/// the follow ends `souls:no-way`. A walk that reaches its node clears the count, so a leader that goes on through one
+/// doorway after another is walked after as far as it goes.
 pub const WALKS_MOST: u32 = 3;
 
 /// The followers the world is walking after their leaders, and how each walk ended.
 #[derive(Default)]
 pub struct Walks {
-    /// By follower: its walk (by intent) and its order's intent.
-    going: BTreeMap<Id, (Id, Id)>,
+    /// By follower: its walk (by intent), its order's intent and the node the walk was sent to.
+    going: BTreeMap<Id, (Id, Id, Id)>,
     /// How each of those walks ended, as the bodies' step said, until it is read.
     ended: BTreeMap<Id, Result<(), String>>,
-    /// By follower: the walks in a row that left it on another node, and its order's intent.
+    /// By follower: the walks in a row that ended short of their node, and its order's intent.
     tries: BTreeMap<Id, (u32, Id)>,
 }
 
@@ -42,15 +44,22 @@ fn standing(b: &Bodies, body: Id) -> Option<(Id, Vec3)> {
 }
 
 /// Whether paused `follower` has a move or a skill of its own: a walk that is not the world's `walk`, a sit, lie or
-/// rise waiting for its reach, or any skill holding its legs while the world walks nothing for it.
+/// rise waiting for its reach, or a skill holding its legs while the world walks nothing for it (one holding only
+/// its hands leaves the follow be).
 fn own_act(b: &Bodies, follower: Id, walk: Option<Id>) -> bool {
     b.asking(follower)
         || b.moving(follower).is_some_and(|m| Some(m) != walk)
-        || (walk.is_none_or(|w| b.moving(follower) != Some(w))
-            && b.runner
-                .controller
-                .claims(follower)
-                .is_some_and(|c| !c.running().is_empty()))
+        || (walk.is_none_or(|w| b.moving(follower) != Some(w)) && legs_held(b, follower))
+}
+
+/// Whether a skill holds any of `body`'s locomotion resources.
+fn legs_held(b: &Bodies, body: Id) -> bool {
+    b.runner.controller.claims(body).is_some_and(|c| {
+        c.family()
+            .resources
+            .iter()
+            .any(|r| r.class == Class::Locomotion && c.holder(&r.name).is_some())
+    })
 }
 
 impl Walks {
@@ -68,7 +77,7 @@ impl Walks {
     /// orders.
     pub fn keep(&mut self, b: &mut Bodies, mut mint: impl FnMut() -> Option<Id>, now: Micros) {
         let mut done: Vec<Id> = Vec::new();
-        for (follower, (walk, order)) in std::mem::take(&mut self.going) {
+        for (follower, (walk, order, sent)) in std::mem::take(&mut self.going) {
             let how = self.ended.remove(&walk);
             let leader = match b.orders.open(follower) {
                 Some(o) if o.intent == order && b.orders.paused(follower) => match o.what {
@@ -95,7 +104,7 @@ impl Walks {
                 continue;
             }
             if b.moving(follower) == Some(walk) {
-                self.going.insert(follower, (walk, order));
+                self.going.insert(follower, (walk, order, sent));
                 continue;
             }
             done.push(follower);
@@ -108,9 +117,12 @@ impl Walks {
             } else if let Some(Err(why)) = how {
                 self.tries.remove(&follower);
                 crate::orders::end(b, follower, &why, now);
+            } else if here == Some(sent) {
+                // Arrived where it was sent, and the leader has gone on to another node: walked after again below.
+                self.tries.remove(&follower);
             } else {
-                // Arrived, and the leader has gone on to another node: walked after again below, a bounded number of
-                // times in a row.
+                // Ended short of its node with no reason of its own: walked again below, a bounded number of times
+                // in a row.
                 let t = self.tries.entry(follower).or_insert((0, order));
                 *t = if t.1 == order {
                     (t.0 + 1, order)
@@ -156,6 +168,7 @@ impl Walks {
             };
             if here.0 == node {
                 // Paused, and its leader came back onto its node: the trail again.
+                self.tries.remove(&follower);
                 if paused && crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
@@ -183,7 +196,7 @@ impl Walks {
             )]);
             match started.into_iter().find(|(id, _)| *id == walk) {
                 Some((_, Ok(()))) => {
-                    self.going.insert(follower, (walk, order));
+                    self.going.insert(follower, (walk, order, node));
                 }
                 Some((_, Err(r))) => crate::orders::end(b, follower, r.name, now),
                 None => crate::orders::end(b, follower, sim::orders::NO_WAY, now),
