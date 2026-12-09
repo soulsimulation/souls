@@ -3,7 +3,7 @@
 // Subpath export: `@souls/world-compiler/humanoid2`.
 import type { DefInput } from '../schemas.ts';
 
-export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid', version: 2, extends: 'core/humanoid@1', description: 'A human body on the humanoid rig whose look (frame, face, hair, clothes, hat, glasses, bag, facial hair, scarf, gloves, mask, jewellery, colours, head size, height, build, shoulders, chest, hips, weight, walking speed) is composed from the shared humanoid kit.', tags: ['body'], form: 'point', make: { kind: 'none' }, size: { box: [0.56, 1.8, 0.56] }, layer: 'solid', anchor: 'base',
+export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid', version: 2, extends: 'core/humanoid@1', description: 'A human body on the humanoid rig whose look (frame, face, hair, clothes, hat, glasses, bag, facial hair, scarf, gloves, mask, jewellery, colours, head size, face shape, height, build, shoulders, chest, hips, weight, walking speed) is composed from the shared humanoid kit.', tags: ['body'], form: 'point', make: { kind: 'none' }, size: { box: [0.56, 1.8, 0.56] }, layer: 'solid', anchor: 'base',
     params: {
       preset: { type: 'enum', values: ['none', 'casual', 'punk', 'woman'], default: 'none' },
       frame: { type: 'enum', values: ['masc', 'fem'], default: 'masc' },
@@ -23,12 +23,14 @@ export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid',
       mask: { type: 'enum', values: ['none', 'cloth'], default: 'none' },
       jewellery: { type: 'enum', values: ['none', 'earrings', 'necklace', 'both'], default: 'none' },
       // looks v2 body shape (proportions on the rig; the collider widens with the widest, clamped so every body fits a 0.9 m door)
-      shoulders: { type: 'number', min: 0.9, max: 1.12, default: 1 }, chest: { type: 'number', min: 0.9, max: 1.15, default: 1 },
-      hips: { type: 'number', min: 0.9, max: 1.15, default: 1 }, weight: { type: 'number', min: 0.9, max: 1.25, default: 1 },
+      shoulders: { type: 'number', min: 0.88, max: 1.15, default: 1 }, chest: { type: 'number', min: 0.88, max: 1.2, default: 1 },
+      hips: { type: 'number', min: 0.88, max: 1.2, default: 1 }, weight: { type: 'number', min: 0.8, max: 1.3, default: 1 },
       headSize: { type: 'number', min: 0.94, max: 1.08, default: 1 },
-      height: { type: 'number', min: 1.65, max: 1.85, default: 1.75 }, build: { type: 'number', min: 0.92, max: 1.1, default: 1 }, walkSpeed: { type: 'number', min: 0.9, max: 1.4, default: 1.35 },
+      height: { type: 'number', min: 1.5, max: 2, default: 1.75 }, build: { type: 'number', min: 0.88, max: 1.1, default: 1 }, walkSpeed: { type: 'number', min: 0.9, max: 1.4, default: 1.35 },
       skin: { type: 'color', default: '#cead86' }, hair1: { type: 'color', default: '#492e18' }, brows: { type: 'color', default: '#3e3429' }, eyes: { type: 'color', default: '#31251c' },
       top1: { type: 'color', default: '#969083' }, top2: { type: 'color', default: '#b4b4b4' }, bottom1: { type: 'color', default: '#333f47' },
       shoes1: { type: 'color', default: '#7d2734' }, soles: { type: 'color', default: '#b4b4b4' }, accent: { type: 'color', default: '#af8749' }, gear: { type: 'color', default: '#3c5a6e' },
       accessory: { type: 'color', default: '#a03a3a' },
+      // looks T1 face shape: head width and length (the whole head, hair and hats with it) and jaw (narrow/pointed to broad/square)
+      faceWidth: { type: 'number', min: 0.88, max: 1.12, default: 1 }, faceLength: { type: 'number', min: 0.9, max: 1.1, default: 1 }, jaw: { type: 'number', min: 0.85, max: 1.15, default: 1 },
     } };

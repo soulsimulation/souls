@@ -86,17 +86,24 @@ export function withGirth(g: THREE.BufferGeometry, build: number, rig: Pick<Rig,
  *  chest and hips widen the trunk about the vertical axis (hips also widen and spread the thighs, tapering to the knee), weight fills the
  *  belly (front more than back) and a little of the upper limbs, and shoulders move each arm chain outward along x
  *  (≤ 3.6 cm: the arm still pivots at its own joint) with the shoulder blades widened to meet it. Hands, feet, head unchanged. */
-const SHAPE: Record<'chest' | 'hips' | 'weight', Record<string, [number, 'trunk' | 'limb' | 'belly']>> = {
+// weight has two tables (looks T1): below 1 (`thin`) it slims trunk and limbs evenly; above 1 (`weight`) the mass spreads over
+// belly, chest, hips, thighs and upper arms with a little at the neck, so a heavy body reads soft and solid. Tuned from sheets.
+const SHAPE: Record<'chest' | 'hips' | 'weight' | 'thin', Record<string, [number, 'trunk' | 'limb' | 'belly']>> = {
   chest: {Chest: [1.7, 'trunk'], Torso: [1.1, 'trunk'], ShoulderL: [0.6, 'trunk'], ShoulderR: [0.6, 'trunk'], Abdomen: [0.35, 'trunk']},
   hips: {Hips: [1.5, 'trunk'], Body: [1.3, 'trunk'], Abdomen: [1.2, 'trunk'], Torso: [0.4, 'trunk'], UpperLegL: [1.3, 'limb'], UpperLegR: [1.3, 'limb'], LowerLegL: [0.3, 'limb'], LowerLegR: [0.3, 'limb']},
-  weight: {Abdomen: [1.2, 'belly'], Body: [0.8, 'belly'], Torso: [0.7, 'belly'], Hips: [0.7, 'belly'], Chest: [0.35, 'trunk'], Neck: [0.3, 'trunk'], UpperArmL: [0.6, 'limb'], UpperArmR: [0.6, 'limb'], LowerArmL: [0.3, 'limb'], LowerArmR: [0.3, 'limb'], UpperLegL: [0.7, 'limb'], UpperLegR: [0.7, 'limb'], LowerLegL: [0.35, 'limb'], LowerLegR: [0.35, 'limb']},
+  weight: {Abdomen: [1.5, 'belly'], Body: [1.1, 'belly'], Torso: [1.1, 'belly'], Hips: [0.8, 'trunk'], Chest: [0.85, 'trunk'], ShoulderL: [0.5, 'trunk'], ShoulderR: [0.5, 'trunk'], Neck: [0.7, 'trunk'],
+    UpperArmL: [0.9, 'limb'], UpperArmR: [0.9, 'limb'], LowerArmL: [0.4, 'limb'], LowerArmR: [0.4, 'limb'], UpperLegL: [0.45, 'limb'], UpperLegR: [0.45, 'limb'], LowerLegL: [0.25, 'limb'], LowerLegR: [0.25, 'limb']},
+  thin: {Abdomen: [1, 'trunk'], Body: [0.9, 'trunk'], Torso: [0.9, 'trunk'], Hips: [0.9, 'trunk'], Chest: [0.8, 'trunk'], Neck: [0.5, 'trunk'],
+    UpperArmL: [0.75, 'limb'], UpperArmR: [0.75, 'limb'], LowerArmL: [0.5, 'limb'], LowerArmR: [0.5, 'limb'], UpperLegL: [0.8, 'limb'], UpperLegR: [0.8, 'limb'], LowerLegL: [0.6, 'limb'], LowerLegR: [0.6, 'limb']},
 };
+const BELLY_FRONT = 1.8; // a belly fills forward more than back
+const LIMB_REACH = 0.08; // a limb fills as one at most this thick: cloth draped past it (a hem over a shoe) moves no further
 const ARM_CHAIN = /^(Shoulder|UpperArm|LowerArm|Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)([LR])$/;
 const SHOULDER_SHIFT = 0.3; // m per unit of `shoulders` (1.12 moves each arm out 3.6 cm)
 export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' | 'chest' | 'hips' | 'weight'>, rig: Pick<Rig, 'names' | 'joints' | 'ends'>): THREE.BufferGeometry {
   if (look.shoulders === 1 && look.chest === 1 && look.hips === 1 && look.weight === 1) return g;
   const out = g.clone(), P = out.attributes.position, J = out.attributes.skinIndex, W = out.attributes.skinWeight;
-  const specs = (['chest', 'hips', 'weight'] as const).filter(k => look[k] !== 1).map(k => ({k: look[k] - 1, bones: rig.names.map((n, i) => { const e = SHAPE[k][n]; if (!e) return null; const end = rig.ends[i]; return {g: e[0], mode: e[1], at: rig.joints[i], dir: e[1] === 'limb' && end ? end.clone().sub(rig.joints[i]).normalize() : null}; })}));
+  const specs = (['chest', 'hips', 'weight'] as const).filter(k => look[k] !== 1).map(k => ({k: look[k] - 1, table: k === 'weight' && look.weight < 1 ? 'thin' as const : k})).map(({k, table}) => ({k, bones: rig.names.map((n, i) => { const e = SHAPE[table][n]; if (!e) return null; const end = rig.ends[i]; return {g: e[0], mode: e[1], at: rig.joints[i], dir: e[1] === 'limb' && end ? end.clone().sub(rig.joints[i]).normalize() : null, shin: /^LowerLeg/.test(n) && end ? {ankle: end.y, knee: rig.joints[i].y} : null}; })}));
   // shoulders: arm chain bones carry the full shift, the shoulder (blade) bone half of it
   const arm = rig.names.map(n => { const m = n.match(ARM_CHAIN); return m ? {side: m[2] === 'L' ? 1 : -1, w: m[1] === 'Shoulder' ? 0.5 : 1} : null; }), dx = (look.shoulders - 1) * SHOULDER_SHIFT;
   // hips also spread the thighs: full at the hip joint, nothing at the knee (feet stay where the gait puts them) and
@@ -109,26 +116,45 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
     for (const s of specs) for (let c = 0; c < 4; c++) {
       const w = W.getComponent(i, c), b = w > 0 ? s.bones[J.getComponent(i, c)] : null; if (!b) continue;
       off.subVectors(p, b.at);
-      if (b.dir) off.addScaledVector(b.dir, -off.dot(b.dir)); else off.y = 0;
-      if (b.mode === 'belly') off.z *= off.z > 0 ? 2.2 : 0.5;
-      d.addScaledVector(off, w * b.g * s.k);
+      if (b.dir) { off.addScaledVector(b.dir, -off.dot(b.dir)); if (off.length() > LIMB_REACH) off.setLength(LIMB_REACH); } else off.y = 0;
+      if (b.mode === 'belly') off.z *= off.z > 0 ? BELLY_FRONT : 0.5;
+      // a shin fills at the calf and hardly at the ankle (a trouser cuff stays near the shoe)
+      const taper = b.shin ? 0.2 + 0.8 * Math.min(1, Math.max(0, (p.y - b.shin.ankle) / (b.shin.knee - b.shin.ankle))) : 1;
+      d.addScaledVector(off, w * b.g * s.k * taper);
     }
     if (dx) for (let c = 0; c < 4; c++) { const w = W.getComponent(i, c), a = w > 0 ? arm[J.getComponent(i, c)] : null; if (a) d.x += a.side * a.w * w * dx; }
     P.setXYZ(i, p.x + d.x, p.y + d.y, p.z + d.z);
   }
   return out;
 }
-/** Scale the head about its joint, per vertex by its Head-bone weight (clips key the Head bone's scale). */
-function scaleHead(g: THREE.BufferGeometry, s: number, joint: [number, number, number], head: number) {
-  if (s === 1) return g;
+/** Scale the head about its joint per axis (x width, y length, z depth), per vertex by its Head-bone weight (clips key the
+ *  Head bone's scale), so hair, hats and glasses follow. */
+function scaleHead(g: THREE.BufferGeometry, s: readonly [number, number, number], joint: [number, number, number], head: number) {
+  if (s.every(v => v === 1)) return g;
   const P = g.attributes.position, J = g.attributes.skinIndex, W = g.attributes.skinWeight;
   for (let i = 0; i < P.count; i++) {
     let w = 0; for (let k = 0; k < 4; k++) if (J.getComponent(i, k) === head) w += W.getComponent(i, k);
-    if (!w) continue; const f = 1 + w * (s - 1);
-    P.setXYZ(i, joint[0] + (P.getX(i) - joint[0]) * f, joint[1] + (P.getY(i) - joint[1]) * f, joint[2] + (P.getZ(i) - joint[2]) * f);
+    if (!w) continue;
+    P.setXYZ(i, joint[0] + (P.getX(i) - joint[0]) * (1 + w * (s[0] - 1)), joint[1] + (P.getY(i) - joint[1]) * (1 + w * (s[1] - 1)), joint[2] + (P.getZ(i) - joint[2]) * (1 + w * (s[2] - 1)));
   }
   return g;
 }
+/** Weight above 1 widens the lower face a little (jaw units per unit of weight). JAW_GAIN: x scale at the chin per jaw unit. */
+const HEAVY_JAW = 0.25, CHEEK_DROP = 0.03, JAW_DROP = 0.08, JAW_GAIN = 2.5;
+/** The jaw of a face part: x below the eye line scales about the face's middle, from nothing at the cheekbones (CHEEK_DROP
+ *  below the eyes) to full at the jaw's corner (JAW_DROP below them) and under it, by Head-bone weight (the neck keeps its width).
+ *  A copy; the kit's `face` is shared. */
+export function withJaw(face: THREE.BufferGeometry, jaw: number, eyeY: number, head: number): THREE.BufferGeometry {
+  if (jaw === 1) return face;
+  const out = face.clone(), P = out.attributes.position, J = out.attributes.skinIndex, W = out.attributes.skinWeight;
+  for (let i = 0; i < P.count; i++) {
+    const t = Math.min(1, Math.max(0, (eyeY - CHEEK_DROP - P.getY(i)) / (JAW_DROP - CHEEK_DROP))); if (!t) continue;
+    let w = 0; for (let k = 0; k < 4; k++) if (J.getComponent(i, k) === head) w += W.getComponent(i, k);
+    P.setX(i, P.getX(i) * (1 + w * t * JAW_GAIN * (jaw - 1)));
+  }
+  return out;
+}
+const jawOf = (look: Look) => +(look.jaw + HEAVY_JAW * Math.max(0, look.weight - 1)).toFixed(4);
 
 const PART_NAMES = ['head', 'top', 'bottom', 'shoes'] as const;
 const MERGE_OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('merge') === '0';
@@ -140,7 +166,7 @@ export function mergeBodyParts(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   let at = 0; merged.userData.parts = geos.map((g, i) => { const part = { name: PART_NAMES[i], start: at, count: g.index!.count }; at += g.index!.count; return part; });
   merged.name = 'body'; return merged;
 }
-const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look)];
+const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look)];
 const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look)];
 export type KitReader = (url: string) => Promise<ArrayBuffer>;
 let shared: HumanoidKit | null = null;
@@ -206,9 +232,11 @@ export class HumanoidKit {
   }
   private head(look: Look): Promise<THREE.BufferGeometry> {
     return this.cache(this.merged, headKey(look).join(':'), async () => {
-      const m = await this.manifest(), fr = m.frames[look.frame], face = await this.part('face', look.face, look.frame);
+      const m = await this.manifest(), fr = m.frames[look.frame], lf = m.parts.face[look.face].landmarks[look.frame];
+      // looks T1: the jaw shapes the face part before facial hair and the mask are built from it, so beards follow the jaw
+      const kitFace = await this.part('face', look.face, look.frame), face = lf.eye ? withJaw(kitFace, jawOf(look), lf.eye[1], fr.index.head) : kitFace;
       const hair = look.hair === 'bald' ? null : await this.part('hair', look.hair, look.frame);
-      const lf = m.parts.face[look.face].landmarks[look.frame], lh = hair ? m.parts.hair[look.hair].landmarks[look.frame] : null;
+      const lh = hair ? m.parts.hair[look.hair].landmarks[look.frame] : null;
       const fit: HeadFit = {cz: (lh ?? lf).cz!, rx: Math.max(lf.rx!, lh?.rx ?? 0), rz: Math.max(lf.rz!, lh?.rz ?? 0), top: Math.max(lf.top!, lh?.top ?? 0), eye: lf.eye!, eyeX: lf.eyeX!, templeX: lf.templeX ?? lf.rx!};
       // a face with its own headgear takes no extra hat or glasses (HEADGEAR_FACES); glasses need the face's eye line
       const gear = HEADGEAR_FACES.has(look.face);
@@ -221,7 +249,7 @@ export class HumanoidKit {
       if (earrings(look) && !covered) pieces.push(...earringPieces(fit, fr.index.head).map(skinned));
       if (!covered && look.facialHair !== 'none') pieces.push(...mustachePieces(face, fit, fr.index.head).map(skinned)); // every style has one
       const geo = mergeParts([face, ...(hair ? [look.hat !== 'none' || gear ? withoutFlag(hair, HIDE_UNDER_HAT) : hair] : []), ...pieces, ...layers]);
-      return scaleHead(geo, look.headSize, fr.joints.head, fr.index.head);
+      return scaleHead(geo, [look.headSize * look.faceWidth, look.headSize * look.faceLength, look.headSize], fr.joints.head, fr.index.head);
     });
   }
   private top(look: Look): Promise<THREE.BufferGeometry> {

@@ -86,4 +86,18 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
  const nw=await box({...plain,weight:0.9,chest:0.9},'top',1.05,1.2);ok('a narrow shape narrows',nw[1]<b0[1],JSON.stringify([b0[1],nw[1]].map(x=>+x.toFixed(3))));
  const sh=await kit.template({...plain,shoulders:1.12,chest:1.15,hips:1.15,weight:1.25}),st=await kit.template(plain);
  ok('shape keeps the skeleton: arms reach, stride unchanged',arm(sh).every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02)&&Math.abs(sh.walkSpeed-st.walkSpeed)<1e-3,arm(sh).map(v=>v.toFixed(4)).join('/'));}
+// looks T1 width bound: the engine walks every look as the standard 0.28 m body and crowds rest about 0.54 m apart, so the
+// widest drawn body (every shape param at its max, Idle, both frames, at the standard 1.75 m) keeps its trunk and legs within
+// 0.27 m of its centre in x and z (arm chains, hands and feet left out), and with the arms within today's widest + 2 cm.
+// Today's widest (every looks v2 max, measured before looks T1): 0.376 m (x) and 0.316 m (z) with the arms. Height scales the
+// whole body uniformly (people.ts fit), so a taller look is wider by height / 1.75; that is not this bound's to hold.
+{const LIMBS=/^(Shoulder|UpperArm|LowerArm|Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)[LR]$|^(Foot|Toe)/,TODAY=[0.376,0.316];
+ const half=async look=>{const t=await kit.template(look),r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const out={trunk:[0,0],all:[0,0]},v=new THREE.Vector3();
+  r.model.traverse(o=>{if(!o.isSkinnedMesh)return;o.skeleton.update();const J=o.geometry.attributes.skinIndex,W=o.geometry.attributes.skinWeight,names=o.skeleton.bones.map(b=>b.name);
+   for(let i=0;i<o.geometry.attributes.position.count;i++){o.getVertexPosition(i,v);v.applyMatrix4(o.matrixWorld);let best=0,bone=0;for(let k=0;k<4;k++){const w=W.getComponent(i,k);if(w>best){best=w;bone=J.getComponent(i,k);}}
+    const x=Math.abs(v.x),z=Math.abs(v.z);out.all=[Math.max(out.all[0],x),Math.max(out.all[1],z)];if(!LIMBS.test(names[bone]))out.trunk=[Math.max(out.trunk[0],x),Math.max(out.trunk[1],z)];}});return out;};
+ const max=k=>L.HUMANOID_PARAMS[k].max;
+ for(const frame of P('frame')){const w=await half({frame,build:max('build'),shoulders:max('shoulders'),chest:max('chest'),hips:max('hips'),weight:max('weight')}),f=a=>a.map(x=>+x.toFixed(3)).join('/');
+  ok(`widest ${frame} body: trunk and legs within 0.27 m`,w.trunk.every(x=>x<=0.27),f(w.trunk));
+  ok(`widest ${frame} body: with arms within today's widest + 2 cm`,w.all.every((x,i)=>x<=TODAY[i]+0.02),f(w.all));}}
 console.log(JSON.stringify({bytesFetched:kit.bytes,files:kit.files}));

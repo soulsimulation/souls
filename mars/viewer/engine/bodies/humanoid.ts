@@ -1,14 +1,14 @@
 // Humanoid body dims (core/humanoid@2 look params, eden4 humanoid lane L10). A humanoid body may carry a composed
 // look (`body.params`, `body.model` = the look key `humanoid2-<sha16>`). Four of its params are physical:
-//   height     m, 1.65–1.85 (default 1.75): the body scales uniformly by height / 1.75 — collision radius (half of
+//   height     m, 1.50–2.00 (default 1.75): the body scales uniformly by height / 1.75 — collision radius (half of
 //              the effect, and never above today's 0.28 so doorways sized for today's bodies still pass), eye height
 //              and seat fit;
-//   build      0.92–1.1 (default 1): girth — collision radius (only below 1; capped at today's) and the drawn
+//   build      0.88–1.1 (default 1): girth — collision radius (only below 1; capped at today's) and the drawn
 //              torso/hip/limb width;
 //   walkSpeed  m/s, 0.9–1.4 (default 1.35): the walking speed walk_to plans with, never above WALK_SPEED_CAP 1.4
 //              (so every tick stays inside MAX_HUMAN_STEP_PER_TICK and the published speed inside SPEED_CAPS.walk);
 //   headSize   0.94–1.08 (default 1): drawn only.
-// The ranges are kept narrow on purpose (Gene 2026-10-11: bodies vary subtly, not as caricatures).
+// Looks T1 (#7423) widened the ranges to real people's (1.50–2.00 m, thin to heavy); the collider is still capped at today's.
 // Every other param is paint. A body without params, or with all four at their defaults, is today's body exactly:
 // `humanoidProfile` returns the HUMAN_PROFILE object itself and every dim equals today's constant, so worlds that
 // never set a look plan, hash and move as before. The reach model (body/model.ts BODY_MODEL: shoulders, arms) is
@@ -19,15 +19,15 @@ import { BODY_MODEL } from '../body/model.ts';
 
 /** Ranges of the physical look params (the def core/humanoid@2 declares the same; humanoid-dims test asserts it). */
 export const HUMANOID_DIM_RANGES = Object.freeze({
-  height: [1.65, 1.85] as const,
-  build: [0.92, 1.1] as const,
+  height: [1.5, 2] as const,
+  build: [0.88, 1.1] as const,
   walkSpeed: [0.9, 1.4] as const,
   headSize: [0.94, 1.08] as const,
   // looks v2 body shape: drawn proportions; the widest of them widens the drawn body (the collider is capped at today's, HUMANOID_RADIUS_RANGE)
-  shoulders: [0.9, 1.12] as const,
-  chest: [0.9, 1.15] as const,
-  hips: [0.9, 1.15] as const,
-  weight: [0.9, 1.25] as const,
+  shoulders: [0.88, 1.15] as const,
+  chest: [0.88, 1.2] as const,
+  hips: [0.88, 1.2] as const,
+  weight: [0.8, 1.3] as const,
 });
 export type HumanoidDimKey = keyof typeof HUMANOID_DIM_RANGES;
 /** Today's body: the 1.75 m model, girth 1, HUMAN_PROFILE's 1.35 m/s, head 1. */

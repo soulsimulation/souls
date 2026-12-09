@@ -35,13 +35,15 @@ test('outfit=<id> sets top, bottom, shoes and colours in one go; explicit keys w
 });
 test('a maximal look stays within the BODY-v1 params bound', () => {
   const max = L.resolveLook({...L.appearanceFromSeed(5), preset: 'none', facialHair: 'beard', scarf: 'scarf', gloves: 'gloves', mask: 'cloth', jewellery: 'both', accessory: '#123456', hat: 'cap', glasses: 'round', bag: 'satchel', pattern: 'checks', walkSpeed: 1.1, headSize: 1.04, height: 1.82, build: 1.05});
-  const body = L.lookBody(max); assert.ok(Object.keys(body.params).length <= 48);
+  const body = L.lookBody(max); assert.ok(Object.keys(body.params).length <= L.LOOK_KEYS_MOST);
   assert.ok(bodyV1Schema.safeParse(body).success, 'BODY-v1 accepts it');
 });
 test('seeded looks: v1 fields unchanged, v2 accessories drawn after them', () => {
   const s = L.appearanceFromSeed(42);
-  const v1 = {frame: 'fem', face: 'woman-formal', top: 'woman-suit', bottom: 'woman-punk', shoes: 'adventurer', glasses: 'square', bag: 'backpack', headSize: 0.99, height: 1.68, build: 0.99, skin: '#a8683f', hair1: '#c49a5f', top1: '#4b6b8a'};
+  const v1 = {frame: 'fem', face: 'woman-formal', top: 'woman-suit', bottom: 'woman-punk', shoes: 'adventurer', glasses: 'square', bag: 'backpack', headSize: 0.99, build: 0.99, skin: '#a8683f', hair1: '#c49a5f', top1: '#4b6b8a'};
   for (const [k, v] of Object.entries(v1)) assert.equal((s as Record<string, unknown>)[k], v, k);
+  // looks T1 (#7423) redrew height after every other draw (a wider, frame-dependent spread): 1.68 m on main, now this
+  assert.equal(s.height, 1.54);
   assert.equal(s.facialHair, 'none', 'fem frames are never seeded facial hair');
   const masc = Array.from({length: 200}, (_, i) => L.appearanceFromSeed(i)).filter(l => l.frame === 'masc');
   assert.ok(masc.some(l => l.facialHair !== 'none') && masc.some(l => l.facialHair === 'none'), 'some seeded men have facial hair');

@@ -25,14 +25,16 @@ export const COLOR_KEYS = ['skin', 'hair1', 'brows', 'eyes', 'top1', 'top2', 'bo
 export const SHAPE_KEYS = ['shoulders', 'chest', 'hips', 'weight'] as const;
 /** Params added after looks v1, in the order they were added. lookKey drops each one at its default, so a look that
  *  leaves them all at their defaults keeps its earlier template key. Every new param is appended here. */
-export const ADDED_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS] as const;
+/** Looks T1 face shape: head width and length (the whole head) and jaw (narrow/pointed to broad/square); 1 = today's. */
+export const FACE_KEYS = ['faceWidth', 'faceLength', 'jaw'] as const;
+export const ADDED_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS, ...FACE_KEYS] as const;
 /** At most this many keys in a look (checkLook). */
 export const LOOK_KEYS_MOST = 64;
 export type Look = {
   preset: 'none' | 'casual' | 'punk' | 'woman'; frame: 'masc' | 'fem';
   face: string; hair: string; top: string; bottom: string; shoes: string;
   hat: string; glasses: string; bag: string; pattern: 'plain' | 'stripes' | 'checks' | 'knit';
-  shoulders: number; chest: number; hips: number; weight: number;
+  shoulders: number; chest: number; hips: number; weight: number; faceWidth: number; faceLength: number; jaw: number;
   facialHair: 'none' | 'mustache' | 'goatee' | 'beard'; scarf: 'none' | 'scarf'; gloves: 'none' | 'gloves'; mask: 'none' | 'cloth'; jewellery: 'none' | 'earrings' | 'necklace' | 'both'; accessory: string;
   /** Physical/size params (engine bodies/humanoid.ts): head size (drawn only), height m, build (girth), walking speed m/s. */
   headSize: number; height: number; build: number; walkSpeed: number;
@@ -46,7 +48,7 @@ const SIZE_STEP: Record<SizeKey, number> = {headSize: 0.005, height: 0.01, build
 const round = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(4);
 export type Preset = typeof PRESETS[number];
 
-const NO_ACCESSORIES = {facialHair: 'none', scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1} as const;
+const NO_ACCESSORIES = {facialHair: 'none', scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1, faceWidth: 1, faceLength: 1, jaw: 1} as const;
 /** Legacy looks as explicit params (sRGB hex of the shipped GLBs' baseColorFactor). The viewer uses the kit's
  *  exact linear factors while `preset` is set; these hex values are what an owner edits from. */
 export const PRESET_LOOKS: Readonly<Record<Preset, Omit<Look, 'preset'>>> = Object.freeze({
@@ -74,7 +76,7 @@ export function resolveLook(params: unknown): Look {
   const filled = checkFields(HUMANOID_PARAMS as Record<string, Field>, p as Record<string, Value>, true);
   if (!filled.ok) throw new LookError(filled.detail);
   const v = filled.values as unknown as Look;
-  const size = {...Object.fromEntries(SIZE_KEYS.map(k => [k, round(v[k], SIZE_STEP[k])])), ...Object.fromEntries(SHAPE_KEYS.map(k => [k, round(v[k], 0.01)]))} as Record<SizeKey | typeof SHAPE_KEYS[number], number>;
+  const size = {...Object.fromEntries(SIZE_KEYS.map(k => [k, round(v[k], SIZE_STEP[k])])), ...Object.fromEntries([...SHAPE_KEYS, ...FACE_KEYS].map(k => [k, round(v[k], 0.01)]))} as Record<SizeKey | typeof SHAPE_KEYS[number] | typeof FACE_KEYS[number], number>;
   // a preset keeps its exact parts and colours; sizes and the v2 accessories still apply
   if (v.preset !== 'none') return {preset: v.preset, ...PRESET_LOOKS[v.preset], ...Object.fromEntries(ADDED_KEYS.map(k => [k, v[k]])), ...size};
   return {...v, ...size};
@@ -96,7 +98,7 @@ export function lookKey(params: unknown): string {
  *  Size edits (head size, height, build, walking speed) keep a preset; choosing a preset is that classic look exactly
  *  (today's sizes) unless the same edit names sizes too. */
 export function editLook(current: unknown, edits: unknown): Look {
-  const base = resolveLook(current ?? {}), e = checkLook(expandOutfit(edits));
+  const base = resolveLook(current ?? {}), e = checkLook(expandOutfit(expandBody(edits)));
   const sizes = Object.fromEntries(SIZE_KEYS.map(k => [k, base[k]]));
   const keepsPreset = (k: string) => (SIZE_KEYS as readonly string[]).includes(k) || (ADDED_KEYS as readonly string[]).includes(k);
   if (e.preset && e.preset !== 'none') return resolveLook({...pickSizes(e), preset: e.preset});
@@ -129,6 +131,24 @@ export function expandOutfit(edits: unknown): unknown {
   const {outfit, ...rest} = edits as Record<string, unknown>;
   if (typeof outfit !== 'string' || !Object.hasOwn(OUTFITS, outfit)) throw new LookError(`outfit must be one of: ${Object.keys(OUTFITS).join(', ')}`);
   return {...OUTFITS[outfit], ...rest};
+}
+/** Body presets: `body=<id>` in a look edit sets shoulders, chest, hips, weight and build in one go; other keys of the
+ *  same edit win (`body=heavy hips=1.1`). Not a stored param: the five numbers are. */
+export const BODIES: Readonly<Record<string, Pick<Look, 'shoulders' | 'chest' | 'hips' | 'weight' | 'build'>>> = Object.freeze({
+  slim: {shoulders: 0.95, chest: 0.93, hips: 0.94, weight: 0.86, build: 0.94},
+  average: {shoulders: 1, chest: 1, hips: 1, weight: 1, build: 1},
+  athletic: {shoulders: 1.1, chest: 1.1, hips: 0.97, weight: 0.95, build: 1.05},
+  curvy: {shoulders: 0.97, chest: 1.12, hips: 1.18, weight: 1.06, build: 1},
+  stocky: {shoulders: 1.1, chest: 1.1, hips: 1.05, weight: 1.12, build: 1.08},
+  soft: {shoulders: 1, chest: 1.06, hips: 1.08, weight: 1.18, build: 1.02},
+  heavy: {shoulders: 1.06, chest: 1.15, hips: 1.15, weight: 1.3, build: 1.06},
+});
+/** An edit's `body` key expanded into its five numbers (explicit keys of the same edit win). */
+export function expandBody(edits: unknown): unknown {
+  if (!edits || typeof edits !== 'object' || Array.isArray(edits) || !('body' in edits)) return edits;
+  const {body, ...rest} = edits as Record<string, unknown>;
+  if (typeof body !== 'string' || !Object.hasOwn(BODIES, body)) throw new LookError(`body must be one of: ${Object.keys(BODIES).join(', ')}`);
+  return {...BODIES[body], ...rest};
 }
 const pickAdded = (l: Look) => Object.fromEntries(ADDED_KEYS.map(k => [k, l[k]]));
 const pickSizes = (e: Partial<Look>) => Object.fromEntries(SIZE_KEYS.filter(k => e[k] !== undefined).map(k => [k, e[k]]));
@@ -185,6 +205,17 @@ export function appearanceFromSeed(seed: number): Look {
   look.scarf = r() < 0.06 ? 'scarf' : 'none'; look.gloves = 'none'; look.mask = 'none';
   look.jewellery = pickW(r, [['none', 8], ['earrings', frame === 'fem' ? 1.5 : 0.5], ['necklace', 0.6]] as const);
   if (look.scarf !== 'none') look.accessory = pick(r, CLOTH);
+  // looks T1 sizes, body and face, drawn after everything else: height replaces the subtler draw above (births store their
+  // params, so the seed is never the truth); weight is mostly 0.9–1.15 with thin tails; shoulders, chest and hips follow frame
+  const n = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()), clamp = (k: string, v: number) => { const f = HUMANOID_PARAMS[k] as {min: number; max: number}; return Math.min(f.max, Math.max(f.min, v)); };
+  const masc = frame === 'masc';
+  look.height = round(clamp('height', masc ? 1.77 + 0.07 * n() : 1.65 + 0.065 * n()), 0.01);
+  const w = r() < 0.12 ? 1.05 + 0.15 * n() : 1.02 + 0.06 * n(); look.weight = round(clamp('weight', w), 0.01);
+  const heavy = Math.max(0, look.weight - 1);
+  look.shoulders = round(clamp('shoulders', (masc ? 1.03 : 0.97) + 0.035 * n()), 0.01);
+  look.chest = round(clamp('chest', (masc ? 1.02 : 1.01) + 0.035 * n() + 0.3 * heavy), 0.01);
+  look.hips = round(clamp('hips', (masc ? 0.98 : 1.05) + 0.035 * n() + 0.3 * heavy), 0.01);
+  for (const k of FACE_KEYS) look[k] = round(clamp(k, 1 + (r() * 2 - 1) * 0.06), 0.01);
   return resolveLook(look);
 }
 
@@ -239,7 +270,10 @@ export function paletteOf(look: Look, legacy?: Partial<Record<Slot, readonly num
 }
 /** Short human summary for CLI/panel output. */
 export function describeLook(look: Look): string {
-  const size = [look.height !== 1.75 ? `${look.height.toFixed(2)} m` : '', look.build < 0.97 ? 'slim' : look.build > 1.03 ? 'broad' : '', look.headSize !== 1 ? `head ${Math.round(look.headSize * 100)} %` : '', look.walkSpeed !== 1.35 ? `walks ${look.walkSpeed.toFixed(2)} m/s` : '',
+  const word = (v: number, lo: number, hi: number, low: string, high: string) => v < lo ? low : v > hi ? high : '';
+  const size = [look.height !== 1.75 ? `${word(look.height, 1.62, 1.86, 'short, ', 'tall, ')}${look.height.toFixed(2)} m` : '', look.build < 0.97 ? 'slim' : look.build > 1.03 ? 'broad' : '',
+    word(look.weight, 0.9, 1.1, 'thin', look.weight > 1.2 ? 'heavy' : 'solid'), look.headSize !== 1 ? `head ${Math.round(look.headSize * 100)} %` : '', look.walkSpeed !== 1.35 ? `walks ${look.walkSpeed.toFixed(2)} m/s` : '',
+    word(look.faceWidth, 0.95, 1.05, 'narrow face', 'wide face'), word(look.faceLength, 0.96, 1.04, 'short face', 'long face'), word(look.jaw, 0.94, 1.06, 'pointed jaw', 'broad jaw'),
     ...SHAPE_KEYS.filter(k => look[k] !== 1).map(k => `${k} ${Math.round(look[k] * 100)} %`)].filter(Boolean);
   if (look.preset !== 'none') return `preset ${look.preset}${size.length ? ', ' + size.join(', ') : ''}`;
   const extras = [look.hat !== 'none' ? look.hat : '', look.glasses !== 'none' ? `${look.glasses} glasses` : '', look.bag !== 'none' ? look.bag : '', look.pattern !== 'plain' ? `${look.pattern} top` : '',
