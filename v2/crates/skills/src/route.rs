@@ -25,8 +25,8 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. With neither, it steps back from a body at rest, not waiting or waiting ahead of it,
-//!   that is nearer than the two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
+//!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -685,17 +685,14 @@ impl Skill for Route {
                             }
                             None => dist(n) <= touch,
                         });
-                // A body at rest that waits for nothing, or waits ahead of it at the same link, nearer than the two
-                // bodies keep apart at rest (the world's distance for their sizes, [`Host::apart`], #7359): with no
-                // one to stand aside for, the waiter steps back from the nearest such body toward that distance, so a
-                // queue keeps its bodies' sizes apart. With no answer from the world it stands, as before.
+                // A body at rest that waits for nothing, nearer than the two bodies keep apart at rest (the world's
+                // distance for their sizes, [`Host::apart`], #7359): with no one to stand aside for, the waiter steps
+                // straight back from the nearest such body to that distance, so a queue never stands against one not
+                // in it. With no answer from the world it stands, as before.
                 let still = by.is_none().then(|| {
                     near.iter()
                         .filter(|n| {
-                            n.velocity.x == 0
-                                && n.velocity.z == 0
-                                && mark_of(host, n.id)
-                                    .is_none_or(|(l, g)| Some(l) == leg.link && g < gap)
+                            n.velocity.x == 0 && n.velocity.z == 0 && mark_of(host, n.id).is_none()
                         })
                         .filter(|n| host.apart(n.id).is_some_and(|a| dist(n) < a))
                         .min_by_key(|n| (dist(n), n.id))
