@@ -799,9 +799,8 @@ impl Building {
                     // meets the ground in several stretches; the longest may lie metres along the edge, and a
                     // crossing between ends that do not face each other carries a body that far along the edge, off
                     // every surface.
-                    let floor_end = ends[1 - k].and_then(|f| {
-                        Some([o.place.point(f.a).ok()?, o.place.point(f.b).ok()?])
-                    });
+                    let floor_end = ends[1 - k]
+                        .and_then(|f| Some([o.place.point(f.a).ok()?, o.place.point(f.b).ok()?]));
                     let facing: Vec<&Meet> = gm
                         .iter()
                         .filter(|m| floor_end.is_some_and(|[a, b]| across(a, b, m)))
