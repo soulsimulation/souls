@@ -1007,6 +1007,44 @@ fn a_seat_above_the_bodys_own_standing_reach_is_refused_and_nothing_changes() {
     }
 }
 
+/// #7427: a look's height is admitted as the body's build, so its standing reach follows it. A 1.50 m look is refused a
+/// place 1.80 m up that the standard body takes; a 2.00 m look reaches 2.30 m.
+#[test]
+fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
+    let sit = mv("souls:sit");
+    let short = skills::wear::look_build(br#"{"hair":"bob","height":1.5}"#);
+    let tall = skills::wear::look_build(br#"{"height":2.0}"#);
+    assert_eq!((short.height_mm, tall.height_mm), (1_500, 2_000));
+    let sit_at = |height: i64, build: Option<replica::kinds::sizes::Build>| {
+        let mut w = world(Place { height, ..chair() });
+        let b = w.bodies[0];
+        if let Some(build) = build {
+            w.slots.admit(b, build);
+        }
+        w.flat = true;
+        w.sit(&[0], &sit).remove(0).1
+    };
+    assert!(sit_at(1_800_000, None).is_ok(), "the standard body");
+    let e = sit_at(1_800_000, Some(short)).expect_err("out of the short look's reach");
+    assert_eq!(e.name, "place-out-of-reach");
+    assert!(
+        e.detail
+            .contains(&format!("standing reach {} µm", standing_reach(short))),
+        "{e}"
+    );
+    assert!(standing_reach(tall) >= 2_300_000);
+    assert!(
+        sit_at(2_300_000, Some(tall)).is_ok(),
+        "the tall look at 2.30 m"
+    );
+    assert_eq!(
+        sit_at(2_300_000, None)
+            .expect_err("above the standard reach")
+            .name,
+        "place-out-of-reach"
+    );
+}
+
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
 /// seated body (a boat moored the other way round, the floor cut back under a seat).
 fn floor_only(x0: i32, z0: i32, x1: i32, z1: i32) -> Surface {

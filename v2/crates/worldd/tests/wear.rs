@@ -8,10 +8,13 @@
 //! - A3: a wear the corridor cannot hold (the large class) is refused `size-would-not-fit`, and one not in the
 //!   catalogue `body-unknown`; the old body stays.
 //! - A4: a Soul `world.json` names a body for is born wearing it.
+//! - #7427: a look's height is the body's admitted build, from its write and again on a restart; a body wearing a hash
+//!   keeps its preset's.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use import_eden::Import;
@@ -307,6 +310,8 @@ struct Run {
     world: answers::World,
     store: Mem,
     path: std::path::PathBuf,
+    /// The builds the world admitted its recorded bodies with when it started, by body.
+    started: Arc<Mutex<Option<BTreeMap<Id, replica::kinds::sizes::Build>>>>,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -345,7 +350,10 @@ fn serve_selected(
     .unwrap();
     town.prepare_classes(wearing.catalogue.classes()).unwrap();
     let planner = town.copy().unwrap();
+    let started = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&started);
     cfg.built_bodies = Some(Box::new(move |placed, builds| {
+        *seen.lock().unwrap() = Some(builds.clone());
         let mut b = Bodies::with_planner(town, planner, 50_000)?;
         for (&id, (pose, _)) in placed {
             let build = builds[&id];
@@ -392,7 +400,16 @@ fn serve_selected(
         Client(s, soul, 0)
     };
     let (a, b) = (client(first), client(bo()));
-    (Run { world, store, path }, a, b)
+    (
+        Run {
+            world,
+            store,
+            path,
+            started,
+        },
+        a,
+        b,
+    )
 }
 
 impl Run {
@@ -433,12 +450,110 @@ impl Run {
 /// What `soul`'s body wears in `r` (its [`BODY`] field), found by its `souls:body-of` link.
 fn worn(r: &Replica, soul: Id) -> Option<Value> {
     let t = r.tree();
-    let body = t
-        .links_at(soul)
+    let body = body_of(r, soul)?;
+    t.node(t.handle(body)?)?.fields().get(&BODY).cloned()
+}
+
+/// `soul`'s body in `r`, by its `souls:body-of` link.
+fn body_of(r: &Replica, soul: Id) -> Option<Id> {
+    let t = r.tree();
+    t.links_at(soul)
         .iter()
         .filter(|e| t.ty(e).as_str() == "souls:body-of")
-        .find_map(|e| Some(t.link(e.link)?.1[0]))?;
-    t.node(t.handle(body)?)?.fields().get(&BODY).cloned()
+        .find_map(|e| Some(t.link(e.link)?.1[0]))
+}
+
+impl Run {
+    /// The world as the log leaves it.
+    fn replayed(&self) -> Replica {
+        let mut r = world();
+        for p in self.log() {
+            if !p.effects.is_empty() {
+                r.apply(&p).expect("the log replays");
+            }
+        }
+        r
+    }
+
+    /// The builds the world started its recorded bodies with, once it has.
+    fn started(&self) -> BTreeMap<Id, replica::kinds::sizes::Build> {
+        for _ in 0..200 {
+            if let Some(b) = self.started.lock().unwrap().clone() {
+                return b;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the world never built its bodies")
+    }
+}
+
+/// #7427: a look written on the default body admits its height as the body's build at once: a wear after it is judged
+/// against the 1.50 m body the record now names (stale otherwise). A body wearing a hash is refused a look.
+#[test]
+fn a_looks_height_is_the_bodys_build_from_its_write() {
+    let (run, mut a, mut b) = serve("look-live");
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    assert_eq!(b.act("life:join", Some("Bo")).map(|e| e.len()), Ok(1));
+    let look = r#"{"hair":"bob","height":1.5}"#;
+    assert_eq!(
+        a.act(skills::wear::LOOK_VERB, Some(look)).map(|e| e.len()),
+        Ok(1)
+    );
+    assert_eq!(
+        b.act(skills::wear::LOOK_VERB, Some(look)),
+        Err("look.wears-body".to_owned()),
+        "a body wearing a hash keeps its preset"
+    );
+    assert_eq!(a.act(VERB, Some("tiny-sprite")).map(|e| e.len()), Ok(1));
+    assert_eq!(run.worn(ada()), Some(Value::Bytes(hash(SMALL).to_vec())));
+    run.stop();
+}
+
+/// #7427: a world started again from the log admits each body the build its record names: the look's height for a
+/// look on the default body, the preset's for a body wearing a hash, and the default for a look with no height.
+#[test]
+fn a_restart_admits_the_same_build_the_look_write_did() {
+    let (run, mut a, mut b) = serve("look-replay");
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    assert_eq!(b.act("life:join", Some("Bo")).map(|e| e.len()), Ok(1));
+    let look = r#"{"hair":"bob","height":1.5}"#;
+    assert_eq!(
+        a.act(skills::wear::LOOK_VERB, Some(look)).map(|e| e.len()),
+        Ok(1)
+    );
+    let r = run.replayed();
+    let (ada_body, bo_body) = (body_of(&r, ada()).unwrap(), body_of(&r, bo()).unwrap());
+    let store = run.store.clone();
+    run.stop();
+    let short = skills::wear::look_build(look.as_bytes());
+    assert_eq!(short.height_mm, 1_500);
+    let again = serve_selected(
+        "look-replay-2",
+        Wearing {
+            catalogue: catalogue(),
+            born: BTreeMap::from([(bo(), hash(TALL))]),
+            looks: BTreeMap::new(),
+        },
+        ada(),
+        entry(),
+        store,
+    );
+    let builds = again.0.started();
+    assert_eq!(builds.get(&ada_body), Some(&short), "the look's height");
+    assert_eq!(
+        builds.get(&bo_body).copied(),
+        catalogue().get(&hash(TALL)).map(|p| p.build),
+        "the preset's build, unchanged"
+    );
+    assert_eq!(
+        sim::slots::standing_reach(short),
+        sim::slots::STANDARD_REACH * 1_500 / 1_750
+    );
+    // The restarted controller holds the same build the record names: a wear is judged against it, not stale.
+    let (run, mut a, _) = again;
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    assert_eq!(a.act(VERB, Some("tiny-sprite")).map(|e| e.len()), Ok(1));
+    run.stop();
 }
 
 #[test]

@@ -742,6 +742,7 @@ impl Bodies {
             .controller
             .commit_build(basis, moved, build, commit)?;
         self.town.set_class(basis.moved.id, build.size);
+        self.slots.admit(basis.moved.id, build);
         self.form_map = Arc::new(self.town.versions.clone());
         self.planned.keep_map(&self.form_map);
         // The reach answers already back stay (#6557): each is a straight distance between a body's spot and a
@@ -894,6 +895,20 @@ impl Bodies {
         self.runner.controller.add_built(family, body, build)?;
         self.wind.add(id, self.runner.now);
         self.town.set_class(body.id, build.size);
+        self.slots.admit(id, build);
+        Ok(())
+    }
+
+    /// Checks that `body` may take `build`, which differs from its admitted one only in height (#7427, a look's;
+    /// [`sim::controller::Controller::check_height`]), before the write that records it.
+    pub(crate) fn check_height(&self, body: Id, build: Build) -> R<()> {
+        self.runner.controller.check_height(body, build)
+    }
+
+    /// Admits `build`, checked by [`Bodies::check_height`]: the controller's and the seats' standing reach follow it.
+    pub(crate) fn admit_height(&mut self, body: Id, build: Build) -> R<()> {
+        self.runner.controller.admit_height(body, build)?;
+        self.slots.admit(body, build);
         Ok(())
     }
 
@@ -3152,6 +3167,7 @@ impl Bodies {
         );
         for b in &born {
             self.town.set_class(b.body, build_of(b.soul).size);
+            self.slots.admit(b.body, build_of(b.soul));
             // #5886: as `births` and `add_body` do; without it a body whose agent never acted after joining never wound down.
             self.wind.add(b.body, now);
         }
