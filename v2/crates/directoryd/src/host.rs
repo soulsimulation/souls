@@ -320,6 +320,8 @@ pub mod stand_in {
         pub placed: Mutex<BTreeMap<(String, String), Placed>>,
         /// The requests each machine was sent.
         pub requests: Mutex<Vec<(String, String)>>,
+        /// Each machine's slice numbers, as its `facts` gives them (#6540); none: `null`, not readable.
+        pub slices: Mutex<BTreeMap<String, Json>>,
     }
 
     impl StandIn {
@@ -420,6 +422,8 @@ pub mod stand_in {
                         _ => json!({"state": "none"}),
                     })
                 }
+                "facts" => Ok(json!({"facts": "machine-facts/1 stand-in",
+                    "slice": self.slices.lock().unwrap().get(machine).cloned().unwrap_or(Json::Null)})),
                 _ => Err("host-verb-unknown".into()),
             }
         }

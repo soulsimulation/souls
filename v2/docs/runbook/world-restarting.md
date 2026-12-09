@@ -232,9 +232,16 @@ is over `pids.max`; `pending` is every account's creates still being placed. Sit
 that cannot be read, or a cap of `max`, is not checked. The directory's start log names the numbers it read, or
 `fit: not readable, creates are not checked`.
 
-- **The maker** reads one line on the page: `This machine is full. Try again later.` (`world-limit-machine`, a 429).
-- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal.
-- **What to do:** archive a world nobody uses, which frees its memory; more room comes from the scaling plan
+With more than one machine (#6540), the machines fill in the machines list's order: a new world goes to the first
+machine marked accepting that has room by the same rule, `pending` counting that machine's own creates still being
+placed; another machine's numbers come from its host agent's `facts`, and a machine whose agent does not answer is
+passed over. Its machine is written once, at placement, in the world's row and the map of placed worlds. Only when no
+machine has room is the create refused.
+
+- **The maker** reads one line on the page: `Every machine is full. Try again later.` (`world-limit-machine`, a 429).
+- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal: a machine full while another has
+  room says new worlds go to the next machine; every machine full says to add a machine.
+- **What to do:** add a machine to the machines list, or archive a world nobody uses, which frees its memory; more room comes from the scaling plan
   ([scaling](../../../docs/architecture/scaling.md)), not from raising these numbers. The guard stops a crash; it is
   not the plan for more worlds.
 - **Settings** (the directory's environment): `DIRECTORYD_FIT_NEW_BYTES` (a new world, default 1 GiB),

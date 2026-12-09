@@ -1439,7 +1439,7 @@ fn machine_full(e: &Refusal) {
     let d: Json = serde_json::from_str(&e.detail).expect("json");
     assert_eq!(
         d,
-        json!({"limit": "This machine is full. Try again later.", "retry_after": null})
+        json!({"limit": "Every machine is full. Try again later.", "retry_after": null})
     );
 }
 
@@ -1616,7 +1616,7 @@ fn fit_a_full_machine_answers_429_with_its_line() {
         call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask),
         (
             429,
-            json!({"refused": "world-limit-machine", "limit": "This machine is full. Try again later.", "retry_after": null})
+            json!({"refused": "world-limit-machine", "limit": "Every machine is full. Try again later.", "retry_after": null})
         )
     );
     let _ = std::fs::remove_dir_all(dir);
@@ -1728,5 +1728,141 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
         "the stopped machine's: none"
     );
     assert_eq!(row(&listed, "there-too")["souls"], Json::Null);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #6540 A1 and A2: machines fill in the list's order. The first machine (this one) holds worlds while it has room;
+/// full, the next world goes to the second, whose host agent is asked to place it and then says it placed it there;
+/// with both full, or the second's agent not answering, a create is refused `world-limit-machine`, every machine full.
+/// A machine not accepting new worlds is passed over though it has room.
+#[test]
+fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
+    let cap = 18 * GIB;
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut w = worlds(&store, &gets, forks);
+    let root = std::env::temp_dir().join(format!("directoryd-next-{}", std::process::id()));
+    let (m0, m1, m2) = (root.join("m0"), root.join("m1"), root.join("m2"));
+    let (hosts, stand_in) =
+        crate::host::stand_in::hosts(&[("m1", &m1, true), ("m0", &m0, false), ("m2", &m2, true)]);
+    w.starter = placement::starter(hosts.clone(), None);
+    w.hosts = Some(hosts);
+    let numbers = |worlds: u64| json!({"anon": worlds * 19 * GIB / 10, "cap": cap, "tasks": 100, "tasks_max": 4096});
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m0".into(), numbers(0));
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m2".into(), numbers(6));
+    let t = 10 * DAY;
+    let row = |name: &str| {
+        w.list().unwrap()["worlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .cloned()
+            .expect("listed")
+    };
+    // This machine has room: the world is placed here, and its row names no machine.
+    w.slice = Some(slice(
+        "next-room",
+        worlds_of(6),
+        &cap.to_string(),
+        100,
+        "4096",
+    ));
+    let here = ask("k1", "here", "Ann");
+    assert_eq!(
+        w.create(&here, person(1), 0, t).unwrap_err().name,
+        "world-starting"
+    );
+    assert_eq!(row("here").get("machine"), None);
+    // A1: this machine full, the next world goes to m2 (m0 does not accept), whose agent is asked to place it.
+    w.slice = Some(slice(
+        "next-full",
+        worlds_of(7),
+        &cap.to_string(),
+        100,
+        "4096",
+    ));
+    let there = ask("k2", "there", "Bo");
+    assert_eq!(
+        w.create(&there, person(2), 0, t).unwrap_err().name,
+        "world-starting"
+    );
+    let made = row("there");
+    assert_eq!(made["machine"], "m2", "the next machine with room");
+    let requests = stand_in.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests.last().map(|(m, _)| m.as_str()),
+        Some("m2"),
+        "{requests:?}"
+    );
+    // Once m2's agent says it placed the world, the same create answers it ready, on m2.
+    let lineage = made["lineage"].as_str().unwrap().to_owned();
+    let request = requests.last().unwrap().1.clone();
+    let instance = folder_of(&made).unwrap();
+    let founder = made["creator"].as_str().unwrap().to_owned();
+    stand_in.place("m2", "there", &lineage, &request, &instance, &founder);
+    let ready = w.create(&there, person(2), 0, t).expect("placed on m2");
+    assert_eq!(
+        (
+            ready["world"]["ready"].clone(),
+            ready["world"]["machine"].clone()
+        ),
+        (json!(true), json!("m2"))
+    );
+    // m2 holds one more beside its six worlds; that create, still being placed, counts there next.
+    assert_eq!(
+        w.create(&ask("k3", "three", "Cy"), person(3), 0, t)
+            .unwrap_err()
+            .name,
+        "world-starting"
+    );
+    assert_eq!(row("three")["machine"], "m2");
+    // A2: both full: refused, every machine full, and no row is left.
+    machine_full(
+        &w.create(&ask("k4", "four", "Di"), person(4), 0, t)
+            .expect_err("every machine full"),
+    );
+    assert!(
+        w.list().unwrap()["worlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["name"] != "four")
+    );
+    // m2 with room again but its agent not answering: passed over, so every machine is full.
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m2".into(), numbers(0));
+    stand_in.stopped.lock().unwrap().insert("m2".into());
+    machine_full(
+        &w.create(&ask("k5", "five", "Ed"), person(5), 0, t)
+            .expect_err("m2 does not answer"),
+    );
+    stand_in.stopped.lock().unwrap().clear();
+    // m2's agent cannot read its numbers (`null`): not checked, as on this machine, so it takes the world.
+    stand_in.slices.lock().unwrap().remove("m2");
+    assert_eq!(
+        w.create(&ask("k6", "six", "Fa"), person(6), 0, t)
+            .unwrap_err()
+            .name,
+        "world-starting"
+    );
+    assert_eq!(row("six")["machine"], "m2");
+    for tag in ["next-room", "next-full"] {
+        let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
+    }
     let _ = std::fs::remove_dir_all(root);
 }
