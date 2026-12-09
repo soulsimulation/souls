@@ -1418,15 +1418,6 @@ impl Spots {
         }
     }
 
-    /// Each place granted on `node` round a target on that node: its holder, where it stands (µm, `node`'s frame) and
-    /// the holder's class (#6718). Overflow points on another node are left out.
-    pub fn granted_on(&self, node: Id) -> impl Iterator<Item = (Id, Vec3, Size)> + '_ {
-        self.held
-            .iter()
-            .filter(move |(_, h)| h.node == node && h.target.node == node)
-            .map(|(who, h)| (*who, h.at, h.size))
-    }
-
     /// The owners read the asks of the last tick (in id order) and write their tables for world time `at`: release
     /// what no ask holds any more, then grant each new ask its nearest free place.
     pub fn write(&mut self, g: &mut dyn Ground, asks: &[Ask], at: Micros) -> Result<(), Refusal> {

@@ -2785,18 +2785,10 @@ impl Slots {
                 )
             })
             .collect();
-        // Where the world walks bodies to: a place granted to one keeps the same distance as one standing on it, so a
-        // walker on its way to a seat's stand point never finds the riser beside it there (#6718).
         let going: Vec<(Vec3, i64)> = c
             .landings()
             .filter(|(o, node, _)| *o != body && *node == at.floor)
             .map(|(o, _, p)| (p, apart(o)))
-            .chain(
-                all.granted_on(at.floor)
-                    .into_iter()
-                    .filter(|(o, ..)| *o != body)
-                    .map(|(_, p, size)| (p, build.size.apart_mm(size) * 1000)),
-            )
             .collect();
         let others: Vec<Vec3> = self
             .held

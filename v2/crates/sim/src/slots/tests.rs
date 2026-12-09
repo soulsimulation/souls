@@ -89,8 +89,6 @@ struct World {
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
     sealed: Vec<[i64; 4]>,
-    /// Places granted to bodies the world walks there (#6718): holder, where it will stand, its class.
-    granted: Vec<(Id, Vec3, Size)>,
 }
 
 const FLOOR: i64 = 5_000_000;
@@ -167,7 +165,6 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         served: false,
         water: Vec::new(),
         sealed: Vec::new(),
-        granted: Vec::new(),
     }
 }
 
@@ -1020,7 +1017,6 @@ struct Wet<'a> {
     floors: &'a BTreeMap<Id, Surface>,
     water: &'a [[i64; 4]],
     sealed: &'a [[i64; 4]],
-    granted: &'a [(Id, Vec3, Size)],
 }
 
 fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
@@ -1041,10 +1037,6 @@ impl crate::mover::Floors for Wet<'_> {
     fn sealed(&self, _: Id, at: Vec3, _: replica::kinds::sizes::Build) -> bool {
         in_rects(self.sealed, at)
     }
-
-    fn granted_on(&self, _: Id) -> Vec<(Id, Vec3, Size)> {
-        self.granted.to_vec()
-    }
 }
 
 fn run_near(w: &mut World, until: i64) -> Handed {
@@ -1062,7 +1054,6 @@ fn run_near(w: &mut World, until: i64) -> Handed {
                     floors: &w.floors,
                     water: &w.water,
                     sealed: &w.sealed,
-                    granted: &w.granted,
                 },
                 &t,
             )
@@ -1531,7 +1522,6 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &water,
         sealed: &[],
-        granted: &[],
     };
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
@@ -1556,7 +1546,6 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &[],
         sealed: &[],
-        granted: &[],
     };
     let r = w
         .slots
@@ -2175,29 +2164,6 @@ fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
     assert!(
         apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
         "lands {apart} µm from where the other is going"
-    );
-}
-
-/// #6718: a place granted to a body the world is walking to it (a seat's stand point, the next seat's) keeps the riser
-/// the two classes' distance from it, as a body standing there would: the walker never arrives beside the riser.
-#[test]
-fn a_rise_keeps_its_distance_from_a_place_granted_to_a_walker() {
-    let mut w = world(chair());
-    let b = w.bodies[0];
-    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
-    run_near(&mut w, i64::MAX);
-    let walker = w.mint.mint().expect("id");
-    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
-    let place = Vec3::new(stand.x + 400_000, stand.y, stand.z);
-    w.granted = vec![(walker, place, Size::Standard)];
-    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
-    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
-    let p = landing(&mut w, b);
-    let apart =
-        (i128::from(p.x - place.x).pow(2) + i128::from(p.z - place.z).pow(2)).isqrt() as i64;
-    assert!(
-        apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
-        "lands {apart} µm from the place granted to the walker"
     );
 }
 
