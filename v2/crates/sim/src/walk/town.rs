@@ -5114,6 +5114,25 @@ impl Links for Town {
         }
         // The world opens a shut door for the walker: its own rule, the walker as the acting Soul.
         let (from, track) = self.track_of(body, link, Cause::World, speed, at)?;
+        if std::env::var("T7342").is_ok()
+            && let Some(t) = &track
+            && let (Some(a), Some(b)) = (t.line.first(), t.line.last())
+            && flat2(*a, *b) > 3_000_000i128 * 3_000_000
+        {
+            let l = find_link(&self.link_at, &self.buildings, link);
+            eprintln!(
+                "T7342 body {:?} size {:?} at {:?} link {:?} kind {:?} ends {:?} line {:?} track {:?} arrive {:?}",
+                show(body.id),
+                self.size_of(body.id),
+                body.pose.position,
+                show(link),
+                l.map(|l| l.kind),
+                l.map(|l| l.ends),
+                l.map(|l| l.line.clone()),
+                t.line,
+                t.arrive
+            );
+        }
         if track.is_some() {
             let start = body.pose.position;
             self.crossings.insert(body.id, Crossing { from, start });
