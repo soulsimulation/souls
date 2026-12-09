@@ -1053,5 +1053,8 @@ fn both_carriers_leaving_at_once_set_the_load_down() {
         std::thread::sleep(Duration::from_millis(100));
     };
     // On the ground at its foot, not left on it at the height it was held (as a load with nowhere clear is).
-    assert!(rest.y < 100_000, "set down, not left where it was held: {rest:?}");
+    assert!(
+        rest.y < 100_000,
+        "set down, not left where it was held: {rest:?}"
+    );
 }

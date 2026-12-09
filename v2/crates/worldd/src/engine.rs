@@ -500,6 +500,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// How many times in a row each crew's landing came back unjudged (#7353), up to [`PROBE_TRIES`].
+    unjudged: BTreeMap<Id, u32>,
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
@@ -815,6 +817,9 @@ fn break_off(
 /// How long a landing's off-clock verdict is kept, µs (#7353): a place refused is asked again after it, as the bodies
 /// it was refused for may have moved.
 const PROBE_KEPT: Micros = 1_000_000;
+
+/// How many times a landing comes back unjudged before it is left to its own guard as it lands (#7353).
+const PROBE_TRIES: u32 = 40;
 
 /// How many places beside a load whose carrier is gone are judged off the clock, nearest first (#7353).
 const PROBE_PLACES: usize = 4;
@@ -1489,6 +1494,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            unjudged: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
             outs: BTreeMap::new(),
@@ -2162,7 +2168,7 @@ impl Engine {
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
-                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul))?;
+                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), false)?;
                 // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).
                 let lone = self
                     .activities
@@ -3129,6 +3135,7 @@ impl Engine {
     /// world saying why on the crew with where ([`Engine::say_waiting`]). The carry is handed back to be broken off.
     /// With no clear ground within the load's own length it stays where it is, unsupported, kept as
     /// [`Engine::kept_over`] keeps one, and the world says so by name (`carry.no-clear-ground`, once): None.
+    #[allow(clippy::too_many_arguments)]
     fn gone_down(
         &mut self,
         c: &Controller,
@@ -3137,6 +3144,7 @@ impl Engine {
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
+        straight: bool,
     ) -> Option<Carry> {
         let from = here.map(|h| h.0);
         let in_way = self.release_onto(c, &carry, from);
@@ -3152,6 +3160,11 @@ impl Engine {
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
+        // A member's leave with nobody outside the crew under the load (`straight` false: judged by #7250 before it)
+        // comes straight down at once, its landing judged by its own guard as it lands.
+        if in_way.is_empty() && !straight {
+            return Some(carry);
+        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() {
             places.push(None);
@@ -3256,6 +3269,7 @@ impl Engine {
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
     /// empty and the world says so (`souls:carry-going-on`, `souls:carrier-left`).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn carrier_leaves(
         &mut self,
         c: &Controller,
@@ -3264,6 +3278,7 @@ impl Engine {
         body: Id,
         now: Micros,
         by: (Id, Id),
+        judged: bool,
     ) -> R<()> {
         // One who is not a member of the carry leaves nothing it holds.
         if !self
@@ -3340,7 +3355,7 @@ impl Engine {
             .activities
             .members(activity)
             .is_some_and(|m| m.len() == 1);
-        let kept = match self.gone_down(c, tree, carry, here, why, w) {
+        let kept = match self.gone_down(c, tree, carry, here, why, w, judged) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
             // down as before when no body outside the crew is under it.
             None if last && self.probe_out(activity) => match self.carries.remove(&activity) {
@@ -3761,6 +3776,7 @@ impl Engine {
             self.kept.retain(|a, _| carries.contains_key(a));
             self.waiting_said.retain(|a, _| carries.contains_key(a));
             self.no_ground.retain(|a| carries.contains_key(a));
+            self.unjudged.retain(|a, _| carries.contains_key(a));
             // #7353: an ended carry's verdicts go; one still out is kept, so its answer finds it (one out at a time, in
             // the order sent).
             self.probes.retain(|a, p| {
@@ -3838,7 +3854,7 @@ impl Engine {
                     let kept_here = self.kept.get(&a).and_then(|k| k.1);
                     let kept = match keep {
                         true => self.kept_over(c, tr, carry, None, why, world),
-                        false => self.gone_down(c, tr, carry, kept_here, why, world),
+                        false => self.gone_down(c, tr, carry, kept_here, why, world, true),
                     };
                     let Some(mut carry) = kept else {
                         continue;
@@ -3897,7 +3913,7 @@ impl Engine {
                 // #7353: a carrier gone is judged again as it was first (straight down, else beside), never kept_over's
                 // way, which waits for the place below.
                 let kept = if why == "souls:partner-left" {
-                    self.gone_down(c, tr, carry, here, why, world)
+                    self.gone_down(c, tr, carry, here, why, world, true)
                 } else {
                     self.kept_over(c, tr, carry, here, why, world)
                 };
@@ -4616,7 +4632,9 @@ impl Engine {
             if !member {
                 continue;
             }
-            if let Err(r) = self.carrier_leaves(c, &mut tree, activity, body, now, (intent, soul)) {
+            if let Err(r) =
+                self.carrier_leaves(c, &mut tree, activity, body, now, (intent, soul), true)
+            {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
             self.activities.next = tree.next();
@@ -4806,7 +4824,7 @@ impl Engine {
                 || self.raise_parked(activity);
             if carried
                 && let Err(r) =
-                    self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul))
+                    self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), true)
             {
                 eprintln!(
                     "worldd: gone {} not let go of {}: {r}",
@@ -6440,6 +6458,15 @@ impl Engine {
         if probes.iter().any(|p| p.answer.is_none()) {
             return Ok(Judged::Pending);
         }
+        // Asked too often without a verdict (its maps late each time): judged by its own guard as it lands instead.
+        if self
+            .unjudged
+            .get(&activity)
+            .is_some_and(|n| *n >= PROBE_TRIES)
+        {
+            self.unjudged.remove(&activity);
+            return Ok(Judged::Clear);
+        }
         // Its set-down and landing as they would be written: the track run to its end on the copy, ids minted from a
         // copy of the engine's counter, so nothing of it is the world's.
         let mut mint = self.mint.clone();
@@ -6490,11 +6517,15 @@ impl Engine {
         if let Some(probes) = self.probes.get_mut(&r.activity) {
             match answer {
                 Some(a) => {
+                    self.unjudged.remove(&r.activity);
                     if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
                         p.answer = Some((now, a));
                     }
                 }
-                None => probes.retain(|p| p.answer.is_some()),
+                None => {
+                    probes.retain(|p| p.answer.is_some());
+                    *self.unjudged.entry(r.activity).or_default() += 1;
+                }
             }
         }
         self.unhold(r.activity);

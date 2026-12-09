@@ -3515,8 +3515,13 @@ impl Clock {
                     }
                     Ok(None) => Some(Ok(())),
                     Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies.clone())),
-                    Err(e) if matches!(e.reason.name, "edit.body-stale" | "edit.stale") => None,
-                    Err(_) => Some(Ok(())),
+                    // With no checker, nothing is judged off the clock: its own guard judges it as it lands.
+                    Err(_) if self.edits.is_none() => Some(Ok(())),
+                    // Not judged (its maps late, or the ground not yet read after a start): asked again.
+                    Err(e) => {
+                        eprintln!("worldd: carry.landing-unjudged: {}", e.reason.name);
+                        None
+                    }
                 };
                 if let Some(e) = self.engine.as_mut() {
                     e.probe_answered(&r, answer, now);
