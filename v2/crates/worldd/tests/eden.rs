@@ -8429,6 +8429,42 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
             )),
         }
     }
+    if !failed.is_empty() {
+        // #6736: what a stuck walk said when it ended (the ladder's detail: the link it waited for, or how far its
+        // leg's end was) and, every fifth record over the 600 before it, where each body stood: who stood in its way.
+        let bytes = std::fs::read(dir.join("log")).unwrap();
+        let records = sim::log::recover(&bytes).unwrap().records;
+        let parts: Vec<(usize, Part)> = (records.iter().enumerate())
+            .filter(|(_, r)| !sim::recorder::is_input(r))
+            .filter_map(|(i, r)| Some((i, Part::read(r).ok()?)))
+            .collect();
+        let ended = parts
+            .iter()
+            .filter(|(_, p)| format!("{p:?}").contains("no progress"))
+            .map(|(i, p)| {
+                let said = format!("{p:?}");
+                println!("W9 ended at record {i}: {}", &said[..said.len().min(4000)]);
+                *i
+            })
+            .min();
+        let to = ended.unwrap_or(records.len());
+        for (i, p) in parts
+            .iter()
+            .filter(|(i, _)| *i + 600 >= to && *i <= to && i % 5 == 0)
+        {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    println!(
+                        "W9 record {i}: {id:?} on {} at ({:.2}, {:.2}, {:.2}) m",
+                        name_of(pose.frame.node),
+                        m(pose.position.x),
+                        m(pose.position.y),
+                        m(pose.position.z)
+                    );
+                }
+            }
+        }
+    }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "{failed:#?}");
