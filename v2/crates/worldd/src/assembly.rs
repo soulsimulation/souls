@@ -4571,6 +4571,29 @@ mod tests {
         assert!(!w.asm.busy(w.crew), "{why}: nobody set moving");
     }
 
+    /// #7187: [`STUCK`]'s front, the first clear point on its own line a micrometre too near the body at `body`, steps
+    /// on that line turned instead ([`clear_out`]): off its own line, within the cap of its place, and at least `room`
+    /// from the body on the plan. The back, clear already, stays.
+    fn turned_clear_of(w: &mut PutWorld, body: Vec3, room: i64, why: &str) {
+        let (span, feet, _) = STUCK;
+        let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
+        assert_eq!(w.ends(feet, &walks)[1], feet[1], "{why}: the back stays");
+        let front = walks
+            .iter()
+            .find(|k| k.body == w.bodies[0])
+            .unwrap_or_else(|| panic!("{why}: the front steps: {walks:?}"));
+        let place = Vec3::new(5_935_000, 0, 0);
+        assert_ne!(front.to.z, 0, "{why}: off its own line: {front:?}");
+        assert!(
+            on_plan(place, front.to) <= i128::from(STEP_OUT),
+            "{why}: within the cap: {front:?}"
+        );
+        assert!(
+            on_plan(body, front.to) >= i128::from(room),
+            "{why}: kept its room: {front:?}"
+        );
+    }
+
     /// #5612: a step goes exactly as far as its cap, and no further: just inside it and exactly at it the put goes in;
     /// a micrometre past it, and from 851.770 mm out, it is refused as before, its next and all, and nobody moves. From
     /// there the furthest point is 0.231 mm short of the cut's edge. It is the place of a 1.703541 m span, which a test
@@ -4605,7 +4628,9 @@ mod tests {
     /// #5612: a part held turned from its crew's line (by 1 and by 35 degrees), so its carriers' places are not on the
     /// part's own line. A step is measured from the place itself: at the cap's edge, as the engine's own cut has it on
     /// that line, a place 3 µm nearer goes in, stepped at most [`STEP_OUT`] from it; one 3 µm further off is refused,
-    /// and nobody moves (3 µm: a turned place is rounded to the micrometre on each axis).
+    /// and nobody moves (3 µm: a turned place is rounded to the micrometre on each axis). #7187: at 35 degrees the
+    /// further place's line turned clears the cut within the cap, so that put goes in too, each step still at most
+    /// [`STEP_OUT`] from its place; at 1 degree no turned line does either, and it is refused as before.
     #[test]
     fn a_step_from_a_turned_parts_place_is_never_past_its_cap() {
         for (line, turned) in [([999_848, 17_452], "1"), ([819_152, 573_576], "35")] {
@@ -4643,6 +4668,7 @@ mod tests {
                 let before = w.tree.to_state();
                 let places = w.places(2 * place);
                 let got = w.put(2 * place, [place, place]);
+                let goes = goes || turned == "35";
                 if !goes {
                     let r = got.expect_err("past the cap");
                     assert_eq!(r.name, "site.occupied", "{turned} degrees: {r:?}");
@@ -4659,7 +4685,9 @@ mod tests {
                     let far = on_plan(*place, w.to);
                     println!("turned {turned} degrees, carrier {k}: {far} µm from its place");
                     assert!(far <= i128::from(STEP_OUT), "{far} µm");
-                    assert!(far > i128::from(STEP_OUT) - 10, "to the cap: {far} µm");
+                    if off > 0 {
+                        assert!(far > i128::from(STEP_OUT) - 10, "to the cap: {far} µm");
+                    }
                 }
             }
         }
@@ -4680,13 +4708,16 @@ mod tests {
             let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
             assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}");
         };
-        // Standing: two radii, 560 mm, beyond the point; just nearer, there is no nearer clear point to take instead.
+        // Standing: two radii, 560 mm, beyond the point.
         goes(
             put(beyond(560_000, 0), false, 1_750),
             "standing, just clear",
         );
-        refused_as_before(
+        // #7187: a micrometre nearer, its own line's point is not taken; its line turned keeps the room.
+        turned_clear_of(
             &mut put(beyond(559_999, 0), false, 1_750),
+            beyond(559_999, 0),
+            560_000,
             "standing in the way",
         );
         goes(put(beyond(2_000_000, 0), false, 1_750), "standing 2 m away");
@@ -4696,8 +4727,10 @@ mod tests {
         );
         // Lying: its height and its radius from its node, and the carrier's radius: 2,310 mm for a body of 1.75 m.
         goes(put(beyond(2_310_000, 0), true, 1_750), "lying, just clear");
-        refused_as_before(
+        turned_clear_of(
             &mut put(beyond(2_309_999, 0), true, 1_750),
+            beyond(2_309_999, 0),
+            2_310_000,
             "its head or feet may reach",
         );
         refused_as_before(
@@ -4900,7 +4933,8 @@ mod tests {
             let mut w = world(at(room), rests);
             let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
             assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}: just clear");
-            refused_as_before(&mut world(at(room - 1), rests), &why);
+            // #7187: a micrometre nearer, its line turned keeps the room.
+            turned_clear_of(&mut world(at(room - 1), rests), at(room - 1), room, &why);
         }
     }
 
@@ -4918,7 +4952,8 @@ mod tests {
     }
 
     /// #5612: a moving body counts where its last sample has carried it by the put, not where the sample was: one
-    /// coming nearer is refused where it would stand too near by then, and one going away lets the step through. After
+    /// coming nearer keeps the step off its own line where it would stand too near by then (#7187: the line turned is
+    /// taken), and one going away lets the step through on it. After
     /// 1 s its sample carries it no further. Where it goes after the put is asked is not looked at.
     #[test]
     fn a_moving_body_counts_where_its_last_sample_has_carried_it() {
@@ -4940,7 +4975,14 @@ mod tests {
             let mut w = world(from, speed, now);
             let walks = w.put(span, feet).unwrap_or_else(|r| panic!("{why}: {r:?}"));
             assert_eq!(w.ends(feet, &walks), [out, feet[1]], "{why}: just clear");
-            refused_as_before(&mut world(from - 1, speed, now), &why);
+            // #7187: a micrometre nearer, its line turned keeps the room from where the body is carried to by then.
+            let carried = from - 1 + speed * now.min(1_000_000) / 1_000_000;
+            turned_clear_of(
+                &mut world(from - 1, speed, now),
+                beyond(carried, 0),
+                560_000,
+                &why,
+            );
         }
     }
 
