@@ -1,6 +1,6 @@
 //! #5521: legacy tilt-changing loads through the real command and recovery boundaries.
 //! Each lifecycle trace is pinned whole, entry hash first. Take/Put separately pins the approved projection-derived
-//! advice. An ordinary lift commits at once; only an assembly's take and seating go through `Engine::assembled`.
+//! advice. An ordinary lift commits at once; only an assembly's commits go through `Engine::assembled`.
 //! No geometry projections are included: all effects and the final stored state are retained unchanged.
 //! Lifecycle carriers are stationary; Take/Put steps carriers on the fixture surface.
 //! Controller trajectories and daemon/client behavior are not traced.
@@ -905,7 +905,9 @@ fn compare(spec: &Entry) {
             std::process::id(),
             spec.label
         ));
-    std::fs::create_dir_all(&scratch).unwrap();
+    // The repository's `.local` may not exist yet (a fresh CI checkout); the run's own folder must be new.
+    std::fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+    std::fs::create_dir(&scratch).unwrap();
     let mut traces = vec![Value::Bytes(sha256(spec.bytes.as_bytes()).to_vec())];
     for case in ["set-down", "leave", "checkpoint-restart", "log-restart"] {
         let mut w = World::new(spec);
