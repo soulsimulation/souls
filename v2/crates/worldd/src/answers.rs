@@ -8239,13 +8239,13 @@ pub fn start<S: Storage + 'static>(
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
+            // The exact unchanged pre-state was checked before spawn, so this cannot be refused. If it were, no body
+            // is admitted against a projected map whose facts were not recorded: the clock ends by name, and in a
+            // served world its watchdog ends the process (`tick-stalled`) for its supervisor to restart (#7101).
             if !startup_solids.is_empty()
                 && let Err(reason) = c.try_own(startup_solids)
             {
-                // The exact unchanged pre-state was checked before spawn. Never admit a body against a
-                // projected map if its canonical facts could not be recorded.
-                eprintln!("worldd: startup geometry was not written: {reason}");
-                return;
+                panic!("worldd: start-up geometry was not written: {reason:?}");
             }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.

@@ -141,3 +141,36 @@ fn a_load_lower_than_a_step_keeps_its_bounds_box() {
     let refused = placing(unread).unwrap_err();
     assert_eq!((refused.name, refused.op), ("part.geometry", Some(0)));
 }
+
+#[test]
+fn a_carried_stair_flight_rests_with_no_box_at_start_up_too() {
+    // #7101: the rule a placement reads is the one a world's start-up and a creator's load read
+    // (`buildsafe::rests_unboxed`). A stair flight two carry by its grips is a load, and its bounds box would stand over
+    // its own stair (in the deck bay's served world, a walker beside the flight stopped short of it); a beam lying
+    // under a step keeps its box, unless it is placed along a line.
+    let entry = |geometry: &str| {
+        json::parse(&format!(
+            r#"{{"format": "souls-entry/1", "kind": "h7101:load", "owner": "thing",
+                "points": {{"a": {{"role": "grip", "at_mm": [-1000, 51, 0]}}, "b": {{"role": "grip", "at_mm": [1000, 51, 0]}}}},
+                "geometry": {geometry}}}"#
+        ))
+        .unwrap()
+    };
+    let flight = entry(
+        r#"{"bounds_mm": [2500, 2010, 900],
+            "stairs": [{"from_mm": [-1250, 0], "to_mm": [1250, 0], "bottom_mm": 0, "top_mm": 2010, "width_mm": 900}]}"#,
+    );
+    let beam = entry(r#"{"bounds_mm": [2743, 102, 51]}"#);
+    assert!(
+        sim::activity::carry::Load::of(&flight).is_ok(),
+        "the flight is a load"
+    );
+    let none = sim::structure::Structure::default();
+    let (bare, lined) = (
+        BTreeMap::new(),
+        BTreeMap::from([(sim::ground::scene::F_LINE, Value::Array(Vec::new()))]),
+    );
+    assert!(worldd::buildsafe::rests_unboxed(&flight, &bare, &none));
+    assert!(!worldd::buildsafe::rests_unboxed(&beam, &bare, &none));
+    assert!(worldd::buildsafe::rests_unboxed(&beam, &lined, &none));
+}
