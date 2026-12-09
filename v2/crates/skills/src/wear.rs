@@ -11,8 +11,15 @@
 //!   or its 64-hex hash. The world resolves it here and logs only the hash.
 //! - A body with no [`BODY`] field wears the world's default ([`DEFAULT`], today's walking body).
 //! - **A look** (#3998): a body with no [`BODY`] may carry a humanoid look made in today's editor, its core/humanoid@2
-//!   params as UTF-8 JSON (one object, at most [`LOOK_MOST`] bytes), in [`LOOK`]. The world does not read it; the page
-//!   draws it over the default body. The Soul's own [`LOOK_VERB`] writes it ([`look`]), only while it wears no hash.
+//!   params as UTF-8 JSON (one object, at most [`LOOK_MOST`] bytes), in [`LOOK`]. The page draws it over the default
+//!   body. The Soul's own [`LOOK_VERB`] writes it ([`look`]), only while it wears no hash.
+//! - **The world reads one field of a look: `height`** (#7427, [`look_build`]). The page draws a look at its height and
+//!   never stretches an arm, so the body's standing reach (`sim::slots::standing_reach`) must scale with it, or a short
+//!   Soul is admitted to places and grips its drawn hand falls short of. Only the height changes: the class stays the
+//!   default's, so walkable ground, doors and spacing are those of every other look. The rest of a look is a costume.
+//!   The height is parsed as decimal digits to whole millimetres, never as a float; out of range is clamped, and an
+//!   absent or malformed height is the default's. [`built`] is a body's build from its node: the preset its hash
+//!   names, else its look's height, else [`DEFAULT`]; the world admits it on a look's write, a birth and a restart.
 //!
 //! The fit check (`sim::ground::sizes::change_size`) is the world's: this crate cannot name `sim`.
 
@@ -42,6 +49,60 @@ pub const DEFAULT: Build = Build {
     height_mm: 1_750,
     hover_mm: 0,
 };
+
+/// The shortest and tallest a look's height is read as, mm (#7427): the editor's range.
+pub const LOOK_SHORTEST: i64 = 1_500;
+pub const LOOK_TALLEST: i64 = 2_000;
+
+/// A look's height, mm: its `height` (metres, a JSON number) read as decimal digits, with no float parsing; the digits
+/// past a millimetre are dropped. Clamped to [`LOOK_SHORTEST`]..=[`LOOK_TALLEST`]; absent, malformed, negative or
+/// written with an exponent, it is the default body's.
+pub fn look_height_mm(params: &[u8]) -> i64 {
+    let mm = std::str::from_utf8(params)
+        .ok()
+        .and_then(|t| json::parse(t).ok())
+        .and_then(|v| match v.get("height")? {
+            Json::Int(m) => i64::try_from(*m).ok()?.checked_mul(1000),
+            Json::Num(t) => {
+                let (whole, frac) = t.split_once('.')?;
+                let digits = |d: &str| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit());
+                (digits(whole) && digits(frac)).then_some(())?;
+                let frac = format!("{:0<3}", &frac[..frac.len().min(3)]);
+                whole
+                    .parse::<i64>()
+                    .ok()?
+                    .checked_mul(1000)?
+                    .checked_add(frac.parse::<i64>().ok()?)
+            }
+            _ => None,
+        });
+    match mm {
+        Some(mm) if mm >= 0 => mm.clamp(LOOK_SHORTEST, LOOK_TALLEST),
+        _ => DEFAULT.height_mm,
+    }
+}
+
+/// The build a look puts on the default body: the default's class and hover, at the look's height.
+pub fn look_build(params: &[u8]) -> Build {
+    Build {
+        height_mm: look_height_mm(params),
+        ..DEFAULT
+    }
+}
+
+/// A body's build from its node's `fields`: the preset its [`BODY`] hash names in `catalogue` (none, or an unknown
+/// hash, is `body-unknown`), else its [`LOOK`]'s ([`look_build`]), else [`DEFAULT`].
+pub fn built(
+    catalogue: Option<&Catalogue>,
+    fields: &BTreeMap<u64, Value>,
+) -> Result<Build, &'static str> {
+    match (fields.get(&BODY), fields.get(&LOOK), catalogue) {
+        (Some(worn), _, Some(c)) => c.build_of(Some(worn)),
+        (Some(_), _, None) => Err("body-unknown"),
+        (None, Some(Value::Bytes(look)), _) => Ok(look_build(look)),
+        (None, _, _) => Ok(DEFAULT),
+    }
+}
 
 /// One body a world admits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,6 +341,68 @@ mod tests {
             look_change(body, params),
             Change::Set { field: LOOK, .. }
         ));
+    }
+
+    #[test]
+    fn a_looks_height_is_read_in_whole_millimetres_and_clamped() {
+        let h = |t: &str| look_height_mm(t.as_bytes());
+        assert_eq!(h(r#"{"height":1.62}"#), 1_620);
+        assert_eq!(h(r#"{"height":1.5}"#), 1_500);
+        assert_eq!(h(r#"{"height":2}"#), 2_000);
+        assert_eq!(
+            h(r#"{"height":1.7549}"#),
+            1_754,
+            "past a millimetre is dropped"
+        );
+        assert_eq!(h(r#"{"height":1.2}"#), LOOK_SHORTEST);
+        assert_eq!(h(r#"{"height":2.5}"#), LOOK_TALLEST);
+        assert_eq!(h(r#"{"height":0}"#), LOOK_SHORTEST);
+        for absent in [
+            r#"{}"#,
+            r#"{"hair":"bob"}"#,
+            r#"{"height":"1.62"}"#,
+            r#"{"height":-1.6}"#,
+            r#"{"height":1.62e0}"#,
+            r#"{"height":null}"#,
+            r#"{"height":99999999999999999999999}"#,
+            "not json",
+            "[1.62]",
+        ] {
+            assert_eq!(h(absent), DEFAULT.height_mm, "{absent}");
+        }
+        assert_eq!(look_height_mm(&[0xff]), DEFAULT.height_mm);
+        let b = look_build(br#"{"height":1.5}"#);
+        assert_eq!(
+            (b.size, b.height_mm, b.hover_mm),
+            (Size::Standard, 1_500, 0)
+        );
+    }
+
+    #[test]
+    fn a_body_is_built_by_its_hash_else_its_look_else_the_default() {
+        let c = cat();
+        let mut fields = BTreeMap::new();
+        assert_eq!(built(Some(&c), &fields), Ok(DEFAULT));
+        assert_eq!(built(None, &fields), Ok(DEFAULT));
+        fields.insert(LOOK, Value::Bytes(br#"{"height":1.5}"#.to_vec()));
+        let short = Build {
+            height_mm: 1_500,
+            ..DEFAULT
+        };
+        assert_eq!(built(Some(&c), &fields), Ok(short));
+        assert_eq!(built(None, &fields), Ok(short));
+        fields.insert(LOOK, Value::Bytes(br#"{"height":"tall"}"#.to_vec()));
+        assert_eq!(built(Some(&c), &fields), Ok(DEFAULT));
+        // A body wearing a hash keeps its preset's build whatever look it still carries.
+        fields.insert(LOOK, Value::Bytes(br#"{"height":1.5}"#.to_vec()));
+        fields.insert(BODY, Value::Bytes(hash_of(H).unwrap().to_vec()));
+        assert_eq!(
+            built(Some(&c), &fields),
+            Ok(c.find("verdelis").unwrap().build)
+        );
+        assert_eq!(built(None, &fields), Err("body-unknown"));
+        fields.insert(BODY, Value::Bytes(vec![0xff; 32]));
+        assert_eq!(built(Some(&c), &fields), Err("body-unknown"));
     }
 
     #[test]
