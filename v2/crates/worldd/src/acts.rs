@@ -232,6 +232,21 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether form `f` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie.
+/// Such a form asked by a body already in the slot it would take is done where it is (#7193, `sim::forms`); one that
+/// rises and sits again (sit-ups) is not.
+fn seats_once(f: &Json) -> bool {
+    let posture: Vec<&str> = f
+        .get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("step").and_then(Json::str))
+        .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
+        .collect();
+    matches!(posture.as_slice(), ["sit" | "lie"])
+}
+
 /// Whether slot `slot` (1, 2, ... in the entry's order of `names`) is one of slot argument `take`'s choices: any, when
 /// it lists none; else one its `of` names (a role's own places, #7036).
 pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool {
@@ -3547,13 +3562,24 @@ impl Acts {
                     // Only the argument's own choices, when it lists them (a role's own places, #7036).
                     let forms = &self.forms;
                     let unlisted = |s: u64| !a_choice(take, names, s);
-                    let free = b
+                    // A body seated or lying in one of this thing's slots the argument may choose is given that
+                    // slot: it is where it is (a sleep asked by a Soul lying in the bed, #7193), never moved to
+                    // another. One standing in a place keeps the pick as before (a step from spot to spot).
+                    let held = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            forms.seat_taken(&b.slots, *node, s, body)
-                                || !b.slots.at_own_stop(*node, s, now)
-                                || unlisted(s)
-                        });
+                        .held_place(body)
+                        .filter(|p| p.thing == *node && !unlisted(p.place.slot))
+                        .filter(|_| b.slots.stance(body) != Some(sim::controller::Stance::Stand))
+                        .filter(|_| seats_once(f))
+                        .map(|p| p.place.slot);
+                    let free = held.or_else(|| {
+                        b.slots
+                            .free_unless(&b.runner.controller, body, *node, &|s| {
+                                forms.seat_taken(&b.slots, *node, s, body)
+                                    || !b.slots.at_own_stop(*node, s, now)
+                                    || unlisted(s)
+                            })
+                    });
                     match free.and_then(|s| names.get(usize::try_from(s).ok()?.checked_sub(1)?)) {
                         Some((n, _)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Name(n.clone()));

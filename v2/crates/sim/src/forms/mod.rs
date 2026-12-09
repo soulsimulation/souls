@@ -1657,8 +1657,9 @@ impl Forms {
                 detail: replica::world_model::show(body),
             });
         }
-        // An act that waits behind its run's seat step (below) keeps its steps as asked: it is turned and fitted to the
-        // body's place once, when it starts and is opened again, never twice.
+        // An act that waits behind its run's seat step (below) keeps its steps and effects as asked: it is turned and
+        // fitted to the body's place once, when it starts and is opened again, never twice (nor its own seat's sit and
+        // link dropped for a seat the run under way is leaving, #7193 review).
         // A run whose sit or rise a crossing body holds (P4e) has no move under way: it is left at once, below, and the
         // new act starts now, never queued behind a sit that would seat the body after its Soul asked otherwise.
         let asked = running
@@ -1666,7 +1667,7 @@ impl Forms {
             .and_then(|old| self.runs.get(&old))
             .and_then(|fr| fr.runner.step())
             .is_some_and(posture)
-            .then(|| steps.clone());
+            .then(|| (steps.clone(), effects.clone()));
         // A turned thing's points are walked to turned with it (C13, #3440).
         let mut steps = steps;
         if node != body
@@ -1683,6 +1684,54 @@ impl Forms {
         // that moves the actor, `form_runner::rises_out`) is done from inside: its own walks to the thing's points are
         // dropped too (a phone box opened from inside, 0.135 E17), never walked by legs the slot holds.
         let in_its_slot = w.places.as_ref().and_then(|p| p.slots.held_by(body)) == Some(node);
+        // A form that seats the actor in the very slot of the thing it already holds (a sleep asked by a Soul lying
+        // in that bed, #7193) is done where it is: its sit is not made again, so nothing rises and its walk is dropped
+        // below, and a link of the actor's own it already holds on the thing is kept, not made a second time.
+        let held_slot = w
+            .places
+            .as_ref()
+            .and_then(|p| p.slots.held_place(body))
+            .filter(|p| p.thing == node)
+            .map(|p| p.place.slot);
+        // Only a form whose one posture step is that sit (a sleep, a lie): one that rises and sits again (sit-ups on
+        // an exercise chair) keeps its steps, and is refused for its taken slot as before.
+        let at_own = held_slot.filter(|held| {
+            let mut posture = steps
+                .iter()
+                .filter(|s| matches!(s, Step::Sit { .. } | Step::Rise | Step::Settle { .. }));
+            matches!(
+                (posture.next(), posture.next()),
+                (Some(Step::Sit { slot, on: None, stand: false, .. }), None) if slot == held
+            )
+        });
+        // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
+        let seat_only =
+            at_own.is_some_and(|_| !slots_taken(node, &steps, &effects, long.is_some()).is_empty());
+        let mut effects = effects;
+        if let Some(held) = at_own {
+            steps.retain(
+                |s| !matches!(s, Step::Sit { slot, on: None, stand: false, .. } if *slot == held),
+            );
+            let soul = match intent.actor {
+                Actor::Soul(s) => s,
+                _ => body,
+            };
+            effects.retain(|e| match e {
+                form_runner::Effect::Link {
+                    ty,
+                    soul: s,
+                    next: None,
+                    ..
+                } => {
+                    let end = if *s { soul } else { body };
+                    !w.tree
+                        .links_at(node)
+                        .iter()
+                        .any(|l| w.tree.ty(l) == ty && l.other == end)
+                }
+                _ => true,
+            });
+        }
         let stays = in_its_slot
             && !steps
                 .iter()
@@ -1821,7 +1870,7 @@ impl Forms {
                     .filter(|p| p.thing == node)
                     .map(|p| (node, p.place.slot)),
             ),
-            false => None,
+            false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
         };
         let reserves = node != body
             && !self.shared.contains(&node)
@@ -1897,7 +1946,7 @@ impl Forms {
             // A seat taken or left, or a ground posture, runs to its end first, as a cancel lets it: the body is never
             // left half seated nor moved off a legal path. The new act waits, numbered now, and starts as the old run
             // is left after that step (`wake`); a later act takes its place, and the one it replaces ends `left`.
-            if let Some(steps) = asked {
+            if let Some((steps, effects)) = asked {
                 self.last += 1;
                 let run = self.last;
                 let waiting = Waiting {
