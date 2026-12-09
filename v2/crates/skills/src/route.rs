@@ -207,6 +207,9 @@ pub struct Route {
     /// The standing bodies near it has gone round through a gap ahead: once each while that body stays near, so a
     /// walker in a crowd at an edge never weaves on for ever (#6185).
     rounded: Vec<Id>,
+    /// The standing bodies near it has stepped back the way it came from: once each while that body stays near, so a
+    /// walker held at an edge never paces back and forth (#6185).
+    backed: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
     /// Ticks in a row it has been held to no step on a way round (#6185).
@@ -256,6 +259,7 @@ impl Route {
             names: None,
             vain: Vec::new(),
             rounded: Vec::new(),
+            backed: Vec::new(),
             seen: Vec::new(),
             stalled: 0,
             trail: Vec::new(),
@@ -866,6 +870,7 @@ impl Skill for Route {
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
         self.rounded.retain(|id| near.iter().any(|n| n.id == *id));
+        self.backed.retain(|id| near.iter().any(|n| n.id == *id));
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -1049,10 +1054,12 @@ impl Skill for Route {
                 .iter()
                 .filter(|n| standing(n.id))
                 .min_by_key(|n| (dist(n), n.id))
+                && !self.backed.contains(&b.id)
                 && let Some(q) = self.came_back(host, p, b.position, &near)
             {
                 self.detour = Some((q, self.leg, DETOUR_TICKS));
                 self.retry = Some(b.position);
+                self.backed.push(b.id);
             }
         }
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
@@ -1132,6 +1139,7 @@ impl Skill for Route {
                             self.rounded.push(b.id);
                         } else if !wait
                             && self.slide.is_some()
+                            && !self.backed.contains(&b.id)
                             && let Some(q) = self.came_back(host, p, b.position, &near)
                         {
                             // Held at that edge with no gap ahead either: a step back the way it came, along the
@@ -1140,6 +1148,7 @@ impl Skill for Route {
                             self.detour = Some((q, self.leg, DETOUR_TICKS));
                             self.yielding = None;
                             self.retry = Some(b.position);
+                            self.backed.push(b.id);
                         }
                     }
                 }

@@ -13,7 +13,8 @@
 //!
 //! The slide was also what let a walker held between a face and a standing body past it. Its answer now: with no way
 //! round and no step back (the face is behind its way), it walks to the middle of a gap ahead between that body and
-//! another standing by it that two bodies' rooms fit, sliding round the body at the guard's bound.
+//! another standing by it that two bodies' rooms fit, sliding round the body at the guard's bound; with no gap either,
+//! it steps back the way it came, once for each body, and goes round from there.
 //!
 //! [`SLID`]: skills::route::SLID
 
@@ -120,4 +121,70 @@ fn c6185_a_walker_held_at_a_face_takes_the_gap_between_two_standing_bodies() {
     assert!(common::arrived(&r, a).is_some(), "it arrives");
     assert!(through, "through the gap between the two standing bodies");
     assert!(nearest >= room, "nearest {nearest} µm");
+}
+
+/// Held between the face and a row of standing bodies with no gap a body fits through (their centres 550 mm apart):
+/// the walker steps back the way it came (a plain step back runs into the face), goes round and arrives, keeping two
+/// radii and slack from each, and steps back at most once for each body while it stays near (#6185). Without the
+/// step back it stands held where it is for the whole minute.
+#[test]
+fn c6185_a_walker_held_at_a_face_with_no_gap_steps_back_the_way_it_came() {
+    let (mut t, nodes) = common::town(b"souls/walk-face-slide/3");
+    let ground = nodes["ground"];
+    let mut r = Runner::new(TICK);
+    let a = common::id(1);
+    let row: Vec<_> = (0..4).map(|k| common::id(2 + k)).collect();
+    for (k, who) in row.iter().enumerate() {
+        let x = 63_506_000 - 550_000 * k as i64;
+        let standing = common::stand(&t, *who, ground, Vec3::new(x, 0, -2_150_000));
+        r.add_body(common::humanoid(), standing).unwrap();
+    }
+    let walker = common::stand(&t, a, ground, Vec3::new(63_659_000, 0, -4_000_000));
+    let goal = Vec3::new(63_300_000, 0, 5_000_000);
+    common::walk(&mut r, &mut t, walker, SPEED, ground, goal).unwrap();
+    let room = 2 * ROOM + SLACK;
+    let mut nearest = i64::MAX;
+    // Each run of ticks it walked back south, away from its goal, by more than 100 mm.
+    let (mut backs, mut back_from, mut going_back) = (0, 0i64, false);
+    let mut ticks = 0;
+    for _ in 0..1_200 {
+        if r.runs.is_empty() {
+            break;
+        }
+        let before = r.controller.body(a).unwrap().pose.position;
+        r.tick(&mut t).unwrap();
+        ticks += 1;
+        let p = r.controller.body(a).unwrap().pose.position;
+        if p.z < before.z {
+            if !going_back {
+                (going_back, back_from) = (true, before.z);
+            }
+        } else if p.z > before.z && going_back {
+            going_back = false;
+            if back_from - p.z > 100_000 {
+                backs += 1;
+            }
+        }
+        for o in &row {
+            nearest = nearest.min(common::dist(
+                p,
+                r.controller.body(*o).unwrap().pose.position,
+            ));
+        }
+    }
+    let p = r.controller.body(a).unwrap().pose.position;
+    println!(
+        "after {ticks} ticks: arrived {:?}, {} mm from its goal; stepped back {backs} times; nearest {} mm",
+        common::arrived(&r, a).is_some(),
+        common::dist(p, goal) / 1000,
+        nearest / 1000
+    );
+    assert!(common::arrived(&r, a).is_some(), "it arrives");
+    assert!(nearest >= room, "nearest {nearest} µm");
+    assert!(backs >= 1, "it stepped back the way it came");
+    assert!(
+        backs <= row.len(),
+        "stepped back {backs} times for {} bodies",
+        row.len()
+    );
 }
