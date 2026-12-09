@@ -1751,9 +1751,9 @@ impl Slots {
     /// lowest when none is named) at `at`, held there in `stance` by a driver with no timer, as a sit that finished
     /// leaves it. The hold is this table's again, so a rise or another sit sees the seat taken. In a slot of several
     /// places (E16) it is the place at `was`, the body's position in the slot's frame as the checkpoint had it, so a
-    /// restart never moves a body to another place; the lowest free place only when that one is gone or taken, or no
-    /// position was kept; a `was` that is no place's (a move over the restart cut, #7265) keeps the free place nearest
-    /// it. A body the log had away from its place is held there and glides to the place, never moved at once.
+    /// restart never moves a body to another place; the free place nearest `was` only when that one is gone or taken,
+    /// and the lowest free place when no position was kept. A `was` that is no place's (a move over the restart cut,
+    /// #7265) is held where the log had it and glides to the nearest free place, never moved at once.
     /// `place-unknown`, `place-taken` or `place-already-held` as for a sit.
     pub fn restore(
         &mut self,
@@ -1794,8 +1794,10 @@ impl Slots {
         hand_in(c, place, key, body, d, at)?;
         // A body the log had away from its place's spot (a move over cut by the restart, #7265) is held where the log
         // had it and glides to the spot, as a move over given back does: a restart never moves a body at once.
+        // A `was` that is another place's (that one taken) is the named move to another place it always was.
         let to = place.spot(spot);
-        if let Some(p) = was.filter(|&p| p != to) {
+        let between = |p: Vec3| (0..place.most()).all(|k| place.spot(k) != p);
+        if let Some(p) = was.filter(|&p| between(p)) {
             let frame = Frame {
                 node: thing,
                 slot: Some(n),
