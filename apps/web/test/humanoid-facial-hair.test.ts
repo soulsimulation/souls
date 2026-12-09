@@ -20,7 +20,7 @@ test('the beard colour follows hair1 unless set, and then old looks keep their k
   const punk = L.editLook({preset: 'punk'}, {beard: '#8e8a85', facialHair: 'beard', beardLength: 1});
   assert.equal(punk.preset, 'punk'); assert.deepEqual(L.compactLook(punk), {preset: 'punk', facialHair: 'beard', beardLength: 1, beard: '#8e8a85'});
   assert.equal(L.resolveLook({beardLength: 0.333}).beardLength, 0.33);
-  for (const bad of [{beardLength: 1.5}, {beard: 'grey'}, {hat: 'tophat'}, {glasses: 'monocle'}]) assert.throws(() => L.checkLook(bad), L.LookError);
+  for (const bad of [{beardLength: 1.5}, {beard: 'chartreuse'}, {hat: 'tophat'}, {glasses: 'monocle'}]) assert.throws(() => L.checkLook(bad), L.LookError);
 });
 test('the beard has its own palette slot; stubble is the skin halfway to the beard colour', () => {
   const at = (p: Float32Array, s: L.Slot) => [...p.slice(L.SLOTS.indexOf(s) * 3, L.SLOTS.indexOf(s) * 3 + 3)];
