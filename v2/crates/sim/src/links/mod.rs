@@ -485,15 +485,52 @@ fn own_part(on: &dyn Fn((i32, i32), [i64; 2]) -> bool, (sq, m): &SquareMeet) -> 
     })
 }
 
-/// Whether meet `m` (mm) lies across from the segment `a` to `b` (µm, the same frame): their spans along the segment
-/// overlap (#7342).
-fn across(a: Vec3, b: Vec3, m: &Meet) -> bool {
+/// Where meet `m`'s ends (mm) lie along the segment `a` to `b` (µm, the same frame), mm from `a`, and its length.
+fn spans(a: Vec3, b: Vec3, m: [[i32; 3]; 2]) -> (i64, i64, i64) {
     let (ax, az) = (a.x.div_euclid(1000), a.z.div_euclid(1000));
     let (dx, dz) = (b.x.div_euclid(1000) - ax, b.z.div_euclid(1000) - az);
     let len = (sq(dx) + sq(dz)).isqrt().max(1) as i64;
     let along = |p: [i32; 3]| ((i64::from(p[0]) - ax) * dx + (i64::from(p[2]) - az) * dz) / len;
-    let (s, t) = (along(m.a), along(m.b));
+    (along(m[0]), along(m[1]), len)
+}
+
+/// Whether meet `m` (mm) lies across from the segment `a` to `b` (µm, the same frame): their spans along the segment
+/// overlap (#7342).
+fn across(a: Vec3, b: Vec3, m: &Meet) -> bool {
+    let (s, t, len) = spans(a, b, [m.a, m.b]);
     s.max(t) > 0 && s.min(t) < len
+}
+
+/// End `e` cut to the part of it across from the segment `a` to `b` (µm, the same frame), #7342.
+fn clip_across(e: End, a: Vec3, b: Vec3) -> End {
+    let mm = |v: Vec3| [(v.x.div_euclid(1000)) as i32, (v.y.div_euclid(1000)) as i32, (v.z.div_euclid(1000)) as i32];
+    let (s, t, len) = spans(a, b, [mm(e.a), mm(e.b)]);
+    if s == t {
+        return e;
+    }
+    let at = |u: i64| {
+        let f = |p: i64, q: i64| p + ((i128::from(q - p) * i128::from(u - s)) / i128::from(t - s)) as i64;
+        Vec3::new(f(e.a.x, e.b.x), f(e.a.y, e.b.y), f(e.a.z, e.b.z))
+    };
+    let (lo, hi) = (s.min(t).max(0), s.max(t).min(len));
+    let (from, to) = if s < t { (lo, hi) } else { (hi, lo) };
+    End {
+        floor: e.floor,
+        a: at(from),
+        b: at(to),
+    }
+}
+
+/// A doorway's ends that face each other (#7342): of `floors` (the floor side's candidate ends in the ground's frame,
+/// µm, in the order they are tried; `None` where one could not be carried there), the first with ground across from
+/// it, its index, and the ground's end there: the longest unbroken stretch of the ground meets `ground` (on
+/// `node`) across from it, clipped to their overlap. `None` when no candidate faces ground.
+fn facing_ends(floors: &[Option<[Vec3; 2]>], ground: &[Meet], node: Id) -> Option<(usize, End)> {
+    floors.iter().enumerate().find_map(|(i, f)| {
+        let [a, b] = (*f)?;
+        let facing: Vec<&Meet> = ground.iter().filter(|m| across(a, b, m)).collect();
+        joined(&facing, node).map(|e| (i, clip_across(e, a, b)))
+    })
 }
 
 /// One segment for the meets in `ms` (on one line), on `node`'s patch: the longest unbroken stretch of them (meets
@@ -795,47 +832,37 @@ impl Building {
                         .filter_map(|sm| own_part(o.on, sm))
                         .collect();
                     // The two ends face each other (#7342): the ground's end is the stretch across from the floor's
-                    // end, of the meets that lie across from it, when any do. A long open edge broken by its posts
-                    // meets the ground in several stretches; the longest may lie metres along the edge, and a
-                    // crossing between ends that do not face each other carries a body that far along the edge, off
-                    // every surface.
-                    let floor_end = ends[1 - k]
-                        .and_then(|f| Some([o.place.point(f.a).ok()?, o.place.point(f.b).ok()?]));
-                    let facing: Vec<&Meet> = gm
-                        .iter()
-                        .filter(|m| floor_end.is_some_and(|[a, b]| across(a, b, m)))
-                        .collect();
-                    let none_facing = facing.is_empty();
-                    let pick = if none_facing {
-                        gm.iter().collect()
-                    } else {
-                        facing
+                    // end, clipped to where the two overlap, the floor's end read first and then each other of the
+                    // side's meets on the patch; where none faces ground, the doorway has no ground beyond it for this
+                    // body (`link-end-off-ground`). A long open edge broken by its posts meets the ground in several
+                    // stretches, and a crossing between ends that do not face each other would carry a body along
+                    // the edge, off every surface.
+                    let faced = match ends[1 - k] {
+                        None => joined(&gm.iter().collect::<Vec<_>>(), o.ground),
+                        Some(first) => {
+                            let end = |m: &Meet| End {
+                                floor,
+                                a: um(m.a),
+                                b: um(m.b),
+                            };
+                            let floors: Vec<End> = std::iter::once(first)
+                                .chain(
+                                    ms.iter()
+                                        .filter(|m| m.side == -s)
+                                        .map(end)
+                                        .filter(|e| *e != first && on_patch(patch, e.middle(), MEET_ON)),
+                                )
+                                .collect();
+                            let there: Vec<Option<[Vec3; 2]>> = floors
+                                .iter()
+                                .map(|f| Some([o.place.point(f.a).ok()?, o.place.point(f.b).ok()?]))
+                                .collect();
+                            facing_ends(&there, &gm, o.ground).map(|(i, e)| {
+                                ends[1 - k] = Some(floors[i]);
+                                e
+                            })
+                        }
                     };
-                    // No ground across from the floor's end: the floor's end is one of its meets on the patch across
-                    // from the ground's; where none is, the doorway has no ground beyond it for this body
-                    // (`link-end-off-ground`), never a crossing along its edge.
-                    let faced = joined(&pick, o.ground).filter(|e| {
-                        if !none_facing || floor_end.is_none() {
-                            return true;
-                        }
-                        let (Ok(ga), Ok(gb)) = (back(&o.place, e.a), back(&o.place, e.b)) else {
-                            return false;
-                        };
-                        let end = |m: &Meet| End {
-                            floor,
-                            a: um(m.a),
-                            b: um(m.b),
-                        };
-                        let found = ms.iter().find(|m| {
-                            m.side == -s
-                                && on_patch(patch, end(m).middle(), MEET_ON)
-                                && across(ga, gb, m)
-                        });
-                        if let Some(m) = found {
-                            ends[1 - k] = Some(end(m));
-                        }
-                        found.is_some()
-                    });
                     if let Some(e) = faced {
                         // At the height of the open ground beside the floor's end, in the ground's frame.
                         let y = ends[1 - k]
@@ -1301,5 +1328,80 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
         name,
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod facing {
+    use super::*;
+
+    fn node() -> Id {
+        Id::new(replica::ids::FIXTURE_SCOPE_A, 1).unwrap()
+    }
+
+    /// A meet of the ground beyond an open edge along x, from `x0` to `x1` mm, 200 mm past the floor's.
+    fn ground(x0: i32, x1: i32) -> Meet {
+        Meet {
+            link: node(),
+            piece: 0,
+            side: 1,
+            a: [x0, 0, 3100],
+            b: [x1, 0, 3100],
+            width_left: 1000,
+            through: true,
+            step: true,
+        }
+    }
+
+    /// A candidate floor end on the edge, `x0` to `x1` mm (µm here, as the ground's frame holds them).
+    fn floor(x0: i64, x1: i64) -> Option<[Vec3; 2]> {
+        Some([
+            Vec3::new(x0 * 1000, 0, 2_900_000),
+            Vec3::new(x1 * 1000, 0, 2_900_000),
+        ])
+    }
+
+    /// The end's span along x, mm, least first.
+    fn xs(e: End) -> (i64, i64) {
+        let (a, b) = (e.a.x / 1000, e.b.x / 1000);
+        (a.min(b), a.max(b))
+    }
+
+    /// #7342: a 12 m open edge broken by posts into bays. The ground's end is the stretch across from the floor's end,
+    /// not the longest stretch a bay or two along (which carried a large body 9.5 m along a pavilion's edge).
+    #[test]
+    fn t7342_the_ground_end_is_across_from_the_floor_end_not_the_longest() {
+        let gm = [ground(-5800, -3500), ground(0, 5800)];
+        let (i, e) = facing_ends(&[floor(-5800, -3000)], &gm, node()).unwrap();
+        assert_eq!((i, xs(e)), (0, (-5800, -3500)));
+    }
+
+    /// A ground stretch longer than the floor's end is cut to where the two overlap: the crossing goes straight across.
+    #[test]
+    fn t7342_the_ground_end_is_clipped_to_the_overlap() {
+        let (_, e) = facing_ends(&[floor(-5800, -3000)], &[ground(-7000, -4000)], node()).unwrap();
+        assert_eq!(xs(e), (-5800, -4000));
+        let (_, e) = facing_ends(&[floor(-3000, -5800)], &[ground(-1000, -7000)], node()).unwrap();
+        assert_eq!(xs(e), (-5800, -3000));
+    }
+
+    /// No ground across from the floor's end read first: the next of the floor's meets that has ground across is the
+    /// end, and the ground's end is across from it.
+    #[test]
+    fn t7342_with_no_ground_across_the_floor_end_moves_to_one_that_has() {
+        let floors = [floor(-5800, -3000), None, floor(100, 5800)];
+        let (i, e) = facing_ends(&floors, &[ground(1000, 5000)], node()).unwrap();
+        assert_eq!((i, xs(e)), (2, (1000, 5000)));
+    }
+
+    /// Ground only along the edge, across from no floor end: no ends (the link reads `link-end-off-ground`; a step
+    /// becomes a loose edge that may meet another thing's floor), never a crossing along the edge.
+    #[test]
+    fn t7342_ground_across_from_no_floor_end_is_no_end() {
+        assert_eq!(
+            facing_ends(&[floor(-5800, -3000)], &[ground(0, 5800)], node()),
+            None
+        );
+        assert_eq!(facing_ends(&[floor(-5800, -3000)], &[], node()), None);
     }
 }
