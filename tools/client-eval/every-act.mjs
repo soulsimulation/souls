@@ -52,6 +52,7 @@ export const RULES = {
   already_linked: 'the thing already has who the act would add (someone in the bed)',
   not_linked: 'the act needs someone in a part first (a player for white)',
   slot_taken: 'the place the act needs is taken',
+  'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
 };
 
 /** The kind's words, as an agent would say them: `eden:floor_lamp` → `floor lamp`. */
@@ -60,7 +61,8 @@ export const kindWords = (kind) => String(kind).split(':').at(-1).replace(/[_-]+
 /** The verdict for one try's answer (`a`: the client's JSON answer to `act … --wait`, or a stand-in for a hang). */
 export function judge(a, rules = RULES, { actor = null } = {}) {
   if (!a || a.hang) return { result: 'defect', why: 'hang', reason: `no answer in ${COMMAND_MS / 1000} s` };
-  if (a.phase === 'done' || a.phase === 'running' || a.stillRunning) return { result: 'done', phase: a.phase ?? 'running' };
+  if (a.phase === 'done' || (a.phase === 'running' && !a.stillRunning)) return { result: 'done', phase: a.phase };
+  if (a.stillRunning) return { result: 'defect', why: 'unfinished', reason: 'still running when the sweep stopped waiting' };
   // stopped on the Soul's machine (nothing sent): the world's rule the client checked, in `dropped`, and its fix
   const local = a.code === 'stopped-locally' ? a.dropped?.[0] : null;
   const refusal = a.receipt?.answers?.find((x) => x.answer === 'refused');
@@ -180,6 +182,58 @@ async function settle(seat) {
 /** The ids of what `look` says the Soul holds (`nothing`, or [{id, name, kind}]). */
 export const heldIds = (holding) => (Array.isArray(holding) ? holding.map((h) => h?.id).filter(Boolean) : []);
 
+/** The names of the arguments an offer's usage gives as optional: `[bike=<id>]`. */
+export const optionalArgs = (usage) => [...String(usage ?? '').matchAll(/\[(\w+)=/g)].map((m) => m[1]);
+
+/** An argument refusal that is the offer's fault, not a rule: an argument its usage gives as optional refused as
+ *  missing (`[stand=<slot>]`), or a part (`room=<part>`) whose names no read lists (the part ids `inspect` gives are
+ *  refused `arg-type`). → {result, why} or {} */
+export function argDefect(code, detail, usage) {
+  if (code !== 'arg-missing' && code !== 'arg-type') return {};
+  const arg = String(detail ?? '');
+  if (code === 'arg-missing' && optionalArgs(usage).includes(arg)) return { result: 'defect', why: 'optional-arg-required' };
+  if (arg && String(usage ?? '').includes(`${arg}=<part>`)) return { result: 'defect', why: 'part-names-unlisted' };
+  return {};
+}
+
+/** The arguments an agent would fill from the offer alone (its `params` and usage): a text with a word, a part with the
+ *  thing's first part (`inspect`'s `related.parts`). Ids and slots of other things are left to the world to ask for. */
+export function argsFor(offer, parts = []) {
+  const optional = optionalArgs(offer?.usage), out = [];
+  for (const [name, p] of Object.entries(offer?.params ?? {})) {
+    if (optional.includes(name)) continue;
+    if (p?.type === 'text') out.push(`${name}=hello`);
+    else if (p?.type === 'part' && parts[0]?.id) out.push(`${name}=${parts[0].id}`);
+  }
+  return out;
+}
+
+/** The longest a Soul waits on one act after the client's own wait (`stillRunning` after 60 s): a long walk first. */
+const FINISH_MS = 240_000;
+
+/** An act's answer as it ends: the client's `--wait` answers `stillRunning` after 60 s, so its receipt is read until
+ *  the world ends it (`receipt`: done; `refused`, with its reason). Still going at FINISH_MS: `ongoing`, done when the
+ *  world accepted it (an act that lasts: a nap, stargazing), a hang when it never did. */
+export async function finish(seat, a, { ms = FINISH_MS, every = 3000 } = {}) {
+  if (!a?.stillRunning || !Number.isInteger(a.sequence)) return a;
+  for (const until = Date.now() + ms; ;) {
+    const r = await seat.cli('receipt', String(a.sequence));
+    const end = finalAnswer(a, r);
+    if (end) return end;
+    if (Date.now() >= until) return (r.receipt?.answers ?? []).some((x) => x.answer === 'accepted') ? { ...a, stillRunning: undefined, phase: 'running', ongoing: true } : { hang: true };
+    await new Promise((ok) => setTimeout(ok, every));
+  }
+}
+
+/** The ended answer of a running act from its receipt (`receipt <sequence>`'s answer), or null while it goes on. */
+export function finalAnswer(a, r) {
+  const answers = r?.receipt?.answers ?? [];
+  const refused = answers.find((x) => x.answer === 'refused');
+  if (refused) return { ...a, stillRunning: undefined, phase: 'refused', code: refused.reason, detail: refused.detail ?? null, try: r.receipt.try ?? a.try };
+  if (answers.some((x) => x.answer === 'receipt')) return { ...a, stillRunning: undefined, phase: 'done' };
+  return null;
+}
+
 /** Tries every offer of one kind with `seat`; → rows */
 export async function tryKind(seat, k, catalogNearest) {
   const offers = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o));
@@ -195,18 +249,24 @@ export async function tryKind(seat, k, catalogNearest) {
   // `find <its name>` names it again (an agent told the name finds the thing)
   const again = (await seat.cli('find', thing.name ?? words)).found ?? [];
   const named = again.some((r) => r.id === thing.id);
-  const usage = new Map(((await seat.cli('inspect', thing.id)).offers ?? []).map((o) => [o.name, o.usage ?? o.act]));
-  const walk = await seat.cli('act', `walk:${thing.id}`, 'gait=run', '--wait');
-  const walked = judge(walk);
+  const looked = await seat.cli('inspect', thing.id);
+  const offered = new Map((looked.offers ?? []).map((o) => [o.name, o]));
+  const parts = looked.related?.parts?.rows ?? [];
+  const walk = await finish(seat, await seat.cli('act', `walk:${thing.id}`, 'gait=run', '--wait'));
+  // a walk still going when the wait ends never arrived; one the world took and ended arrived
+  const walked = walk?.ongoing ? { result: 'defect', why: 'walk-not-arrived' } : judge(walk);
   const rows = [];
   const pending = [...offers];
   const second = [];
   const tried = async (act, retry) => {
     const t = Date.now();
-    const a = await seat.cli('act', `${act}:${thing.id}`, '--wait');
-    const v = judge(a, RULES, { actor: seat.name });
+    const args = argsFor(offered.get(act), parts);
+    const a = await finish(seat, await seat.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+    let v = judge(a, RULES, { actor: seat.name });
+    // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
+    v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
     if (a?.phase === 'running' || a?.stillRunning) await seat.cli('stop');
-    return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, ...v, ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+    return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
   // first pass; a refusal before the thing's last act is tried again after the rest (`lie` then `get_up`)
   for (let i = 0; i < pending.length; i++) {
@@ -224,7 +284,7 @@ export async function tryKind(seat, k, catalogNearest) {
     if (walked.result !== 'done') r.walk = walked.why === 'hang' ? 'hang' : walked.code ?? walked.why;
     if (!named) r.notNamed = true;
     if (notes.length) r.notes = notes;
-    if (r.result !== 'done') r.usage = usage.get(r.act) ?? null;
+    if (r.result !== 'done') r.usage = offered.get(r.act)?.usage ?? null;
   }
   return rows;
 }
@@ -246,13 +306,16 @@ export function summary(rows) {
     notNamedByFind: notNamed, walkNotArrived: walkFailed };
 }
 
-/** The table as Markdown: thing, act, result, reason. */
+/** The table as Markdown: kind, thing, act, result, reason. A run's own ids (things', bodies') are left out. */
 export function markdown(rows, s = summary(rows)) {
-  const esc = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const esc = (t) => String(t ?? '').replace(/\s*\(?[0-9a-f]{32}-\d+\)?/g, '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const rules = {};
+  for (const r of rows) if (r.result === 'refused') rules[r.code] = (rules[r.code] ?? 0) + 1;
+  const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${c} ${k}`).join(', ') || 'none';
   return [`Tries ${s.tries} over ${s.kinds} kinds: done ${s.done} (${s.share.done}%), refused by a stated rule ${s.refused} (${s.share.refused}%), defect ${s.defect} (${s.share.defect}%).`,
-    '', `Defect causes: ${Object.entries(s.defectCauses).map(([c, k]) => `${c} ${k}`).join(', ') || 'none'}.`, '',
+    '', `Defect causes: ${list(s.defectCauses)}.`, '', `Refused by rule, by code: ${list(rules)}.`, '',
     '| kind | thing | act | result | reason |', '|---|---|---|---|---|',
-    ...rows.map((r) => `| ${esc(r.kind)} | ${esc(r.thing)} | ${esc(r.act)} | ${r.result}${r.retried ? ' (2nd try)' : ''} | ${esc([r.code, r.why && r.why !== 'unruled-refusal' ? r.why : null, r.reason, r.walk ? `walk: ${r.walk}` : null, ...(r.notes ?? [])].filter(Boolean).join('; '))} |`)].join('\n') + '\n';
+    ...rows.map((r) => `| ${esc(r.kind)} | ${esc(r.thing)} | ${esc(r.act)}${r.args?.length ? ` ${esc(r.args.map((a) => a.replace(/=.*-\d+$/, '=<part>')).join(' '))}` : ''} | ${r.result}${r.retried ? ' (2nd try)' : ''} | ${esc([r.code, r.why && r.why !== 'unruled-refusal' ? r.why : null, r.reason, r.walk ? `walk: ${r.walk}` : null, ...(r.notes ?? [])].filter(Boolean).join('; '))} |`)].join('\n') + '\n';
 }
 
 /** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
@@ -346,13 +409,25 @@ export function rejudgeFromLogs(dir, rows) {
     for (const line of readFileSync(f, 'utf8').split('\n')) {
       if (!line) continue;
       let c; try { c = JSON.parse(line); } catch { continue; }
-      if (c.words?.[0] === 'act' && c.words.at(-1) === '--wait' && c.words.length === 3) last.set(c.words[1], { answer: c.answer, actor: name });
+      if (c.words?.[0] === 'act' && c.words.at(-1) === '--wait' && !String(c.words[1]).startsWith('walk:')) last.set(c.words[1], { answer: c.answer, actor: name });
+      // a running act's end, read from its receipt (`finish`)
+      if (c.words?.[0] === 'receipt') {
+        for (const [k, v] of last) {
+          if (v.actor !== name || v.answer?.sequence !== Number(c.words[1]) || !v.answer.stillRunning) continue;
+          const end = finalAnswer(v.answer, c.answer);
+          if (end) last.set(k, { ...v, answer: end });
+          else if ((c.answer?.receipt?.answers ?? []).some((x) => x.answer === 'accepted')) last.set(k, { ...v, answer: { ...v.answer, accepted: true } });
+        }
+      }
     }
   }
   return rows.map((r) => {
     const got = r.id ? last.get(`${r.act}:${r.id}`) : null;
     if (!got || r.why === 'sweep-error' || r.why === 'no-thing-named') return r;
-    const { result, why, code, reason } = judge(got.answer, RULES, { actor: got.actor });
+    // still running after every receipt read: the world took it and it goes on (`finish`'s `ongoing`)
+    const answer = got.answer?.stillRunning && got.answer.accepted ? { ...got.answer, stillRunning: undefined, phase: 'running' } : got.answer;
+    let { result, why, code, reason } = judge(answer, RULES, { actor: got.actor });
+    ({ result, why } = { result, why, ...argDefect(code, got.answer?.detail, r.usage) });
     const { why: _w, code: _c, reason: _r, phase: _p, ...rest } = r;
     return { ...rest, result, ...(why ? { why } : {}), ...(code ? { code } : {}), ...(reason ? { reason } : {}) };
   });

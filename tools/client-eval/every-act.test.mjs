@@ -45,3 +45,36 @@ test('judge: a rule the client checked on the Soul\'s machine, an act offered to
   assert.deepEqual(heldIds('nothing'), []);
   assert.deepEqual(heldIds([{ id: 'a-1', name: 'pie' }, { id: 'b-2' }]), ['a-1', 'b-2']);
 });
+
+test('argsFor: an agent fills a text and a part from the offer; optional ones are left out', async () => {
+  const { argsFor, optionalArgs } = await import('./every-act.mjs');
+  assert.deepEqual(optionalArgs('act park:x [bike=<id>] [stand=<slot>]'), ['bike', 'stand']);
+  assert.deepEqual(argsFor({ usage: 'act go_to_room:x room=<part>', params: { room: { type: 'part' } } }, [{ id: 'p-1' }]), ['room=p-1']);
+  assert.deepEqual(argsFor({ usage: 'act write:x words=<text>', params: { words: { type: 'text' } } }), ['words=hello']);
+  assert.deepEqual(argsFor({ usage: 'act park:x [stand=<slot>]', params: { stand: { type: 'slot' } } }), []);
+  assert.deepEqual(argsFor({ usage: 'act take_out:x thing=<id>', params: { thing: { type: 'id' } } }), []);
+});
+
+test('argDefect: an optional argument refused as missing, a part whose names nothing lists', async () => {
+  const { argDefect } = await import('./every-act.mjs');
+  assert.equal(argDefect('arg-missing', 'stand', 'act park:x [bike=<id>] [stand=<slot>]').why, 'optional-arg-required');
+  assert.equal(argDefect('arg-type', 'room', 'act go_to_room:x room=<part>').why, 'part-names-unlisted');
+  assert.equal(argDefect('arg-missing', 'drawer', 'act open:x drawer=<part>').why, 'part-names-unlisted');
+  assert.deepEqual(argDefect('arg-missing', 'thing', 'act take_out:x thing=<id>'), {}, 'an id the Soul must find is a stated rule');
+});
+
+test('finish: a running act is read to its end from its receipt', async () => {
+  const { finish, finalAnswer } = await import('./every-act.mjs');
+  const running = { ok: true, sequence: 7, phase: 'running', stillRunning: true };
+  assert.equal(judge(running).why, 'unfinished', 'still running is not done');
+  assert.equal(finalAnswer(running, { receipt: { answers: [{ answer: 'accepted' }] } }), null);
+  assert.equal(finalAnswer(running, { receipt: { answers: [{ answer: 'accepted' }, { answer: 'receipt' }] } }).phase, 'done');
+  const refused = finalAnswer(running, { receipt: { answers: [{ answer: 'refused', reason: 'out-of-reach', detail: '2 m' }] } });
+  assert.deepEqual([refused.phase, refused.code, refused.detail], ['refused', 'out-of-reach', '2 m']);
+  const reads = [{ receipt: { answers: [{ answer: 'accepted' }] } }, { receipt: { answers: [{ answer: 'accepted' }, { answer: 'receipt' }] } }];
+  const seat = { cli: async () => reads.shift() };
+  assert.equal((await finish(seat, running, { every: 1 })).phase, 'done');
+  const lasting = await finish({ cli: async () => ({ receipt: { answers: [{ answer: 'accepted' }] } }) }, running, { ms: 0 });
+  assert.deepEqual([lasting.ongoing, judge(lasting).result], [true, 'done']);
+  assert.equal((await finish({ cli: async () => ({ receipt: { answers: [] } }) }, running, { ms: 0 })).hang, true);
+});
