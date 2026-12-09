@@ -28,7 +28,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   from (`last_ground`: the squares of the open ground cut again and the buildings read again). An edit whose change
   cannot be cut alone has the whole open ground built again, seconds at Eden's size: `whole` counts them and says
   why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building
-  read again with more than 64 others it shares steps with). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
+  that cannot be read alone, which includes one that shares steps with more than 64 others). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message

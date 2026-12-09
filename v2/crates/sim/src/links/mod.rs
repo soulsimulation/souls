@@ -613,7 +613,7 @@ pub fn on_patch(patch: &Patch, p: Vec3, tol: i64) -> bool {
 }
 
 /// How far a doorway's segment may lie off its patch and still be an end there, mm (the grid's rounding).
-const MEET_ON: i64 = 20;
+pub(crate) const MEET_ON: i64 = 20;
 
 /// How far a stair's end is carried along the floor, at most, to reach its patch (the clearance and then some), mm.
 const APRON_MAX: i64 = 1_000;
