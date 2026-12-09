@@ -113,8 +113,9 @@ pub fn run_on(
     }
     if let Some((at, machines)) = private {
         let app = app.clone();
+        let listed: Listed = Arc::new(move |peer| crate::machines::listed(&machines, peer));
         if let Err(e) = std::thread::Builder::new()
-            .spawn(move || serve_from(at, &app, SERVING_MOST, Some(&machines)))
+            .spawn(move || serve_from(at, &app, SERVING_MOST, Some(listed)))
         {
             eprintln!("directoryd: degraded: the private listener not started: {e}");
         }
@@ -138,24 +139,20 @@ fn serve(listener: TcpListener, app: &Arc<App>, most: usize) {
     serve_from(listener, app, most, None);
 }
 
-/// [`serve`], answering only a source the machines list names when `machines` is given (#6539).
-fn serve_from(
-    listener: TcpListener,
-    app: &Arc<App>,
-    most: usize,
-    machines: Option<&std::path::Path>,
-) {
+/// Whether a peer's address is a listed machine's (#6539, [`crate::machines::listed`]).
+type Listed = Arc<dyn Fn(std::net::IpAddr) -> bool + Send + Sync>;
+
+/// [`serve`], answering only a source `listed` lets in when it is given (#6539), and only the gateways' paths.
+fn serve_from(listener: TcpListener, app: &Arc<App>, most: usize, listed: Option<Listed>) {
     let serving = Arc::new(AtomicUsize::new(0));
     let (mut refused, mut said) = (0u64, 0u64);
+    let machines_given = listed.is_some();
     for stream in listener.incoming().flatten() {
-        if let Some(list) = machines
-            && !stream
-                .peer_addr()
-                .is_ok_and(|p| crate::machines::listed(list, p.ip()))
+        if let Some(listed) = &listed
+            && !stream.peer_addr().is_ok_and(|p| listed(p.ip()))
         {
-            // On its own thread: the brief read of what it sent never holds a listed machine's connection back.
-            let app = app.clone();
-            let _ = std::thread::Builder::new().spawn(move || not_listed(stream, &app));
+            // Answered here, as `busy` is: nothing of it read, no thread, one short write and the close.
+            not_listed(stream, app);
             continue;
         }
         let stream = if serving.load(Ordering::Acquire) < most {
@@ -167,7 +164,7 @@ fn serve_from(
             let started = std::thread::Builder::new().spawn(move || {
                 let _held = held;
                 if let Ok(stream) = take.recv() {
-                    handle(stream, &app);
+                    handle_on(stream, &app, machines_given);
                 }
             });
             match started {
@@ -197,7 +194,8 @@ fn serve_from(
 }
 
 /// The answer to a connection on the private listener from a source the machines list does not name (#6539), written
-/// at once and closed; nothing of it is read. Logged with its address, which is no person's.
+/// at once from the accept loop and closed, as [`busy`]'s is: nothing of it is read and no thread is started, so a
+/// scan or a slow sender holds nothing. Logged once a minute at most, with an address, which is no person's.
 fn not_listed(mut stream: TcpStream, app: &App) {
     // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log.
     static SAID: AtomicU64 = AtomicU64::new(0);
@@ -229,10 +227,6 @@ fn not_listed(mut stream: TcpStream, app: &App) {
         "no-store",
         app.origin.as_deref(),
     );
-    // What the sender sent is read away (briefly), so the close does not reset the answer away before it is read.
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-    let _ = std::io::copy(&mut (&stream).take(1 << 16), &mut std::io::sink());
 }
 
 /// The answer to a connection over the limit, written at once and closed; nothing of it is read.
@@ -513,7 +507,19 @@ impl AccountRates {
     }
 }
 
-fn handle(mut stream: TcpStream, app: &App) {
+fn handle(stream: TcpStream, app: &App) {
+    handle_on(stream, app, false);
+}
+
+/// What the private listener serves (#6539): the gateways' own calls, the owner's messages and a creator's sign-in.
+fn gateway_path(path: &str) -> bool {
+    path.starts_with("/v1/mailbox/")
+        || path == "/v1/account/session"
+        || path == "/v1/account/test-sign-in"
+}
+
+/// [`handle`]; on the private listener (`gateway_only`) any other path is answered `404 not-on-this-address`.
+fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let (req, indirect, forwarded) = match read(&stream) {
         Ok(r) => r,
@@ -535,6 +541,16 @@ fn handle(mut stream: TcpStream, app: &App) {
             return;
         }
     };
+    if gateway_only && !gateway_path(&req.path) {
+        let _ = respond(
+            &mut stream,
+            404,
+            &json!({"refused": "not-on-this-address"}),
+            "no-store",
+            app.origin.as_deref(),
+        );
+        return;
+    }
     let direct = !indirect && stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
     if req.method == "POST" {
         static RATES: std::sync::OnceLock<Mutex<AccountRates>> = std::sync::OnceLock::new();
@@ -1791,5 +1807,60 @@ mod serving_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(next.starts_with("HTTP/1.1 404"), "{next}");
+    }
+
+    /// #6539: on the private listener a source the machines list does not name is answered `403` at once and closed,
+    /// with no thread started for it, however many there are and however slowly they send; a listed one is served the
+    /// gateways' paths alone.
+    #[test]
+    fn t6539_unlisted_senders_hold_nothing_and_a_listed_one_gets_the_gateway_paths_alone() {
+        let threads = || std::fs::read_dir("/proc/self/task").map(|d| d.count()).ok();
+        let serving = |listed: Listed| {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let at = listener.local_addr().unwrap();
+            let app = Arc::new(app());
+            std::thread::spawn(move || serve_from(listener, &app, 4, Some(listed)));
+            at
+        };
+        // Not listed: 200 slow senders, each a byte and never a whole request, all held open at once.
+        let at = serving(Arc::new(|_| false));
+        let before = threads();
+        let mut held = Vec::new();
+        for _ in 0..200 {
+            let mut c = TcpStream::connect(at).unwrap();
+            let _ = c.write_all(b"G");
+            held.push(c);
+        }
+        for c in held.drain(..) {
+            let refused = answer(c);
+            assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+            assert!(
+                refused.contains(r#"{"refused":"not-a-listed-machine"}"#),
+                "{refused}"
+            );
+        }
+        if let (Some(before), Some(after)) = (before, threads()) {
+            assert!(after <= before + 1, "threads {before} -> {after}");
+        }
+        // Listed: a gateway path is served, another is not.
+        let at = serving(Arc::new(|peer| peer.is_loopback()));
+        let mut c = TcpStream::connect(at).unwrap();
+        write!(c, "GET /v1/worlds HTTP/1.1\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let other = answer(c);
+        assert!(
+            other.starts_with("HTTP/1.1 404") && other.contains("not-on-this-address"),
+            "{other}"
+        );
+        let mut c = TcpStream::connect(at).unwrap();
+        write!(
+            c,
+            "GET /v1/mailbox/open HTTP/1.1\r\ncontent-length: 0\r\n\r\n"
+        )
+        .unwrap();
+        let mailbox = answer(c);
+        assert!(
+            !mailbox.contains("not-on-this-address") && !mailbox.contains("not-a-listed-machine"),
+            "{mailbox}"
+        );
     }
 }

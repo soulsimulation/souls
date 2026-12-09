@@ -3,7 +3,10 @@
 # owner sets the sign-in provider there. It listens on loopback; the proxy's preview path reaches it. With worlds on
 # more than one machine (#6539), `--machines /etc/souls/machines.json --machine <this machine>` there makes it listen on
 # this machine's listed private address too, answering only the listed machines' gateways (the owner's messages and
-# a creator's sign-in; place-world.sh --directory <that address>:<port>).
+# a creator's sign-in; place-world.sh --directory <that address>:<port>). It serves the gateways' paths alone there.
+# The network it assumes: that address is on a private network between the machines (RFC 1918, or 100.64/10 for a
+# private network of machines), which the directory checks at start, never a public one; the machines list is the gate
+# on that network, and a firewall should still keep that port to the listed machines.
 [Unit]
 Description=Souls directory
 After=network-online.target

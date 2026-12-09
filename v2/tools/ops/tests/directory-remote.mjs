@@ -62,6 +62,7 @@ console.log(`ok   the creator signed in through machine 2's gateway (${got.grant
 // A2: at the listed address, an unlisted source is refused by name; a listed machine is answered.
 const stranger = await from(opt('stranger'), '/v1/account/now');
 assert.equal(stranger.status, 403); assert.deepEqual(JSON.parse(stranger.body), { refused: 'not-a-listed-machine' });
-const listed = await from(opt('machine2'), '/v1/account/now');
-assert.notEqual(listed.status, 403, `a listed machine is answered: ${listed.status} ${listed.body}`);
-console.log(`ok   from ${opt('stranger')} (not listed): 403 not-a-listed-machine; from ${opt('machine2')} (machine 2): ${listed.status}`);
+const listed = await from(opt('machine2'), '/v1/worlds');
+assert.equal(listed.status, 404, `a listed machine is answered, the gateways' paths alone: ${listed.status} ${listed.body}`);
+assert.deepEqual(JSON.parse(listed.body), { refused: 'not-on-this-address' });
+console.log(`ok   from ${opt('stranger')} (not listed): 403 not-a-listed-machine; from ${opt('machine2')} (machine 2): a path not a gateway's, 404 not-on-this-address`);

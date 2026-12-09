@@ -53,8 +53,14 @@ chmod 644 "$R/machines.json"
 export SOULS_MACHINES_OWNER=$(id -u)
 od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$R/mailbox.key"
 
-# Machine 1: the directory, on loopback and on its listed address.
+# Machine 1: the directory, on loopback and on its listed address. First, a list naming it at a public address: the
+# directory refuses to start.
 DP=$(free 127.0.0.1)
+sed "s/\"$M1\"/\"8.8.8.8\"/" "$R/machines.json" > "$R/public.json" && chmod 644 "$R/public.json"
+if "$B/directoryd" --listen "127.0.0.1:$DP" --public-url "http://127.0.0.1:$DP" --store "$R/public.sqlite" \
+  --machines "$R/public.json" --machine m1 > "$R/public.log" 2>&1; then die "the directory started on a public address"; fi
+grep -q "not a private one" "$R/public.log" || die "the public address was not refused by name: $(cat "$R/public.log")"
+echo "directory-remote: a public address for the machines is refused at start"
 "$B/directoryd" --listen "127.0.0.1:$DP" --public-url "http://127.0.0.1:$DP" --store "$R/accounts.sqlite" --test-sign-in \
   --mailbox-key "$R/mailbox.key" --machines "$R/machines.json" --machine m1 > "$R/directoryd.log" 2>&1 &
 PIDS+=($!)

@@ -43,6 +43,14 @@ pub struct Config {
     pub private: Option<Private>,
 }
 
+/// Whether the directory may listen for the machines at `a` (#6539): a private network's address (RFC 1918), the
+/// shared range a private network of machines uses (100.64/10), or loopback (a stand-in on one machine). Never a
+/// public one: the machines list is the gate, and the network must not put the world in front of it.
+pub fn private_network(a: &std::net::Ipv4Addr) -> bool {
+    let [x, y, ..] = a.octets();
+    a.is_private() || a.is_loopback() || (x == 100 && (64..128).contains(&y))
+}
+
 /// The directory's private listener: its address, from the machines list, and the list its sources are checked by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Private {
@@ -149,6 +157,11 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
                 return refuse("--machine is not in the machines list");
             };
             let at = SocketAddr::new(IpAddr::V4(*address), listen.port());
+            if !private_network(address) {
+                return refuse(
+                    "--machine's listed address is not a private one (10/8, 172.16/12, 192.168/16, 100.64/10)",
+                );
+            }
             if at.ip() == listen.ip() {
                 return refuse("--machine's listed address is the --listen address");
             }
@@ -223,4 +236,36 @@ fn loopback_host(host: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #6539: the directory listens for the machines only on a private network's address.
+    #[test]
+    fn t6539_only_a_private_address_is_listened_on_for_the_machines() {
+        for a in [
+            "10.0.0.2",
+            "172.16.0.1",
+            "172.31.255.1",
+            "192.168.1.2",
+            "100.64.0.1",
+            "100.127.255.254",
+            "127.0.0.2",
+        ] {
+            assert!(private_network(&a.parse().unwrap()), "{a}");
+        }
+        for a in [
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.128.0.1",
+            "100.63.255.255",
+            "192.169.0.1",
+            "0.0.0.0",
+            "1.1.1.1",
+        ] {
+            assert!(!private_network(&a.parse().unwrap()), "{a}");
+        }
+    }
 }

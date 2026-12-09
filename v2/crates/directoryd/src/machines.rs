@@ -24,12 +24,18 @@ pub fn read(file: &Path) -> Result<BTreeMap<String, Ipv4Addr>, String> {
 }
 
 fn read_as(file: &Path, owner: u32) -> Result<BTreeMap<String, Ipv4Addr>, String> {
-    let meta = std::fs::metadata(file)
+    // Its owner and mode are read from the file opened, and its text from the same file: never two different files.
+    let mut opened = std::fs::File::open(file)
         .map_err(|e| format!("the machines list {}: {e}", file.display()))?;
-    if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+    let meta = opened
+        .metadata()
+        .map_err(|e| format!("the machines list: {e}"))?;
+    if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o022 != 0 {
         return Err("the machines list is not root's alone".into());
     }
-    let text = std::fs::read_to_string(file).map_err(|e| format!("the machines list: {e}"))?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut opened, &mut text)
+        .map_err(|e| format!("the machines list: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| "the machines list is not JSON".to_string())?;
     if v.get("schema").and_then(serde_json::Value::as_str) != Some("souls/machines/1") {
