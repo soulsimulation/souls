@@ -553,11 +553,8 @@ pub fn run(args: &[String]) -> i32 {
         let (name, why) = h.split_once(": ").unwrap_or((h, ""));
         println!("kept: {name}: {world}: {why}");
     }
-    let held: std::collections::BTreeSet<&str> = p
-        .held
-        .iter()
-        .filter_map(|h| h.split(": ").nth(1))
-        .collect();
+    let held: std::collections::BTreeSet<&str> =
+        p.held.iter().filter_map(|h| h.split(": ").nth(1)).collect();
     if !held.is_empty() {
         println!(
             "entries: {world}: {} kept as they are: the release's change of each would not fit the world's state",
