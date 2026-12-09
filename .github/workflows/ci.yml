@@ -571,6 +571,9 @@ jobs:
           "$dir/bin/caddy" version
       - name: Local smoke
         timeout-minutes: 15
+        # The world fetches its pinned client with gh: unauthenticated, the runner's shared address hits the hourly limit.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
       # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
       - name: Start failures
