@@ -1,0 +1,9 @@
+[
+  {"body": 1, "do": ["act", "walk:?harvest basket for two"]},
+  {"do": ["sleep",150]},
+  {"body": 1, "do": ["act", "pick:?harvest basket for two", "--wait"]},
+  {"body": 1, "do": ["act", "feed_rabbit:?rabbit feed", "--wait"]},
+  {"body": 1, "do": ["act", "dig:?earth column", "--wait"]},
+  {"body": 1, "do": ["act", "take:?soil pail", "--wait"]},
+  {"body": 1, "do": ["act", "take:?garden litter", "--wait"]}
+]
