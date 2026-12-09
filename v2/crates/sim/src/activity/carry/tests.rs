@@ -1727,7 +1727,8 @@ mod each_step {
             .track
             .push((0, Vec3::new(at.x, HEIGHT, at.z), Quat::IDENTITY));
         let fixed = Fixed::of(tree, ground).unwrap();
-        let span = 2 * carry.load.rest;
+        let (floor, span) = (HEIGHT - carry.load.carried, 2 * carry.load.rest);
+        let top = floor + 300_000;
         let asked = RefCell::new(Vec::new());
         let no_body = |_: &Quad| BTreeSet::new();
         // Taken at the first place asked.
@@ -1738,21 +1739,21 @@ mod each_step {
             })
             .unwrap();
         assert!(first.is_some(), "a place beside");
-        assert_eq!(
-            asked.borrow()[0],
-            [300_000, 300_000 + span],
-            "on the box's top"
-        );
+        assert_eq!(asked.borrow()[0], [top, top + span], "on the box's top");
         // Refused on the box (a body there, as its landing would judge it): off it, asked from the floor.
         asked.borrow_mut().clear();
         let off = carry
             .clear_aside(None, &fixed, no_body, |_, band| {
                 asked.borrow_mut().push(band);
-                band[0] == 0
+                band[0] == floor
             })
             .unwrap();
         assert!(off.is_some(), "a place off the box: {:?}", asked.borrow());
-        assert_eq!(asked.borrow().last(), Some(&[0, span]), "on the floor");
+        assert_eq!(
+            asked.borrow().last(),
+            Some(&[floor, floor + span]),
+            "on the floor"
+        );
     }
 
     /// A take broken off on its track (#5067, review): a part that rested on the ground goes back along the track to
