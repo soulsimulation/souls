@@ -7774,17 +7774,32 @@ fn raise_beside_a_walking_crew(busy: bool) {
             })
             .collect()
     };
-    // The long frame as soon as the world says A's raise has begun (its track, `souls:carry-track` `souls:raise`), on
-    // the open ground: its lifter walks beside it for 9 s of world time, past A's end. A world fact, not a wall-clock
-    // wait: under load the world's time and the test's drift apart, and B's walk must span A's seating in world time.
-    let began = std::time::Instant::now();
-    while !words(crew)
-        .iter()
-        .any(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raise\""))
-    {
+    // The long frame 4 s of world time after the world says A's raise has begun (its track, `souls:carry-track`
+    // `souls:raise`), on the open ground: its lifter walks beside it for 9 s, then on its stance walk, past A's end. A's
+    // seating is tried about 7 s into its raise and waits 3 s here, so B's walk spans it with seconds to spare on both
+    // sides. World time, read from the log, not the test's clock: under load the two drift apart (#7404).
+    let raise_began = |said: &[String]| {
+        said.iter()
+            .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raise\""))
+            .and_then(|s| s.rsplit_once(" @"))
+            .map(|(_, at)| at.parse::<i64>().unwrap())
+    };
+    let world_now = || {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(0)
+    };
+    let waited = std::time::Instant::now();
+    loop {
+        if raise_began(&words(crew)).is_some_and(|at| world_now() >= at + 4_000_000) {
+            break;
+        }
         assert!(
-            began.elapsed() < Duration::from_secs(60),
-            "A's raise never began: {:?}",
+            waited.elapsed() < Duration::from_secs(60),
+            "A's raise never began, or the world's clock stood still: {:?}",
             words(crew)
         );
         std::thread::sleep(Duration::from_millis(50));
