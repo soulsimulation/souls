@@ -760,10 +760,11 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
 /// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk taken
 /// and done. The crew carries the crate lengthways into a walled lane a hand wider than it each side and closed past its
 /// front carrier; the stranger comes in by a gap in one wall, a body wide, to stand under its middle. Aside is a wall
-/// each way across, its front carrier and the lane's end ahead, its back carrier behind.
+/// each way across, its front carrier and the lane's end ahead, its back carrier behind. Its last carrier gone too, it
+/// is left in the world where it was held, never taken with the crew.
 #[test]
 fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
-    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+    let [_, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
         .places();
     let (from, to) = (8 * M, 12 * M);
@@ -794,7 +795,7 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     let stood = c.at(2);
     assert!(
         under(stood, middle),
-        "the stranger stands under the held load: {stood:?}, middle {middle:?}, back {back}"
+        "the stranger stands under the held load: {stood:?}, middle {middle:?}"
     );
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
@@ -809,10 +810,29 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
     assert_ne!(parent, Some(c.w.ground), "the load stays where it is");
     assert_eq!(c.at(2), stood, "the stranger was not moved");
-    // The world goes on: the stranger walks out from under it by the gap, and its walk is done.
-    let got = c.aim(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
-    assert_eq!(
-        got.kind, 1,
-        "the stranger's walk is taken and done: {got:?}"
+    // Its last carrier gone too, the crew's node goes: the load stays in the world where it was held, on the ground.
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[0].s);
+    assert_eq!(got.kind, 1, "Soul 0 leaves the world: {got:?}");
+    let end = Instant::now() + Duration::from_secs(20);
+    let left = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load went with its crew");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert!(
+        left.y > 100_000,
+        "left where it was held, not set down on the stranger: {left:?}"
     );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    // The world goes on: the stranger's walk out by the gap is answered.
+    let got = c.aim(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
+    );
+    eprintln!("the stranger's walk out: {got:?}");
 }

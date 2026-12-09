@@ -2905,9 +2905,11 @@ impl Engine {
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
         // Every body counts where it is set down, its own carriers' too; with no map of the ground, nowhere is clear.
         let bodies = |q: &sim::activity::carry::Quad| under(c, ground, q, &[]);
-        let aside = Fixed::of(tree, ground).and_then(|f| carry.clear_aside(from, &f, bodies));
+        let aside = Fixed::of(tree, ground)
+            .ok()
+            .and_then(|f| carry.clear_aside(from, &f, bodies).ok().flatten());
         match aside {
-            Ok(Some(d)) => {
+            Some(d) => {
                 carry.aside = Some(d);
                 self.say_waiting(tree, (activity, load), why, (None, Some(d)), in_way, by);
                 Some(carry)
