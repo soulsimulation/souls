@@ -216,7 +216,7 @@ fn the_first_soul_born_in_the_mars_camp_walks() {
 }
 
 #[test]
-#[ignore = "fails: #7115, Soul 2's walk to (-6, -34) ends goal-unreachable (MARS_FACTS; tests/mars.rs)"]
+#[ignore = "needs the Mars campus's facts file (MARS_FACTS; tests/mars.rs)"]
 fn the_first_soul_born_on_the_mars_campus_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("MARS_FACTS")

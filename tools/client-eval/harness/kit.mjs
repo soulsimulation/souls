@@ -4,8 +4,9 @@
 //
 //   steps 1 to 6, for a harness: armed; an owner's message answered; an idle stretch survived; the harness killed
 //     while idle and between a hand and its answer, then started again; two messages 2 s apart; the owner's stop;
-//   checks 7, 8 and 10, the client alone with a script as the listener: its background process ended while `next`
-//     waits; an invitation and a name called between two runs; `next` run 100 times while one message is served;
+//   checks 7 to 10, the client alone with a script as the listener: its background process ended while `next` waits;
+//     an invitation and a name called between two runs; a wake rule firing six times in an hour under the default
+//     budget, then the owner's message; `next` run 100 times while one message is served;
 //   check 11, the client alone: `stream` and `next` run at once, and each message reaches the agent once.
 //
 //   node tools/client-eval/harness/kit.mjs run --dir .local/<fresh> [--idle 2m] [--harness <module.mjs>] [--out <result.json>]
@@ -16,8 +17,7 @@
 // and runs `next` again; on exit 4 it stops. It uses no model, so its numbers are the client's floor.
 //
 // Step 3's idle stretch is --idle long (default 2 minutes; the contract's hour is `--idle 1h`), and the table says the
-// length it used. Check 9 (the wake budget across six firings) is not run here: it needs the one budget for words of
-// others (K29), and the plan step needs `plan` (K28); each row says so. Everything stays under --dir; loopback only.
+// length it used. The plan step needs `plan` (K28); its row says so. Everything stays under --dir; loopback only.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -73,7 +73,8 @@ async function until(f, ms, every = 250) {
  */
 export async function run({ dir, idleMs = 120_000, makeHarness = null, log = console.log }) {
   const { startWorld, stopWorld } = await import('../../playtest/arena/new-engine/world.mjs');
-  const { pairSeat, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const CLI = (await seatClient()).cli;
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   makeHarness ??= (await import('./script.mjs')).makeHarness;
   dir = resolve(dir);
@@ -90,9 +91,13 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     log(`world up; Wren ${wrenBody ? 'joined' : 'has no body'}, Otto ${ottoBody ? 'joined' : 'has no body'}`);
 
     // The owner: a message from the page (the directory's mailbox), and its state as the owner's card shows it.
-    const post = (path, body) => fetch(new URL(path, world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, test_person: 'wren' }) })
+    const post = (path, body, person = 'wren') => fetch(new URL(path, world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, test_person: person }) })
       .then((r) => r.json());
-    const send = async (text) => { const r = await post('/v1/mailbox/put', { soul: mailboxSoul(wren.soul), text }); if (!r?.id) throw new Error(`mailbox put refused: ${JSON.stringify(r).slice(0, 200)}`); return { id: r.id, at: Date.now() }; };
+    const send = async (text, seat = wren, person = 'wren') => {
+      const r = await post('/v1/mailbox/put', { soul: mailboxSoul(seat.soul), text }, person);
+      if (!r?.id) throw new Error(`mailbox put refused: ${JSON.stringify(r).slice(0, 200)}`);
+      return { id: r.id, at: Date.now() };
+    };
     const closedAt = (id) => until(async () => { const m = await post('/v1/mailbox/read', { id }); return ['done', 'failed'].includes(m?.state) ? Date.now() : null; }, 180_000, 300);
     const attached = async () => { const a = (await command(wren, ['automation'])).lines.at(-1); return (a?.souls ?? []).find((s) => s.soul === wren.soul)?.listening?.attached === true; };
     // A `next` read is open now (automation's "attached" also covers the turn after a delivery, ten minutes).
@@ -198,8 +203,24 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     rows.push({ step: '8 between runs', pass: kinds8.has('called') && kinds8.has('invite'), note: `second run printed ${[...kinds8].join(', ') || 'nothing'}` });
     await command(wren, ['look', '--soul', wren.soul]);
 
-    // 9. Not run here.
-    rows.push({ step: '9 wake budget', pass: null, note: 'not run: words of others are not yet charged to the one budget (K29)' });
+    // 9. A wake rule fires six times in an hour under the default budget (4 an hour), then the owner writes: four
+    // deliveries, the rest wait, and the owner's message is handed at once. On Otto, whose home has spent no turn yet;
+    // the rule has no cooldown (`every` 0s), so each of Otto's own acts ending is one firing.
+    const onOtto = (words, o) => command(otto, [...words, '--soul', otto.soul], o);
+    await onOtto(['listening', 'yes']);
+    const rule9 = (await onOtto(['wake', 'add', JSON.stringify({ when: { event: 'client:act-ended' }, why: 'kit check 9: my act ended', every: '0s' })])).lines.at(-1);
+    const delivered9 = [], held9 = [];
+    for (let k = 1; k <= 6 && rule9?.ok !== false; k++) {
+      await onOtto(['act', 'life:wave']);
+      const r = await onOtto(['next', '--within', '15s']);
+      (r.lines.some((l) => l.kind === 'wake') ? delivered9 : held9).push(k);
+    }
+    const m9 = await send('kit check 9: the owner writes', otto, 'otto');
+    const r9 = await onOtto(['next', '--within', '30s']);
+    const handed9 = r9.lines.some((l) => l.kind === 'mail' && l.id === m9.id) ? Date.now() - m9.at : null;
+    await onOtto(['ack', m9.id, 'kit: seen', '--close', 'done']);
+    rows.push({ step: '9 wake budget', pass: delivered9.length === 4 && held9.join() === '5,6' && handed9 !== null && handed9 <= 30_000, startS: secs(handed9),
+      note: rule9?.ok === false ? `rule refused (${rule9.code})` : `firings delivered: ${delivered9.join(', ') || 'none'}; waited: ${held9.join(', ') || 'none'}; the owner's message ${handed9 === null ? 'not handed' : 'handed'}` });
 
     // 10. `next` run 100 times while one open message is served.
     const m10 = await send('kit check 10: walk somewhere');

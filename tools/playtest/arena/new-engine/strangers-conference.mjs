@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { exportFacts } from './world.mjs';
-import { REPLICA_PKG } from './seat.mjs';
+import { REPLICA_PKG, seatClientNow } from './seat.mjs';
 import { commandIn } from './strangers-policy.mjs';
 import { hookOnce } from '../../observer/new-engine/stream.mjs';
 
@@ -620,7 +620,9 @@ export function sourceWords() {
       else if (/\.(mjs|rs)$/.test(f.name) && !/(^|\.)tests?\.(mjs|rs)$/.test(f.name)) for (const m of readFileSync(at, 'utf8').matchAll(/[A-Za-z0-9_.:-]+/g)) if (m[0].length <= 48) sourced.add(m[0]);
     }
   };
-  for (const d of ['v2/client/src', 'v2/crates']) if (existsSync(join(REPO_ROOT, d))) walk(join(REPO_ROOT, d));
+  // the client the seats ran (#7363, seat.mjs seatClient): soul's checkout or the pinned release
+  const client = seatClientNow()?.src;
+  for (const d of [client, join(REPO_ROOT, 'v2/crates')]) if (d && existsSync(d)) walk(d);
   return sourced;
 }
 

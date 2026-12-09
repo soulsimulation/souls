@@ -284,6 +284,80 @@
     "reason": "no_room",
     "need": 2
    }
+  },
+  {
+   "name": "pot_take_with_a_hand_free",
+   "act": {
+    "this": "t1",
+    "form": "take"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:pot"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "pot_take_with_both_hands_full_is_refused",
+   "act": {
+    "this": "t1",
+    "form": "take"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "y1",
+       "right": "y2"
+      }
+     },
+     "t1": {
+      "kind": "eden:pot"
+     },
+     "y1": {
+      "kind": "eden:tomato"
+     },
+     "y2": {
+      "kind": "eden:tomato"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 0
+   }
   }
  ]
 }
