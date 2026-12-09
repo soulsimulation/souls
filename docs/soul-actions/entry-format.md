@@ -659,6 +659,10 @@ A running world's entry whose slot is arranged otherwise is refused by `worldd e
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
   thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
+  A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
+  stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
+  `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
+  must be held or within reach, else `out-of-reach` by its name, before any walk (#7196).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

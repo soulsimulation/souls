@@ -192,7 +192,10 @@ export function preflight(model, configDir) {
 export function episodeEnv(env, live) {
   const worlds = { SIM_HANG_KILL_MS: env.SIM_HANG_KILL_MS || '120000', SIM_LOAD_BLACK_MS: env.SIM_LOAD_BLACK_MS || '900000' };
   if (!live) return { ...env, ...worlds };
-  const keep = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TERM'].filter((k) => env[k] != null).map((k) => [k, env[k]]));
+  // what is measured passes through too (souls#7212): the client the seat runs (SOUL_CLIENT_SRC, SOUL_CLIENT_FILE), its
+  // library and the engine build the worlds run (SOULS_REPLICA_PKG, V2_BIN); a run that drops them measures the old copy
+  const keep = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TERM', 'SOUL_CLIENT_SRC', 'SOUL_CLIENT_FILE', 'SOULS_REPLICA_PKG', 'V2_BIN']
+    .filter((k) => env[k] != null).map((k) => [k, env[k]]));
   return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds, CLAUDE_CONFIG_DIR: env.SEAT_CONFIG_DIR };
 }
 
