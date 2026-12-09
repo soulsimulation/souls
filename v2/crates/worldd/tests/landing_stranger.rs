@@ -471,20 +471,22 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     }
 }
 
-/// A post 300 mm square and 2 m tall, with no roles: something a carrier can be held up against.
-fn post_entry() -> json::Value {
+/// A low wall with no roles, 300 mm thick and 500 mm tall: its face runs 5 m along z, from 4 m before its origin to 1 m
+/// past it. A carrier is held up against it and cannot walk round it beside its crew, and a load carried at the hands
+/// passes over it.
+fn wall_entry() -> json::Value {
     json::parse(
         r#"{
-      "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
-      "geometry":{"bounds_mm":[300,2000,300],"solids_mm":[[0,0,150,150,0,0,2000]]}
+      "format":"souls-entry/1", "kind":"test:wall", "owner":"thing",
+      "geometry":{"bounds_mm":[300,500,8000],"solids_mm":[[0,-1500,150,2500,0,0,500]]}
     }"#,
     )
     .unwrap()
 }
 
-/// `text`'s world with a post standing at `at` (the open ground's frame, µm), its entry written beside the others.
-fn with_post(d: &Path, text: String, at: Vec3) -> String {
-    std::fs::write(d.join("entries/post.json"), post_entry().to_json()).unwrap();
+/// `text`'s world with a wall standing at `at` (the open ground's frame, µm), its entry written beside the others.
+fn with_wall(d: &Path, text: String, at: Vec3) -> String {
+    std::fs::write(d.join("entries/wall.json"), wall_entry().to_json()).unwrap();
     let mut f = json::parse(&text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
@@ -494,27 +496,27 @@ fn with_post(d: &Path, text: String, at: Vec3) -> String {
         if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
             kinds.push(
                 json::parse(&format!(
-                    r#"{{"ref":"post@1","hash":"{}","name":"test:post","form":"point"}}"#,
-                    replica::encode::to_hex(&replica::ids::sha256(b"post@1"))
+                    r#"{{"ref":"wall@1","hash":"{}","name":"test:wall","form":"point"}}"#,
+                    replica::encode::to_hex(&replica::ids::sha256(b"wall@1"))
                 ))
                 .unwrap(),
             );
         }
         if let ("things", json::Value::Arr(things)) = (key.as_str(), value) {
             things.push(json::Value::Obj(vec![
-                ("id".into(), json::Value::s("post")),
-                ("ref".into(), json::Value::s("post@1")),
-                ("def".into(), json::Value::s("post@1")),
+                ("id".into(), json::Value::s("wall")),
+                ("ref".into(), json::Value::s("wall@1")),
+                ("def".into(), json::Value::s("wall@1")),
                 ("parent".into(), json::Value::Null),
                 (
                     "pose".into(),
                     json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec()),
                 ),
                 ("scale_ppm".into(), num(1_000_000)),
-                ("name".into(), json::Value::s("post")),
+                ("name".into(), json::Value::s("wall")),
                 (
                     "solids".into(),
-                    json::parse("[[0,0,150,150,0,0,2000,5,0]]").unwrap(),
+                    json::parse("[[0,-1500,150,2500,0,0,500,5,0]]").unwrap(),
                 ),
             ]));
         }
@@ -522,7 +524,7 @@ fn with_post(d: &Path, text: String, at: Vec3) -> String {
     f.to_json()
 }
 
-/// #7259: a load the world sets down as its carriers walk apart. The back is held up by a post while the front's walk is
+/// #7259: a load the world sets down as its carriers walk apart. The back is held up by a wall while the front's walk is
 /// sent on east again and again, each held up a little further off, until the carry would break off
 /// `souls:carriers-apart` (#5441's backstop) and the world lower its load where its last sample had it. A stranger stands
 /// under the load: the world keeps the crew holding it and says why (`souls:set-down-waiting`, `edit.would-bury`, the
@@ -535,8 +537,11 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
         .unwrap()
         .places();
     // A metre east of where the back stands to lift, in its way as the crew is walked east.
-    let post = Vec3::new(at.x + M, 0, at.z + back);
-    let mut c = Case::new_with("walk-apart", |d, text| with_post(d, text, post));
+    // #7128: a carrier's walk is on the walkers' map, so the back walked round the 300 mm post this scene first used
+    // and the crew carried on together, never apart. The wall runs along z from 4 m before the back's place to 1 m past
+    // it, toward the front: going round means leaving its crew. The load passes over it.
+    let wall = Vec3::new(at.x + M, 0, at.z + back);
+    let mut c = Case::new_with("walk-apart", |d, text| with_wall(d, text, wall));
     let crew = c.crew("crate", at, &crate_entry());
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
