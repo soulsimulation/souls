@@ -40,6 +40,7 @@ import { exportFacts } from './world.mjs';
 import { REPLICA_PKG } from './seat.mjs';
 import { commandIn } from './strangers-policy.mjs';
 import { hookOnce } from '../../observer/new-engine/stream.mjs';
+import { unpackedClientSrc } from '../../../../v2/client/test/compat/pinned/source.mjs';
 
 /** How long the same speaker and two listeners must stay, µs of world time. Set before any run. */
 export const STAY_US = 30_000_000;
@@ -620,7 +621,9 @@ export function sourceWords() {
       else if (/\.(mjs|rs)$/.test(f.name) && !/(^|\.)tests?\.(mjs|rs)$/.test(f.name)) for (const m of readFileSync(at, 'utf8').matchAll(/[A-Za-z0-9_.:-]+/g)) if (m[0].length <= 48) sourced.add(m[0]);
     }
   };
-  for (const d of ['v2/client/src', 'v2/crates']) if (existsSync(join(REPO_ROOT, d))) walk(join(REPO_ROOT, d));
+  // the client the seats ran (#7363): soul's checkout, else the pinned release once a seat has unpacked it
+  const client = process.env.SOUL_CLIENT_SRC ?? unpackedClientSrc();
+  for (const d of [client, join(REPO_ROOT, 'v2/crates')]) if (d && existsSync(d)) walk(d);
   return sourced;
 }
 

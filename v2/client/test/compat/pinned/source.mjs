@@ -44,6 +44,12 @@ export async function pinnedClient({ pin = readPin(), release = pin, cache = CAC
   };
 }
 
+/** The pinned release's client source folder if it is already unpacked (`pinnedClient`), else null: fetches nothing. */
+export function unpackedClientSrc({ pin = readPin(), cache = CACHE } = {}) {
+  const root = clientRoot(join(cache, 'unpacked', pin.sha256, 'home', '.souls'), pin.version);
+  return root ? join(root, 'src') : null;
+}
+
 function clientRoot(home, version) {
   const dir = join(home, 'bin', 'client');
   if (!existsSync(dir)) return null;

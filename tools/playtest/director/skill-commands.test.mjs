@@ -1,12 +1,14 @@
 // 0.135 P2: the director skill names only commands the new client has. Every `eden.mjs <command>` (the file a world
-// serves is the new client, v2/client/served/build.mjs) in the skill is one the thin command's head lists.
+// serves is the pinned soul release, v2/client/release.json) in the skill is one the thin command's head lists.
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
+import { pinnedClient } from '../../../v2/client/test/compat/pinned/source.mjs';
 
-const client = readFileSync(join(REPO_ROOT, 'v2/client/src/cli/souls.mjs'), 'utf8');
+// the client the worlds serve (#7363), not the old copy in v2/client/src
+const client = readFileSync((await pinnedClient()).cli, 'utf8');
 const has = new Set([...client.matchAll(/^\/\/\s+souls\.mjs ([a-z][a-z-]*)/gm)].map((m) => m[1]));
 
 test('the director skill names only commands the new client has', () => {

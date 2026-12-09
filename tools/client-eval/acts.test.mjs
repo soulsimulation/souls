@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pinnedClient } from '../../v2/client/test/compat/pinned/source.mjs';
 import { ERRANDS, scorecard, printable, readTrace, CAUSES, UNREACHABLE } from './acts.mjs';
 
 const T = Date.parse('2026-12-05T10:00:00Z');
@@ -75,8 +76,8 @@ test('K49: a wrong form counts as helped when refused here with a try, and apart
   assert.match(printable(card), /^NO {2}wrong-sent .* \(not helped\)/m);
 });
 
-test('the causes and the trace are the client\'s own: its closed list, its files read as written', () => {
-  const source = readFileSync(new URL('../../v2/client/src/stats/stats.mjs', import.meta.url), 'utf8');
+test('the causes and the trace are the client\'s own: its closed list, its files read as written', async () => {
+  const source = readFileSync(join((await pinnedClient()).src, 'stats/stats.mjs'), 'utf8');   // the served client's (#7363)
   assert.deepEqual(JSON.parse(/export const CAUSES = (\[[^\]]*\])/.exec(source)[1].replaceAll("'", '"')), CAUSES);
   const home = mkdtempSync(join(tmpdir(), 'k13-')), dir = join(home, 'souls', 's_ab-0', 'runtime');
   try {
