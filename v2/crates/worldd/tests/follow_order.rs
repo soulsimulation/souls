@@ -309,6 +309,16 @@ fn a_follower_stops_by_name_at_a_way_it_cannot_take() {
     walk(&mut b, 11, hall, Vec3::new(5 * M, 0, -4 * M));
     while now < 60_000_000 && ended(&b).is_none() {
         tick(&mut b, &mut walks, &mut now, &mut next);
+        if now % 2_000_000 == 0 {
+            println!(
+                "DEBUG {} ms: follower {:?} moving {:?} paused {} open {}",
+                now / 1000,
+                at(&b, id(2)),
+                b.moving(id(2)),
+                b.orders.paused(id(2)),
+                b.orders.open(id(2)).is_some()
+            );
+        }
     }
     let why = ended(&b).expect("the follow ended");
     let stood = at(&b, id(2)).1;

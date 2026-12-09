@@ -805,10 +805,14 @@ impl Skill for Follow {
         }
         // The leader's pace, plus the gap to the band's middle closed in a second and a half; at most the leader's
         // gait (its pace, to the fastest gait), and never under FAST while it closes (0.135 G2: the leader's gait).
-        let speed = if behind <= near {
+        // #7183: and never less than closing to the gap in half a second, so a follower whose leader stops closes up to
+        // its gap and stands there, not anywhere short of the band's middle.
+        let speed = if behind <= near + THERE {
             0
         } else {
-            (pace + (behind - mid) * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
+            (pace + (behind - mid) * 2 / 3)
+                .max((behind - near) * 2)
+                .clamp(0, pace.clamp(FAST, FASTEST))
         };
         let aim = self
             .route
