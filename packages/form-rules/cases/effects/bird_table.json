@@ -1,0 +1,109 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:bird_table (#7202): a Soul with a hand free puts out seed on a bare table; an hour later the birds have eaten it, by the world's timer. The same set-by-a-Soul, undone-by-a-timer as a fridge's pies and their restock (kitchen).",
+ "cases": [
+  {
+   "name": "put_out_then_the_birds_eat",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:bird_table"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "put_out_seed"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "seed",
+        "n": 28,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:seed_put_out",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:birds_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "birds_feed",
+        "after_us": 3600000000,
+        "event": 1
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "birds_feed"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "seed",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:seed_eaten",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:bird_table",
+     "fields": {
+      "seed": 0
+     }
+    }
+   }
+  }
+ ]
+}

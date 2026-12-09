@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:altar (#7202): its two candles are lit and snuffed with a hand free; lighting lit candles names snuff_candles. The same lit-or-out flag as a campfire (camp).",
+ "cases": [
+  {
+   "name": "light_then_snuff",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "a1"
+      ]
+     },
+     "a1": {
+      "kind": "eden:altar"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "a1",
+      "form": "light_candles"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "a1",
+        "field": "candles_lit",
+        "n": 28,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:candles_lit",
+        "node": "a1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "a1",
+      "form": "snuff_candles"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "a1",
+        "field": "candles_lit",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:candles_snuffed",
+        "node": "a1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "a1": {
+     "kind": "eden:altar",
+     "fields": {
+      "candles_lit": 0
+     }
+    }
+   }
+  }
+ ]
+}

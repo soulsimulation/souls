@@ -1,0 +1,109 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:wheelbarrow (#7202): a Soul loads what it holds into the tub while the tub has room, and takes a thing out of it with a hand free; it is pushed by the body's push. The same hold-and-put-back as a guitar stand's (music).",
+ "cases": [
+  {
+   "name": "load_a_sack_then_unload_it",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "w1",
+       "s1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "s1",
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wheelbarrow"
+     },
+     "s1": {
+      "kind": "eden:sack"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "load",
+      "args": {
+       "load": "s1"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "s1",
+        "to": {
+         "node": "w1",
+         "slot": "tub"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:loaded",
+        "node": "w1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "w1",
+      "form": "unload",
+      "args": {
+       "load": "s1"
+      }
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "s1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:unloaded",
+        "node": "w1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": "s1",
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}
