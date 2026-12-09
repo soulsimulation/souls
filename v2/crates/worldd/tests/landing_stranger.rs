@@ -368,3 +368,63 @@ fn restarts_after_a_set_down_move_nobody() {
         c.at(2)
     );
 }
+
+/// #7250: a load the clock sets down. When a crew's partner leaves mid-carry, the carry breaks off and the world lowers
+/// the load on its own track (`souls:partner-left`); no ask is judged, so this is the clock's own set-down. A stranger
+/// stands where the load would rest. The world may hold the load (it never comes down while the stranger stands there)
+/// or land it, but never on the stranger, and never by moving the stranger.
+#[test]
+fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
+    let mut c = Case::new("clock-set-down");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    let stood = c.at(2);
+    assert!(
+        under(stood, center),
+        "the stranger stands where the held load would rest: {stood:?}, middle {center:?}"
+    );
+    let first = logged(&c.w).len();
+    // Leave is always accepted; the crew of two breaks off and the clock sets its load down.
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "a leave is accepted: {got:?}");
+    c.settle();
+    // The set-down's track runs on the clock; wait for it to end (the load on the ground) or for a long hold.
+    let end = Instant::now() + Duration::from_secs(20);
+    let landed = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break Some(at);
+        }
+        if Instant::now() > end {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    let said: Vec<String> = logged(&c.w)[first..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .map(|e| e.name.as_str().to_owned())
+        .collect();
+    assert_eq!(c.at(2), stood, "the stranger was not moved: said {said:?}");
+    match landed {
+        Some(at) => {
+            for hand in 0..3 {
+                assert!(
+                    !under(c.at(hand), at),
+                    "the clock set the load down on body {hand}: {:?}, load {at:?}, said {said:?}",
+                    c.at(hand)
+                );
+            }
+        }
+        // Held: nothing came down through the stranger, and the world says why it waits.
+        None => assert!(
+            said.iter().any(|n| n.contains("waiting") || n.contains("blocked")),
+            "the load is held over the stranger without a word: said {said:?}"
+        ),
+    }
+}
