@@ -495,3 +495,116 @@ fn twenty_four_members_dancing_cost_the_tick_this_much() {
     assert_eq!(started.len(), N, "every member dances");
     world.stop();
 }
+
+/// A test circle with one member, whose `member` role's part is the walker's own form `act`, with no `while` and not
+/// on the beat: due for as long as the member holds the link. The walker's entry is the tests' own with two more body
+/// forms: `tap`, no steps and one effect (it counts on the walker's own `taps`), and `nod`, a half-second wait and no
+/// effect (a short act that finishes normally, as a cheer or a nod does). The member joins at tick 1 (a link, no walk)
+/// and sends nothing more. Lockstep, 50 ms a tick. Returns the world, its log, and the member's role link.
+fn one_member_part(act: &str) -> (answers::World, Mem, Id) {
+    let member = id(600);
+    let at = Vec3::new(circle_at().x + 4_000_000, 0, circle_at().z);
+    let circle_part = parse(
+        &r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "links": { "member": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [3000, 100, 3000] },
+      "roles": { "member": { "need": "optional", "part": { "act": "ACT" } } },
+      "forms": {
+        "join": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "member", "end": "actor" }],
+          "steps": [], "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" }] } } }"#
+            .replace("ACT", act),
+    )
+    .unwrap();
+    let walker = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
+      "state": { "taps": { "n": 28, "type": "int", "default": 0, "min": 0, "audience": { "rule": "everyone" } } },
+      "forms": {
+        "tap": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "taps", "by": 1, "event": "tapped" }] },
+        "nod": { "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 500000 }], "effects": [] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = circle_part.clone();
+        } else if kind == WALKER {
+            *entry = walker.clone();
+        }
+    }
+    let g = ground();
+    let initial = world_of(
+        zone_place(),
+        vec![
+            create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+            create(circle(), CIRCLE, g, circle_at()),
+            create(member, WALKER, g, at),
+        ],
+    );
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground].place(member, frame, at, Quat::IDENTITY)?;
+        let mut b = Bodies::new(town, 50_000)?;
+        b.add_body(humanoid(), placed)?;
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let join = intent_bytes(member, 1, "test:join", Some(circle()), BTreeMap::new());
+    let (done, _, _) = run_to(&world, 40, Some((1, join)));
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    let r = replay(&initial, &store);
+    let link = link_of(&r, circle(), "member", member).expect("the member's link");
+    (world, store, link)
+}
+
+/// The starts of a part's runs, in order, and the gaps between them (µs).
+fn starts_and_gaps(runs: &[PartRun]) -> (Vec<Micros>, Vec<Micros>) {
+    let starts: Vec<_> = runs.iter().map(|r| r.started).collect();
+    let gaps = starts.windows(2).map(|w| w[1] - w[0]).collect();
+    (starts, gaps)
+}
+
+/// A part whose act has no steps and one effect ends as it starts. The member runs it again and again, no sooner than
+/// 2 s after each start: about five runs in ten seconds, not one (its intent still known to the forms by its effect,
+/// as the run's own end, would keep it) and not one each tick (an act that ends at once must wait as a refused start
+/// does).
+#[test]
+fn a_part_whose_act_ends_at_once_runs_again_no_sooner_than_two_seconds() {
+    let (world, store, link) = one_member_part("tap");
+    let (_, t, _) = run_to(&world, 40 + 10 * SECOND, None);
+    let (runs, _) = part_runs(&store, &[link]);
+    let (starts, gaps) = starts_and_gaps(&runs);
+    println!(
+        "#6482 B1: by tick {t}, {} runs of `tap`, started at {starts:?}, gaps {gaps:?} µs; runs {runs:?}",
+        runs.len()
+    );
+    assert!(
+        (3..=7).contains(&runs.len()),
+        "about five runs in ten seconds: {}",
+        runs.len()
+    );
+    assert!(
+        gaps.iter().all(|g| *g >= worldd::parts::AGAIN),
+        "starts at least 2 s apart: {gaps:?}"
+    );
+    world.stop();
+}
