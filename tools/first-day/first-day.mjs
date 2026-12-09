@@ -18,8 +18,8 @@
 //   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
 //     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world | --world-only] [--out <dir>]
 //
-// --world-only walks the World path alone: one stack (the create stack), no Watch or Soul path, for a machine that runs
-// one local world at a time.
+// --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
+// a machine that runs one local world at a time.
 // --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). The explore phase runs only when
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
@@ -679,6 +679,7 @@ if (isMain(import.meta.url)) {
   const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
   const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
+  if (has('world-only') && !has('local')) { console.error('first-day: --world-only is for --local (one local world instead of two)'); process.exit(2); }
   if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
