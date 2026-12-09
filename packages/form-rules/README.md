@@ -45,7 +45,8 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 ## The needs
 
 `NEEDS` is one closed list, shared with R2: `state` (a field `is` or is `not` a value, or lies within `at_least` and
-`at_most`, whole numbers), `slot_free`, `within_reach` (of a point, by the reach of the move the form's step makes
+`at_most`, whole numbers), `slot_free` (the place the actor itself sits or lies in counts as free to a form whose one posture step is a sit or
+a lie: it is where it is, #7193), `within_reach` (of a point, by the reach of the move the form's step makes
 there, compared as squares in big integers; reach to another thing is read in this order: of a `thing` argument the
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no
@@ -74,7 +75,8 @@ says the field's number and audience, an asker outside it gets `unknown` naming 
 `detail.node` with no fix, and a missing argument is `bad_input` (`argument_missing`).
 A `state` need's `field` may be a `field` argument and its `is` or `not` a `value` argument: a choice from the form's
 own list (`takes.<name>.of`). Any act whose choice is outside that list is `bad_input` (`not_a_choice`, need -1)
-before a need is read, so a form never reads or writes a field it does not name. A refusal of a need compared with a
+before a need is read, so a form never reads or writes a field it does not name. A `slot` argument that lists its
+choices (`of`, a role's own places, #7036) is checked the same way, and one left out is chosen among them. A refusal of a need compared with a
 value argument names as its fix the same form with the first other choice that meets it (brush the cell the other
 way). `any` (at least one of two or more fields of this kind is `not` a value; a refusal is `field_differs` with
 `detail: {fields, found: [each value], wanted: {not}}`, and its fix is a form that sets one of them to another value). The range, hand and room needs and the `transfer` effect are not in the entry format yet; their cases use

@@ -550,7 +550,8 @@ impl History {
     }
 
     /// Commits a planned edit through G1 (`crate::edit::commit`, which judges the safety rule against `bodies`),
-    /// keeping its before-values, with `step` its build step's name if any. A new edit clears redo.
+    /// keeping its before-values, with `step` its build step's name if any. A new edit clears redo. A test's: a placed
+    /// thing gets no timed field (#6371); the world commits through `commit_guarded_classes` and [`History::record`].
     pub fn edit(
         &mut self,
         live: &mut Replica,

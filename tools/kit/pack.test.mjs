@@ -45,7 +45,7 @@ test('the version is <protocol>.<n>: the protocol from the replica crate, n one 
   assert.equal(nextVersion(3, ['kit-2.10']), '3.1');
 });
 
-test('the pack names the library, the five programs and the shared files in kit.json, and publishes its hash', () => {
+test('the pack names the library, the programs and the shared files in kit.json, and publishes its hash', () => {
   const { kit, tarball, sha256 } = packed;
   assert.equal(kit.version, version);
   assert.equal(kit.commit, commit);
@@ -62,6 +62,14 @@ test('the pack names the library, the five programs and the shared files in kit.
   assert.equal(readFileSync(join(dir, 'out', `souls-kit-${version}.sha256`), 'utf8'), `${sha256}  souls-kit-${version}.tar.gz\n`);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'out', 'kit.json'), 'utf8')), kit);
   assert.ok(tarball.endsWith(`souls-kit-${version}.tar.gz`));
+});
+
+test('kit.yml builds every program the kit carries, register-world among them (#6612)', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/kit.yml', import.meta.url), 'utf8');
+  const built = new Set([...workflow.matchAll(/^\s*cargo build --release [^\n]*$/gm)]
+    .flatMap(([line]) => [...line.matchAll(/(?:-p|--bin) ([\w-]+)/g)].map(m => m[1])));
+  assert.ok(PROGRAMS.includes('register-world'));
+  for (const p of PROGRAMS) assert.ok(built.has(p), `kit.yml builds no ${p}`);
 });
 
 test('the check unpacks the kit, loads the library and starts worldd from it', async () => {

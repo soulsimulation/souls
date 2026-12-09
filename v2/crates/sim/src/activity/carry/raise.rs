@@ -63,30 +63,62 @@ impl Spec {
     /// The raise an entry (`souls-entry/1`) states: a point named `foot` at its origin, `geometry.bounds_mm` with its
     /// height its longest side, and `state.raise_crew`'s default (two when it says none). None for any other entry.
     pub fn of(entry: &Json) -> Option<Spec> {
-        let foot = entry.get("points")?.get("foot")?.get("at_mm")?.arr()?;
+        Spec::read(entry).ok()
+    }
+
+    /// The raise an entry states, read once at a world's start (#7136): `None` for an entry that states none, its
+    /// raise, or why the raise of an entry that says how many raise it (`state.raise_crew`) does not read.
+    pub fn stated(entry: &Json) -> Result<Option<Spec>, String> {
+        match Spec::read(entry) {
+            Ok(spec) => Ok(Some(spec)),
+            Err(why)
+                if entry
+                    .get("state")
+                    .and_then(|s| s.get("raise_crew"))
+                    .is_some() =>
+            {
+                Err(why)
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// [`Spec::of`], with why an entry's raise does not read.
+    fn read(entry: &Json) -> Result<Spec, String> {
+        let foot = entry
+            .get("points")
+            .and_then(|p| p.get("foot"))
+            .and_then(|f| f.get("at_mm"))
+            .and_then(Json::arr)
+            .ok_or("a raise names a point foot with its at_mm")?;
         if !foot.iter().all(|v| matches!(v, Json::Int(0))) || foot.len() != 3 {
-            return None;
+            return Err("a raise's foot point is at its origin, [0, 0, 0]".into());
         }
         let b: Vec<i64> = entry
-            .get("geometry")?
-            .get("bounds_mm")?
-            .arr()?
+            .get("geometry")
+            .and_then(|g| g.get("bounds_mm"))
+            .and_then(Json::arr)
+            .ok_or("a raise states geometry.bounds_mm")?
             .iter()
             .filter_map(|v| match v {
                 Json::Int(n) => i64::try_from(*n).ok(),
                 _ => None,
             })
             .collect();
-        let [w, h, d] = b[..] else { return None };
+        let [w, h, d] = b[..] else {
+            return Err("geometry.bounds_mm are three sides in mm".into());
+        };
         if h < w || h < d || h <= 0 {
-            return None;
+            return Err(
+                "a raise's height (the second of geometry.bounds_mm) is its longest side".into(),
+            );
         }
         let crew = match entry
             .get("state")
             .and_then(|s| s.get("raise_crew"))
             .and_then(|c| c.get("default"))
         {
-            Some(Json::Int(n)) => u64::try_from(*n).ok()?,
+            Some(Json::Int(n)) => u64::try_from(*n).map_err(|_| "state.raise_crew is a count")?,
             _ => 2,
         };
         let symmetric = entry
@@ -95,7 +127,7 @@ impl Spec {
             .and_then(|c| c.get("default"))
             .and_then(Json::str)
             == Some("front_back");
-        Some(Spec {
+        Ok(Spec {
             height: h * 1000,
             half_width: w * 500,
             half_thick: d * 500,

@@ -99,7 +99,10 @@ pub trait Geometry {
     /// Places for the things of `kinds` `body`'s form step `step` makes where it stands ([`Host::plan_makes`], #6520);
     /// refused by default.
     fn plan_makes(&self, _body: Id, _step: usize, _kinds: &[Name]) -> MakePlan {
-        MakePlan::Refused(Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")))
+        MakePlan::Refused(
+            Name::new("effect-not-built").unwrap_or_else(|| unreachable!("a name")),
+            String::new(),
+        )
     }
     /// A node the world holds outside the tree for now (a body's pose in the controller, a link's turn state, T9b
     /// A3), as of the tick's start; `None` reads the tree.

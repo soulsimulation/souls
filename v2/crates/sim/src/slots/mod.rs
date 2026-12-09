@@ -14,7 +14,7 @@
 //!   free slot whose stand point is nearest the body (ties by slot number), picked in the tick's stable order, so three
 //!   bodies asking for one sofa in one tick each get their own slot and a fourth is refused `place-taken`, naming the
 //!   holders.
-//! - **A slot that holds several bodies** (E16): a tent's `sleep` slot or a petanque circle declares `most` above one.
+//! - **A slot that holds several bodies** (E16): a tent's `sleep` slot, or any shared slot, declares `most` above one.
 //!   Its seat has that many places ([`PlaceAt::more`]): the slot's own point, then the others its registration found,
 //!   each a body's clearance apart and inside its thing. A body takes the lowest free place, and is handed into the slot
 //!   at that place, so no two bodies are at one point; once every place is held the next is refused `place-taken`,
@@ -470,6 +470,9 @@ pub enum Resumed {
     /// raised dry ground beside water to the covers' tops): placed on the floor at once, at this point, and named
     /// (`resume-lifted`) with where the log had it, never lifted silently.
     Lifted(Vec3),
+    /// Off its floor over no seat it could be climbing out of (#7129: inside a thing's boxes, as a load set down where
+    /// it stood): left where it is, never moved to resolve the overlap, and named (`resume-overlap`).
+    Overlaps,
 }
 
 impl Resumed {
@@ -477,7 +480,7 @@ impl Resumed {
     pub fn to(self) -> Option<Vec3> {
         match self {
             Resumed::Climbs(p) | Resumed::Nearest(p) => Some(p),
-            Resumed::Stood | Resumed::Held | Resumed::Lifted(_) => None,
+            Resumed::Stood | Resumed::Held | Resumed::Lifted(_) | Resumed::Overlaps => None,
         }
     }
 
@@ -488,6 +491,7 @@ impl Resumed {
             Resumed::Nearest(_) => "resume-nearest",
             Resumed::Held => "resume-held",
             Resumed::Lifted(_) => "resume-lifted",
+            Resumed::Overlaps => "resume-overlap",
         }
     }
 }
@@ -1003,7 +1007,9 @@ impl Slots {
     /// floor, it stands ([`Resumed::Stood`]); over it but more than [`RESUME_ABOVE`] above it (a step down from a raised
     /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695); more
     /// than [`RESUME_ABOVE`] below it (its ground corrected since), it is placed on it, named ([`Resumed::Lifted`]). Off
-    /// it (a kill during a climb out), it climbs on by the climb's own rule from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
+    /// it over no seat it could be climbing out of (inside a thing's boxes, #7129), it is left where it is
+    /// ([`Resumed::Overlaps`]). Off it near a seat (a kill during a climb out), it climbs on by the climb's own rule
+    /// from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
     /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
     /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
     /// ([`Resumed::Held`]): never carried through a cut. No body standing is asked of, since a restart adds them
@@ -1022,7 +1028,8 @@ impl Slots {
         // A body the log had in ground sealed off from the main ground (a pocket no walk from outside reaches) is not
         // left there: it is placed out of it like a body off its floor.
         let sealed = |p: Vec3| floors.sealed(frame.node, p, build);
-        if let Ok(b) = floor.place_built(id, frame, at, facing, build)
+        let placed = floor.place_built(id, frame, at, facing, build);
+        if let Ok(b) = &placed
             && !sealed(at)
         {
             // Over its floor but above it (killed while the world carried it down from a raised standing slot,
@@ -1037,8 +1044,13 @@ impl Slots {
             }
             return Resumed::Stood;
         }
-        let own: Vec<[[i64; 2]; 4]> = self
-            .over(frame.node, at, build)
+        let over = self.over(frame.node, at, build);
+        // #7129: off its floor over no seat it could be climbing out of (inside a thing's boxes: a load set down where
+        // it stood, say), it is left where it is, named; a restart never moves a body to resolve an overlap.
+        if placed.is_err() && over.is_empty() {
+            return Resumed::Overlaps;
+        }
+        let own: Vec<[[i64; 2]; 4]> = over
             .into_iter()
             .flat_map(|t| self.footprints[&t].iter().copied())
             .collect();

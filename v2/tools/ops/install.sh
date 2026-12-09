@@ -28,8 +28,9 @@
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
 # (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
 # alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
-# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else. Uninstall
-# stops and disables both. It never reads or
+# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else; and the host
+# agent (souls-host, #6538), the only way the directory places a world or writes its files (#6591): it runs a
+# placement only when the directory asks. Uninstall stops and disables all three. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail
@@ -46,11 +47,12 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.service souls-host.service souls-alarms.service souls-mcp.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
 COST_TIMER=souls-cost.timer
+HOST=souls-host.service
 # Everything it may make, and so everything it may remove: the user, three folders it owns whole, its units.
 OWNED=("user $ACCOUNT" "tree $LIB" "tree $DATA" "tree $ETC" "tree $DROPIN" "tree $ALARMS_DROPIN")
 for u in "${UNIT_FILES[@]}"; do OWNED+=("file $UNITS/$u"); done
@@ -291,6 +293,21 @@ SOULS_OPS_DIRECTORY=http://127.0.0.1:$DIRECTORY_PORT"
   if [ -n "$R" ] || ! systemctl is-active --quiet "$COST_TIMER"; then
     act "start $COST_TIMER" systemctl start "$COST_TIMER"
   fi
+  # The host agent (#6591): the directory places worlds and writes their files only through it. The path unit it
+  # replaces (souls-place.path, which watched an inbox the directory wrote) is stopped and removed, so the two never
+  # both take requests.
+  if [ -z "$R" ] && [ -f "$UNITS/souls-place.path" ]; then
+    act "disable souls-place.path" systemctl disable --now --quiet souls-place.path
+    act "remove $UNITS/souls-place.path" rm -f "$UNITS/souls-place.path"
+  fi
+  if [ -n "$R" ] || ! systemctl is-enabled --quiet "$HOST" 2> /dev/null; then
+    act "enable $HOST" systemctl enable --quiet "$HOST"
+  fi
+  if [ -n "$R" ] || ! systemctl is-active --quiet "$HOST"; then
+    act "start $HOST" systemctl start "$HOST"
+  elif [ "$UNITS_CHANGED" = 1 ]; then
+    act "restart $HOST" systemctl restart "$HOST"
+  fi
 }
 
 # The machine: Linux with systemd 254 or later (worldd@ uses RestartSteps) and cgroup v2; node for the origin.
@@ -336,6 +353,10 @@ uninstall() {
   if recorded "file $UNITS/$COST_TIMER"; then
     if systemctl is-active --quiet "$COST_TIMER"; then act "stop $COST_TIMER" systemctl stop "$COST_TIMER"; fi
     if systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then act "disable $COST_TIMER" systemctl disable --quiet "$COST_TIMER"; fi
+  fi
+  if recorded "file $UNITS/$HOST"; then
+    if systemctl is-active --quiet "$HOST"; then act "stop $HOST" systemctl stop "$HOST"; fi
+    if systemctl is-enabled --quiet "$HOST" 2> /dev/null; then act "disable $HOST" systemctl disable --quiet "$HOST"; fi
   fi
   units_quiet
   [ -f "$STATE" ] || {
@@ -383,12 +404,14 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
-  # The host agent (#6538): its unit, its key and its own two files beside the placement's, laid and not started.
+  # The host agent (#6538, #6591): its unit, its key and its own two files beside the placement's, enabled and started;
+  # the path unit it replaced is in no plan.
   for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
-    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root"; do
+    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root" \
+    "enable $HOST" "start $HOST"; do
     grep -qxF "would $l" "$tmp/plan" || die "check: the host agent's '$l' missing from plan"
   done
-  ! grep -qE "^would (enable|start) souls-host" "$tmp/plan" || die "check: the install would start the host agent"
+  ! grep -q "souls-place.path" "$tmp/plan" || die "check: the plan names souls-place.path"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
   # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
   for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
@@ -663,7 +686,7 @@ main() {
       machine
       preflight
       install_all "${from:?apply --from <bundle>}"
-      echo "applied: $CHANGES changes (nothing started but $ALARMS and $COST_TIMER)"
+      echo "applied: $CHANGES changes (nothing started but $ALARMS, $COST_TIMER and $HOST)"
       ;;
     uninstall)
       [ -z "$R" ] || die "INSTALL_ROOT is for plans only"

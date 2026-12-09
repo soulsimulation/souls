@@ -12,6 +12,7 @@ import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
 import { targetsOf } from './script.mjs';
 import { worldSkipped } from './first-day.mjs';
+import { thingIds } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -355,4 +356,14 @@ test('#7072: a failed S4 does not skip the World path; a stopped run or no world
   const paths = { watch: { prompts: 0, clicks: 1, typed: 0 }, soul: { prompts: 2, clicks: 3, typed: 1, tCard: null }, world: { skipped: why } };
   const row = pathsTable({ mode: 'auto', paths, targets: targetsOf(paths) }).split('\n').find((l) => l.startsWith('| **Prompts**'));
   assert.match(row, /\| 0 \| 2 \| skipped: the run stopped before the World path: the page gave no prompt/);
+});
+
+test('thingIds: every thing the entity layer draws, not only the moving ones of the shown take (#6679)', async () => {
+  const page = (w) => ({ evaluate: async (fn) => { globalThis.window = w; try { return fn(); } finally { delete globalThis.window; } } });
+  const layer = { model: { entities: new Map([['bench-1', {}], ['soul-1', {}]]) } };
+  const w = { __soulsEntity: { layer, transportFrame: () => ({ entities: { 'soul-1': {}, 'cart-1': {} } }) } };
+  assert.deepEqual((await thingIds(page(w))).sort(), ['bench-1', 'cart-1', 'soul-1']);
+  assert.deepEqual(await thingIds(page({ __simEntity: { transportFrame: () => ({ entities: { a: {} } }) } })), ['a'], 'no layer model: the take');
+  assert.deepEqual(await thingIds(page({})), [], 'no entity bridge: nothing');
+  assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
 });
