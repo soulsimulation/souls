@@ -3505,6 +3505,17 @@ impl Engine {
                 let_go(&mut self.activities, tree, activity, w);
                 self.unhold(activity);
             }
+            // #7408: kept while its landing is judged, as after a lowering: the front's own leave lets it walk on; a
+            // partner's stops the front's walk with the carry.
+            match self.led.get(&activity).map(|l| l.front) {
+                Some(front) if front == body => {
+                    self.led.remove(&activity);
+                }
+                Some(_) => {
+                    self.broke.insert(activity, why);
+                }
+                None => {}
+            }
             return Ok(());
         };
         if let Err(r) = self.broke_off(&mut carry, tree, now, here, why, Some(by)) {
