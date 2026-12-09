@@ -1361,8 +1361,10 @@ fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
     // (#4469) they reach the store on the backup's own thread, after the world listens: wait for them (#7116).
     let w = serve_env(&scratch_copy, &d.join("s1"), &args, &env);
     w.line("listening");
-    let by = Instant::now() + Duration::from_secs(120);
-    while !s.paths().iter().any(|p| p.contains("/stream-recovery/")) && Instant::now() < by {
+    for _ in 0..600 {
+        if s.paths().iter().any(|p| p.contains("/stream-recovery/")) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
     w.kill();
