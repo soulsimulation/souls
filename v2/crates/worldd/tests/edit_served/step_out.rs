@@ -1465,7 +1465,8 @@ fn client_sends(
     );
     let mut child = Command::new("node")
         .arg(base.join("tests/edit_served/step_out_client.mjs"))
-        .arg(base.join("../../client/src/carry/carry.mjs"))
+        // the pinned release's carry code, checked in beside the test (`client/README.md`, #7360)
+        .arg(base.join("tests/edit_served/client/carry.mjs"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

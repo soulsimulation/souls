@@ -5399,7 +5399,7 @@ mod tests {
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
-    /// the other, and the client offers each by the name the world pins (`v2/client/src/together/together.mjs`).
+    /// the other, and the world serves each by its name (`activities.json`), so a client offers it with no pin of its own.
     #[test]
     fn t1_together_entries_are_the_activity_kinds_the_client_offers() {
         let read = |t: &str| json::parse(t).unwrap();
@@ -5439,7 +5439,6 @@ mod tests {
                 )),
             ),
         ];
-        let client = include_str!("../../../client/src/together/together.mjs");
         let kinds = activity_kinds(&entries).unwrap();
         for (k, mv) in kinds
             .iter()
@@ -5508,7 +5507,6 @@ mod tests {
         assert_eq!(list.len(), kinds.len());
         for (a, k) in list.iter().zip(&kinds) {
             assert_eq!(a.get("name").and_then(Json::str), Some(k.name.as_str()));
-            assert!(!client.contains(k.name.as_str()), "no pin in the client");
         }
         let one = |kind: &str| {
             list.iter()

@@ -1,6 +1,9 @@
 // #5612: what the client's own code (`carryIntents`, src/carry/carry.mjs) sends for a request, from a snapshot on
 // stdin: `carry grip`, `carry to` a point, `part put <crew> here`. From the #5612 diagnosis's probe helper. It is that
 // code alone, not the whole client (no daemon, no answer rewritten).
+// The code is the pinned release's (v2/client/release.json, 0.5.0): its `src/carry/carry.mjs` and `spot.mjs`, copied
+// unchanged into `client/` beside this file (#7360), so the test needs no read of soulsimulation/soul, their source.
+// When the pin moves and the test should follow, copy that release's two files there.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
