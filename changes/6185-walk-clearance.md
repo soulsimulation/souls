@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul walking along a wall no longer edges into the space of someone standing beside the wall.
+A Soul walking along a wall, or up to a seat, no longer walks into the space of someone standing there.
