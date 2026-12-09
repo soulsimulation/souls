@@ -473,13 +473,7 @@ pub struct Engine {
     /// The carries kept from the world's own break-off while a body outside the crew stands where its load would come
     /// down (#7259, [`Engine::kept_over`]): the break-off's name, and [`Carry::release`]'s `here` for one found after a
     /// restart. Each is judged again every tick and never steps.
-    kept: BTreeMap<
-        Id,
-        (
-            &'static str,
-            Option<((Vec3, replica::pose::Quat), Option<i64>)>,
-        ),
-    >,
+    kept: BTreeMap<Id, (&'static str, Option<Here>)>,
     /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
     /// tick's acts read. Cleared as each tick begins.
     landed: BTreeSet<Id>,
@@ -1132,6 +1126,9 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
         None => sim::index::place_of(m),
     })
 }
+
+/// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
+type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 
 /// Bodies standing in a load's way, for a refusal's detail (E16): two at most, and only those everyone may see, the
 /// rest counted, so it fits an answer.
@@ -2868,7 +2865,7 @@ impl Engine {
         c: &Controller,
         tree: &mut Tree,
         carry: Carry,
-        here: Option<((Vec3, replica::pose::Quat), Option<i64>)>,
+        here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
