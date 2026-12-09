@@ -103,6 +103,10 @@ async function main() {
   const idleMin = Number(opt('idle-minutes', '60'));
   const work = opt('work', mkdtempSync(join(tmpdir(), 'away-native-'))), home = join(work, '.souls'), stubDir = join(work, 'bin');
   mkdirSync(join(home, 'souls', SOUL, 'memory'), { recursive: true }); mkdirSync(stubDir, { recursive: true });
+  // The pinned client is an unpacked served client, so Away's job runs the home's installed client (`bin/eden.mjs`,
+  // #5893), as on a person's machine; here that file hands each run to the pinned client's own command.
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  writeFileSync(join(home, 'bin', 'eden.mjs'), `import { spawnSync } from 'node:child_process';\nprocess.exit(spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);\n`);
   writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { local: { url: 'http://127.0.0.1:1/', gateway: 'ws://127.0.0.1:1/v2/ws' } } }));
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: `soul-${'ab'.repeat(16)}-2.${'cd'.repeat(32)}` } } } }), { mode: 0o600 });
   // The harness on PATH the way an install leaves it: an executable `claude`, or npm's Windows shim and its JS entry.
