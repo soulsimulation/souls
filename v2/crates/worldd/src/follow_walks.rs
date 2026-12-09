@@ -100,7 +100,8 @@ impl Walks {
             })
             .collect();
         for (follower, leader, order, actor) in open {
-            let (Some(here), Some((node, point))) = (standing(b, follower), standing(b, leader)) else {
+            let (Some(here), Some((node, point))) = (standing(b, follower), standing(b, leader))
+            else {
                 continue;
             };
             if here.0 == node {

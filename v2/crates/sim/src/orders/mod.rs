@@ -474,7 +474,8 @@ impl Orders {
         o.paused = true;
         o.last = None;
         let driver = o.driver;
-        self.runs.retain(|r| !(r.body == body && r.driver == driver));
+        self.runs
+            .retain(|r| !(r.body == body && r.driver == driver));
         let _ = c.release(body, driver);
         true
     }
@@ -495,8 +496,9 @@ impl Orders {
         else {
             return refuse("order-not-paused", show(body));
         };
-        let skill: Box<dyn Skill> =
-            Box::new(follow(leader, band, beside, at, turn, o.order.expires).with_arrival(o.arrival));
+        let skill: Box<dyn Skill> = Box::new(
+            follow(leader, band, beside, at, turn, o.order.expires).with_arrival(o.arrival),
+        );
         let driver = c.claim(body, &skill.shape())?;
         if let Some(o) = self.open.get_mut(&body) {
             o.paused = false;
@@ -512,7 +514,14 @@ impl Orders {
 
     /// Ends `body`'s open order by `reason` (the world's own end of a paused follow whose walk after its leader was
     /// refused or ended short, #7183): its [`ORDER_ENDED`] effect names the reason.
-    pub fn end_by(&mut self, c: &mut Controller, w: &dyn Where, body: Id, reason: &str, now: Micros) {
+    pub fn end_by(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        body: Id,
+        reason: &str,
+        now: Micros,
+    ) {
         self.end(c, w, body, reason, now);
     }
 
@@ -870,8 +879,9 @@ impl Orders {
             .iter()
             .filter(|(b, o)| {
                 !o.paused
-                    && !c.claims(**b)
-                    .is_some_and(|cl| cl.running().contains_key(&o.driver))
+                    && !c
+                        .claims(**b)
+                        .is_some_and(|cl| cl.running().contains_key(&o.driver))
             })
             .map(|(b, _)| *b)
             .collect();
