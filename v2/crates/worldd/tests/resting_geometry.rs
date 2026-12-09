@@ -543,3 +543,32 @@ fn existing_frame_conflict_refuses_without_repair_or_paired_write() {
     assert_eq!(town.versions, versions);
     assert_eq!(town.doors.next, next);
 }
+
+/// #7101 review: serve projects its walk map before `added_kinds` names a start-written definition in the rules; the
+/// writer is given the rules after. A kind the world's history defines is admitted by that definition either way, so
+/// the walk map and the writer record the same box.
+#[test]
+fn a_start_written_definition_admits_its_kind_with_or_without_the_rules_naming_it() {
+    let (tree, header, mut rules, _, object, named) = fixture(false, None);
+    let full = tree
+        .node(tree.handle(object).unwrap())
+        .unwrap()
+        .kind()
+        .as_str()
+        .to_owned();
+    assert!(
+        rules.kinds.remove(&full).is_some(),
+        "the fixture's rules name it"
+    );
+    let unnamed = Engine::new(header, rules, vec![], Scope([98; 16]))
+        .with_loads(&Arc::new(Json::Obj(vec![("crate".into(), entry(700))])));
+    let set = |engine: &Engine| {
+        let effects = engine.resting_solids(&tree, 0).unwrap();
+        assert_eq!(effects.len(), 1, "one box");
+        let Body::Changes(cs) = &effects[0].body else {
+            panic!("geometry change")
+        };
+        cs[0].change.clone()
+    };
+    assert_eq!(set(&unnamed), set(&named));
+}

@@ -1829,7 +1829,8 @@ impl Activities {
     /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
-    /// [in_way], 6: leaver}`, said at the crew's node to its audience.
+    /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
+    /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world).
     #[allow(clippy::too_many_arguments)]
     pub fn set_down_waiting(
         &mut self,
@@ -1837,7 +1838,7 @@ impl Activities {
         activity: Id,
         load: Id,
         why: &'static str,
-        leaver: Option<Id>,
+        (leaver, aside): (Option<Id>, Option<[i64; 2]>),
         in_way: &BTreeSet<Id>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -1857,6 +1858,12 @@ impl Activities {
         ]);
         if let Some(leaver) = leaver {
             fields.insert(6, leaver.to_value());
+        }
+        if let Some(xz) = aside {
+            let int = |v: i64| {
+                u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+            };
+            fields.insert(7, Value::Array(xz.map(int).to_vec()));
         }
         let node = if tree.handle(activity).is_some() {
             activity
