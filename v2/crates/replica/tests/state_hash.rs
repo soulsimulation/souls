@@ -476,11 +476,22 @@ const WHOLE_EVERY: u64 = if cfg!(debug_assertions) { 6 } else { 1 };
 /// every tick (every sixth in a debug build, [`WHOLE_EVERY`]), and K5's seal's at every 100th.
 #[test]
 fn a_kept_head_gives_the_whole_trees_state_hash_on_every_tick() {
-    let mut g = Gen::new(1960);
-    g.big = true;
     // A head is large here by one large field kept in place: with fields held apart (#6687), a field of
     // `FIELD_APART` bytes or more is a record of its own and no head grows past `HEAD_KEPT` by one field.
-    g.replica.tree_for_seal().hold_fields_apart(false);
+    large_fields_give_the_whole_trees_state_hash_on_every_tick(false);
+}
+
+/// The same run with the large fields held apart, as worlds hold them (#7165): each is a record of its own, and the
+/// state hash still equals the whole tree's and the seal's.
+#[test]
+fn fields_held_apart_give_the_whole_trees_state_hash_on_every_tick() {
+    large_fields_give_the_whole_trees_state_hash_on_every_tick(true);
+}
+
+fn large_fields_give_the_whole_trees_state_hash_on_every_tick(apart: bool) {
+    let mut g = Gen::new(1960);
+    g.big = true;
+    g.replica.tree_for_seal().hold_fields_apart(apart);
     // The root's own large field: its head is kept while its many children change.
     let root = g.nodes[0];
     let mut set = g.set(root);
@@ -519,7 +530,9 @@ fn a_kept_head_gives_the_whole_trees_state_hash_on_every_tick() {
     println!(
         "up to {kept} heads kept, the root's children up to {children}; {refused} refused parts"
     );
-    assert!(kept >= 5, "heads kept: {kept}");
+    if !apart {
+        assert!(kept >= 5, "heads kept: {kept}");
+    }
     assert!(children >= 48, "the root's children: {children}");
     assert!(refused > 300, "refused parts: {refused}");
 }
