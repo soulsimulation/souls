@@ -3413,7 +3413,7 @@ impl Acts {
                 // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        let n = b.runner.near(*body, skills::route::RANGE);
+                        let n = b.runner.near(*body, skills::route::RANGE, &b.town);
                         for id in n.iter().map(|n| n.id).chain([*body]) {
                             marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
                         }

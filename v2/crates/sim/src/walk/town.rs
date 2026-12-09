@@ -4158,6 +4158,14 @@ fn plan_on(
 }
 
 impl<'a> View<'a> {
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: self.tree,
+            surfaces: self.surfaces,
+        }
+    }
+
     /// `body`'s abilities, and its own wet piece when it stands in the water (#3225).
     fn wet(&self, body: &Body) -> (Mask, Option<Spot>) {
         self.water.map_or((super::water::WALKER, None), |w| {
@@ -4617,6 +4625,14 @@ impl<'a> View<'a> {
     /// Each node's surface a body stands on.
     pub fn surfaces(&self) -> &'a BTreeMap<Id, Surface> {
         self.surfaces
+    }
+
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: &self.tree,
+            surfaces: &self.surfaces,
+        }
     }
 
     /// Point `at` of node `node`'s frame (µm) carried up the tree to the first node a body stands on (the open ground,
