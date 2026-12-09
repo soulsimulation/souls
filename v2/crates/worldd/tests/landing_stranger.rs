@@ -297,6 +297,7 @@ fn restarts_after_a_set_down_move_nobody() {
     let got = c.set_down(crew);
     assert_eq!(got.kind, 1, "free set-down: {got:?}");
     let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+    let start = c.at(2);
     c.aim(2, at);
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
     let saved: BTreeMap<_, _> =
@@ -312,6 +313,17 @@ fn restarts_after_a_set_down_move_nobody() {
     assert!(
         !inside,
         "the walker stops outside the set-down load: {:?}, load {at:?}",
+        before[2]
+    );
+    // It got there by walking: within a metre of the load's outline, and nearer it than it started (squared µm).
+    let off = |b: Vec3| {
+        let dx = ((b.x - at.x).abs() - 300_000).max(0);
+        let dz = ((b.z - at.z).abs() - M).max(0);
+        i128::from(dx).pow(2) + i128::from(dz).pow(2)
+    };
+    assert!(
+        off(before[2]) <= i128::from(M).pow(2) && off(before[2]) < off(start),
+        "the walker walked up to the load: from {start:?} to {:?}, load {at:?}",
         before[2]
     );
     for restart in 1..=5 {
