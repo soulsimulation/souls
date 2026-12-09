@@ -77,7 +77,7 @@ export type DrawKey = { at_permille: number; hands: readonly [readonly [number, 
 export type KeyedDrawing = { keys: readonly DrawKey[]; us: number; loop: boolean };
 /** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys; or a hand hold.
  *  `activity` is the activity id the take plays: the pose's id, or `keys:<move>` for keys; none for a hold. */
-export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean };
+export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean; /** #5064: drawn as the held thing's pieces tossed hand to hand */ toss?: boolean };
 const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, give: 0.9, take: 0.9 };
 /** #1977: a rider's hand on a basket's front rim, from the body root: [forward, outward, height above the floor]. */
 export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];

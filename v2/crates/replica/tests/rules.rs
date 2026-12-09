@@ -1,14 +1,13 @@
 //! Form rules (Engine v2 R2, #2685), native build. Each `aN_` test is one acceptance box.
 //!
-//! The cases are data, read from disk at run time: this crate's `cases/` (its kinds in `cases/kinds/`) and a pinned
-//! snapshot of the Soul Actions cases, `cases/form-rules-snapshot/` (`packages/form-rules/cases` with the
-//! `content/kinds` they read, at the commit its `SOURCE` names). Adding a case file to either changes no code.
+//! The cases are data, read from disk at run time: this crate's `cases/` (its kinds in `cases/kinds/`) and this
+//! checkout's Soul Actions cases, `packages/form-rules/cases` with the `content/kinds` they read (or another checkout's
+//! under `FORM_RULES_ROOT`). Adding a case file to either changes no code, and a change to a kind or a case is checked
+//! here in the same pull request (#6364).
 //!
-//! The TypeScript rules are the truth this library tracks. So that a Soul Actions change does not fail every v2 run,
-//! the required tests read the snapshot; `drift_against_the_live_form_rules_cases` (ignored here, run by
-//! `v2/tools/ci.sh` in the daily full run) runs the same comparison on the live `packages/form-rules/cases`, or those
-//! under `FORM_RULES_ROOT`, and prints each disagreement without failing. Refresh the snapshot by copying both folders
-//! again and naming the commit in `SOURCE`.
+//! The TypeScript rules are the truth this library tracks. A case they answer and this library does not yet is listed
+//! in `cases/known-disagreements.json` (`{ "file", "name", "issue" }`, each naming an open issue): the test fails on a
+//! disagreement that is not listed, and on a listed case that now agrees, so the list only shrinks.
 //!
 //! The 10,000 generated cases are built from this crate's kinds by construction: each need is made met or unmet on
 //! purpose, so the expected verdict is known without running the rules. The test writes every case it ran and the
@@ -32,12 +31,7 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The pinned Soul Actions cases, laid out as the repository root is.
-fn snapshot_root() -> PathBuf {
-    crate_dir().join("cases/form-rules-snapshot")
-}
-
-/// The live Soul Actions cases: this checkout's, or another's under `FORM_RULES_ROOT`.
+/// The Soul Actions cases: this checkout's, or another's under `FORM_RULES_ROOT`.
 fn live_root() -> PathBuf {
     std::env::var_os("FORM_RULES_ROOT").map_or_else(|| crate_dir().join("../../.."), PathBuf::from)
 }
@@ -46,14 +40,40 @@ fn live_root() -> PathBuf {
 /// Kinds by name, and cases.
 type SaWorld = (Vec<(String, Value)>, Vec<Case>);
 
-fn sa_world(root: &Path, label: &str) -> Option<SaWorld> {
-    let sa = root.join("packages/form-rules/cases");
+fn sa_world(root: &Path) -> Option<SaWorld> {
+    let sa = root.join(SA_CASES);
     if !sa.is_dir() {
         return None;
     }
     let mut kinds = Vec::new();
     load_kinds(&[root.join("content/kinds"), sa.join("kinds")], &mut kinds);
-    Some((kinds, load_cases(&sa, label)))
+    Some((kinds, load_cases(&sa, SA_CASES)))
+}
+
+const SA_CASES: &str = "packages/form-rules/cases";
+/// The disagreements with the TypeScript rules still to port, each under an open issue.
+const KNOWN: &str = "known-disagreements.json";
+
+/// The listed disagreements, as (file, name).
+fn known() -> Vec<(String, String)> {
+    let path = crate_dir().join("cases").join(KNOWN);
+    read_json(&path)
+        .arr()
+        .unwrap_or_else(|| panic!("{}: an array", path.display()))
+        .iter()
+        .map(|e| {
+            let field = |k: &str| e.get(k).and_then(Value::str).map(str::to_owned);
+            assert!(
+                matches!(e.get("issue"), Some(Value::Int(n)) if *n > 0),
+                "{KNOWN}: {} names no issue",
+                e.to_json()
+            );
+            (
+                field("file").unwrap_or_else(|| panic!("{KNOWN}: {} names no file", e.to_json())),
+                field("name").unwrap_or_else(|| panic!("{KNOWN}: {} names no case", e.to_json())),
+            )
+        })
+        .collect()
 }
 
 fn json_files(dir: &Path, deep: bool) -> Vec<PathBuf> {
@@ -98,6 +118,9 @@ fn load_kinds(dirs: &[PathBuf], into: &mut Vec<(String, Value)>) {
 fn load_cases(dir: &Path, label: &str) -> Vec<Case> {
     let mut out = Vec::new();
     for file in json_files(dir, false) {
+        if file.file_name().is_some_and(|n| n == KNOWN) {
+            continue;
+        }
         let doc = read_json(&file);
         let format = doc.get("format").and_then(Value::str);
         assert_eq!(format, Some("souls-form-cases/1"), "{}", file.display());
@@ -125,8 +148,7 @@ fn world() -> World {
     load_kinds(&[own_dir.join("kinds")], &mut own_kinds);
     let mut all = own_kinds.clone();
     let mut hand = load_cases(&own_dir, "replica/cases");
-    let (sa_kinds, cases) = sa_world(&snapshot_root(), "form-rules-snapshot")
-        .expect("the pinned snapshot cases/form-rules-snapshot");
+    let (sa_kinds, cases) = sa_world(&live_root()).expect("packages/form-rules/cases");
     for (k, e) in sa_kinds {
         assert!(all.iter().all(|(x, _)| *x != k), "kind {k} defined twice");
         all.push((k, e));
@@ -649,12 +671,14 @@ fn a1_a3_a4_every_case_gives_its_expected_verdict_and_carries_its_read_set() {
         }
         let miss = mismatches(case.get("expect").unwrap(), &v);
         if !miss.is_empty() {
-            wrong.push(format!(
+            let name = case.get("name").and_then(Value::str).unwrap().to_owned();
+            let line = format!(
                 "{file} {}: {miss:?} expected {} got {}",
                 case.get("name").unwrap().to_json(),
                 case.get("expect").unwrap().to_json(),
                 v.to_json()
-            ));
+            );
+            wrong.push(((file.clone(), name), line));
         }
         let key = format!(
             "{} {}",
@@ -674,12 +698,38 @@ fn a1_a3_a4_every_case_gives_its_expected_verdict_and_carries_its_read_set() {
         w.sa_cases
     );
     println!("a1: verdicts {tally:?}");
-    assert!(
-        wrong.is_empty(),
-        "{} of {} cases disagree:\n{}",
+    // A disagreement fails unless cases/known-disagreements.json lists it; a listed case of these files that now
+    // agrees fails too, so its line goes.
+    let known: Vec<_> = known()
+        .into_iter()
+        .filter(|(f, _)| cases.iter().any(|c| c.file == *f))
+        .collect();
+    let unlisted: Vec<&str> = wrong
+        .iter()
+        .filter(|(at, _)| !known.contains(at))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let agree: Vec<String> = known
+        .iter()
+        .filter(|at| wrong.iter().all(|(w, _)| w != *at))
+        .map(|(f, n)| format!("{f} {n:?}"))
+        .collect();
+    println!(
+        "a1: {} cases disagree, {} of them listed in cases/{KNOWN}",
         wrong.len(),
+        wrong.len() - unlisted.len()
+    );
+    assert!(
+        unlisted.is_empty(),
+        "{} of {} cases disagree and are not listed in cases/{KNOWN}:\n{}",
+        unlisted.len(),
         cases.len(),
-        wrong.join("\n")
+        unlisted.join("\n")
+    );
+    assert!(
+        agree.is_empty(),
+        "listed in cases/{KNOWN} but now agree; remove their lines:\n{}",
+        agree.join("\n")
     );
     assert!(cases.len() >= 10_000 && w.sa_cases > 0);
 
@@ -864,37 +914,6 @@ fn never_panics_and_refuses_what_it_cannot_read() {
     // Nested deeper than the parser reads is refused, not a stack overflow.
     let deep = "[".repeat(100_000);
     assert!(replica::rules::rules_decide(&deep).contains("bad_input"));
-}
-
-/// The drift report: the snapshot's comparison, run on the live Soul Actions cases. It prints every disagreement and
-/// never fails, so a Soul Actions change shows up in the daily full run (`v2/tools/ci.sh`) without failing v2.
-#[test]
-#[ignore = "a report, not a check: v2/tools/ci.sh runs it in the daily full run"]
-fn drift_against_the_live_form_rules_cases() {
-    let Some((mut kinds, cases)) = sa_world(&live_root(), "live form-rules/cases") else {
-        println!("drift: packages/form-rules/cases is not in this tree; nothing to compare");
-        return;
-    };
-    load_kinds(&[crate_dir().join("cases/kinds")], &mut kinds);
-    let kinds = Value::Obj(kinds);
-    let mut drift = 0;
-    for Case { file, case } in &cases {
-        let v = verdict_of(&kinds, case);
-        let miss = mismatches(case.get("expect").unwrap(), &v);
-        if !miss.is_empty() {
-            drift += 1;
-            println!(
-                "drift: {file} {}: {miss:?} expected {} got {}",
-                case.get("name").unwrap().to_json(),
-                case.get("expect").unwrap().to_json(),
-                v.to_json()
-            );
-        }
-    }
-    println!(
-        "drift: {drift} of {} live Soul Actions cases disagree with this library (the snapshot's commit is in cases/form-rules-snapshot/SOURCE)",
-        cases.len()
-    );
 }
 
 /// #4360: a closed container the asker may not see into is unknown by its `closed` section, as the TS rules answer,

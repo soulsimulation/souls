@@ -1,5 +1,5 @@
 // 0.133 R3b: a private turn's words reach a member's page and no one else's (member-turns.ts, bridge.ts `heard`).
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { encode } from 'cborg';
 // the page modules it loads read `location` when loaded
@@ -46,4 +46,45 @@ test('the dock shows a member the words in place of the `…` line; a page that 
   b.heard({ ...heardOf(item(ofConv, 'psst'))!, conversation: `${'ee'.repeat(16)}.0` });
   b.heard({ ...heardOf(item(ofConv, 'psst'))!, conversation: `${'dd'.repeat(16)}.2` });
   assert.deepEqual(b.view.conversations, []);
+});
+
+// #6358: a signed-in owner whose Souls are not in the world on screen asked the directory for a new view token every
+// 5 s for as long as the tab was open (120 in ten minutes), and a failed token was asked for again every 5 s.
+const { HeardSocket } = await import('./member-turns.ts');
+const { Backoff, NothingOwned } = await import('./owner-mailbox.ts');
+
+/** Token requests over ten simulated minutes of a HeardSocket whose stream holds none of its bodies. */
+async function tokensIn10Min(t: TestContext, mint: () => Promise<{ token: string; expires: number; owned: { grant: string }[] }>) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const place = { directory: 'http://directory.test', gateway: 'ws://gateway.test', session: { testName: 'owner' } } as never;
+  let looks = 0;
+  const sock = new HeardSocket(place, () => {}, () => { looks++; return []; }, mint);
+  sock.start();
+  for (let s = 0; s < 600; s++) { for (let i = 0; i < 5; i++) await Promise.resolve(); t.mock.timers.tick(1000); }
+  sock.stop();
+  return looks;
+}
+
+test('#6358: a token that names no body here is kept and the stream looked at again; at most one token a minute', async (t) => {
+  let asked = 0;
+  const looks = await tokensIn10Min(t, async () => (asked++, { token: `t${asked}`, expires: Date.now() / 1000 + 120, owned: [{ grant: 'g' }] }));
+  assert.ok(asked <= 10, `asked ${asked} tokens in ten minutes`);
+  assert.ok(looks >= 100, `looked at the stream ${looks} times: it keeps looking, without asking`);
+});
+
+test('#6358: a failed token is asked for again backing off to a minute; owning nothing, once a minute', async (t) => {
+  let failed = 0;
+  await tokensIn10Min(t, async () => { failed++; throw new Error('no view: the directory said 503'); });
+  assert.ok(failed <= 16, `asked ${failed} times in ten minutes while the directory failed`);
+  t.mock.timers.reset();
+  let none = 0;
+  await tokensIn10Min(t, async () => { none++; throw new NothingOwned(); });
+  assert.ok(none <= 11, `asked ${none} times in ten minutes while owning nothing`);
+});
+
+test('#6358: the back-off doubles from 1 s to a minute and starts again after a reset', () => {
+  const b = new Backoff();
+  assert.deepEqual(Array.from({ length: 8 }, () => b.next()), [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000]);
+  b.reset();
+  assert.equal(b.next(), 1000);
 });

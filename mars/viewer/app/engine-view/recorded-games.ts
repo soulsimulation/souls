@@ -1,5 +1,5 @@
 import type {SampledEntity} from '../../engine/take/replay.ts';
-import {juggleBalls,type JuggleV1} from '../../engine/items/juggle.ts';
+import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
 export type RecordedGame={kind:'frisbee'|'petanque'|'volleyball';group:string;players:string[];flightPolicy?:'clear-v1';since?:number;joinedAt?:number;releaseTick?:number;releaseFrameTick?:number;releaseFrom?:number;waiting?:boolean;from?:string;to?:string|null;throwTick?:number;landTick?:number;turn?:number;end?:number;jack?:[number,number];at?:[number,number];boules?:{by:string;at:[number,number]}[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -26,6 +26,12 @@ export function recordedJuggles(entities:Readonly<Record<string,SampledEntity>>,
   const at=juggleBalls(s,absoluteTick,e.p,e.yaw);if(!at)continue;sets.add(s.item);
   at.forEach((p,i)=>balls.push({key:id+':juggle:'+i,p,...(s.colors?{color:s.colors[i]}:{})}));}
  return {balls,sets};
+}
+/** #5064: a juggling body's two hand targets now (world m), from its recorded juggle and the clock alone, so a seek
+ *  draws what playing through draws; null when it is not juggling. */
+export function juggledHands(state:Readonly<Record<string,unknown>>,absoluteTick:number,p:readonly number[],yaw:number):{left:[number,number,number];right:[number,number,number]}|null{
+ const s=state.juggleV1 as JuggleV1|null|undefined;if(!s||typeof s!=='object'||typeof s.item!=='string'||(s.hand!=='left'&&s.hand!=='right')||!Number.isFinite(s.startTick))return null;
+ return {left:juggleHand(s,'left',absoluteTick,p,yaw) as [number,number,number],right:juggleHand(s,'right',absoluteTick,p,yaw) as [number,number,number]};
 }
 /** Pooled game props are a replay-stable depiction of logged turns; no collision/score simulation. */
 export function recordedGameObjects(entities:Readonly<Record<string,SampledEntity>>,absoluteTick:number):GameObject[]{

@@ -13,7 +13,8 @@ export const importFailure = (e: unknown) => !!e && typeof e === 'object' && rep
 
 /** `load()`, tried once more after `wait` ms if it rejects; a second rejection is reported under `name` and rethrown. */
 export function retryImport<T>(name: string, load: () => Promise<T>, wait = RETRY_MS): Promise<T> {
-  return load().catch(() => new Promise<void>((r) => setTimeout(r, wait)).then(load)).catch((e: unknown) => {
+  // (the wait holds no process open: a test that made a part without a page ends when it is done)
+  return load().catch(() => new Promise<void>((r) => { const t = setTimeout(r, wait) as { unref?: () => void }; t.unref?.(); }).then(load)).catch((e: unknown) => {
     report('js', `${name} did not load: ${errorText(e)}`, name);
     if (e && typeof e === 'object') reported.add(e);
     throw e;

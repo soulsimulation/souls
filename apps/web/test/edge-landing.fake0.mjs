@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {mkdirSync,writeFileSync} from 'node:fs';
 const root=process.cwd(),web=process.argv[2],port=4969,origin=`http://127.0.0.1:${port}`,base=origin+'/w/eden';
 const run=root+'/.e2e/runs/edge-landing-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{chromium,devices}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{chromium,devices}=require('@playwright/test');
 let log='';const server=spawn(process.execPath,[root+'/tools/edge-skill/test/fake0-server.mjs',String(port),run+'/server',web],{stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);
 const checks=[],errors=[];const check=(n,v,d)=>{checks.push({name:n,pass:!!v,...(d?{detail:d}:{})});};let browser,status='fail';
 try{

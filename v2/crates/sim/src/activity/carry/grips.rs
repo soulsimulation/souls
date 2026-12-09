@@ -16,8 +16,9 @@
 //!   keeps its grip. The node is in the log, so the holds are there after a restart.
 //! - **What a hold says** ([`Hold`]): the carrier's body, its grip (the entry's point name, said as `point:<name>`), the
 //!   grip's point and its two hands' points, each µm in the load's own frame (its entry's frame: x and z centred, y from
-//!   its floor up). The hands are [`HAND_HALF`] either side of where the carrier holds along the load's long axis (kept
-//!   within its length): an end carrier at its grip, a side carrier at the grip's edge on the side it stands. The hands
+//!   its floor up). A lying grip may state a centered `hand_offsets_mm` pair in its own frame. Otherwise the hands
+//!   are [`HAND_HALF`] either side along the long axis, kept within its length. An end carrier holds at its grip, a
+//!   side carrier at the grip's edge on the side it stands. The hands
 //!   are in the order they lie along the carry, from its back toward its front, so a page gives each to the hand on that
 //!   side of the body as it is drawn. A hand's target is the load's drawn pose times its point. A load that stands as
 //!   it is held (a frame taken standing) is taken along the line its carriers stand on: its front and its back each
@@ -117,6 +118,8 @@ pub struct Grip {
     pub name: String,
     pub at: Vec3,
     pub along: i64,
+    /// Optional centered hand offsets for a lying hold, in the part's own frame, µm.
+    pub hand_offsets: Option<[Vec3; 2]>,
 }
 
 /// Its entry's grips, in [`Load::of`]'s order: along its long axis from the back, then by name. None for an entry
@@ -132,28 +135,69 @@ pub fn grips_of(entry: &Json) -> Result<Vec<Grip>, String> {
         2
     };
     let middle = [0, load.middle.y, 0][axis];
-    let mut grips: Vec<Grip> = entry
-        .get("points")
-        .and_then(Json::obj)
-        .unwrap_or(&[])
-        .iter()
-        .filter(|(_, p)| p.get("role").and_then(Json::str) == Some("grip"))
-        .filter_map(|(name, p)| {
-            let at = p.get("at_mm").and_then(Json::arr)?;
-            let mm = |k: usize| match at.get(k)? {
-                Json::Int(n) => i64::try_from(*n).ok().map(|v| v * 1000),
-                _ => None,
-            };
-            let at = Vec3::new(mm(0)?, mm(1)?, mm(2)?);
-            Some(Grip {
-                name: name.clone(),
-                at,
-                along: [at.x, at.y, at.z][axis] - middle,
-            })
-        })
-        .collect();
+    let mut grips = Vec::new();
+    for (name, p) in entry.get("points").and_then(Json::obj).unwrap_or(&[]) {
+        let hand_offsets = read_hand_offsets(p).map_err(|why| format!("grip {name}: {why}"))?;
+        if p.get("role").and_then(Json::str) != Some("grip") {
+            continue;
+        }
+        let at = p.get("at_mm").and_then(Json::arr);
+        let mm = |k: usize| match at?.get(k)? {
+            Json::Int(n) => i64::try_from(*n).ok()?.checked_mul(1000),
+            _ => None,
+        };
+        let (Some(x), Some(y), Some(z)) = (mm(0), mm(1), mm(2)) else {
+            continue;
+        };
+        let at = Vec3::new(x, y, z);
+        grips.push(Grip {
+            name: name.clone(),
+            at,
+            along: [at.x, at.y, at.z][axis] - middle,
+            hand_offsets,
+        });
+    }
     grips.sort_by(|a, b| (a.along, &a.name).cmp(&(b.along, &b.name)));
     Ok(grips)
+}
+
+/// An authored lying pair is exact: malformed present data never falls back to generated hands.
+fn read_hand_offsets(point: &Json) -> Result<Option<[Vec3; 2]>, String> {
+    let Some(value) = point.get("hand_offsets_mm") else {
+        return Ok(None);
+    };
+    if point.get("role").and_then(Json::str) != Some("grip") {
+        return Err("only a grip declares hand_offsets_mm".into());
+    }
+    let bad = || {
+        "hand_offsets_mm is two centered three-integer vectors convertible to micrometres"
+            .to_owned()
+    };
+    let pair = value.arr().filter(|a| a.len() == 2).ok_or_else(bad)?;
+    let vector = |v: &Json| -> Result<Vec3, String> {
+        let a = v.arr().filter(|a| a.len() == 3).ok_or_else(bad)?;
+        let coordinate = |v: &Json| match v {
+            Json::Int(n) => i64::try_from(*n)
+                .ok()
+                .and_then(|n| n.checked_mul(1000))
+                .ok_or_else(bad),
+            _ => Err(bad()),
+        };
+        Ok(Vec3::new(
+            coordinate(&a[0])?,
+            coordinate(&a[1])?,
+            coordinate(&a[2])?,
+        ))
+    };
+    let a = vector(&pair[0])?;
+    let b = vector(&pair[1])?;
+    if [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
+        .iter()
+        .any(|(a, b)| i128::from(*a) + i128::from(*b) != 0)
+    {
+        return Err(bad());
+    }
+    Ok(Some([a, b]))
 }
 
 /// One carrier's hold: its body, its grip's name, the grip's point and its two hands' points (µm, the load's own
@@ -413,7 +457,13 @@ pub fn assign(
             )
         };
         let apart = if standing { STAND_HAND_HALF } else { HAND_HALF };
-        let (a, b) = (hand(-apart), hand(apart));
+        let (a, b) = match g.hand_offsets.filter(|_| !standing) {
+            Some([a, b]) => (
+                contact.plus(a).map_err(pose_refusal)?,
+                contact.plus(b).map_err(pose_refusal)?,
+            ),
+            None => (hand(-apart), hand(apart)),
+        };
         let hands = if x(b)? < x(a)? { [b, a] } else { [a, b] };
         Ok(Hold {
             body,

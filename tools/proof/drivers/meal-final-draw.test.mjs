@@ -6,7 +6,7 @@ import { mealDrawTools, mealDrawInstall, mealDrawGoal, mealDrawCheckpoint, mealD
 import { kindDef } from '../../../apps/web/src/v2-engine/creator-kinds.ts';
 import { buildKit } from '../../../apps/web/src/gen-mesh/kit.mesh.ts';
 
-const THREE = createRequire(new URL('../../../mars/viewer/package.json', import.meta.url))('three');
+const THREE = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('three');
 const entryBytes = readFileSync(new URL('../../../content/kinds/food/soup_bowl.json', import.meta.url)), entry = JSON.parse(entryBytes);
 const definition = kindDef('eden:soup_bowl@aa', entryBytes).def;
 const worldOf = () => {

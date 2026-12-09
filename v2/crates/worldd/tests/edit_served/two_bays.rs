@@ -855,7 +855,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     k.leave(1, middle, "frame_2's crew");
     k.leave(2, first, "frame_1's crew");
     k.leave(3, first, "frame_1's crew");
-    // Frame 3, by Souls 3 and 4; bay 2's beams while it is held: the middle frame braced from both sides.
+    // Frame 3, by Souls 4 and 3; bay 2's beams while it is held: the middle frame braced from both sides.
     k.walk(
         &[
             (0, Row::at(-5_000, -6_000)),
@@ -865,7 +865,12 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         ],
         "Souls 1 and 2 stand clear west, 5 and 6 east",
     );
-    let (last, last_raised) = k.raise("frame_3", 1, (2, 3));
+    // Frame 3 lies the other way from frame 1, so its lifter's side is frame 1's footer's: Soul 4, who held frame 1's
+    // foot on the -x side, lifts, and Soul 3 holds the foot on the +x side. Each keeps its side, so their two walks
+    // from frame 1 do not cross in the middle frame's opening. With the roles the other way round they met head-on
+    // there, which neither could pass while both were walking; whether they met depended on the ticks the two walk
+    // intents landed on, so the test failed only under load (#6858).
+    let (last, last_raised) = k.raise("frame_3", 1, (3, 2));
     k.beams(2);
     k.until_braced(&["frame_1", "frame_2", "frame_3"]);
     k.leave(2, last, "frame_3's crew");

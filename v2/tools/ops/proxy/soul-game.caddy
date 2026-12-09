@@ -1,7 +1,10 @@
-# soul.game after the switch (Engine v2 O19, #2830): the front door sends each world to the system that serves it. It
-# replaces tools/world-launcher/deploy/caddy/soul-game.caddy as /etc/caddy/sites/soul-game.caddy at the cut-over (X7);
-# sim-eden-art.caddy (beside today's file) stays as it is, souls-game.caddy (beside this one) is added, and
-# cdn-trust.snippet stays in the global options. Switch and switch back: v2/tools/ops/proxy/README.md.
+# The local world's front door: what v2/tools/dev/run.sh and the cut-over rehearsal load. Production does not run this
+# file; production's is soul-game-moved.caddy beside it, installed by frontdoor-install.sh (README.md here). Written for
+# the cut-over (Engine v2 O19, #2830): worlds by an activation file, through the agents' relay.
+# Its paths are held to front-paths.json with production's (front-paths.test.mjs). The accounts differ on purpose: here
+# today's launcher keeps sign-in and account and the directory gets only the owner's Souls paths and a creator's
+# welcome words and visitors (below), as the local world runs them; production's file sends every /v1/account path to
+# the directory, where a moved world's page signs in.
 #
 # @@PRODUCTION_PORT@@ is a placeholder, never a real value in this repository: today's launcher's loopback port, as in
 # today's file. The new system's loopback addresses are the install's (v2/docs/runbook/install.md): the directory on
@@ -23,8 +26,9 @@
 # - Pairing, for the new Soul client: /pair (the pairing card, built by the old page's build: pair.html in today's
 #   release, X2; its own script files from there too), /v1/pair/* and /v1/agent/account[/*] to the directory (7310),
 #   and /v1/account/view-token (the old page's sign-in exchanged for the owner's message box, #4250); every other
-#   /v1/account/* path and /v1/auth/config stay with today's launcher. A creator's /v1/worlds/welcome and
-#   /v1/worlds/visitors go to the directory too; the world list, /v1/worlds, stays with the launcher.
+#   /v1/account/* path and /v1/auth/config stay with today's launcher. The directory's world routes (a god's handoff
+#   and archive, a creator's welcome words and visitors: tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES, #6340)
+#   go to the directory too; the world list, /v1/worlds, and /v1/worlds/settings stay with the launcher.
 # - Body files: /assets/* comes from the install's page folder (/usr/local/lib/souls/web: the body files under
 #   assets/bodies/, v2/tools/ops/release/bodies.ts) where such a file exists, else from today's launcher.
 # - The chat-app connector (#6198): /w/<slug>/mcp, its OAuth sign-in and their .well-known documents, to
@@ -114,10 +118,12 @@ https://soul.game {
 	# /v1/account/view-token: the old page exchanges its sign-in there for the owner's message box (#4250); the owner's
 	# Souls on the new engine, their names, their retire, keep and disconnect (/v1/account/souls, /v1/account/souls/profile,
 	# /v1/account/souls/retire, /v1/account/souls/keep, /v1/account/souls/revoke: the navbar, the approval card and the
-	# Soul card on a world page, first day 25 Nov and 0.137), which the launcher does not serve; and a creator's welcome
-	# words and visitors (`souls-god welcome`, `visitors`: /v1/worlds/welcome, /v1/worlds/visitors, #5006 row 36); an
+	# Soul card on a world page, first day 25 Nov and 0.137; /v1/account/souls/portrait: the face that page draws of the
+	# owner's Soul, kept for the home's My Souls, #7074), which the launcher does not serve; the directory's world
+	# routes (God Mode's Forsake: /v1/worlds/handoff/offer|cancel|accept, /v1/worlds/archive; `souls-god welcome`,
+	# `visitors`: /v1/worlds/welcome, /v1/worlds/visitors; cutover.mjs DIRECTORY_WORLD_ROUTES, #6340); an
 	# agent's feedback notes and consented session reports (/v1/agent/feedback*, /v1/agent/reports*, #5949)
-	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/worlds/welcome /v1/worlds/visitors
+	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/account/souls/portrait /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors
 	handle @pairing {
 		header X-Souls-System v2
 		reverse_proxy localhost:7310 {

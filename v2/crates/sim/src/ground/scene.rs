@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
-pub const F_SOLIDS: u64 = 12;
+pub use replica::kinds::solid::F_SOLIDS;
 pub const F_SLOTS: u64 = 13;
 pub const F_SURFACES: u64 = 14;
 pub const F_LINE: u64 = 16;
@@ -88,7 +88,7 @@ pub const F_WHILE_JOINED: u64 = 104;
 pub use replica::kinds::defined::F_UNDER_OPEN;
 
 pub const GROUND: &str = "eden:ground";
-pub const FLOOR: &str = "eden:floor";
+pub use replica::kinds::ways::FLOOR;
 pub const ROOM: &str = "eden:room";
 pub const WINDOW: &str = "eden:window";
 pub const PLACE: &str = "eden:place";
@@ -1027,11 +1027,17 @@ pub fn slot_points(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<(u64, Ve
     Ok(out)
 }
 
-/// The boxes of every node of the subtree at `h`, in the frame of its ancestor `frame`.
+/// The boxes of every node of the subtree at `h`, in the frame of its ancestor `frame`. A node below `h` held in a slot
+/// its parent gives no point (a body standing in a stage's place, a carried load: [`carried`]) is not one of `h`'s own
+/// boxes and is passed over with what it holds, as the cut passes it over: a restart, which finds bodies held in a
+/// thing's places, reads the thing's boxes as a first start does (#6821).
 pub fn solids_under(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<Solid>, String> {
     let mut out = Vec::new();
     let mut stack = vec![h];
     while let Some(at) = stack.pop() {
+        if at != h && carried(tree, at) {
+            continue;
+        }
         solids_of(tree, at, &xform_to(tree, at, frame)?, &mut out)?;
         stack.extend(tree.children(at).unwrap_or(&[]).iter().copied());
     }
@@ -1104,126 +1110,70 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
-    let Some(v) = tree
-        .node(h)
-        .and_then(|n| n.fields().get(&F_SOLIDS).cloned())
-    else {
+    solids_with_tops(tree, h, x, out, None)
+}
+
+// Collision envelopes and actual horizontal faces share the exact composed reader pose.
+fn solids_with_tops(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    out: &mut Vec<Solid>,
+    mut tops: Option<&mut Vec<Solid>>,
+) -> Result<(), String> {
+    let Some(node) = tree.node(h) else {
         return Ok(());
     };
-    let loose = tree
-        .node(h)
-        .is_some_and(|n| replica::kinds::defined::carried_of(tree, n.kind().as_str(), n.fields()));
-    // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
-    let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
-    for r in row(&v) {
-        let n: Vec<i64> = row(r)
-            .iter()
-            .take(7)
-            .map(um)
-            .collect::<Option<_>>()
-            .ok_or("a solid's numbers are whole mm within the world")?;
-        let [cx, cz, hx, hz, yaw_um, y0, y1, ..] = n[..] else {
-            return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
-        };
-        let b = Xform {
-            pos: Vec3::new(cx, 0, cz),
-            rot: yaw(yaw_um / 1000)?,
-        };
-        let w = x.then(b)?;
-        let [_, qx, _, qz] = w.rot.parts();
-        if qx != 0 || qz != 0 {
-            // Turned off upright (a frame laid down, #5463): the box is the span of its eight corners.
-            let (ring, y0, y1) = turned_box(&w, hx, hz, y0, y1)?;
-            out.push(Solid {
-                ring,
-                y0,
-                y1,
-                loose,
-            });
-        } else {
-            let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
-            out.push(Solid {
-                ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
-                y0: y0 + w.pos.y,
-                y1: y1 + w.pos.y,
-                loose,
-            });
-        }
-        let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
-        legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
+    let fields = node.fields();
+    if !fields.contains_key(&F_SOLIDS) {
+        return Ok(());
     }
+    let loose = replica::kinds::defined::carried_of(tree, node.kind().as_str(), fields);
+    out.extend(
+        replica::kinds::solid::now(fields, x.pos, x.rot)?
+            .into_iter()
+            .map(|b| Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose,
+            }),
+    );
+    if let Some(tops) = tops.as_deref_mut() {
+        tops.extend(
+            replica::kinds::solid::tops(fields, x.pos, x.rot)?
+                .into_iter()
+                .map(|b| Solid {
+                    ring: b.ring,
+                    y0: b.y0,
+                    y1: b.y1,
+                    loose,
+                }),
+        );
+    }
+    if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    // Only level boxes supply synthetic infill under their slots or tops.
+    let legs: Vec<_> = replica::kinds::solid::now(fields, Vec3::ZERO, Quat::IDENTITY)?
+        .into_iter()
+        .map(|s| (s.ring, s.y0, s.y1))
+        .collect();
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
-        out.push(Solid {
+        let infill = Solid {
             ring: [c(x0, z0)?, c(x1, z0)?, c(x1, z1)?, c(x0, z1)?],
             y0: y0 + lift,
             y1: y1 + lift,
             loose,
-        });
+        };
+        if let Some(tops) = tops {
+            tops.push(infill.clone());
+        }
+        out.push(infill);
     }
     Ok(())
-}
-
-/// The walk box, µm, of a box `[-hx, hx] × [y0, y1] × [-hz, hz]` that `w` turns off upright (#5463): the plan box
-/// along its own x (along its z when its x points up) that holds its eight corners, and their height span. An upright
-/// box keeps its exact plan ([`solids_of`]).
-fn turned_box(
-    w: &Xform,
-    hx: i64,
-    hz: i64,
-    y0: i64,
-    y1: i64,
-) -> Result<([Xz; 4], i64, i64), String> {
-    let axis = |p: Vec3| {
-        w.rot
-            .rotate(p)
-            .map(|a| [i128::from(a.x), i128::from(a.z)])
-            .map_err(|e| format!("{e:?}"))
-    };
-    let (ax, az) = (
-        axis(Vec3::new(1_000_000, 0, 0))?,
-        axis(Vec3::new(0, 0, 1_000_000))?,
-    );
-    let long = |a: [i128; 2]| a[0] * a[0] + a[1] * a[1];
-    // Two of a turn's axes at right angles never both point up, so the longer one's plan is never nothing.
-    let d = if long(ax) >= long(az) { ax } else { az };
-    let (n, side) = (long(d), [-d[1], d[0]]);
-    let o = [i128::from(w.pos.x), i128::from(w.pos.z)];
-    let (mut lo, mut hi) = ([i128::MAX; 2], [i128::MIN; 2]);
-    let (mut bottom, mut top) = (i64::MAX, i64::MIN);
-    for u in [-hx, hx] {
-        for y in [y0, y1] {
-            for v in [-hz, hz] {
-                let p = w.point(Vec3::new(u, y, v))?;
-                let r = [i128::from(p.x) - o[0], i128::from(p.z) - o[1]];
-                for (k, e) in [d, side].iter().enumerate() {
-                    let along = r[0] * e[0] + r[1] * e[1];
-                    lo[k] = lo[k].min(along);
-                    hi[k] = hi[k].max(along);
-                }
-                (bottom, top) = (bottom.min(p.y), top.max(p.y));
-            }
-        }
-    }
-    // Back to the plan, rounded to the nearest µm (`n` is positive).
-    let at = |a: i128, b: i128| -> Result<Xz, String> {
-        let one = |k: usize| {
-            let q = (2 * (a * d[k] + b * side[k]) + n).div_euclid(2 * n);
-            i64::try_from(o[k] + q).map_err(|_| "a box beyond the world".to_owned())
-        };
-        Ok([one(0)?, one(1)?])
-    };
-    Ok((
-        [
-            at(lo[0], lo[1])?,
-            at(hi[0], lo[1])?,
-            at(hi[0], hi[1])?,
-            at(lo[0], hi[1])?,
-        ],
-        bottom,
-        top,
-    ))
 }
 
 /// The box under the seats or the top of node `h`, in its own frame: `[x0, z0, x1, z1]` and its height span, µm. A
@@ -2248,7 +2198,9 @@ fn things_below_on(
                 } else {
                     xform_to(tree, h, frame)?
                 };
-                solids_of(tree, h, &x, &mut s.solids)?;
+                let mut tops = Vec::new();
+                solids_with_tops(tree, h, &x, &mut s.solids, Some(&mut tops))?;
+                s.tops.extend(box_tops(&tops, t));
             }
         }
         stack.extend(
@@ -2731,7 +2683,6 @@ impl Scene {
         let mut footprints = Vec::new();
         things_below_on(tree, c, ground, true, &mut s, Some(&mut footprints), t)?;
         s.footprints = footprints;
-        s.tops = box_tops(&s.solids, t);
         Ok(s)
     }
 

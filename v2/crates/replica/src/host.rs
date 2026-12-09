@@ -8,7 +8,7 @@ use crate::bodies::SkillShape;
 use crate::effects::{Change, Event, Refusal};
 use crate::encode::{Name, Value};
 use crate::ids::Id;
-use crate::pose::{ControllerInput, Vec3};
+use crate::pose::{ControllerInput, Pose, Vec3};
 use crate::time::Micros;
 
 type R<T> = Result<T, Refusal>;
@@ -89,6 +89,11 @@ pub const F_LINE: u64 = 48;
 /// (0.133 A2-4): 1. The world names it in the walk's `done` and takes it off.
 pub const F_SHORT: u64 = 49;
 
+/// A field a walker sets on its own body while it gives way to another (#6775): that body's id. Held head-on by a
+/// lower id where neither can go round, it stands and names it; the one named passes it one radius and slack off, as
+/// it passes a still body the world named ([`F_SHOULDER`]). Empty once it walks on.
+pub const F_GIVES_WAY: u64 = 51;
+
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
@@ -105,6 +110,26 @@ pub enum WalkPlan {
     Legs(Vec<(Vec3, Option<Id>)>),
     /// The planner refused the walk by this name (the ground changed under it, its answer failed): the form ends with
     /// it, not with no way (S13d).
+    Refused(Name),
+}
+
+/// One thing a form makes `here` (#6520), as the world planned it: its id (minted off the clock: the one committed),
+/// its kind, its parent, its pose there (its support in it) and the fields the planner gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub node: Id,
+    pub kind: Name,
+    pub parent: Id,
+    pub pose: Pose,
+    pub fields: BTreeMap<u64, Value>,
+}
+
+/// The world's answer to a form's things made `here` (#6520), shaped as [`WalkPlan`]: still being planned, a place for
+/// every one in the order asked, or refused by name (`setdown.no-room`, a body the pieces would bury). All or none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MakePlan {
+    Pending,
+    Places(Vec<Made>),
     Refused(Name),
 }
 
@@ -142,6 +167,11 @@ pub trait Host {
     fn plan_walk(&self, _step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         self.legs(node, at, reach)
             .map_or(WalkPlan::Unplanned, WalkPlan::Legs)
+    }
+    /// Places for the things of `kinds` form step `step` makes where the body stands (#6520), asked once the steps
+    /// are done; a deferred world answers Pending until it has them. A world that does not plan them refuses.
+    fn plan_makes(&self, _step: usize, _kinds: &[Name]) -> MakePlan {
+        MakePlan::Refused(Name::new("effect-not-built").expect("a name"))
     }
     /// How much further than a standard body this body reaches, µm (#6521): its class's radius less the standard
     /// radius, so a reach counts from the body's edge. 0 when the world does not say.

@@ -485,7 +485,9 @@ fn entries() -> Json {
         r#"{ "format": "souls-entry/1", "kind": "test:planter", "owner": "thing",
       "state": { "water": { "n": 28, "type": "int", "default": 0, "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
       "forms": { "water": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:can" }],
-        "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] } } }"#,
+        "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] },
+        "push": { "who": "anyone", "starts": "act", "takes": { "who": { "type": "thing" } },
+          "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] } } }"#,
     )
     .unwrap();
     let kettle = parse(
@@ -702,6 +704,13 @@ fn circle_entry() -> Json {
         "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
         "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "move", "move": "dance", "for_s": 4 }],
         "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+          { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] },
+        "join": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+        "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
           { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] } },
       "links": { "dancer": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } } }"#,
     )
@@ -720,6 +729,7 @@ fn circle_place(ground: Id) -> sim::slots::PlaceAt {
         facing: Quat::IDENTITY,
         floor: ground,
         more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
+        turns: Vec::new(),
     }
 }
 
@@ -763,6 +773,7 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         })
         .collect()
 }
@@ -1781,6 +1792,8 @@ mod effect_refused;
 mod held_by_another;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
+#[path = "acts/make_way_one.rs"]
+mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
 mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
@@ -1842,6 +1855,51 @@ fn at(r: &Replica, n: Id) -> Vec3 {
         .place()
         .expect("a place")
         .position
+}
+
+/// #6980: a move toward a thing argument, with no walk before it, walks first to that argument, not to the form's own
+/// thing. The planter's `push` (a press `toward` its `who`, as the swings' push with its walk left out) asked toward the
+/// vessel 0.3 m away is made where the body stands; toward the watering can 2.2 m south, out of the press's reach and
+/// away from the planter (2 m east, 1 m north), the body walks to the can and the press ends `done` beside it.
+#[test]
+fn i6980_a_move_toward_a_thing_argument_walks_to_that_argument() {
+    let (run, mut a, _) = serve("i6980");
+    let who = |n: Id| {
+        p(&[(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"who".to_vec()),
+                n.to_value(),
+            ])]),
+        )])
+    };
+    let gap =
+        |p: Vec3, q: Vec3| (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+    let before = at(&run.replay(), w1());
+    let near = a.act("test:push", Some(planter()), who(vessel()));
+    let after_near = at(&run.replay(), w1());
+    println!("#6980 push toward the vessel: {near:?}; body {before:?} then {after_near:?}");
+    near.expect("toward the vessel in reach: done");
+    assert_eq!(after_near, before, "made where the body stands");
+    let can = at(&run.replay(), beyond_can());
+    let far = a.act("test:push", Some(planter()), who(beyond_can()));
+    let r = run.replay();
+    let after = at(&r, w1());
+    println!(
+        "#6980 push toward the can: {far:?}; body {before:?} then {after:?}; can {can:?}, planter {:?}",
+        at(&r, planter())
+    );
+    far.expect("toward the can out of reach: walked to, then done");
+    assert!(gap(before, can) > 2_000_000, "the can lay beyond reach");
+    assert!(
+        gap(after, can) < 1_200_000,
+        "the body ended beside the can, not the planter"
+    );
+    assert!(
+        gap(after, at(&r, planter())) > gap(before, at(&r, planter())),
+        "not walked toward the planter"
+    );
+    run.stop();
 }
 
 /// #4086, #4118: no take at a distance. A watering can's `take` has no walk and no move before its hand step (the
@@ -3464,6 +3522,7 @@ fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun)
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     };
     let seats = BTreeMap::from([(1, place.clone())]);
     let at = lift_at();
@@ -3727,6 +3786,7 @@ fn wheel_places(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::Se
                     facing: Quat::IDENTITY,
                     floor: ground,
                     more: Vec::new(),
+                    turns: Vec::new(),
                 },
             )
         })
@@ -4122,6 +4182,102 @@ fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
     )
     .expect("fresh actual serialized motion passes strict native history playback");
     assert!(timeline.stats.records > 0);
+    assert!(!timeline.transitions.is_empty());
+}
+
+/// #5730: a form that walks a Soul to a place and then links it there (the conference lectern's take, the circle's
+/// join here) is written in world time order: its entries come after the place's hand-off of the body in the same
+/// tick, and were stamped a tick earlier, so the page's validated timeline refused the whole bundle. Use the real
+/// answers writer and read its log with the same strict reader as historyTimeline.
+#[test]
+fn a_form_that_takes_a_place_writes_its_entries_in_world_time_order() {
+    let run = lockstep();
+    let (reply, answers) = std::sync::mpsc::channel();
+    let place = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"place".to_vec()),
+        Value::Bytes(b"circle".to_vec()),
+    ])]);
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 31,
+            bytes: intent_bytes(w1(), 1, "test:join", Some(circle()), p(&[(1, place)])),
+            reply,
+        })
+        .unwrap();
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 400, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let r = run.replay();
+    let store = run.store.clone();
+    run.stop();
+    let frames: Vec<Vec<u8>> = answers.try_iter().collect();
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(circle()), Some(1)),
+        "the Soul stands in the circle ({} answers)",
+        frames.len()
+    );
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let parts: Vec<_> = recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| Part::read(&record).unwrap())
+        .collect();
+    let effects: Vec<_> = parts.iter().flat_map(|part| &part.effects).collect();
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e.envelope.cause, Cause::Intent(_))
+                && matches!(&e.body, Body::Changes(c) if c.iter().any(|c| matches!(c.change, Change::Link { .. })))),
+        "the form's link is written"
+    );
+    for pair in effects.windows(2) {
+        assert!(
+            pair[0].envelope.at <= pair[1].envelope.at,
+            "canonical time reversal: sequence {} at {} then sequence {} at {}",
+            pair[0].envelope.sequence,
+            pair[0].envelope.at,
+            pair[1].envelope.sequence,
+            pair[1].envelope.at,
+        );
+    }
+    let initial = world();
+    let state = initial.tree().to_state();
+    let redactions = replica::views::Redactions::default();
+    let views = replica::views::build(
+        &state,
+        initial.header(),
+        &parts,
+        &[replica::views::Key {
+            node: state.root,
+            level: replica::views::Level::Sampled,
+            audience: Audience::Everyone,
+        }],
+        &redactions,
+    )
+    .unwrap();
+    let bundle = replica::history::Bundle::new(
+        initial.header().hash().to_bytes(),
+        0,
+        60_000_000,
+        replica::history::public_snapshot(&state, &redactions),
+        views[0].to_value(),
+    )
+    .unwrap();
+    let timeline = replica::history::timeline::Timeline::read(
+        initial.header().stored(),
+        bundle.bytes(),
+        &bundle.hash(),
+        0,
+        60_000_000,
+    )
+    .expect("the place-taking form's history plays on the strict timeline");
     assert!(!timeline.transitions.is_empty());
 }
 

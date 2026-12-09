@@ -1,0 +1,30 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:story_circle",
+  "owner": "thing",
+  "state": {},
+  "links": {
+    "member": {"n": 1, "from": "soul", "most": 9, "audience": {"rule": "everyone"}},
+    "teller": {"n": 2, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}
+  },
+  "roles": {
+    "member": {"need": "required", "open": true, "places": {"in": "here", "within_mm": 4000}},
+    "now": {"floor": "teller"}
+  },
+  "forms": {
+    "join": {"who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{"change": "link", "link": "member", "from": "actor", "event": "joined_the_circle"}]},
+    "begin": {"who": {"link": "member"}, "starts": "act", "needs": [{"need": "unlinked", "link": "teller"}], "steps": [],
+      "effects": [{"change": "link", "link": "teller", "from": "actor", "event": "began_a_story"}]},
+    "pass": {"who": {"link": "teller"}, "starts": "act", "needs": [], "steps": [],
+      "effects": [
+        {"change": "unlink", "link": "teller", "from": "actor", "event": "finished_a_story"},
+        {"change": "link", "link": "teller", "from": {"next": "member"}, "event": "the_next_tells"}
+      ]},
+    "leave": {"who": {"link": "member"}, "starts": "act", "needs": [], "steps": [],
+      "effects": [
+        {"change": "unlink", "link": "teller", "from": "actor", "to": {"next": "member"}, "event": "passed_the_story_on"},
+        {"change": "unlink", "link": "member", "from": "actor", "event": "left_the_circle"}
+      ]}
+  }
+}

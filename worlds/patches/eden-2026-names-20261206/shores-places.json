@@ -1,0 +1,20 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6458: a label, other names and a description for the seven shore places (the ground round the edge of a water body), which had only a name made from the water's import name. Apply after the places batches; see README.md.",
+ "counts": {
+  "about": 7,
+  "with_uses": 0,
+  "bytes": 619
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10713","kind":"eden:place","title":"Seashore","aliases":["beach","coast","sea front"],"what":"The ground along the edge of the Southern Sea.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10715","kind":"eden:place","title":"West Lake Shore","aliases":["lake edge","lake bank","lakefront"],"what":"The ground round the edge of West Lake.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10717","kind":"eden:place","title":"Commons Pondside","aliases":["pond bank"],"what":"The edge of the pond by the Commons, with twinkle lights at its corners and a punt at its landing.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10719","kind":"eden:place","title":"Park Pondside","aliases":["park pond bank"],"what":"The edge of the pond in the Town Park, among the reed beds.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10721","kind":"eden:place","title":"Koi Pondside","aliases":["koi pond edge","koi pond bank"],"what":"The edge of the koi pond in the Botanic Garden.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10723","kind":"eden:place","title":"Canal Bank","aliases":["canalside","canal path"],"what":"The ground along the banks of the Town Canal.","merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10725","kind":"eden:place","title":"Water Hazard Edge","aliases":["hazard edge"],"what":"The edge of the water hazard on the Golf Course.","merge":true}
+ ]
+}

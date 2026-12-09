@@ -1990,6 +1990,65 @@ async fn a_soul_steps_down_from_a_stage_with_its_stand_point_taken() {
     report(or_nothing("stage, taken", done, r));
 }
 
+/// #5695: a Soul gets on the stage by `step_up` and off by `step_down`, both done. On the way up, from the row before
+/// its `step_up` to its first slot row, no ground row is more than a walk's climb ([`HEIGHT_MOST`]) above or below the
+/// one before, and the last is at its slot's height (the engine's place code, K3's).
+async fn stage_get_on() -> Result<(), String> {
+    let mut w = world("e69h", &[thing("target", "stage", AT)]).await?;
+    let (target, body) = (w.nodes["target"], w.bodies[0]);
+    let from = log_of(&w.dir)?.rows.get(&body).map_or(0, Vec::len);
+    let spot = Value::Bytes(b"spot_1".to_vec());
+    w.souls[0]
+        .act("eden:step_up", Some(target), named("spot", spot))
+        .await?;
+    let kept = log_of(&w.dir)?;
+    let rows = kept.rows.get(&body).map_or(&[][..], Vec::as_slice);
+    let rows = &rows[from.saturating_sub(1).min(rows.len())..];
+    let on = rows
+        .iter()
+        .position(|r| r.pose.frame.slot.is_some())
+        .ok_or("no slot row after step_up")?;
+    let up = &rows[..on];
+    if up.len() < 2 || up.iter().any(|r| r.pose.frame.node != w.ground) {
+        return Err(format!("{} ground rows before the slot row", up.len()));
+    }
+    let mut side = 0;
+    for pair in up.windows(2) {
+        let (a, b) = (pair[0].pose.position, pair[1].pose.position);
+        if let Some(d) = too_far_up_or_down(a, b) {
+            return Err(format!("{d} µm up or down at tick {}", pair[1].tick));
+        }
+        side = side.max(plan(a, b));
+    }
+    let frame = rows[on].pose.frame;
+    let slot = frame.slot.ok_or("not in a slot")?;
+    let point = w.points.get(&(frame.node, slot)).ok_or("no slot point")?;
+    let top = up.last().map_or(0, |r| r.pose.position.y);
+    if (top - point.y).abs() > SAME {
+        return Err(format!(
+            "{top} µm high before its slot row, the slot {} µm",
+            point.y
+        ));
+    }
+    // Sideways is printed, not judged: the glide's pace is set by its climb (#5695), and a spot far from its steps
+    // is glided to faster than a walk (#5729's ground moves in a standing slot).
+    println!(
+        "got on over {} ground rows, last at {top} µm; most sideways in a tick {side} µm",
+        up.len()
+    );
+    w.souls[0]
+        .act("eden:step_down", Some(target), BTreeMap::new())
+        .await?;
+    w.rest(body).await.map(|_| ())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a served world of its own, about 2 minutes: run one at a time"]
+async fn a_soul_gets_on_a_stage_at_a_walks_climb_and_off_again() {
+    let r = stage_get_on().await;
+    assert!(r.is_ok(), "stage, get on and off: {r:?}");
+}
+
 /// Into the phone box by its own forms, then out; with `taken`, Soul 1 stands at its doorway first.
 async fn phone_box(tag: &str, taken: bool, done: &mut Cases) -> Result<(), String> {
     let mut w = world(tag, &[thing("target", "phone_box", AT)]).await?;

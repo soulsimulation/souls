@@ -558,8 +558,12 @@ export function scoreRundown(rundown, scene, record) {
     return { name: e.name, s: r ? +Math.max(0, r.a - e.from).toFixed(2) : null };
   });
   const delays = cover.map((c) => c.s ?? Infinity);
-  // repeats: key, scale and side all seen in the 3 minutes before
-  const repeats = shots.filter((r, i) => shots.slice(0, i).some((q) => r.a - q.a <= 180 && q.key === r.key && q.scale === r.scale && side(q) === side(r))).length;
+  // repeats: key, scale and side all seen in the 3 minutes before. #6977: a record that opens with no cut, of the same
+  // key, at the scale and side of the record before it is that shot going on, not a return to it: its side is read at
+  // its first frame (where the shot before it ended) and its scale 2 s in, before a zoom of 4 to 5 s lands. It is not a
+  // shot of the repeat index, counted or counting.
+  const own = shots.filter((r, i) => !(i > 0 && !r.cut && r.key === shots[i - 1].key && r.scale === shots[i - 1].scale && side(r) === side(shots[i - 1])));
+  const repeats = own.filter((r, i) => own.slice(0, i).some((q) => r.a - q.a <= 180 && q.key === r.key && q.scale === r.scale && side(q) === side(r))).length;
   // early returns: the same set of Souls back within 120 s of leaving the screen, none of theirs beginning between
   let early = 0; const returns = [];
   shots.forEach((r, i) => {
@@ -585,7 +589,7 @@ export function scoreRundown(rundown, scene, record) {
     notStaged: events.filter((e) => !e.staged).map((e) => ({ name: e.name, why: staged[e.name] })),
     socialShare: socialLive ? socialShown / socialLive : NaN, socialLiveS: +socialLive.toFixed(1),
     cover, coverMedian: median(delays), coverWithin15: delays.length ? delays.filter((d) => d <= 15).length / delays.length : NaN,
-    repeatIndex: repeats / n, repeats,
+    repeatIndex: repeats / (own.length || 1e-9), repeats, goingOn: shots.length - own.length,
     earlyReturns: early, returns,
     scaleMix: { AW: share((r) => r.scale === 'A' || r.scale === 'W'), M: share((r) => r.scale === 'M'), C: share((r) => r.scale === 'C'), threes: threes(scales) },
     moving: { shots: moving.length / n, air: moving.reduce((t, r) => t + r.b - r.a, 0) / air, stillThrees: threes(shots.map((r) => (r.move === 'still' ? 's' : `m${r.a}`))) },
@@ -604,7 +608,7 @@ export function printRundown(cards, names = Object.keys(cards)) {
     ['Time to cover, median', (c) => secs(c.coverMedian)],
     ['Covered within 15 s', (c) => pct(c.coverWithin15)],
     ['Time to cover, each', (c) => c.cover.map((x) => `${x.name} ${x.s === null ? 'never' : x.s}`).join(', ')],
-    ['Repeat index', (c) => `${pct(c.repeatIndex)} (${c.repeats})`],
+    ["Repeat index", (c) => `${pct(c.repeatIndex)} (${c.repeats} of ${c.shots - (c.goingOn ?? 0)})`],
     ['Early returns', (c) => String(c.earlyReturns)],
     ['Scale mix A+W / M / C', (c) => `${pct(c.scaleMix.AW)} / ${pct(c.scaleMix.M)} / ${pct(c.scaleMix.C)}, ${c.scaleMix.threes} three alike`],
     ['Moving shots, by shots / air', (c) => `${pct(c.moving.shots)} / ${pct(c.moving.air)}, ${c.moving.stillThrees} three still`],

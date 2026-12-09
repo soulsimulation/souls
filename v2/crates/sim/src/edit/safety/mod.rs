@@ -19,7 +19,8 @@
 //! - **In use** (`edit.in-use`): the change removes, moves or sets a thing a body is using: the thing whose slot its
 //!   pose is in (what it sits or lies in), a surface other than its own floor that supports it (a perch: a counter, a
 //!   table, a stair), or a thing in one of its body's slots (in its hand: a child of the slot, not a link). Removing or
-//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down).
+//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down). Setting a
+//!   thing's words ([`replica::fields::sets_words`]: its title, other names, description, uses) touches nothing (#6905).
 //! - **Cut off** (`edit.would-cut-off`): N10's meaning of a way out (`crate::ground::exits`: a doorway that still
 //!   passes a centre, another usable link's end, the open ground going on) followed piece to piece through N5's map
 //!   for the body's own abilities ([`crate::routes::Map::parts`], a door counted as needing hands): a body has a way
@@ -329,7 +330,8 @@ pub fn guard_kept(
 /// [`guard_kept`] with the guard for each body class in `sizes` too (#6285): a class the town prepared is judged on
 /// its own map before the change and that map with what the same rebuild cut again for it put on (S13b), as the
 /// standard class is, so an edit cuts no class's whole ground; a class the town has not prepared is built whole on
-/// both sides ([`guard_for`]). The same verdicts as [`guard_for`]; one thread, the classes in order.
+/// both sides ([`guard_for`]). The same verdicts as [`guard_for`]. The rebuild builds the classes side by side (#7076,
+/// `Town::rebuild_on`); the guards are made on this thread, the classes in order.
 pub fn guard_kept_classes(
     before: &Tree,
     header: &Header,
@@ -522,6 +524,13 @@ impl Guard {
                             subtree(before, *node, &mut creator_changed);
                         }
                     }
+                    // A thing's words are not what a body uses: a naming pass on a seat in use is safe (#6905). An
+                    // activity's node is no thing: its field 4 is its members.
+                    Change::Set { node, field, .. }
+                        if before
+                            .handle(*node)
+                            .and_then(|h| before.node(h))
+                            .is_some_and(|n| replica::fields::sets_words(n.fields(), *field)) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {

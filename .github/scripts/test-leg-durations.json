@@ -6,7 +6,6 @@
    "backup-restic.test.mjs": 102,
    "soul-cli-serve.test.mjs": 89,
    "backup-hourly.test.mjs": 85,
-   "shard.test.mjs": 81,
    "unload-still.test.mjs": 74,
    "launcher.test.mjs": 59,
    "soul-wake.test.mjs": 53,
