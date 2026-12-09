@@ -2227,6 +2227,12 @@ fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
 /// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
 /// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
 fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    let (tree, acts, souls, body, links, _) = story_circle();
+    (tree, acts, souls, body, links)
+}
+
+/// [`story_circle_held`], with the world's bodies on the same tree (nobody seated) for [`Acts::untie`].
+fn story_circle() -> (Tree, Acts, [Id; 2], Id, [Id; 3], Bodies) {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -2261,29 +2267,37 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
         link(301, "member", 52),
         link(302, "teller", 51),
     );
-    let (tree, rules) = Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
+    let load = || Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
+    let (tree, rules) = load();
     let zone = Id::new(FIXTURE_SCOPE_A, 1).unwrap();
     let pinned: Vec<Value> = rules
         .kinds
         .keys()
         .map(|k| Value::Text(Name::new(k).expect("a name")))
         .collect();
-    let header = Header::read(
-        &replica::encode::encode(&Value::Map(BTreeMap::from([
-            (
-                1,
-                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
-            ),
-            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
-            (3, Value::Bytes(zone.scope().0.to_vec())),
-            (4, zone.to_value()),
-            (5, Value::Uint(0)),
-            (6, Value::Array(pinned)),
-            (7, Value::Array(Vec::new())),
-        ])))
-        .expect("bytes"),
+    let bytes = replica::encode::encode(&Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
+        ),
+        (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+        (3, Value::Bytes(zone.scope().0.to_vec())),
+        (4, zone.to_value()),
+        (5, Value::Uint(0)),
+        (6, Value::Array(pinned)),
+        (7, Value::Array(Vec::new())),
+    ])))
+    .expect("bytes");
+    let header = Header::read(&bytes).expect("a header");
+    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
+    let (town_tree, town_rules) = load();
+    let town = Town::new(
+        town_tree,
+        a(1),
+        Doors::new(Header::read(&bytes).expect("a header"), town_rules, 0),
     )
-    .expect("a header");
+    .expect("the town");
+    let bodies = Bodies::new(town, 50_000).expect("the bodies");
     let acts = Acts::new(
         Json::object([(kind.as_str(), entry)]),
         Vec::new(),
@@ -2291,13 +2305,13 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
         Scope([0x28; 16]),
     );
     let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
-    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
     (
         tree,
         acts,
         [soul(51), soul(52)],
         a(2),
         [a(300), a(301), a(302)],
+        bodies,
     )
 }
 
@@ -2539,4 +2553,37 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
         Vec3::new(500_000, 0, 2_500_000),
         0
     ));
+}
+
+/// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
+/// and teller, gets up by another act: the tie's links are the ones from its body or from its Soul, so both are taken
+/// down in the tick it leaves, and its sit there again is a fresh Soul's. Before, only links at the body were read,
+/// and a joined Soul (its own id, not its body's) kept them: its next sit was refused `already_linked`.
+#[test]
+fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
+    let (tree, mut acts, [s51, _], body, [member, _, teller], bodies) = story_circle();
+    let node = tree.link(member).map(|(_, ends, ..)| ends[1]).expect("the member link");
+    let ty = |l: Id| tree.link(l).expect("a link").0.as_str().to_owned();
+    acts.tied = true;
+    acts.ties.insert(
+        body,
+        Tie {
+            node,
+            on: node,
+            slot: 1,
+            links: vec![ty(member), ty(teller)],
+            soul: s51,
+            seated: true,
+            stand: false,
+            own: false,
+            sets: Vec::new(),
+        },
+    );
+    let out = acts.untie(&tree, Some(&bodies));
+    assert_eq!(
+        out.links,
+        vec![(node, member), (node, teller)],
+        "both links from the Soul end with the seat"
+    );
+    assert!(acts.ties.is_empty(), "the tie is over");
 }
