@@ -81,8 +81,9 @@ fn a_restart_mid_climb_out_starts_every_body_and_each_moves() {
 }
 
 /// Killed inside a cut that is not its own thing's, where it may no longer stand (no clean way out, no seat): never
-/// carried through the cut, it is placed at its floor's nearest legal point, an entry on it says so (`souls:restarted`,
-/// `resume-placed`, from and to), and its next walk is accepted and moves it, as the other body's does.
+/// carried through the cut, and never moved to resolve the overlap (#7129): it stays where the log had it, an entry on
+/// it says so (`souls:restarted`, `resume-overlap`, from and to the same), and its next walk is accepted and moves it,
+/// as the other body's does.
 #[test]
 fn a_restart_places_a_body_where_it_may_no_longer_stand_says_so_and_it_walks() {
     restart(false);
@@ -204,16 +205,13 @@ fn restart(own: bool) {
             !b.runner.controller.carried(climber),
             "never carried through the cut"
         );
-        assert!(
-            on_after(&b, ground, p),
-            "placed at a point it may stand on: {p:?}"
-        );
-        assert_eq!(b.resumed, vec![(climber, "resume-placed")]);
+        assert_eq!((p.x, p.z), (off.x, off.z), "left where the log had it");
+        assert_eq!(b.resumed, vec![(climber, "resume-overlap")]);
     }
     // The first tick writes what the restart did, on the body: never a silent move.
     b.step(TICK);
     let said = restarted(&mut b);
-    let how = if own { "climb-out" } else { "resume-placed" };
+    let how = if own { "climb-out" } else { "resume-overlap" };
     assert_eq!(said.len(), 1, "{said:?}");
     let (who, named, from, to) = &said[0];
     assert_eq!((*who, named.as_str()), (climber, how));
@@ -243,7 +241,7 @@ fn restart(own: bool) {
     let landed = b.runner.controller.body(climber).unwrap().pose;
     assert!(matches!(landed.support, Support::Surface { .. }));
     assert!(
-        on_after(&b, ground, landed.position),
+        !own || on_after(&b, ground, landed.position),
         "on the ground: {landed:?}"
     );
     for (n, body) in [(1, climber), (2, other)] {
@@ -502,6 +500,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
                     sitter,
                     (bench, Some(1)),
                     Some(second),
+                    None,
                     sim::controller::Stance::Sit,
                     0,
                 )
@@ -901,10 +900,10 @@ fn a_restart_names_a_body_lifted_onto_its_corrected_ground() {
     }
 }
 
-/// Two bodies the log had at one point where neither may stand: each is placed at a legal point, never on the
-/// other (at least a body's width apart), each named and told, and both walks are done.
+/// Two bodies the log had at one point where neither may stand: neither is moved to resolve the overlap (#7129), each
+/// is named and told where it stands (`resume-overlap`), and both walks are done.
 #[test]
-fn a_restart_places_two_bodies_logged_at_one_spot_apart_and_both_walk() {
+fn a_restart_leaves_two_bodies_logged_at_one_spot_where_they_were_and_both_walk() {
     let (town, ground) = town();
     let frame = Frame {
         node: ground,
@@ -938,17 +937,14 @@ fn a_restart_places_two_bodies_logged_at_one_spot_apart_and_both_walk() {
     b.add_body_at(humanoid(), c0, &placed)
         .expect("the second starts");
     b.begin(0);
-    assert_eq!(b.resumed, vec![(a, "resume-placed"), (c, "resume-placed")]);
-    let (pa, pc) = (
-        b.runner.controller.body(a).unwrap().pose.position,
-        b.runner.controller.body(c).unwrap().pose.position,
+    assert_eq!(
+        b.resumed,
+        vec![(a, "resume-overlap"), (c, "resume-overlap")]
     );
-    assert!(
-        on_after(&b, ground, pa) && on_after(&b, ground, pc),
-        "{pa:?} {pc:?}"
-    );
-    let d = ((pa.x - pc.x).pow(2) + (pa.z - pc.z).pow(2)).isqrt();
-    assert!(d >= 560_000, "a body's width apart: {d} µm");
+    for body in [a, c] {
+        let p = b.runner.controller.body(body).unwrap().pose.position;
+        assert_eq!((p.x, p.z), (off.x, off.z), "left where the log had it");
+    }
     b.step(TICK);
     assert_eq!(restarted(&mut b).len(), 2, "each told");
     let mut now = TICK;
@@ -959,10 +955,10 @@ fn a_restart_places_two_bodies_logged_at_one_spot_apart_and_both_walk() {
     }
 }
 
-/// #6376 A4: two medium bodies the log had at one point where neither may stand are placed both their radii apart
-/// (780 mm; two standard bodies' 560 mm put one inside the other), each named, and both walks are done.
+/// #6376 A4, #7129: two medium bodies the log had at one point where neither may stand are left there, each named
+/// (`resume-overlap`), and both walks are done.
 #[test]
-fn a_restart_places_two_medium_bodies_logged_at_one_spot_both_radii_apart_and_both_walk() {
+fn a_restart_leaves_two_medium_bodies_logged_at_one_spot_where_they_were_and_both_walk() {
     let (mut town, ground) = town();
     town.prepare_classes([Size::Medium]).unwrap();
     let medium = Build {
@@ -1006,18 +1002,14 @@ fn a_restart_places_two_medium_bodies_logged_at_one_spot_both_radii_apart_and_bo
     b.add_body_at_built(humanoid(), c0, &placed, medium)
         .expect("the second starts");
     b.begin(0);
-    assert_eq!(b.resumed, vec![(a, "resume-placed"), (c, "resume-placed")]);
-    let (pa, pc) = (
-        b.runner.controller.body(a).unwrap().pose.position,
-        b.runner.controller.body(c).unwrap().pose.position,
+    assert_eq!(
+        b.resumed,
+        vec![(a, "resume-overlap"), (c, "resume-overlap")]
     );
-    assert!(
-        on_medium(&b.town, pa) && on_medium(&b.town, pc),
-        "{pa:?} {pc:?}"
-    );
-    let d = ((pa.x - pc.x).pow(2) + (pa.z - pc.z).pow(2)).isqrt();
-    println!("#6376 A4: two medium bodies placed {d} µm apart");
-    assert!(d >= 780_000, "both medium radii apart: {d} µm");
+    for body in [a, c] {
+        let p = b.runner.controller.body(body).unwrap().pose.position;
+        assert_eq!((p.x, p.z), (off.x, off.z), "left where the log had it");
+    }
     b.step(TICK);
     assert_eq!(restarted(&mut b).len(), 2, "each told");
     let mut now = TICK;
@@ -1061,7 +1053,7 @@ fn a_restart_with_a_seat_gone_stands_the_body_says_so_and_it_walks() {
     b.add_body_at(humanoid(), added, &placed)
         .expect("it starts");
     b.begin(0);
-    let refused = b.seat_placed(&placed, 0);
+    let refused = b.seat_placed(&placed, &Default::default(), 0);
     assert_eq!(refused.len(), 1, "its seat is gone: {refused:?}");
     assert_eq!(b.resumed, vec![(body, "resume-stood")]);
     let p = b.runner.controller.body(body).unwrap().pose;
@@ -1110,11 +1102,11 @@ const BENCH_AND_TABLE: &str = r#"{
 }"#;
 
 /// First-day tester, round 2: a body the log had standing where the ground under a bench's seats or a table's top is
-/// now cut (in the bench's middle, under the table) is never left there at a restart. The bench's body climbs out
+/// now cut (in the bench's middle, under the table) is never stuck there after a restart. The bench's body climbs out
 /// over the bench's own boxes (its footprint, which holds the box under its seats); the table's, under a thing with no
-/// seat, is placed at its floor's nearest legal point (`resume-placed`). Both then stand where they may, and walk.
+/// seat, is not moved to resolve the overlap (#7129): it stays, named (`resume-overlap`). Both then walk.
 #[test]
-fn a_restart_places_bodies_logged_under_a_bench_or_a_table_where_they_may_stand_and_they_walk() {
+fn a_restart_leaves_no_body_under_a_bench_or_a_table_stuck_and_they_walk() {
     let (town, nodes) = town_of(BENCH_AND_TABLE);
     let ground = nodes["ground"];
     let bench = nodes["e_bench"];
@@ -1516,13 +1508,19 @@ fn restart_under(town: Town, ground: Id, bench: Id) {
     );
     assert_eq!(
         how(c).as_deref(),
-        Some("resume-placed"),
-        "placed beside the table"
+        Some("resume-overlap"),
+        "left under the table, named"
+    );
+    let under = b.runner.controller.body(c).unwrap().pose.position;
+    assert_eq!(
+        (under.x, under.z),
+        (in_table.x, in_table.z),
+        "never moved there"
     );
     for (n, body) in [(1, a), (2, c)] {
         let p = b.runner.controller.body(body).unwrap().pose.position;
         assert!(
-            on_after(&b, ground, p),
+            body == c || on_after(&b, ground, p),
             "body {n} stands where it may: {p:?}"
         );
         let (r, moved) = walk_east(&mut b, ground, body, id(100 + n), &mut now);

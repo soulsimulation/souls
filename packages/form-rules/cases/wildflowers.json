@@ -1,0 +1,151 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:wildflowers (#7264): a meadow whose blooms are picked one at a time, a cut flower into a free hand; picked over, it grows back ten minutes after the last pick.",
+ "cases": [
+  {
+   "name": "pick_every_need_met",
+   "act": {
+    "this": "m1",
+    "form": "pick"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:wildflowers"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "pick_when_picked_over",
+   "act": {
+    "this": "m1",
+    "form": "pick"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:wildflowers",
+      "fields": {
+       "blooms": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "blooms",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": null,
+    "says": "picked_over"
+   }
+  },
+  {
+   "name": "pick_hands_full",
+   "act": {
+    "this": "m1",
+    "form": "pick"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:wildflowers"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:cut_flower"
+     },
+     "x2": {
+      "kind": "eden:cut_flower"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 1,
+    "detail": {},
+    "fix": {
+     "step": "put"
+    }
+   }
+  },
+  {
+   "name": "regrow_when_its_time_comes",
+   "act": {
+    "this": "m1",
+    "form": "regrow"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:wildflowers",
+      "fields": {
+       "blooms": 2
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  }
+ ]
+}

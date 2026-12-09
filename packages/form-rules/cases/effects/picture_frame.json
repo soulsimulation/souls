@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:picture_frame (#7202): a Soul with a hand free straightens a picture that hangs askew, or nudges a straight one askew; each refused the other way names the other. The same rule would straighten a crooked rug (floors).",
+ "cases": [
+  {
+   "name": "nudge_then_straighten",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "p1": {
+      "kind": "eden:picture_frame"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "nudge"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "askew",
+        "n": 31,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:knocked_askew",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "straighten"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "askew",
+        "n": 31,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:straightened",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "p1": {
+     "kind": "eden:picture_frame",
+     "fields": {
+      "askew": 0
+     }
+    }
+   }
+  }
+ ]
+}

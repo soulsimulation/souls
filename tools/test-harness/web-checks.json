@@ -17,25 +17,10 @@
     "world-regional-failure-isolation.cpu.mjs"
   ],
   "browser": [
-    "boot-failure.browser.mjs"
+    "boot-failure.browser.mjs",
+    "dialogue-dock.browser.mjs",
+    "public-soul-record.browser.mjs",
+    "world-navigation.browser.mjs"
   ],
-  "unrun": {
-    "account-freshness.browser.mjs": "#6560",
-    "camera-chip-flight.browser.mjs": "#6560",
-    "camera-controls.browser.mjs": "#6560",
-    "dialogue-dock.browser.mjs": "#6560",
-    "edge-landing.fake0.mjs": "#6560",
-    "first-user.fake0.mjs": "#6560",
-    "first-visit-help.browser.mjs": "#6560",
-    "graphics-loss.browser.mjs": "#6560",
-    "human-frame.browser.mjs": "#6560",
-    "humanoid-lab.browser.mjs": "#6560",
-    "humanoid-sizes.browser.mjs": "#6560",
-    "light-authoring.browser.mjs": "#6560",
-    "public-soul-record.browser.mjs": "#6560",
-    "request-diagnostics.browser.mjs": "#6560",
-    "soulfocus-transient.browser.mjs": "#6560",
-    "viewer-frame.browser.mjs": "#6560",
-    "world-navigation.browser.mjs": "#6560"
-  }
+  "unrun": {}
 }

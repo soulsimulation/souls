@@ -1,0 +1,127 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:display_case (#6631): a held thing put on the shelf, and another Soul takes it off.",
+  "cases": [
+    {
+      "name": "display_case_put_on_then_take_off",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:display_case"
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "x1": {
+            "kind": "eden:tomato"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "put_on",
+            "args": {
+              "thing": "x1",
+              "place": "shelf_1"
+            }
+          },
+          "receipt": "rdisplay_case1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "x1",
+                "to": {
+                  "node": "t1",
+                  "slot": "shelf_1"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:displayed",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "take_off",
+            "args": {
+              "thing": "x1"
+            }
+          },
+          "actor": "b2",
+          "receipt": "rdisplay_case2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "x1",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken_off",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:display_case",
+          "slots": {
+            "shelf_1": []
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "b2": {
+          "hands": {
+            "left": "x1",
+            "right": null
+          }
+        }
+      }
+    }
+  ]
+}

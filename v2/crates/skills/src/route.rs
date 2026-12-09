@@ -108,6 +108,11 @@ pub const HOLD: u32 = 10;
 /// A walker held this near its goal, µm, by a body at rest nearer the goal has arrived: the crowd there is as
 /// near as it gets (#4215).
 pub const CROWDED: i64 = 3_000_000;
+
+/// How far from its goal a walk is held at most when a body at rest stands on that goal, µm: the guard keeps it two
+/// rooms and slack off that body, and a room more for the tick it is held in. A walk may always end short this near
+/// ([`Route::short_within`] is never less), or one whose goal is taken could never end (#7261).
+pub const BESIDE: i64 = 3 * ROOM + SLACK;
 /// A walk to its own granted spot (N9) held near it this many ticks in all, its spot not taken, ends as near as the
 /// crowd allows: past a way round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4).
 pub const CROWD_TICKS: u32 = DETOUR_AFTER + DETOUR_TICKS;
@@ -207,6 +212,12 @@ pub struct Route {
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
+    /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
+    /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
+    /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
+    /// held: a way round, the world's make-way and a stall's end by name come first. Never less than [`BESIDE`]: a
+    /// body at rest on the goal holds the walk that far off, and the step after it judges its own reach from there.
+    pub short_within: i64,
 }
 
 impl Route {
@@ -239,6 +250,7 @@ impl Route {
             landed: None,
             crowd: 0,
             arrive: AT_GOAL,
+            short_within: CROWDED,
         }
     }
 
@@ -924,7 +936,7 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) {
+        if last && !in_mouth && gap <= self.short_within.max(BESIDE) && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).

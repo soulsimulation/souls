@@ -1,0 +1,282 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:dresser put_away (#7234): a Soul holding a garment puts it away in an open drawer, and the drawers' count grows; a shut chest, full drawers or an empty hand refuses. The other side of a stock's take, as a log is stacked on a firewood stack (garden).",
+ "cases": [
+  {
+   "name": "put_away_every_need_met",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_away_shut",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "shut"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs"
+   }
+  },
+  {
+   "name": "put_away_full",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top",
+       "garments": 12
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "field_differs"
+   }
+  },
+  {
+   "name": "put_away_not_held",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 2,
+    "reason": "not_held"
+   }
+  },
+  {
+   "name": "put_away_holds_no_garment",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 3,
+    "reason": "not_holding_kind"
+   }
+  },
+  {
+   "name": "put_away_holds_another_kind",
+   "act": {
+    "this": "d1",
+    "form": "put_away",
+    "args": {
+     "garment": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:dresser",
+      "fields": {
+       "open": "top"
+      },
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "y1"
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     },
+     "y1": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  }
+ ]
+}

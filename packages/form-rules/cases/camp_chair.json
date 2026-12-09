@@ -1,0 +1,86 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:camp_chair (#7202): a Soul sits on its one seat while it is free, as on a stool (seating); a taken seat refuses.",
+ "cases": [
+  {
+   "name": "sit_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "seat"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:camp_chair",
+      "slots": {
+       "seat": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "sit_when_taken",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "seat"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:camp_chair",
+      "slots": {
+       "seat": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "slot_taken"
+   }
+  }
+ ]
+}

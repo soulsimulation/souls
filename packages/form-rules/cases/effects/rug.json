@@ -1,0 +1,97 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:rug (#7234): a Soul with a hand free straightens a rug that lies askew by tugging its edge, or nudges a straight one askew; a rolled rug is unrolled first. The same rule as a picture frame's straighten (signage).",
+ "cases": [
+  {
+   "name": "nudge_then_straighten",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "g1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "g1": {
+      "kind": "eden:rug"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "g1",
+      "form": "nudge"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "g1",
+        "field": "askew",
+        "n": 29,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:knocked_askew",
+        "node": "g1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "g1",
+      "form": "straighten"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "g1",
+        "field": "askew",
+        "n": 29,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:straightened",
+        "node": "g1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "g1": {
+     "kind": "eden:rug",
+     "fields": {
+      "askew": 0
+     }
+    }
+   }
+  }
+ ]
+}

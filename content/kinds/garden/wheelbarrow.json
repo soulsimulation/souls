@@ -1,90 +1,301 @@
 {
-  "format": "souls-entry/1",
-  "kind": "eden:wheelbarrow",
-  "owner": "thing",
-  "points": {
-    "handle_left": {
-      "role": "grip",
-      "at_mm": [
-        -220,
-        550,
-        -700
-      ]
-    },
-    "handle_right": {
-      "role": "grip",
-      "at_mm": [
-        220,
-        550,
-        -700
-      ]
-    },
-    "behind": {
-      "role": "stand",
-      "at_mm": [
-        0,
-        0,
-        -1100
-      ]
-    }
+ "format": "souls-entry/1",
+ "kind": "eden:wheelbarrow",
+ "owner": "thing",
+ "points": {
+  "handle_left": {
+   "role": "grip",
+   "at_mm": [
+    -220,
+    550,
+    -700
+   ]
   },
-  "slots": {
-    "tub": {
-      "admits": "thing",
-      "most": 4,
-      "at_mm": [
-        0,
-        450,
-        50
-      ],
-      "fits_mm": [
-        500,
-        400,
-        700
-      ]
-    }
+  "handle_right": {
+   "role": "grip",
+   "at_mm": [
+    220,
+    550,
+    -700
+   ]
   },
-  "geometry": {
-    "bounds_mm": [
-      800,
-      680,
-      1546
-    ]
+  "behind": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    -1100
+   ]
   },
-  "motion": {
-    "how": "wheeled"
-  },
-  "loose": {
-    "ever": true
-  },
-  "looks": {
-    "model": "look:wheelbarrow",
-    "shape": {"round":15,"shapes":[{"kind":"lathe","at":[0,380,50],"profile":[[0,0],[260,0],[400,300],[360,300]],"segments":8,"tint":"tub","scale":[1000,1000,1300]},{"kind":"cyl","at":[0,180,620],"r":180,"h":70,"segments":10,"tint":"tyre","roll":90000},{"kind":"box","at":[-220,450,-100],"size":[40,40,1300],"round":0,"tint":"handle","pitch":8594},{"kind":"box","at":[220,450,-100],"size":[40,40,1300],"round":0,"tint":"handle","pitch":8594},{"kind":"box","at":[-220,180,-350],"size":[40,300,40],"round":0,"tint":"tyre"},{"kind":"box","at":[220,180,-350],"size":[40,300,40],"round":0,"tint":"tyre"}],"palette":{"tub":"#4f7d8a","tyre":"#262626","handle":"#6b4a2f"},"tags":["prop","street","wheelbarrow","garden","tools","farm"]}
-  },
-  "text": {
-    "card": "A garden wheelbarrow with a steel tub: load it and wheel it along.",
-    "garden": "garden",
-    "barrow": "barrow",
-    "cart": "cart",
-    "left_handle": "left handle",
-    "right_handle": "right handle"
-  },
-  "card": {
-    "text": "card",
-    "category": "garden",
-    "synonyms": [
-      "barrow",
-      "cart"
-    ],
-    "parts": [
-      {
-        "name": "left_handle",
-        "at": "handle_left"
-      },
-      {
-        "name": "right_handle",
-        "at": "handle_right"
-      }
-    ]
+  "side": {
+   "role": "stand",
+   "at_mm": [
+    650,
+    0,
+    50
+   ],
+   "yaw_mdeg": 270000
   }
+ },
+ "slots": {
+  "tub": {
+   "admits": "thing",
+   "most": 4,
+   "at_mm": [
+    0,
+    450,
+    50
+   ],
+   "fits_mm": [
+    500,
+    400,
+    700
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   800,
+   680,
+   1546
+  ]
+ },
+ "forms": {
+  "load": {
+   "who": "anyone",
+   "starts": "act",
+   "takes": {
+    "load": {
+     "type": "thing"
+    }
+   },
+   "needs": [
+    {
+     "need": "held_by_actor",
+     "thing": {
+      "arg": "load"
+     }
+    },
+    {
+     "need": "slot_free",
+     "slot": "tub"
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "side"
+    }
+   ],
+   "effects": [
+    {
+     "change": "reparent",
+     "what": {
+      "arg": "load"
+     },
+     "into": "tub",
+     "event": "loaded"
+    }
+   ]
+  },
+  "unload": {
+   "who": "anyone",
+   "starts": "act",
+   "takes": {
+    "load": {
+     "type": "thing",
+     "select": {
+      "of": "things",
+      "in": "this",
+      "anchor": "me",
+      "order": "nearest",
+      "rank": 1
+     }
+    }
+   },
+   "needs": [
+    {
+     "need": "hand",
+     "free": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "side"
+    }
+   ],
+   "effects": [
+    {
+     "change": "reparent",
+     "what": {
+      "arg": "load"
+     },
+     "into": "actor_hand",
+     "event": "unloaded"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "wheeled"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "model": "look:wheelbarrow",
+  "shape": {
+   "round": 15,
+   "shapes": [
+    {
+     "kind": "lathe",
+     "at": [
+      0,
+      380,
+      50
+     ],
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       260,
+       0
+      ],
+      [
+       400,
+       300
+      ],
+      [
+       360,
+       300
+      ]
+     ],
+     "segments": 8,
+     "tint": "tub",
+     "scale": [
+      1000,
+      1000,
+      1300
+     ]
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      180,
+      620
+     ],
+     "r": 180,
+     "h": 70,
+     "segments": 10,
+     "tint": "tyre",
+     "roll": 90000
+    },
+    {
+     "kind": "box",
+     "at": [
+      -220,
+      450,
+      -100
+     ],
+     "size": [
+      40,
+      40,
+      1300
+     ],
+     "round": 0,
+     "tint": "handle",
+     "pitch": 8594
+    },
+    {
+     "kind": "box",
+     "at": [
+      220,
+      450,
+      -100
+     ],
+     "size": [
+      40,
+      40,
+      1300
+     ],
+     "round": 0,
+     "tint": "handle",
+     "pitch": 8594
+    },
+    {
+     "kind": "box",
+     "at": [
+      -220,
+      180,
+      -350
+     ],
+     "size": [
+      40,
+      300,
+      40
+     ],
+     "round": 0,
+     "tint": "tyre"
+    },
+    {
+     "kind": "box",
+     "at": [
+      220,
+      180,
+      -350
+     ],
+     "size": [
+      40,
+      300,
+      40
+     ],
+     "round": 0,
+     "tint": "tyre"
+    }
+   ],
+   "palette": {
+    "tub": "#4f7d8a",
+    "tyre": "#262626",
+    "handle": "#6b4a2f"
+   },
+   "tags": [
+    "prop",
+    "street",
+    "wheelbarrow",
+    "garden",
+    "tools",
+    "farm"
+   ]
+  }
+ },
+ "text": {
+  "card": "A garden wheelbarrow with a steel tub: load it, wheel it along, unload it.",
+  "garden": "garden",
+  "barrow": "barrow",
+  "cart": "cart",
+  "left_handle": "left handle",
+  "right_handle": "right handle"
+ },
+ "card": {
+  "text": "card",
+  "category": "garden",
+  "synonyms": [
+   "barrow",
+   "cart"
+  ],
+  "parts": [
+   {
+    "name": "left_handle",
+    "at": "handle_left"
+   },
+   {
+    "name": "right_handle",
+    "at": "handle_right"
+   }
+  ]
+ }
 }

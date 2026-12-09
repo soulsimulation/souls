@@ -180,6 +180,7 @@
         }
       ]
     },
+    "hang_coat": {"who": "anyone", "starts": "act", "takes": {"garment": {"type": "thing"}}, "needs": [{"need": "state", "field": "open", "is": true, "says": "open_the_doors"}, {"need": "held_by_actor", "thing": {"arg": "garment"}}, {"need": "hand", "holds": "eden:garment"}, {"need": "slot_free", "slot": "rail"}], "steps": [{"step": "walk_to", "point": "stand"}, {"step": "move", "move": "slide", "at": "doors"}], "effects": [{"change": "reparent", "what": {"arg": "garment"}, "into": "rail", "event": "hung_up"}]},
     "restock": {
       "who": "world",
       "starts": "timer",
@@ -253,6 +254,7 @@
     "storage": "storage",
     "closet": "closet",
     "armoire": "armoire",
+    "open_the_doors": "Open the wardrobe's doors first.",
     "howto_dress": "Open the doors, take a garment with a hand free, then close the doors.",
     "hanging_rail": "hanging rail",
     "clothes_rail": "clothes rail",
