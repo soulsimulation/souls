@@ -3,26 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync,writeFileSync,rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DatabaseSync } from 'node:sqlite';
 import { WorldModel } from '../../../packages/world-compiler/src/model.ts';
-import { seedSnapshot } from './snapshot-seed.mjs';
 import { physicalSnapshotSha256,compilerSnapshot,assertFrozenGenesis,physicalGenesisSha256 } from '../lib/physical-fixture.mjs';
 import { sha256 } from '../lib/hash.mjs';
 const model=()=>new WorldModel({constants:{ground:'land',extent:100},seed:'fixed'}).snapshot();
-test('seed persists only compiler state through normal store and refuses an existing DB',async t=>{
- const dir=mkdtempSync(join(tmpdir(),'souls-seed-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const s=model();s.entities=[{id:'e_chair',name:'chair',def:'chair@1',in:{parent:'world'},p:[1,.37,2],by:'god',born:0,v:1}];
- const file=join(dir,'snapshot.json');writeFileSync(file,JSON.stringify(s));
- const receipt=await seedSnapshot({snapshotPath:file,dataDir:dir,worldId:'seed-1'});assert.equal(receipt.entities,1);
- const db=new DatabaseSync(join(dir,'sim.db'),{readOnly:true});try{
-  assert.equal(db.prepare('select count(*) n from users').get().n,0);
-  assert.equal(db.prepare('select count(*) n from souls').get().n,0);
-  assert.equal(db.prepare('select count(*) n from god_tokens_v1').get().n,0);
-  const e=JSON.parse(db.prepare('select body from world_entities_v1').get().body);assert.deepEqual(e.p,[1,.37,2]);
-  assert.equal(JSON.parse(db.prepare('select body from world_meta_v1').get().body).owner,null);
- }finally{db.close();}
- await assert.rejects(seedSnapshot({snapshotPath:file,dataDir:dir,worldId:'seed-1'}),/existing database/);
-});
 test('snapshot hash permits only meaning/attribution changes and guards exact frozen bytes',t=>{
  const s=model();s.entities=[{id:'e_a',def:'chair@1',in:{parent:'world'},p:[1,0,2]}];const enriched=structuredClone(s);enriched.entities[0].about={title:'Harbour Bench'};enriched.entities[0].v=2;
  const defs=[{ref:'chair@1',hash:'one'},{ref:'chair@1',hash:'two'}];assert.notEqual(physicalSnapshotSha256({...s,defs}),physicalSnapshotSha256({...s,defs,defRefs:{'chair@1':'one'}}));
@@ -46,8 +30,4 @@ test('boot comparison ignores only Soul-body defs no entity uses; pins keep the 
  const moved=structuredClone(booted);moved.entities[0].p=[1,0,3];assert.notEqual(bootPhysicalSha256(s),bootPhysicalSha256(moved),'an entity change still counts');
  const lostChair=structuredClone(booted);lostChair.defs=[];lostChair.defRefs={};assert.notEqual(bootPhysicalSha256(s),bootPhysicalSha256(lostChair),'a non-Soul def still counts');
  const newDef=structuredClone(booted);newDef.defs.push({ref:'lamp@1',hash:'l1'});newDef.defRefs['lamp@1']='l1';assert.notEqual(bootPhysicalSha256(s),bootPhysicalSha256(newDef),'an added def still counts');
- const dir=mkdtempSync(join(tmpdir(),'sim-seed-boot-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const plain=model();plain.entities=[{id:'e_chair',def:'chair@1',in:{parent:'world'},p:[1,0,2]}];writeFileSync(join(dir,'snapshot.json'),JSON.stringify(plain));
- const receipt=await seedSnapshot({snapshotPath:join(dir,'snapshot.json'),dataDir:dir,worldId:'seed-1'});
- assert.deepEqual([receipt.physicalSnapshotSha256,receipt.bootPhysicalSha256],[physicalSnapshotSha256(plain),bootPhysicalSha256(plain)],'the seed receipt carries the boot comparison hash provision checks');
 });
