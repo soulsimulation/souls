@@ -6796,8 +6796,61 @@ struct StandCrew {
     slots: BTreeMap<String, u64>,
 }
 
-fn stand_crew(tag: &str) -> StandCrew {
-    stand_crew_in(tag, 2, None)
+/// A post 20 mm square and 1 m high, a kind of this test's own (not a rack's): what holds a crew's back up (#7128).
+const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+  "geometry": {"bounds_mm": [20, 1000, 20], "solids_mm": [[0, 0, 10, 10, 0, 0, 1000]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// #7128: [`stand_crew_in`] with a post ([`POST`]) in the back's way east: just west of frame A's west column, so the
+/// frame never comes to it, and 0.12 m to the frame's outer side, clear of the frame as it is lifted. North of the
+/// back's line is frame B's column. A take is on the walkers' map now, so frame A's old place no longer holds the back
+/// up (before, its stale box did, named as the stand); the post does. The crew and the post.
+fn stand_crew_held(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> (StandCrew, Id) {
+    let mut post = None;
+    let c = stand_crew_by(
+        tag,
+        souls,
+        bay_at,
+        &|d| std::fs::write(d.join("yard_post.json"), POST).unwrap(),
+        &mut |edit, y| {
+            post = Some(
+                edit(vec![on_ground(
+                    y.w,
+                    y.rules,
+                    "yard:post",
+                    (47_380_000, -24_270_000),
+                )])[&1],
+            );
+            None
+        },
+    );
+    (c, post.unwrap())
+}
+
+/// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
+fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
 }
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
@@ -7050,7 +7103,10 @@ impl StandCrew {
 /// back within 0.3 m of its span from the end of the step aside on.
 #[test]
 fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
-    let mut c = stand_crew("e311st");
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand: a take
+    // is on the walkers' map now, so that place no longer holds anyone up. The refusal still names the stand: frame B's
+    // column in it is in the box ahead of the back that `in_the_way` reads, and the stand is the first thing found there.
+    let (mut c, _) = stand_crew_held("e311st", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
@@ -7128,7 +7184,9 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
 /// says the back (field 4), how far (5) and the stand (6).
 #[test]
 fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
-    let mut c = stand_crew("e311ap");
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand, which a
+    // take now clears from the walkers' map. The refusal and the set-down (field 6) still name the stand, as above.
+    let (mut c, _) = stand_crew_held("e311ap", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let mut ends = Vec::new();
