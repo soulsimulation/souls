@@ -2171,15 +2171,15 @@ fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
 /// from a second chair's stand point to its seat, so a body standing there would refuse a sit into it (P4e R1); the
 /// riser lands a landing room or more off that line instead.
 #[test]
-fn a_rise_lands_clear_of_the_next_seats_way() {
+fn a_rise_lands_clear_of_the_next_places_way() {
     let mut w = world(chair());
     let b = w.bodies[0];
     let next = w.mint.mint().expect("id");
-    let seat = Vec3::new(300_000, chair().height, 0);
+    let sit_at = Vec3::new(300_000, chair().height, 0);
     w.slots
         .add(PlaceAt {
             thing: next,
-            point: seat,
+            point: sit_at,
             place: chair(),
             facing: Quat::IDENTITY,
             floor: fixture(1),
@@ -2187,14 +2187,14 @@ fn a_rise_lands_clear_of_the_next_seats_way() {
             turns: Vec::new(),
         })
         .expect("a place");
-    let way = (w.slots.place(next).unwrap().stand().unwrap(), seat);
+    let way = (w.slots.place(next).unwrap().stand().unwrap(), sit_at);
     assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
     run_near(&mut w, i64::MAX);
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
     assert!(
         w.slots.climbs().into_iter().all(|cl| cl.body != b),
-        "it rises beside its seat, never climbs out for the way"
+        "it rises beside its place, never climbs out for the way"
     );
     let p = landing(&mut w, b);
     // The line runs along z at the second chair's x, from its seat (z 0) to its stand point (z 300 mm).
@@ -2208,7 +2208,7 @@ fn a_rise_lands_clear_of_the_next_seats_way() {
     };
     assert!(
         off >= crate::controller::LANDING_ROOM,
-        "lands {off} µm from the next seat's way, at {p:?}"
+        "lands {off} µm from the next place's way, at {p:?}"
     );
 }
 

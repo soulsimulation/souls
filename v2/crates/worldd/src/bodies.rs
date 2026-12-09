@@ -112,6 +112,9 @@ struct StepBack {
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
 pub const STOPPED_SHORT_MM: u64 = 400;
+/// #7115: how near a point another body holds a walker the never-stuck ladder gave up on must stand for its walk to be
+/// done as near as the crowd allows, mm: beside that body, within a pace and a body's room of the point.
+const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
 /// spot tables (`sim::spots::PITCH`).
@@ -1866,7 +1869,8 @@ impl Bodies {
         // Where that is no place to stand or the walker's walk cannot reach it (a sea, a ridge), from the point stood back [`select::GAP`] outside its edge (a wide line's side) it steps back
         // toward the walker a metre at a time to the first point a body may stand on that the walker's walk may reach
         // (`View::stand_reached`, no route search): the nearest walkable point at its edge on the walker's way there.
-        // A walker already within it, or with no such point nearer it, is there.
+        // A walker already within it on its ground, or with no such point nearer it, is there. One within it on a floor
+        // (a building or a deck standing on it) walks out onto its ground ([`ground_within`], #7123).
         if let Some((half, area)) = place_half_width(tree, node)
             && let Some((frame, at)) = self.pose(body)
             && let Some(ground) = tree
@@ -1877,8 +1881,15 @@ impl Bodies {
             let here = select::point_in(tree, frame, at, ground)?;
             let gap = select::gap(tree, node, ground, here)?;
             if gap <= half {
+                if frame != ground
+                    && let Some(p) =
+                        ground_within(&mut self.town, body, node, ground, here, half, (frame, at))?
+                {
+                    return Ok(Target::new(ground, p));
+                }
                 return Ok(Target::new(frame, at));
             }
+            let tree = &self.town.tree;
             let (edge, middle) = select::nearest_in(tree, node, ground, here)?;
             let (dx, dz) = (here.x - edge.x, here.z - edge.z);
             let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
@@ -2648,7 +2659,7 @@ impl Bodies {
                 .map(|(b, (id, _))| (*b, *id))
                 .collect();
             for (body, id) in walks {
-                let how = match self.runner.ended.get(&body) {
+                let mut how = match self.runner.ended.get(&body) {
                     Some((_, Progress::Done)) => {
                         // As near as the crowd allows (A2-4): named in the walk's `done`, then taken off the body.
                         if self
@@ -2672,6 +2683,33 @@ impl Bodies {
                     None if self.runner.running(body) => continue,
                     None => Err("claim-taken".to_owned()),
                 };
+                // #7115: a walk to a point that the never-stuck ladder ends `goal-unreachable` while another body holds
+                // that point ([`Self::taken_by`]: at rest there, or granted a place there), the walker held beside it
+                // ([`HELD_BESIDE_MM`]) on ground from which its walk may reach where that body stands
+                // (`View::stand_reached`, as #5619's crowd below asks of the point; the point itself may be no ground
+                // to stand on, by a counter), is done as near as the crowd allows (A2-4), at once: the way on is the other
+                // body, so it is not sent again. The point as its goal reads it: on the level the walk went to (a raised
+                // floor's, #5596).
+                let mut held = false;
+                if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && let Some(&(t, Some(p))) = self.walked_to.get(&id)
+                    && let Ok(to) = self.goal(body, t, Some(p))
+                    && let Some(holder) = self.taken_by(body, to.node, to.point())
+                    && self
+                        .gap_to(body, to.node, to.point())
+                        .is_some_and(|mm| mm <= HELD_BESIDE_MM)
+                    && let Some(from) = self.pose(body)
+                    && let Some((on, there)) = self.pose(holder)
+                    && on == to.node
+                    && self
+                        .town
+                        .view_for(body)
+                        .is_ok_and(|v| v.stand_reached(on, there, from).is_some())
+                {
+                    self.short.insert(id);
+                    held = true;
+                    how = Ok(());
+                }
                 if let Err(name) = &how
                     && let Some(said) = self.no_spot_said(id, body, name)
                 {
@@ -2706,7 +2744,11 @@ impl Bodies {
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Some(mm) = self.gap_to(body, t, p).filter(|mm| *mm > STOPPED_SHORT_MM)
                 {
-                    let n = self.walked_again.get(&id).copied().unwrap_or(0);
+                    let n = if held {
+                        WALK_AGAIN
+                    } else {
+                        self.walked_again.get(&id).copied().unwrap_or(0)
+                    };
                     // Sent again half a second after it stopped, so bodies in its way have time to move off.
                     let since = self
                         .runner
@@ -3933,6 +3975,56 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
 /// to; the west river's stone bridge, 200 m along the river from a walker by the fishing hamlet, is not where a walk to
 /// the river ends.
 const INNER_REACH: i64 = 20_000_000;
+
+/// How far round a walker on a floor within a place [`ground_within`] looks for the place's ground, µm: across the
+/// largest building's floor to its walls.
+const OFF_FLOOR: i64 = 30_000_000;
+
+/// #7123: where a walker on a floor within place `node` (a building or a deck standing on the place's ground `ground`)
+/// steps onto that ground: of the points on rings [`sim::spots::PITCH`] apart round `here` (µm, the ground's frame), out
+/// to [`OFF_FLOOR`], the first, ring by ring, within `half` of the place where a body may stand that the walk from
+/// `from` may reach (`View::stand_reached`, map lookups only, no route search). `None` with none: the walker is there
+/// where it stands, as before.
+fn ground_within(
+    town: &mut Town,
+    body: Id,
+    node: Id,
+    ground: Id,
+    here: Vec3,
+    half: i64,
+    from: (Id, Vec3),
+) -> R<Option<Vec3>> {
+    let pitch = sim::spots::PITCH;
+    let within =
+        |town: &Town, p: Vec3| select::gap(&town.tree, node, ground, p).is_ok_and(|g| g <= half);
+    // Ring by ring: its points within the place (the tree's question), then the first where a body may stand that the
+    // walk may reach (the view's), the spot it snaps to still within the place.
+    for k in 1..=OFF_FLOOR / pitch {
+        let n = (6_283 * k / 1_000).max(6);
+        let ring: Vec<Vec3> = (0..n)
+            .filter_map(|j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                    .ok()?;
+                Some(Vec3::new(here.x + off.x, 0, here.z + off.z))
+            })
+            .filter(|p| within(town, *p))
+            .collect();
+        if ring.is_empty() {
+            continue;
+        }
+        let stood: Vec<Vec3> = {
+            let view = town.view_for(body)?;
+            ring.iter()
+                .filter_map(|p| view.stand_reached(ground, *p, from))
+                .collect()
+        };
+        if let Some(p) = stood.into_iter().find(|p| within(town, *p)) {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
 
 /// The area within area `node` (a child of `ground` too, [`place_half_width`]) whose middle the walker at `from` may
 /// stand on and reach, within [`INNER_REACH`] of `edge` (the point of `node`'s edge nearest the walker), nearest the
