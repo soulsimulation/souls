@@ -112,14 +112,19 @@ fn isqrt(n: i128) -> i128 {
     x
 }
 
-/// The offset `from` swung toward `to` about the origin by `k` of `of` (0 is `from`, `of` is `to`), keeping `from`'s
-/// length: each half of the swing is the two ends' weighted sum made that long again (at most a quarter turn, so the
+/// The offset `from` swung toward `to` about the origin by `k` of `of` (0 is `from`, `of` is `to`), its length going
+/// from `from`'s to `to`'s by the same share (kept, for a turn: #7181, a crew's ends going beyond their places as the
+/// leader walks): each half of the swing is the two ends' weighted sum made that long (at most a quarter turn, so the
 /// sum is never short), the half way their sum (or, for ends opposite, `from` turned a quarter). Integers only.
 pub fn swung(from: [i64; 2], to: [i64; 2], k: i64, of: i64) -> [i64; 2] {
     let (k, of) = (i128::from(k.clamp(0, of.max(1))), i128::from(of.max(1)));
     let f = [i128::from(from[0]), i128::from(from[1])];
     let t = [i128::from(to[0]), i128::from(to[1])];
-    let length = isqrt(f[0] * f[0] + f[1] * f[1]);
+    let (lf, lt) = (
+        isqrt(f[0] * f[0] + f[1] * f[1]),
+        isqrt(t[0] * t[0] + t[1] * t[1]),
+    );
+    let length = lf + (lt - lf) * k / of;
     let mut mid = [f[0] + t[0], f[1] + t[1]];
     if mid == [0, 0] {
         mid = [-f[1], f[0]];
