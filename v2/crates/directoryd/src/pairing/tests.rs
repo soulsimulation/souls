@@ -299,7 +299,7 @@ fn t7283_a_token_is_handed_again_only_to_its_secret_while_current_and_unused() {
         Poll::Refused("unknown-request".into(), None)
     );
     // Its own secret: the same token, as often as asked within the window; nothing new is minted or written.
-    for at in [T0 + 3, T0 + 10, T0 + AGAIN_WITHIN] {
+    for at in [T0 + 3, T0 + 10, T0 + 15] {
         assert_eq!(
             p.poll(&secret, at),
             Poll::Token {
@@ -369,7 +369,7 @@ fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_
     let p = app.pairing.as_ref().unwrap();
     let (secret, code) = ask(p, "studio laptop", None, false, now());
     let soul = p.approve("acct_owner", &code, now()).expect("approved");
-    // The daemon polls and stops waiting before the answer comes: it never reads it.
+    // The daemon polls and stops waiting before the answer comes: it never reads it, and lets the connection go.
     let body = json!({ "secret": secret }).to_string();
     let mut s = std::net::TcpStream::connect(&addr).unwrap();
     write!(
@@ -378,7 +378,6 @@ fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_
         body.len()
     )
     .unwrap();
-    drop(s);
     // The directory answered it all the same: the token is in the gateway's file.
     let handed = || {
         std::fs::read_to_string(&tokens)
@@ -390,6 +389,7 @@ fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(handed(), "the lost poll was answered");
+    drop(s);
     // Its next poll, past the interval, is handed the token the gateway admits.
     std::thread::sleep(std::time::Duration::from_millis(1100 * INTERVAL));
     let (status, got) = served(&addr, "/v1/pair/poll", None, &json!({ "secret": secret }));
