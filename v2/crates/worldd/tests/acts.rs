@@ -2100,28 +2100,53 @@ fn intent_bytes(
 
 /// #4187: a second form act from the Soul's own controller while its first run is open. Before this change it was
 /// refused `form-running` and the first ran on. Now it preempts: the first run is left (answered `left`, nothing
-/// taken) and the second starts at once and lands.
+/// taken) and the second starts at once and lands. In lockstep, the second take arriving at a fixed tick: the first
+/// take, of the vessel within the press's reach, starts its press at tick 1 and makes contact some six ticks in
+/// ([`i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end`]); the second arrives at tick 2, before that
+/// contact. Served on a clock, a slow runner let the contact come first and the vessel stayed in the hand (#7114).
 #[test]
 fn i4187_a_form_act_sent_during_an_open_form_run() {
-    let (run, mut a, _) = serve("i4187f");
-    a.send("test:take", Some(vessel()), BTreeMap::new());
-    a.started();
-    a.send("test:take", Some(near_can()), BTreeMap::new());
-    let mut answers = [a.answer_of(), a.answer_of()];
-    answers.sort_by_key(|(s, _)| *s);
-    println!("#4187: take then take answered {answers:?}");
+    let run = lockstep();
+    let (first, second) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let arrive = |tick, sequence, target, reply| {
+        let bytes = intent_bytes(w1(), sequence, "test:take", Some(target), BTreeMap::new());
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+    };
+    arrive(1, 1, vessel(), first.0);
+    arrive(SECOND_TAKE_AT, 2, near_can(), second.0);
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 400, done })
+        .unwrap();
+    ran.recv().unwrap();
+    // Each take's frames: how many progress answers (its run started), and its one final answer.
+    let final_of = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        let frames: Vec<_> = rx.try_iter().collect();
+        let (progress, ends): (Vec<_>, Vec<_>) = frames
+            .iter()
+            .partition(|f| answers::progress_of(f).is_some());
+        assert_eq!(ends.len(), 1, "one final answer");
+        (progress.len(), answer_in(ends[0]))
+    };
+    let (first, second) = (final_of(&first.1), final_of(&second.1));
+    println!("#4187: take then take answered {first:?} then {second:?}");
     let r = run.replay();
     println!(
         "#4187: vessel parent {:?}, can parent {:?}",
         parent(&r, vessel()),
         parent(&r, near_can())
     );
-    let [(1, first), (2, second)] = answers else {
-        panic!("{answers:?}")
-    };
-    assert_eq!(first, Err("left".to_owned()), "the first run is left");
+    assert_eq!(
+        first,
+        (1, (1, Err("left".to_owned()))),
+        "the first run started, and is left"
+    );
     assert!(
-        second.is_ok(),
+        matches!(second, (1, (2, Ok(_)))),
         "the Soul's own new act is accepted: {second:?}"
     );
     assert_eq!(
@@ -2134,8 +2159,11 @@ fn i4187_a_form_act_sent_during_an_open_form_run() {
         Some(w1()),
         "the can in the body's hand"
     );
-    run.stop();
+    run.world.stop();
 }
+
+/// The tick #4187's second take arrives at: in the first take's press, before its contact.
+const SECOND_TAKE_AT: i64 = 2;
 
 /// The take's answer and the walk's (their sequence, and the receipt's entries or the refusal's reason), where the
 /// vessel is and where the walker stands.
