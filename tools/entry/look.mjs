@@ -120,6 +120,16 @@ export function marksOf(entry) {
   return marks;
 }
 
+/** The command that installs the gallery's browser (Playwright's own Chromium, which a fresh checkout lacks). */
+export const INSTALL_BROWSER = 'pnpm --filter ./apps/web exec playwright install chromium';
+/** Why a gallery run failed, from all it printed: a missing browser is named with the command that installs it (#7244);
+ *  anything else is its last lines. */
+export function galleryTail(r) {
+  const all = `${r.stderr ?? ''}\n${r.stdout ?? ''}\n${r.error?.message ?? ''}`;
+  if (/Executable doesn't exist|playwright install/i.test(all)) return `the browser the gallery draws in is not installed: run \`${INSTALL_BROWSER}\`, then prove again`;
+  return (r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(-3).join(' | ');
+}
+
 /** Why a gallery run gave a kind no picture, or null when it captured one. A sheet with no frame on it is a failure,
  *  never a pass: the def carries a tag the gallery leaves out, or the gallery stopped before it captured anything. */
 export function noCaptures(def, {status, gallery, tail = ''}) {
@@ -170,7 +180,7 @@ export function look(target, {root: rootDir = 'content/kinds', out, kind, plan =
     // how many of the frames came out as different pictures (a state the picture ignores gives the same frame twice)
     result.distinct = new Set((gj?.captures ?? []).map(c => createHash('sha256').update(readFileSync(join(gdir, c.file))).digest('hex'))).size;
     result.errors = [...(gj?.errors ?? [])];
-    const tail = (r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(-3).join(' | ');
+    const tail = galleryTail(r);
     const none = noCaptures(def, {status: r.status, gallery: gj, tail});
     if (none) result.errors.push(none);
     else if (r.status !== 0) result.errors.push(`the gallery run failed (exit ${r.status}): ${tail}`);
@@ -412,7 +422,7 @@ export function lookBody(target, {root: rootDir = 'content/kinds', out, kind, fo
     result.sheet = join(dir, 'sheet.png');
     try { writeFileSync(result.sheet, readFileSync(join(gdir, 'sheet.png'))); } catch { /* reported below */ }
     result.errors = [...(gj?.errors ?? [])];
-    if (r.status !== 0 || !gj) result.errors.push(`the gallery run failed (exit ${r.status}): ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' | ')}`);
+    if (r.status !== 0 || !gj) result.errors.push(`the gallery run failed (exit ${r.status}): ${galleryTail(r)}`);
   }
   return {out: outDir, results};
 }

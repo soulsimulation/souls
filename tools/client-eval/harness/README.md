@@ -33,6 +33,11 @@ A real harness (Claude Code run headless, Codex, OpenClaw) is wrapped the same w
   `next --now` on a schedule) done by a script; `KIT_EVERY=20s` is the limit or the interval.
 - [`hermes.mjs`](hermes.mjs) (K27): Hermes Agent's own wake path, recipe B, through
   [`hermes-bridge.py`](hermes-bridge.py) run by an installed Hermes's Python (`HERMES_PYTHON`); a script is the model.
+- [`claude-code.mjs`](claude-code.mjs) (#7213): one Claude Code chat (headless, resumed each turn) as the body of
+  recipe B, over hours: an owner's message every 30 minutes, a wake rule each hour, and per turn the tokens in, tokens
+  read from cache, cost, seconds to the first command and acts in one call, folded by hour; it stops at `--max-usd`.
+  `node tools/client-eval/harness/claude-code.mjs run --dir .local/<fresh> --soul-src <soul checkout, kit fetched>`;
+  [`claude-stand-in.mjs`](claude-stand-in.mjs) as `--bin` runs it with no model.
 
 The results, per harness, are in section 5 of the contract and in `help harnesses`.
 

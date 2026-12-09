@@ -368,3 +368,98 @@ fn restarts_after_a_set_down_move_nobody() {
         c.at(2)
     );
 }
+
+/// #7250: a load the clock sets down. When a crew's partner leaves mid-carry, the carry breaks off and the world lowers
+/// the load on its own track (`souls:partner-left`), with no set-down asked. A stranger stands where the load would rest:
+/// the leave is taken and waits, and the world says why on the crew (`souls:leave-waiting`, `edit.would-bury`, naming the
+/// leaver and the stranger); the crew keeps holding and the stranger is not moved. Once the stranger steps clear, the
+/// waiting leave goes through on its own: the clock lowers the load, clear of every body. Before #7250 the leave went
+/// through at once and the load came down on the stranger.
+#[test]
+fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
+    let mut c = Case::new("clock-set-down");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    let stood = c.at(2);
+    assert!(
+        under(stood, center),
+        "the stranger stands where the held load would rest: {stood:?}, middle {center:?}"
+    );
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let leaver = body_of(&c.w, c.w.souls[1]);
+    let first = logged(&c.w).len();
+    // The leave is sent and left unanswered while it waits.
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let end = Instant::now() + Duration::from_secs(20);
+    let said = loop {
+        let said = logged(&c.w)[first..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .find(|e| e.name.as_str() == "souls:leave-waiting")
+            .cloned();
+        if let Some(said) = said {
+            break said;
+        }
+        assert!(
+            Instant::now() < end,
+            "the world never said why the leave waits"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert_eq!(
+        said.fields.get(&1),
+        Some(&crew.to_value()),
+        "on the crew: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&3),
+        Some(&Value::Bytes(b"edit.would-bury".to_vec())),
+        "by the safety rule's name: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&4),
+        Some(&leaver.to_value()),
+        "naming the leaver: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&5),
+        Some(&Value::Array(vec![stranger.to_value()])),
+        "naming who stands in the way: {said:?}"
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(
+        parent,
+        Some(c.w.ground),
+        "the load did not come down: the crew keeps holding it"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    // Once the stranger steps clear, the waiting leave goes through: the clock lowers the load, clear of every body.
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(
+        got.kind, 1,
+        "the leave is done once the place is clear: {got:?}"
+    );
+    let end = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), at),
+            "the clock set the load down on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+}
