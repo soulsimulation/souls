@@ -1160,15 +1160,12 @@ fn i7290_a_bare_sit_takes_the_nearest_free_seat_and_names_it() {
     let second = next.answer();
     println!("#7290 second: {second:?} {:?}", next.detail());
     second.expect("seated");
-    // Asked again from its seat, the bare sit is judged on the seat's floor: not refused `form-none-near`.
+    // Asked again from its seat, the bare sit is judged on the seat's floor and its own seat stays near: done there,
+    // never moved to another chair (the parent check below).
     bare(&mut clients[0], "eden:sit");
     let again = clients[0].answer();
     println!("#7290 again: {again:?} {:?}", clients[0].detail());
-    assert_ne!(
-        again,
-        Err("form-none-near".to_owned()),
-        "seated, the floor is the seat's"
-    );
+    again.expect("asked from its own seat, the sit is done there");
     bare(&mut clients[1], "eden:fly");
     let none = clients[1].answer();
     let detail = clients[1].detail().unwrap_or_default();
