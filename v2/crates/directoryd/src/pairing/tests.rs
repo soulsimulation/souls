@@ -430,10 +430,7 @@ fn t7297_a_tampered_sealed_copy_is_refused_and_deleted() {
         match column {
             None => assert_eq!(
                 again,
-                Poll::Token {
-                    token,
-                    grant: soul
-                },
+                Poll::Token { token, grant: soul },
                 "untouched: the same token"
             ),
             Some(c) => {
@@ -458,10 +455,26 @@ fn t7297_a_sealed_copy_opens_only_as_it_was_sealed() {
     let mut tag = sealed.clone();
     tag[40] ^= 1;
     assert_eq!(open(&secret, code, grant, &nonce, &tag), None, "a tag byte");
-    assert_eq!(open(&secret, code, "soul-aa-1", &nonce, &sealed), None, "another grant");
-    assert_eq!(open(&secret, "WXYZ-2346", grant, &nonce, &sealed), None, "another code");
-    assert_eq!(open(&"cd".repeat(32), code, grant, &nonce, &sealed), None, "another secret");
-    assert_eq!(open(&secret, code, grant, &nonce, &sealed[..32]), None, "cut short");
+    assert_eq!(
+        open(&secret, code, "soul-aa-1", &nonce, &sealed),
+        None,
+        "another grant"
+    );
+    assert_eq!(
+        open(&secret, "WXYZ-2346", grant, &nonce, &sealed),
+        None,
+        "another code"
+    );
+    assert_eq!(
+        open(&"cd".repeat(32), code, grant, &nonce, &sealed),
+        None,
+        "another secret"
+    );
+    assert_eq!(
+        open(&secret, code, grant, &nonce, &sealed[..32]),
+        None,
+        "cut short"
+    );
 }
 
 /// #7283, served: the daemon's poll is answered after it stopped waiting (its answer never read), and its next poll
