@@ -3,14 +3,16 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pinnedClient } from '../../lib/pinned-client.mjs';
 let owned;
 const fail = name => { throw Error('body-proof.' + name); };
 const secret = text => /sacct_[A-Za-z0-9_-]+|soul-[a-f0-9]{32}-\d+\.[a-f0-9]{64}/.test(text);
 const delay = (ms, signal) => new Promise((ok, reject) => { const stop = () => { clearTimeout(timer); reject(signal.reason); }; const timer = setTimeout(() => { signal.removeEventListener('abort', stop); ok(); }, ms); signal.addEventListener('abort', stop, { once: true }); if (signal.aborted) stop(); });
 async function command(args) {
   const s = owned; s.signal.throwIfAborted();
+  const cli = (await pinnedClient()).cli;   // the client the worlds serve (#7364), never v2/client/src
   const result = await new Promise(ok => {
-    const child = execFile(process.execPath, [join(s.recipe.checkout, 'v2/client/src/cli/souls.mjs'), ...args], { cwd: s.recipe.checkout,
+    const child = execFile(process.execPath, [cli, ...args], { cwd: s.recipe.checkout,
       env: { ...process.env, BRAIN_MODE: 'fake', SOULS_HOME: s.recipe.home, SOULS_REPLICA_PKG: s.recipe.pkg }, signal: s.signal, timeout: 5000, maxBuffer: 1 << 20 },
     (error, stdout, stderr) => ok({ error: error ? { name: error.name, code: error.code, killed: error.killed ?? false } : null, stdout, stderr, exit: child.exitCode, signal: child.signalCode, pid: child.pid }));
     s.recipe.registerCommand(child); s.commands.add(child); child.once('close', () => s.commands.delete(child));
