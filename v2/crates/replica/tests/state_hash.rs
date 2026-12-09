@@ -478,6 +478,9 @@ const WHOLE_EVERY: u64 = if cfg!(debug_assertions) { 6 } else { 1 };
 fn a_kept_head_gives_the_whole_trees_state_hash_on_every_tick() {
     let mut g = Gen::new(1960);
     g.big = true;
+    // A head is large here by one large field kept in place: with fields held apart (#6687), a field of
+    // `FIELD_APART` bytes or more is a record of its own and no head grows past `HEAD_KEPT` by one field.
+    g.replica.tree_for_seal().hold_fields_apart(false);
     // The root's own large field: its head is kept while its many children change.
     let root = g.nodes[0];
     let mut set = g.set(root);
@@ -559,6 +562,8 @@ impl Gen {
 #[test]
 fn a_kept_head_is_let_go_when_its_node_leaves_and_lands() {
     let mut g = Gen::new(4080);
+    // The 5 KiB field kept in place, so the node's head is large (fields apart, #6687, would make it a record).
+    g.replica.tree_for_seal().hold_fields_apart(false);
     let (root, lineage) = (g.nodes[0], g.replica.header().lineage);
     let kind = g.kinds[0].clone();
     let create = |g: &mut Gen, fields: BTreeMap<u64, Value>| {
