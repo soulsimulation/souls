@@ -2,7 +2,7 @@
 //! frames, four beams, three 2x4s, two sheets at 1.8 m, the stair flight in its slot), then everyone stands clear and
 //! it is taken down in reverse, one test a stage, each from the built bay through the stages before it. Wrong orders
 //! assert their refusals by name. A step refused for no good reason, or with no command to do it, is a test marked
-//! `#[ignore]` named for the gap, its refusal in a comment. Nothing is fixed here.
+//! ignored with a reason that names the gap, its refusal in a comment. Nothing is fixed here.
 //!
 //! The piles are where each part lay or stood before the build (`bay_world`): a part is carried there and let go.
 //! The setup helpers are copied from `deck.rs`.

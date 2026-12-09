@@ -1,0 +1,49 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:signpost (#7202): a Soul walks up and reads its arms; it needs nothing and changes nothing (where it points is its own field, read by anyone). The same read as a book's (storage), with no carry.",
+ "cases": [
+  {
+   "name": "read_changes_nothing",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "s1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "s1": {
+      "kind": "eden:signpost"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "s1",
+      "form": "read"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": [],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "s1": {
+     "kind": "eden:signpost"
+    }
+   }
+  }
+ ]
+}

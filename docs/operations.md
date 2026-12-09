@@ -83,16 +83,17 @@ memory of 250 and 575 MB, #2240):
 
 `--max-worlds` is at least twice `--max-running` (an existing higher value is kept): unloaded worlds cost only disk.
 
-Caddy terminates TLS and sends the canonical root site to production; `souls.game` redirects to `soul.game`.
-`sim.eden.art`, the former origin and still the Clerk primary origin, moves to the production host. There it
-redirects to `soul.game` with the same path and query (301 for GET and HEAD, 308 otherwise), except `/sign-in`, which
-is the launcher's own primary sign-in bridge. Its site file is
-[`deploy/caddy/sim-eden-art.caddy`](../tools/world-launcher/deploy/caddy/sim-eden-art.caddy), installed once at cutover;
-the release never writes Caddy's configuration. `node tools/world-launcher/deploy/caddy/check-sim-redirect.mjs` checks
-it from anywhere ([Clerk satellite](operations/clerk-satellite.md#simedenart-on-the-production-host)).
+Caddy terminates TLS and sends the canonical root site to production; `souls.game` redirects to `soul.game`
+([`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy)). soul.game is the sign-in home: the Clerk primary is
+`clerk.soul.game`, and the home page's list names `https://soul.game` as `authenticationOrigin`. `sim.eden.art`, the
+former origin, is an old domain: since 6 Dec 2026 the CDN redirects the whole host to `soul.game` with the same path
+and query (301 for GET and HEAD, 308 otherwise), sign-in included, before the machine sees it (#4972).
+[`deploy/caddy/sim-eden-art.caddy`](../tools/world-launcher/deploy/caddy/sim-eden-art.caddy) stays in the tree as
+history; the release never writes Caddy's configuration. `node v2/tools/ops/front-check.mjs --v2 eden --points
+sign-in,domains` checks both from anywhere.
 The canonical worlds are `/w/eden/`, `/w/mars-college-2026/` and `/w/mars-college-2027/`.
-Keep the configured asset-serving rules and old world URL aliases intact. The Clerk primary remains on the
-eden.art instance: old identity-provider URLs are intentional, not blanket rename targets. After a host reboot,
+Keep the configured asset-serving rules and old world URL aliases intact. Old identity-provider URLs in history and
+fixtures are intentional, not blanket rename targets. After a host reboot,
 check that Caddy is active (`systemctl is-active caddy`).
 
 The former `/worlds` production plus `/` legacy topology remains supported by some tools, but is not the current

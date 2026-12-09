@@ -232,6 +232,49 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether form `f` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step is a sit or a lie,
+/// given as that step's name. Such a form asked by a body already in the slot it would take, in the posture it asks,
+/// is done where it is (#7193, `sim::forms`); one that rises and sits again (sit-ups) is not.
+fn seats_once(f: &Json) -> Option<&str> {
+    let posture: Vec<&str> = f
+        .get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("step").and_then(Json::str))
+        .filter(|s| matches!(*s, "sit" | "lie" | "rise" | "settle"))
+        .collect();
+    match posture.as_slice() {
+        [one @ ("sit" | "lie")] => Some(one),
+        _ => None,
+    }
+}
+
+/// Whether a `step` ("sit" or "lie") into slot `slot` of an entry whose slots are `names` lays the body down, as the
+/// form runner reads it: a `lie` step, or a sit into a slot whose posture is `lie` (a bed's).
+fn lays(step: &str, names: &[(String, Json)], slot: u64) -> bool {
+    step == "lie"
+        || usize::try_from(slot)
+            .ok()
+            .and_then(|s| s.checked_sub(1))
+            .and_then(|i| names.get(i))
+            .and_then(|(_, d)| d.get("posture").and_then(Json::str))
+            == Some("lie")
+}
+
+/// Whether slot `slot` (1, 2, ... in the entry's order of `names`) is one of slot argument `take`'s choices: any, when
+/// it lists none; else one its `of` names (a role's own places, #7036).
+pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool {
+    let Some(of) = take.get("of").and_then(Json::arr) else {
+        return true;
+    };
+    let name = usize::try_from(slot)
+        .ok()
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| names.get(i));
+    name.is_some_and(|(n, _)| of.iter().any(|x| x.str() == Some(n.as_str())))
+}
+
 /// The event of the entry a form's timer the world refused writes (#3991): on the timer's thing, at its due time,
 /// changing nothing. Its fields: 1 the timer, 2 the refusal's name (a need's reason, `thing-missing`, a binder's),
 /// 3 the form, 4 the refusal's detail.
@@ -438,7 +481,7 @@ pub fn judge_made(
     moving: Option<&[sim::edit::safety::Who]>,
 ) -> Judged {
     let Some(now) = now else {
-        return Judged::Plan(MakePlan::Refused(name("intent.no-body")));
+        return Judged::Plan(MakePlan::Refused(name("intent.no-body"), NO_BODY.into()));
     };
     let (a, b) = (asked.position, now.position);
     let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
@@ -446,7 +489,7 @@ pub fn judge_made(
     if now.frame != asked.frame || dx * dx + dz * dz > tol * tol {
         return match again {
             false => Judged::Again(now),
-            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"))),
+            true => Judged::Plan(MakePlan::Refused(name("setdown.no-room"), MOVED_OFF.into())),
         };
     }
     let placed = checked.and_then(|c| {
@@ -469,9 +512,18 @@ pub fn judge_made(
                 })
                 .collect(),
         ),
-        Err(r) => MakePlan::Refused(Name::new(r.name).unwrap_or_else(|| name("setdown.no-room"))),
+        Err(r) => MakePlan::Refused(
+            Name::new(r.name).unwrap_or_else(|| name("setdown.no-room")),
+            r.detail,
+        ),
     })
 }
+
+/// A make plan's words when the body is not in the world's view (#7192).
+const NO_BODY: &str = "the body is not where the world sees bodies now; try again once it stands";
+/// A make plan's words when the body moved off where its things were planned, twice (#7192).
+const MOVED_OFF: &str =
+    "the body moved off where its things were planned; try again standing still";
 
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
@@ -1182,7 +1234,7 @@ impl Geometry for Sight<'_> {
     /// thread ([`Acts::make_asks`]); the answer, judged at a later tick ([`Acts::tick`]), is handed to the next ask.
     fn plan_makes(&self, body: Id, step: usize, kinds: &[Name]) -> MakePlan {
         if self.split.is_none() {
-            return MakePlan::Refused(name("setdown.no-ground"));
+            return MakePlan::Refused(name("setdown.no-ground"), String::new());
         }
         let Some(&(intent, stage, _)) = self.context.get(&body) else {
             return MakePlan::Pending;
@@ -1202,7 +1254,7 @@ impl Geometry for Sight<'_> {
             return MakePlan::Pending;
         }
         let Some(me) = self.bodies.get(&body) else {
-            return MakePlan::Refused(name("intent.no-body"));
+            return MakePlan::Refused(name("intent.no-body"), NO_BODY.into());
         };
         makes.asked.insert(
             key,
@@ -1296,11 +1348,12 @@ impl Geometry for Sight<'_> {
                 planning.queued.remove(&key);
                 match walk {
                     Ok(legs) => WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect()),
-                    // The planner's refusal reaches the form by its own name (S13d); a name the profile does not
-                    // allow (none does today) is no way.
-                    Err(r) => {
-                        Name::new(r.name).map_or(WalkPlan::Legs(Vec::new()), WalkPlan::Refused)
-                    }
+                    // The planner's refusal reaches the form by its own name and words (S13d, #7192): no way says
+                    // why; a name the profile does not allow (none does today) is no way.
+                    Err(r) if r.name == sim::planner::NO_WAY => WalkPlan::NoWay(r.detail),
+                    Err(r) => Name::new(r.name).map_or(WalkPlan::NoWay(r.detail.clone()), |n| {
+                        WalkPlan::Refused(n, r.detail)
+                    }),
                 }
             }
             _ => WalkPlan::Pending,
@@ -1896,6 +1949,9 @@ pub struct Acts {
     timed: bool,
     /// The world's stocked containers (#4837, [`crate::stock`]): given again to forms read back at a restart.
     stocks: Arc<sim::forms::Stocks>,
+    /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
+    /// thing at its tick; given again to forms read back at a restart.
+    timed_defaults: Arc<sim::timed::Defaults>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -2753,6 +2809,8 @@ impl Acts {
         let mut forms = Forms::new();
         forms.kinds(&loaded(&kinds));
         forms.zone(header.clone());
+        let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
+        forms.timed(Arc::clone(&timed_defaults));
         Acts {
             forms,
             kinds,
@@ -2784,6 +2842,7 @@ impl Acts {
             tied: false,
             timed: false,
             stocks: Arc::default(),
+            timed_defaults,
         }
     }
 
@@ -3125,6 +3184,7 @@ impl Acts {
         forms.kinds(&loaded(&self.kinds));
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
+        forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
     }
 
@@ -3514,13 +3574,37 @@ impl Acts {
                     // A seat another Soul's run is on its way to is not free (#4575): two Souls asking for a seat at
                     // one moment are given different seats. Nor is one whose cabin is away from its own stop now (N14):
                     // a big wheel is boarded at a gondola that waits at the platform.
+                    // Only the argument's own choices, when it lists them (a role's own places, #7036).
                     let forms = &self.forms;
-                    let free = b
+                    let unlisted = |s: u64| !a_choice(take, names, s);
+                    // A body seated or lying in one of this thing's slots the argument may choose is given that
+                    // slot: it is where it is (a sleep asked by a Soul lying in the bed, #7193), never moved to
+                    // another. One standing in a place keeps the pick as before (a step from spot to spot), and so
+                    // does one held in another posture than the form's (a sit asked lying there, #7272): it is never
+                    // answered done in the posture it did not ask for.
+                    let stance = b.slots.stance(body);
+                    let held = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            forms.seat_taken(&b.slots, *node, s, body)
-                                || !b.slots.at_own_stop(*node, s, now)
-                        });
+                        .held_place(body)
+                        .filter(|p| p.thing == *node && !unlisted(p.place.slot))
+                        .filter(|p| match (seats_once(f), stance) {
+                            (Some(step), Some(sim::controller::Stance::Lie)) => {
+                                lays(step, names, p.place.slot)
+                            }
+                            (Some(step), Some(sim::controller::Stance::Sit)) => {
+                                !lays(step, names, p.place.slot)
+                            }
+                            _ => false,
+                        })
+                        .map(|p| p.place.slot);
+                    let free = held.or_else(|| {
+                        b.slots
+                            .free_unless(&b.runner.controller, body, *node, &|s| {
+                                forms.seat_taken(&b.slots, *node, s, body)
+                                    || !b.slots.at_own_stop(*node, s, now)
+                                    || unlisted(s)
+                            })
+                    });
                     match free.and_then(|s| names.get(usize::try_from(s).ok()?.checked_sub(1)?)) {
                         Some((n, _)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Name(n.clone()));

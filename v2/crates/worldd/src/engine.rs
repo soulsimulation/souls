@@ -387,6 +387,8 @@ pub struct Engine {
     /// The loads the world's entries state, by plain kind (0.135 C2, [`Engine::with_loads`]).
     loads: BTreeMap<String, Load>,
     held_boxes: BTreeSet<String>,
+    /// #7136: the kinds whose entry states a load, grips or a raise that does not read, each its `entry.unread`.
+    unread: BTreeMap<String, Refusal>,
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -580,6 +582,73 @@ impl WayAsk {
         (self.intent, self.load, self.front, self.back, self.to)
             == (other.intent, other.load, other.front, other.back, other.to)
             && *self.fixed == *other.fixed
+    }
+}
+
+/// The loads, their grips and the raises a world's entries state, by plain kind, read once at its start (0.135 C2,
+/// #7136). An entry that states none of them is left out. One whose load, grips or raise does not read is kept as
+/// unread, `entry.unread` with the kind, what of it does not read and the reader's reason: the world runs, says so at
+/// its start, and refuses that kind's carries, lifts, takes and raises by that name, never failing later in a carry.
+/// The repository's own entries are read the same way before a release (`sim/tests/stated_loads.rs`).
+#[derive(Clone, Debug, Default)]
+pub struct Stated {
+    loads: BTreeMap<String, Load>,
+    grips: BTreeMap<String, Vec<Grip>>,
+    raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
+    unread: BTreeMap<String, Refusal>,
+}
+
+impl Stated {
+    /// What `entries` (the world's kinds, an object of entries) state, and why each that does not read does not.
+    pub fn read(entries: &Json) -> Stated {
+        let mut stated = Stated::default();
+        for (_, e) in entries.obj().unwrap_or(&[]) {
+            let Some(kind) = e.get("kind").and_then(Json::str) else {
+                continue;
+            };
+            let unread = |what: &'static str| {
+                move |why: String| {
+                    refusal(
+                        "entry.unread",
+                        format!(
+                            "kind {kind}: {what}: {why}; it is not carried, lifted, taken or raised"
+                        ),
+                    )
+                }
+            };
+            let read = || -> R<_> {
+                let raise = sim::activity::carry::raise::Spec::stated(e)
+                    .map_err(unread("its raise does not read"))?;
+                let load = match Load::stated(e).map_err(unread("its load does not read"))? {
+                    Some(load) => Some((
+                        load,
+                        grips::grips_of(e).map_err(unread("its grips do not read"))?,
+                    )),
+                    None => None,
+                };
+                Ok((raise, load))
+            };
+            match read() {
+                Ok((raise, load)) => {
+                    if let Some(spec) = raise {
+                        stated.raises.insert(kind.to_owned(), spec);
+                    }
+                    if let Some((load, g)) = load {
+                        stated.loads.insert(kind.to_owned(), load);
+                        stated.grips.insert(kind.to_owned(), g);
+                    }
+                }
+                Err(why) => {
+                    stated.unread.insert(kind.to_owned(), why);
+                }
+            }
+        }
+        stated
+    }
+
+    /// Each kind whose entry does not read, with its `entry.unread`.
+    pub fn unread(&self) -> &BTreeMap<String, Refusal> {
+        &self.unread
     }
 }
 
@@ -1047,6 +1116,58 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
     })
 }
 
+/// Bodies standing in a load's way, for a refusal's detail (E16): two at most, and only those everyone may see, the
+/// rest counted, so it fits an answer.
+fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
+    let seen = |b: &Id| {
+        tree.handle(*b)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
+    };
+    let mut who: Vec<String> = in_way
+        .iter()
+        .filter(|b| seen(b))
+        .take(2)
+        .map(|b| show(*b))
+        .collect();
+    let more = in_way.len() - who.len();
+    match (who.is_empty(), more) {
+        (_, 0) => {}
+        (true, 1) => who.push("someone".to_owned()),
+        (true, _) => who.push(format!("{more} others")),
+        (false, _) => who.push(format!("{more} more")),
+    }
+    who.join(" and ")
+}
+
+/// The bodies on `ground` outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame),
+/// each by its own class's radius (#7129: where a load would land on a body that does not hold it).
+fn under(
+    c: &Controller,
+    ground: Id,
+    outline: &sim::activity::carry::Quad,
+    holders: &[Id],
+) -> BTreeSet<Id> {
+    c.ids()
+        .filter(|id| !holders.contains(id))
+        .filter(|id| {
+            let Some(m) = c.body(*id) else { return false };
+            let (on, p) = sim::index::place_of(m);
+            let r = c
+                .build(*id)
+                .map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm())
+                * 1000;
+            let square = [
+                [p[0] - r, p[1] - r],
+                [p[0] + r, p[1] - r],
+                [p[0] + r, p[1] + r],
+                [p[0] - r, p[1] + r],
+            ];
+            on == ground && sim::activity::carry::overlap(outline, &square)
+        })
+        .collect()
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .map(|m| (sim::index::place_of(m).0, m.pose.position))
@@ -1110,26 +1231,28 @@ impl Engine {
     }
 
     /// The engine carrying each load whose kind `entries` states as its entry says (0.135 C2): `entries` is the
-    /// world's kinds, an object of entries; one that is not a load (no bounds, fewer than two grips) is left out. The
-    /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
-    pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
+    /// world's kinds, an object of entries, read by [`Stated::read`] (#7136: one that does not read is not carried).
+    pub fn with_loads(self, entries: &Arc<Json>) -> Engine {
+        let stated = Stated::read(entries);
+        self.with_stated(entries, stated)
+    }
+
+    /// The engine carrying the loads `stated` read from `entries` (0.135 C2). The entries are kept, so a touch
+    /// reaches a seated body at its seat (0.135 E21, [`feet_of`]).
+    pub fn with_stated(mut self, entries: &Arc<Json>, stated: Stated) -> Engine {
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
-        for (_, e) in entries.obj().unwrap_or(&[]) {
-            if let (Some(kind), Some(spec)) = (
-                e.get("kind").and_then(Json::str),
-                sim::activity::carry::raise::Spec::of(e),
-            ) {
-                self.raise_specs.insert(kind.to_owned(), spec);
-            }
-            if let (Some(kind), Ok(load)) = (e.get("kind").and_then(Json::str), Load::of(e)) {
-                self.loads.insert(kind.to_owned(), load);
-                if let Ok(g) = grips::grips_of(e) {
-                    self.grips.insert(kind.to_owned(), g);
-                }
-            }
-        }
+        self.loads = stated.loads;
+        self.grips = stated.grips;
+        self.raise_specs = stated.raises;
+        self.unread = stated.unread;
         self
+    }
+
+    /// #7136: `entry.unread` for a kind whose entry states a load, its grips or a raise that does not read
+    /// ([`Stated`]), so its carry, lift, take or raise is refused by that name; any other kind passes.
+    pub(crate) fn readable(&self, kind: &str) -> R<()> {
+        self.unread.get(kind).map_or(Ok(()), |why| Err(why.clone()))
     }
 
     /// Missing resting geometry from the same admitted entries the physical load reader uses. Creator definitions
@@ -1238,6 +1361,7 @@ impl Engine {
             .expect("a line from zero"),
             loads: BTreeMap::new(),
             held_boxes: BTreeSet::new(),
+            unread: BTreeMap::new(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             set_held: BTreeMap::new(),
@@ -1744,8 +1868,14 @@ impl Engine {
                             c.body(b)
                                 .map(|m| (sim::index::place_of(m).0, m.pose.position))
                         };
-                        let ahead =
-                            sim::activity::places::ahead(&[(r0, at(pair[0])), (r1, at(pair[1]))]);
+                        let size = |b: Id| {
+                            c.build(b)
+                                .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+                        };
+                        let ahead = sim::activity::places::ahead(
+                            &[(r0, at(pair[0])), (r1, at(pair[1]))],
+                            &[size(pair[0]), size(pair[1])],
+                        );
                         for (b, p) in pair.into_iter().zip(ahead) {
                             // A seated member is placed where it sits (`Bodies::take_places`).
                             let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
@@ -2251,6 +2381,13 @@ impl Engine {
                     if self.carries.contains_key(&activity) {
                         return Err(refusal("carry-lifted", show(activity)));
                     }
+                    // #7136: a part whose entry does not read is not taken ([`Engine::readable`]; the assembly is
+                    // borrowed here, so its field is read).
+                    let node = tree.handle(part).and_then(|h| tree.node(h));
+                    if let Some(why) = node.and_then(|n| self.unread.get(plain(n.kind().as_str())))
+                    {
+                        return Err(why.clone());
+                    }
                     // A part is taken by as many as carry it (0.135 C6: its `carry_crew`, else its hold crew) and by no
                     // more than its grips take (C5): a shade cloth by four to six. Refused before anyone moves.
                     if let Some(load) = tree
@@ -2374,6 +2511,7 @@ impl Engine {
                 // 0.135 C5: the members after the first two carry beside the load, in join order. Only a lift reads
                 // where they stand: a set-down never waits on a side whose body is gone.
                 let side_bodies: Vec<Id> = members[2..].iter().map(|m| m.body).collect();
+                let holders: Vec<Id> = members.iter().map(|m| m.body).collect();
                 if !self.activities.started(activity) {
                     // Never without its reason: a member held by another activity, say, or no accept yet.
                     let why = self.activities.unstarted_why(activity).unwrap_or_default();
@@ -2553,6 +2691,22 @@ impl Engine {
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
+                    // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
+                    // before the load moves, naming who stands there and the next step; the crew keeps holding.
+                    let in_way = under(c, ground, &carry.landing(f, k)?, &holders);
+                    if !in_way.is_empty() {
+                        return Err(refusal(
+                            replica::edit::BURIES,
+                            format!(
+                                "{}: {} stand{} where its load would rest; next: ask them to stand clear, or carry it \
+                                 elsewhere, then carry:set-down {} again",
+                                show(activity),
+                                named(&tree, &in_way),
+                                if in_way.len() == 1 { "s" } else { "" },
+                                show(activity)
+                            ),
+                        ));
+                    }
                     let by = (a.id, a.soul);
                     // A set-down's track straight down to rest, said at once; the load leaves the slot at its end.
                     let times = carry.set_down(&tree, now, ground, f, k, Some(by), transfer)?;
@@ -4474,7 +4628,8 @@ impl Engine {
             .handle(board)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
-        // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried.
+        // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried (#7136: and reads).
+        self.readable(plain(node.kind().as_str()))?;
         let mut load = *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
             refusal(
                 "lift-not-a-load",
@@ -4626,6 +4781,7 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
+        self.readable(&kind)?;
         if self.held_boxes.contains(&kind) || crate::assembly::stored_held_box(tree, load) {
             return Err(crate::assembly::held_part_unproven(
                 tree, activity, load, false, None,
@@ -5136,28 +5292,10 @@ impl Engine {
             // side only the holder stands on: it steps aside. With every side walled, another Soul joining the crew
             // can take it down with this one.
             let detail = if !in_way.is_empty() {
-                let seen = |b: &Id| {
-                    tree.handle(*b)
-                        .and_then(|h| tree.node(h))
-                        .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
-                };
-                let mut who: Vec<String> = in_way
-                    .iter()
-                    .filter(|b| seen(b))
-                    .take(2)
-                    .map(|b| show(*b))
-                    .collect();
-                let more = in_way.len() - who.len();
-                match (who.is_empty(), more) {
-                    (_, 0) => {}
-                    (true, 1) => who.push("someone".to_owned()),
-                    (true, _) => who.push(format!("{more} others")),
-                    (false, _) => who.push(format!("{more} more")),
-                }
                 format!(
                     "{}: {} stand{} where it would lie; next: ask them to stand clear, then lay it down again",
                     show(part),
-                    who.join(" and "),
+                    named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
             } else if own_only {
@@ -6122,10 +6260,16 @@ impl Engine {
         &mut self,
         c: &Controller,
     ) -> Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)> {
-        self.activities.pending_places(|b| {
-            c.body(b)
-                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-        })
+        self.activities.pending_places(
+            |b| {
+                c.body(b)
+                    .map(|m| (sim::index::place_of(m).0, m.pose.position))
+            },
+            |b| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
+            },
+        )
     }
 
     /// Members whose taking of their places has ended (0.135 G3, [`crate::bodies::Taken`]), by (activity, body):

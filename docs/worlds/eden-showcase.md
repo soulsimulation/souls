@@ -29,3 +29,18 @@ What the local walk of all seven plans together found (#6234), by body size (#62
 - Giants (monster, centaur, snail) cannot reach the dance floor (`souls:no-way`).
 - The piano refused every body tried (`place-no-stand-point`), and one medium guest could not reach a party chair
   (`souls:no-way`): use the other instruments and the shared meal's chairs.
+
+## Purpose audit
+
+`node tools/worlds/purpose.mjs --md eden-purpose.md --out eden-purpose.json [--acts <every-act table.json>]` reads
+the template (`--template`, Eden 2026 by default), every named batch for its world under `worlds/patches` in folder
+order (`--patches` to choose), the world's map and `content/kinds`, and starts no world (#7200, tracker #7199). It
+writes two tables: by definition (how many are placed, the entry it is bound to or none, the acts of that entry and
+its children a Soul can start, and whether it is scenery, with the reason), and by entry (how many the world places,
+and under which building or on the ground). Its summary is the tracker's two numbers: **purpose**, of the placed
+things that are not scenery the share whose entry offers an act a Soul can start, and **coverage**, of the entries
+with such an act the share the world places at least once. Given the every-act sweep's table
+(`tools/client-eval/every-act.mjs`, #7172), each act is marked done, refused by a stated rule, defect or not tried,
+and purpose also counts the things with an act seen done or refused. Scenery is the list beside the command,
+`tools/worlds/scenery.json`: each line a def or an entry, its class (structure, ground, water, paths, planting) and
+why; nothing is on it because an entry was not written.

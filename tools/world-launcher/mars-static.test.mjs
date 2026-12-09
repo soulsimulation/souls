@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
 import { buildOverlay } from '../playtest/arena/assets-overlay.mjs';
-import { MARS_STATIC_CACHE } from '../../apps/server/src/mars-static.ts';
 import { testPort } from '../lib/test-port.ts';
 const P0 = await testPort(8);
 
+// the cache policy the old root world gave these files, which the launcher keeps
+const MARS_STATIC_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const dir = mkdtempSync(join(tmpdir(), 'launcher-mars-static-'));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
