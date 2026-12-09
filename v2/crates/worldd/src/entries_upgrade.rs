@@ -23,15 +23,17 @@
 //!   `boot` does not name as an added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`).
 //!   The rehearsal below holds for it too, and any pin of its header the build would leave with no definition refuses
 //!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
-//! - A change is refused, by name, where the world's state may no longer fit it: a state field gone
+//! - A change is held, by name, where the world's state may no longer fit it: a state field gone
 //!   (`entries.state-removed`), given another number or type (`entries.state-retyped`), an enum value gone
 //!   (`entries.state-value-removed`), an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or
 //!   admitting less (`entries.slot-removed`, `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
-//!   (`entries.role-removed`) or another owner (`entries.owner-changed`); and where the world, built from its facts
-//!   with the new entries under its own header (as a start builds it, [`crate::serve`]'s `adopt`), would not build
-//!   (`entries.build-refused`) or would leave a revision it pins of a changed or added kind with no definition
-//!   (`entries.kind-unpaired`). A world that keeps no header (seeded before K16) is refused `entries.header-missing`:
-//!   its start would rebuild the header and refuse the log.
+//!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
+//!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
+//!   change kept fourteen new library kinds out of production Eden on 0.159).
+//! - A world is refused where, built from its facts with the staged entries under its own header (as a start builds
+//!   it, [`crate::serve`]'s `adopt`), it would not build (`entries.build-refused`) or would leave a revision it pins of
+//!   a changed or added kind with no definition (`entries.kind-unpaired`). A world that keeps no header (seeded before
+//!   K16) is refused `entries.header-missing`: its start would rebuild the header and refuse the log.
 //! - One refusal and nothing of that world is staged. `plan` changes nothing. `stage` writes the world's whole
 //!   entries with the changes as `<world>/entries.next` (built beside it, then renamed in; owned as `entries/` is),
 //!   and never touches `entries/` itself: the release's `deploy` rehearses the new build on `entries.next` and swaps it
@@ -76,7 +78,10 @@ pub(crate) struct Plan {
     pub added: Vec<(String, Json)>,
     /// The release's entries a world's own entry of the same name (in its own namespace) overrides: not added.
     pub overridden: Vec<String>,
-    /// `entries.<name>: <kind>: <why>` each.
+    /// The world's own entries a release change of would not fit its state, each `entries.<name>: <kind>: <why>`:
+    /// kept as they are, the rest staged (#7412).
+    pub held: Vec<String>,
+    /// `entries.<name>: <kind>: <why>` each: nothing of the world is staged.
     pub refused: Vec<String>,
     /// A fork's entries the release has another revision of (#6802): its `boot` pins them, so they are kept as they are.
     pub pinned: Vec<String>,
@@ -314,7 +319,11 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             // A fork's `boot` pins the entries it was made with: never changed, whatever the release holds (#6802).
             Some(_) if fork => p.pinned.push(kind.clone()),
             Some(new) => {
-                p.refused.extend(unfit(kind, old, new));
+                let why = unfit(kind, old, new);
+                if !why.is_empty() {
+                    p.held.extend(why);
+                    continue;
+                }
                 p.changes.push(Change {
                     kind: kind.clone(),
                     path: path.clone(),
@@ -537,6 +546,16 @@ pub fn run(args: &[String]) -> i32 {
         println!(
             "entries: {world}: the fork's header pins them already, not added: {}",
             p.in_header.join(" ")
+        );
+    }
+    for h in &p.held {
+        let (name, why) = h.split_once(": ").unwrap_or((h, ""));
+        println!("kept: {name}: {world}: {why}");
+    }
+    if !p.held.is_empty() {
+        println!(
+            "entries: {world}: {} kept as they are: the release's change of each would not fit the world's state",
+            p.held.len()
         );
     }
     if !p.refused.is_empty() {
