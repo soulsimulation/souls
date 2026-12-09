@@ -4243,8 +4243,18 @@ fn serve(args: &[String]) -> R<()> {
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
     // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
     // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
+    // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
+    // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
-    let made = worldd::activity_kinds::of_definitions(&defined);
+    let made =
+        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    let older: Vec<Name> = {
+        let newest = worldd::activity_kinds::of_definitions(&defined);
+        made.iter()
+            .filter(|a| !newest.iter().any(|n| n.name == a.name))
+            .map(|a| a.name.clone())
+            .collect()
+    };
     worldd::activity_kinds::admit(
         &mut built.rules.kinds,
         Some(&town.tree),
@@ -4397,9 +4407,15 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    let served_kinds: Vec<_> = built
+        .activities
+        .iter()
+        .filter(|a| !older.contains(&a.name))
+        .cloned()
+        .collect();
     let served = served_activities(
         &[kinds.as_slice(), defined.as_slice()].concat(),
-        &built.activities,
+        &served_kinds,
         &worldd::moves::library().map_err(refusal)?,
     );
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
@@ -5399,7 +5415,7 @@ mod tests {
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
-    /// the other, and the client offers each by the name the world pins (`v2/client/src/together/together.mjs`).
+    /// the other, and the world serves each by its name (`activities.json`), so a client offers it with no pin of its own.
     #[test]
     fn t1_together_entries_are_the_activity_kinds_the_client_offers() {
         let read = |t: &str| json::parse(t).unwrap();
@@ -5439,7 +5455,6 @@ mod tests {
                 )),
             ),
         ];
-        let client = include_str!("../../../client/src/together/together.mjs");
         let kinds = activity_kinds(&entries).unwrap();
         for (k, mv) in kinds
             .iter()
@@ -5508,7 +5523,6 @@ mod tests {
         assert_eq!(list.len(), kinds.len());
         for (a, k) in list.iter().zip(&kinds) {
             assert_eq!(a.get("name").and_then(Json::str), Some(k.name.as_str()));
-            assert!(!client.contains(k.name.as_str()), "no pin in the client");
         }
         let one = |kind: &str| {
             list.iter()

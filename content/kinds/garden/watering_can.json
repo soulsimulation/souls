@@ -4,10 +4,18 @@
   "owner": "thing",
   "points": {
     "grip": { "role": "grip", "at_mm": [0, 305, 0] },
-    "rose": { "role": "outlet", "at_mm": [452, 341, 0], "yaw_mdeg": 0 }
+    "rose": { "role": "outlet", "at_mm": [452, 341, 0], "yaw_mdeg": 0 },
+    "mouth": { "role": "contact", "at_mm": [60, 270, 0] }
+  },
+  "state": {
+    "water": { "n": 28, "type": "int", "unit": "g", "default": 2500, "min": 0, "max": 5000, "audience": { "rule": "everyone" } }
   },
   "geometry": { "bounds_mm": [760, 360, 240] },
-  "forms": {"take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}},
+  "forms": {
+    "take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
+    "fill": {"who": "holder", "starts": "act", "takes": {"from": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor"}, {"need": "state", "field": "water", "at_most": 4999}], "steps": [{"step": "move", "move": "fill", "at": "mouth", "toward": {"arg": "from"}}], "effects": [{"change": "transfer", "field": "water", "from": {"arg": "from"}, "into": "this", "amount": "room", "event": "filled"}]},
+    "water": {"who": "holder", "starts": "act", "takes": {"plant": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor"}, {"need": "state", "field": "water", "at_least": 1}], "steps": [{"step": "move", "move": "pour", "at": "rose", "toward": {"arg": "plant"}}], "effects": [{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "plant"}, "amount": "room", "event": "watered"}]}
+  },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "looks": {
@@ -15,7 +23,7 @@
     "shape": {"round":6,"shapes":[{"kind":"lathe","at":[60,0,0],"profile":[[0,0],[114,12],[109,215],[64,266],[0,270]],"segments":10,"tint":"metal"},{"kind":"cyl","at":[60,12,0],"r":115,"h":16,"segments":8,"tint":"dark"},{"kind":"sweep","at":[0,0,0],"path":[[-35,240,0],[0,305,0],[56,266,0]],"r":11,"segments":5,"tint":"metal"},{"kind":"sweep","at":[0,0,0],"path":[[155,50,0],[300,190,0],[440,330,0]],"r":14,"segments":5,"tint":"metal"},{"kind":"cone","at":[452,341,0],"r":36,"h":40,"segments":6,"tint":"metal","roll":-133000}],"palette":{"metal":"#7f9aa3","dark":"#3d4a4f"},"tags":["garden","watering_can","object"]}
   },
   "text": {
-    "card": "A watering can: hold it to water a planter.",
+    "card": "A five-litre watering can, half full: fill it at a rain barrel, water a plant.",
     "garden": "garden",
     "water": "water",
     "rose": "rose",

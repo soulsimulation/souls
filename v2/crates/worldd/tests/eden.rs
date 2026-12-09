@@ -8221,7 +8221,7 @@ fn body_places(dir: &Path) -> BTreeMap<Id, Vec<(Id, replica::pose::Vec3)>> {
 // A real process on the real clock: the answers' seconds are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-#[ignore = "fails: #7122, the walk back from an old-town floor ends goal-unreachable (Eden facts, see the module doc)"]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -8612,4 +8612,18 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     );
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #7321: the big top's round carpet (`big-top-ring`, at (277.0, 52.0) m) is `core/round-carpet-pack@2`, whose slots
+/// match its entry `eden:round_carpet`'s (@1 had none, so no seat was registered): a Soul outside the tent's south door
+/// walks in and sits on it, and another lies down on it, each by the entry's own form. (A body born inside the tent's
+/// footprint is born on the ground outside its walls, not on its floor.)
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
+    let facts = facts_path();
+    let ring = facts_id_or(&facts, "big-top-ring");
+    act_in(&facts, "277.0,66.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
+    act_in(&facts, "277.0,66.0", &ring, "eden:lie_down", "ruglie")
+        .expect("lay down on the carpet, done");
 }

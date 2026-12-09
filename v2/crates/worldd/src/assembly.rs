@@ -57,7 +57,8 @@
 //!     puts again). On the track each carrier either stands or walks beside the part, keeping its place from it
 //!     ([`Walk`]: the world carries its body along a straight line on its ground at the track's own pace, as it
 //!     carries a body out of a seat, so it is where its hold is all the way). A set-in that moves the part less than
-//!     [`WALK_LEAST`] on the plan moves nobody. Beyond that a side carrier walks with the part when the straight way
+//!     [`WALK_LEAST`] on the plan moves nobody, but one a few centimetres out of reach where it ends, who steps toward
+//!     its hold ([`step_in`], #5528, #7233), else is refused by name. Beyond that a side carrier walks with the part when the straight way
 //!     beside it is ground it can stand on, else it stands; the front and the back stand when they reach their holds
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
@@ -139,7 +140,8 @@ pub const GRASP: i64 = 1_500_000;
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
-/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
+/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails), but one a
+/// few centimetres out of reach where it ends, who steps toward its hold ([`step_in`]).
 pub const WALK_LEAST: i64 = 50_000;
 /// How long before its set-in track ends a carrier walking beside the part is where it stands at the end, µs: two
 /// ticks, so the seating's commit finds every body at rest.
@@ -524,8 +526,25 @@ pub fn ways_turning(
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far <= i128::from(WALK_LEAST) {
-        out_of_reach(carriers, (to, turn))?;
-        return Ok(Vec::new());
+        // A set-in this short walks nobody beside the part; one a few centimetres out of reach where it ends steps toward
+        // its hold, as on a longer track (#5528, [`step_in`]): a set-down where its crew stands moves the part off its
+        // carriers by as much as that (#7233: a free set-down left a carrier 711 mm from its hold where it ended).
+        let mut walks = Vec::new();
+        for c in carriers {
+            let Err(r) = out_of_reach(&[*c], (to, turn)) else {
+                continue;
+            };
+            match step_in(c, (to, turn)).filter(|p| walkable(c.body, c.feet, *p)) {
+                Some(p) => walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: p,
+                    speed: 0,
+                }),
+                None => return Err(r),
+            }
+        }
+        return Ok(walks);
     }
     let mut walks = Vec::new();
     for c in carriers {
@@ -3864,6 +3883,17 @@ mod tests {
             ways(&crew, ends, from, Vec3::ZERO, turn, &open),
             Ok(Vec::new())
         );
+        // #7233: set down 18 mm off where it is held, away from its front, who stood 693 mm from its hold: 711 mm where
+        // the track ends. Too short a track to walk beside it, the front steps toward its hold, to 10 mm inside its
+        // reach; with no ground to step on it is refused by name, as before.
+        let short = [c(1, 0, 1_790_000, 0, 1_097_000), crew[1]];
+        let down = Vec3::new(0, 0, -18_000);
+        let w = ways(&short, ends, from, down, turn, &open).expect("admitted");
+        assert_eq!(who(&w), [id(1)]);
+        assert_eq!(w[0].to.z - (down.z + 1_097_000), GRIP_REACH - STEP_MARGIN);
+        let r = ways(&short, ends, from, down, turn, &walled).expect_err("out of reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.contains("would stand 711 mm"), "{}", r.detail);
         // 0.45 m east: the sides walk beside it, the ends stand, 0.57 m from their holds at its end.
         let east = Vec3::new(450_000, 0, 0);
         let w = ways(&crew, ends, from, east, turn, &open).expect("admitted");

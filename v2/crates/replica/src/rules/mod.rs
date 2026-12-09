@@ -287,8 +287,25 @@ pub fn value_at(
     }
 }
 
+/// A source unit, the finer unit of the same quantity it may land in, and how many of that make one of it (#7264): a
+/// transfer of grams lands in a field of milligrams. One table for the rules and the engine (`sim::forms::amounts`).
+pub const FINER: &[(&str, &str, i64)] = &[("g", "mg", 1000)];
+
+/// How many of unit `into` make one of unit `from`: 1 for one unit (or none on both), a whole number into a finer
+/// unit of the same quantity ([`FINER`]), else `None`.
+pub fn unit_scale(from: Option<&str>, into: Option<&str>) -> Option<i64> {
+    if from == into {
+        return Some(1);
+    }
+    FINER
+        .iter()
+        .find(|(f, i, _)| Some(*f) == from && Some(*i) == into)
+        .map(|(_, _, n)| *n)
+}
+
 /// What a `transfer` effect moves (SA-F2b): the field it leaves and the one it lands in, both ends, what each has,
-/// the target's room, the amount moved and the amount asked.
+/// the target's room, the amount moved and the amount asked. `moved`, `asked` and `room` are in the source's unit
+/// (the room rounded down), `held` in the target's; the target gains `moved x scale` (#7264).
 struct Measure<'a> {
     field: String,
     into_field: String,
@@ -301,14 +318,17 @@ struct Measure<'a> {
     room: Option<i128>,
     moved: i128,
     asked: i128,
+    scale: i128,
 }
 
+/// The source is an `int` field; the target an `int` field or a `timed` one (#7264), read at `now_us`.
 fn measure<'a>(
     kinds: &'a Value,
     nodes: Option<&'a Value>,
     this: &str,
     args: Option<&Value>,
     e: &Value,
+    now_us: Option<&Value>,
 ) -> Result<Measure<'a>, (&'static str, Obj)> {
     let end = |r: Option<&Value>| {
         if r.and_then(Value::str) == Some("this") {
@@ -355,14 +375,26 @@ fn measure<'a>(
             ("node".into(), Value::Str(id.clone())),
             ("field".into(), Value::Str(name.clone())),
         ];
-        let Some(def) = def.filter(|d| d.get("type").and_then(Value::str) == Some("int")) else {
+        // The target alone may be timed: its value at the act's time.
+        let target = id == &into && name == &into_field;
+        let ty = def.and_then(|d| d.get("type")).and_then(Value::str);
+        let timed = target && ty == Some("timed");
+        let Some(def) = def.filter(|_| ty == Some("int") || timed) else {
             return Err(("no_such_field", detail));
         };
         if node.is_none() {
             return Err(("no_such_field", detail));
         }
         let value = has(has(node, "fields"), name).or(def.get("default"));
-        match whole(value) {
+        let value = if timed {
+            match value_at(Some(def), value, now_us) {
+                Ok(v) => Some(v),
+                Err(what) => return Err((what, detail)),
+            }
+        } else {
+            whole(value)
+        };
+        match value {
             Some(v) if v >= 0 => values.push(v),
             _ => return Err(("not_whole_number", detail)),
         }
@@ -370,13 +402,17 @@ fn measure<'a>(
     }
     let (from_def, into_def) = (defs[0], defs[1]);
     let (there, held) = (values[0], values[1]);
-    if from_def.get("unit") != into_def.get("unit") {
+    let (from_unit, into_unit) = (
+        from_def.get("unit").and_then(Value::str),
+        into_def.get("unit").and_then(Value::str),
+    );
+    let Some(scale) = unit_scale(from_unit, into_unit).map(i128::from) else {
         return Err(("units_differ", vec![("field".into(), Value::Str(field))]));
-    }
+    };
     let mut room = None;
     if let Some(max) = into_def.get("max") {
         match whole(Some(max)) {
-            Some(m) if m >= held => room = Some(m - held),
+            Some(m) if m >= held => room = Some((m - held) / scale),
             _ => {
                 return Err((
                     "over_capacity",
@@ -440,6 +476,7 @@ fn measure<'a>(
         there,
         held,
         room,
+        scale,
     })
 }
 
@@ -1905,7 +1942,14 @@ impl<'a> Rules<'a> {
         }
         let this_id = self.this_id();
         for e in effects {
-            let m = match measure(self.kinds, self.nodes(), &this_id, self.args(), e) {
+            let m = match measure(
+                self.kinds,
+                self.nodes(),
+                &this_id,
+                self.args(),
+                e,
+                self.state.get("now_us"),
+            ) {
                 Ok(m) => m,
                 Err((what, detail)) => return Outcome::No(self.bad(i, what, detail)),
             };
@@ -2004,7 +2048,14 @@ impl<'a> Rules<'a> {
                 .iter()
                 .filter(|e| e.get("change").and_then(Value::str) == Some("transfer"))
             {
-                let m = match measure(self.kinds, self.nodes(), &this_id, self.args(), e) {
+                let m = match measure(
+                    self.kinds,
+                    self.nodes(),
+                    &this_id,
+                    self.args(),
+                    e,
+                    self.state.get("now_us"),
+                ) {
                     Ok(m) => m,
                     Err((what, detail)) => return Outcome::No(self.bad(i, what, detail)),
                 };
@@ -2012,7 +2063,7 @@ impl<'a> Rules<'a> {
                     total -= m.moved;
                 }
                 if m.into == this_id && in_slice(fields, &Value::s(&m.into_field)) {
-                    total += m.moved;
+                    total += m.moved * m.scale;
                 }
             }
         }

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { pinnedClient } from '../test/compat/pinned/source.mjs';
-// #6739: the client the world serves, the pinned release, never v2/client/src.
+// #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
 const client = await pinnedClient();
 const { request } = await client.module('daemon/client.mjs');
 const { runtimeOf } = await client.module('home/home.mjs');

@@ -73,7 +73,8 @@ async function until(f, ms, every = 250) {
  */
 export async function run({ dir, idleMs = 120_000, makeHarness = null, log = console.log }) {
   const { startWorld, stopWorld } = await import('../../playtest/arena/new-engine/world.mjs');
-  const { pairSeat, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient, REPLICA_PKG } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const CLI = (await seatClient()).cli;
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   makeHarness ??= (await import('./script.mjs')).makeHarness;
   dir = resolve(dir);
@@ -85,7 +86,7 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     const wren = await pairSeat({ world, dir: join(dir, 'seats'), label: 'wren', name: 'Wren' });
     const otto = await pairSeat({ world, dir: join(dir, 'seats'), label: 'otto', name: 'Otto' });
     seats.push(wren, otto);
-    for (const s of seats) Object.assign(s, { cliPath: CLI, env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: s.home, SOULS_REPLICA_PKG: process.env.SOULS_REPLICA_PKG ?? join(resolve(CLI, '../../../..'), 'target/wasm-load/pkg'), BRAIN_MODE: 'fake' } });
+    for (const s of seats) Object.assign(s, { cliPath: CLI, env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: s.home, SOULS_REPLICA_PKG: REPLICA_PKG, BRAIN_MODE: 'fake' } });
     const wrenBody = (await wren.join()).body, ottoBody = (await otto.join()).body;
     log(`world up; Wren ${wrenBody ? 'joined' : 'has no body'}, Otto ${ottoBody ? 'joined' : 'has no body'}`);
 

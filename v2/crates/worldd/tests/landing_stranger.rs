@@ -1029,19 +1029,19 @@ fn a_load_whose_every_landing_would_cut_a_soul_off_stays_held() {
     );
 }
 
-/// #7353: both carriers leave at once with the ground below clear. The first leave's break-off sends its landing to be
-/// judged; the last carrier's leave waits for that answer (as for a lowering), never leaving the load hanging. Both
-/// leaves are answered and the crate comes down onto the ground.
+/// #7353: both carriers leave the world at once with the ground below clear. The first one gone sends the load's
+/// landing to be judged; the last one gone leaves nobody to hold it while it is, so it comes straight down as before,
+/// never left hanging. Both retires are answered and the crate comes down onto the ground.
 #[test]
-fn both_carriers_leaving_at_once_set_the_load_down() {
+fn both_carriers_leaving_the_world_at_once_set_the_load_down() {
     let mut c = Case::new("both-leave");
-    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
-    c.hands[0].send_to("activity:leave", Some(crew), BTreeMap::new());
-    c.hands[1].send_to("activity:leave", Some(crew), BTreeMap::new());
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
     for hand in [0, 1] {
         let got = socket_end(&mut c.hands[hand].s);
-        assert_eq!(got.kind, 1, "carrier {hand}'s leave is answered: {got:?}");
+        assert_eq!(got.kind, 1, "Soul {hand} leaves the world: {got:?}");
     }
     let end = Instant::now() + Duration::from_secs(20);
     let rest = loop {
