@@ -96,7 +96,8 @@ mod tests {
         let serve = |machines: PathBuf| async move {
             let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let at = inner.local_addr().unwrap();
-            let app = axum::Router::new().route("/", axum::routing::get(|| async { "the gateway" }));
+            let app =
+                axum::Router::new().route("/", axum::routing::get(|| async { "the gateway" }));
             tokio::spawn(async move {
                 let _ = axum::serve(Listed::owned_by(inner, machines, me), app).await;
             });
@@ -105,10 +106,16 @@ mod tests {
         let refused = serve(list("other.json", "10.0.0.9")).await;
         let answer = get(refused).await;
         assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
-        assert!(answer.ends_with("not-a-listed-machine\n") && !answer.contains("the gateway"), "{answer}");
+        assert!(
+            answer.ends_with("not-a-listed-machine\n") && !answer.contains("the gateway"),
+            "{answer}"
+        );
         let let_in = serve(list("me.json", "127.0.0.1")).await;
         let answer = get(let_in).await;
-        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("the gateway"), "{answer}");
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && answer.ends_with("the gateway"),
+            "{answer}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -86,7 +86,9 @@ async fn main() {
             };
             let list = std::path::PathBuf::from(list);
             match machines::private_listen(&list, &name, at.port()) {
-                Ok(p) if p.ip() == at.ip() => refuse("--machine's listed address is the --listen address"),
+                Ok(p) if p.ip() == at.ip() => {
+                    refuse("--machine's listed address is the --listen address")
+                }
                 Ok(p) => Some((p, list)),
                 Err(why) => refuse(&why),
             }
@@ -318,7 +320,10 @@ async fn main() {
                 let _ = closing.wait_for(|c| *c).await;
             };
             let listed = gatewayd::listed::Listed::new(machines, list);
-            if let Err(e) = axum::serve(listed, app).with_graceful_shutdown(stopped).await {
+            if let Err(e) = axum::serve(listed, app)
+                .with_graceful_shutdown(stopped)
+                .await
+            {
                 eprintln!("gatewayd: the machines' listener: {e}");
             }
         });
