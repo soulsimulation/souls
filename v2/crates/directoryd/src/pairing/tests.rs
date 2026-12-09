@@ -386,8 +386,10 @@ fn t7283_a_poll_answered_after_the_daemon_stopped_waiting_still_brings_the_soul_
             .unwrap_or_default()
             .contains(&format!("{soul} "))
     };
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !handed() && std::time::Instant::now() < until {
+    for _ in 0..500 {
+        if handed() {
+            break;
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(handed(), "the lost poll was answered");
