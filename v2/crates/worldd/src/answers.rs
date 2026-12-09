@@ -3030,6 +3030,45 @@ impl Clock {
         } else {
             acts::Args::default()
         };
+        // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        let set_down = match &taken {
+            Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
+                a.candidates.first().and_then(|c| {
+                    self.forms
+                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
+                })
+            }
+            _ => None,
+        };
+        let taken = match (set_down, taken) {
+            (None, taken) => taken,
+            (Some(Err(reason)), _) => {
+                let a = self.refusal(actor, sequence, reason);
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok(_)), _) if self.edits.is_none() => {
+                let a = self.refusal(actor, sequence, "setdown-off");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
+                Taken::SetDown(crate::setdown::Ask {
+                    id,
+                    soul: match intent.actor {
+                        Actor::Soul(s) => s,
+                        _ => a.body,
+                    },
+                    body: a.body,
+                    thing,
+                    word,
+                    anchor,
+                    facing: replica::kinds::place::Facing::AsItWas,
+                    planned: self.replica.version(),
+                    at: now,
+                })
+            }
+            (Some(Ok(_)), taken) => taken,
+        };
         if unnamed {
             let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
             return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));

@@ -14,7 +14,7 @@
 // through the front door, its /w/<slug>/v2/ws opens (101) and `act life:join` gets its receipt from THAT world's
 // gatewayd, never the other's; (4) an old world's page, its pairing, its bootstrap and its v2 paths, and Eden's own
 // page and client config, still reach today's launcher; (5) moved-install.sh undo puts the live file back.
-// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
+// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, the pinned client's mcp/server.mjs); the
 // install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
 // paired Soul answers eden_find through it from its own world's gatewayd.
 // (6) frontdoor-install.sh, the one command, on the live-shaped file again, the repository's file as it is (no world
@@ -41,10 +41,14 @@ import { fileURLToPath } from 'node:url';
 import { createOrigin } from '../../origin/origin.mjs';
 import { build } from '../../../client/served/build.mjs';
 import { answer } from '../../../client/served/serve.mjs';
-import { request } from '../../../client/src/daemon/client.mjs';
-import { runtimeOf } from '../../../client/src/home/home.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), v2 = resolve(here, '../../..'), repo = resolve(v2, '..');
+// #7361: the connector, its pairing and the daemon's requests are the pinned client release's (v2/client/release.json),
+// as souls-mcp.service runs it, never the old copy of the client
+const pinned = await pinnedClient();
+const { request } = await pinned.module('daemon/client.mjs');
+const { runtimeOf } = await pinned.module('home/home.mjs');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 for (const f of [bin('directoryd'), bin('gatewayd'), bin('worldd'), bin('testworld'), join(PKG, 'replica.js')]) if (!existsSync(f)) throw Error(`missing ${f}`);
@@ -109,12 +113,12 @@ writeFileSync(join(streams, 'eden', 'marker.txt'), 'the viewers origin\n');
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const originPort = await listen(createOrigin(streams, { worldRoutes: routes }).server);
 // The chat-app connector (#6198) as souls-mcp.service runs it: its worlds from the placement's record (mcp-worlds.mjs),
-// the release's v2/client/src/mcp/server.mjs, the site's origin
+// the pinned client release's mcp/server.mjs (#7361), the site's origin
 const mcpWorlds = join(dir, 'mcp-worlds.json'), mcpPort = await freePort();
 execFileSync(process.execPath, [join(here, 'mcp-worlds.mjs'), routes, mcpWorlds]);
 check(JSON.stringify(JSON.parse(readFileSync(mcpWorlds, 'utf8'))) === JSON.stringify({ eden: `ws://127.0.0.1:${W.eden.port}/v2/ws`, hamlet: `ws://127.0.0.1:${W.hamlet.port}/v2/ws` }),
   'mcp-worlds.mjs gives the connector each world\'s own gatewayd from the placement\'s record');
-await run(process.execPath, [join(v2, 'client/src/mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
+await run(process.execPath, [join(pinned.src, 'mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
   '--pkg', PKG, '--origin', FRONT, '--version', '0.0.0'], /listening /);
 
 // ---- today's launcher, a stand-in --------------------------------------------------------------------------------
@@ -289,7 +293,7 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
     // pair.mjs, with the directory and the gateway named, pairs through the front door all the same
     const r = await eden(home, 'pair', `${FRONT}/w/${slug}/`);
     check(r.code === 'pair-world-routing', `${slug}: not canonical, so \`eden.mjs pair ${FRONT}/w/${slug}/\` gets pair-world-routing (${r.code})`);
-    const asking = run(process.execPath, [join(v2, 'client/src/pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
+    const asking = run(process.execPath, [join(pinned.src, 'pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
       '--device', 'stand-in', '--label', 'stand-in'], null, { cwd: dirname(home), env: { SOULS_HOME: home } });
     asked = await waitFor('the pairing code', () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.code));
     check(typeof asked.code === 'string', `${slug}: pair.mjs through the front door asks the directory (code ${asked.code})`);
