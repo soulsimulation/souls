@@ -2809,26 +2809,76 @@ impl Slots {
                     .iter()
                     .any(|q| within(p, *q, crate::controller::LANDING_ROOM))
         };
-        if let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &taken)? {
+        // Nor, where it can, in the way into another seat's free place (#6718): within LANDING_ROOM of the line from a
+        // place's stand point to a place no one holds, a body standing still refuses a sit there (P4e R1,
+        // [`way_taken`]), and one who walked there to sit is left standing beside it. With no point clear of every such
+        // way, it lands as before.
+        let held = &self.held;
+        let ways: Vec<(Vec3, Vec3)> = self
+            .places
+            .iter()
+            .filter(|(k, p)| p.floor == at.floor && **k != (at.thing, at.place.slot))
+            .filter(|(_, p)| within(p.point, here.point, reach))
+            .flat_map(|((thing, slot), p)| {
+                (0..p.most()).filter_map(move |k| {
+                    if held.contains_key(&(*thing, *slot, k)) {
+                        return None;
+                    }
+                    let d = p.facing.rotate(p.spot(k)).ok()?;
+                    Some((
+                        spot_stand(p, k)?,
+                        Vec3::new(p.point.x + d.x, 0, p.point.z + d.z),
+                    ))
+                })
+            })
+            .collect();
+        let in_way = |q: Vec3| {
+            ways.iter().any(|&(a, b)| {
+                let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+                let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+                let len2 = ux * ux + uz * uz;
+                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+                let (ex, ez) = if len2 == 0 {
+                    (wx, wz)
+                } else {
+                    (wx - ux * t / len2, wz - uz * t / len2)
+                };
+                let room = i128::from(crate::controller::LANDING_ROOM);
+                ex * ex + ez * ez < room * room
+            })
+        };
+        // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
+        // never through another cut (a table in front of the chair); else it stands at the stand point at once.
+        let own = self
+            .footprints
+            .get(&at.thing)
+            .map_or(&[][..], Vec::as_slice);
+        let clear = Climb {
+            floor,
+            floors: all,
+            own,
+            taken: &|_| false,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            from: Vec3::new(here.point.x, 0, here.point.z),
+            base: here.point.y - at.place.height,
+            build,
+        };
+        // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as
+        // before, never newly climbed out or refused.
+        let stands = |(p, on_exit): (Vec3, bool)| {
+            let way = clear.way_out(p);
+            if stood { way } else { on_exit || way }
+        };
+        let found = match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_way(q))?
+            .filter(|&f| stands(f))
+        {
+            Some(found) => Some(found),
+            None => rise_point_by(floor, &from, body, build, &taken)?,
+        };
+        if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
-            // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
-            // never through another cut (a table in front of the chair); else it stands at the stand point at once.
-            let own = self
-                .footprints
-                .get(&at.thing)
-                .map_or(&[][..], Vec::as_slice);
-            let clear = Climb {
-                floor,
-                floors: all,
-                own,
-                taken: &|_| false,
-                body,
-                node: at.floor,
-                facing: at.facing,
-                from: Vec3::new(here.point.x, 0, here.point.z),
-                base: here.point.y - at.place.height,
-                build,
-            };
             let (dx, dz) = (
                 i128::from(placed.pose.position.x - here.point.x),
                 i128::from(placed.pose.position.z - here.point.z),

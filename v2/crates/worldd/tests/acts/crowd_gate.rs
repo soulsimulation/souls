@@ -951,7 +951,9 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             }
             let ok = matches!(tx.orders[o].answered, Some((_, Ok(()))));
             doing[body] = match (scene, verb, ok) {
-                ("indoors-12", Verb::Walk, true) if seat.is_some() => {
+                // A walk to a seat that ends after the scene sits no more: all stand when sent away (#6718: one sat
+                // three ticks before, and its away was refused for its sit).
+                ("indoors-12", Verb::Walk, true) if seat.is_some() && ordering => {
                     let place = tx.orders[o].place.clone();
                     let o2 = tx.send(t + 1, body, Verb::Sit, place, seat, BTreeMap::new(), seat);
                     Doing::Busy(o2)
