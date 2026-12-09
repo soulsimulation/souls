@@ -216,10 +216,18 @@ fn i7292_a_restart_with_no_kept_place_stands_the_body_at_its_seats_stand_point()
         node: ground,
         slot: None,
     };
-    // Added where a served world's start adds a body the log had seated: its seat's stand point.
-    let first = town.surfaces[&ground]
-        .place(body(), frame, stand, Quat::IDENTITY)
-        .unwrap();
+    // Added as a served world's start adds a body the log had seated (`serve`'s `recorded_body`): at a point it may
+    // stand on near its seat's stand point.
+    let first = worldd::bodies::legal_near(
+        &town,
+        &town.surfaces[&ground],
+        body(),
+        frame,
+        stand,
+        Quat::IDENTITY,
+        replica::kinds::sizes::Build::STANDARD,
+    )
+    .unwrap();
     let mut b = Bodies::new(town, TICK).expect("the bodies");
     b.add_body_at(humanoid(), first, &placed)
         .expect("it starts");

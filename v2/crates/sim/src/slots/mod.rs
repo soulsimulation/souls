@@ -2293,8 +2293,9 @@ impl Slots {
     }
 
     /// The first body other than `body` within [`crate::controller::LANDING_ROOM`] of the line from `a` to `b` (x and z,
-    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (at its place), and whether it moves:
-    /// what a move over between two places of a thing would pass through (#7265).
+    /// µm, on `floor`'s frame), standing on that floor or held in a seat there (where it is in its slot's frame: at
+    /// its place, or on its way for a body moving over, #7292), and whether it moves: what a move over between two
+    /// places of a thing would pass through (#7265).
     fn in_the_way(
         &self,
         c: &Controller,
