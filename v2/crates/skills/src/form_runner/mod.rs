@@ -2454,6 +2454,14 @@ impl Runner {
                 {
                     walk.arrive = crate::route::AT_SPOT;
                 }
+                // #7261: a walk before a step that needs its place within reach ends short in a crowd only where
+                // that step still reaches (a walk's own goal is within the step's reach less AT_GOAL).
+                if matches!(
+                    next,
+                    Some(Step::Sit { .. } | Step::Move { .. } | Step::Hand)
+                ) {
+                    walk.short_within = crate::route::AT_GOAL;
+                }
                 Next::Walk(Box::new(walk))
             }
             Step::Move {

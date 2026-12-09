@@ -207,6 +207,11 @@ pub struct Route {
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
+    /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
+    /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
+    /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
+    /// held: a way round, the world's make-way and a stall's end by name come first.
+    pub short_within: i64,
 }
 
 impl Route {
@@ -239,6 +244,7 @@ impl Route {
             landed: None,
             crowd: 0,
             arrive: AT_GOAL,
+            short_within: CROWDED,
         }
     }
 
@@ -924,7 +930,7 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) {
+        if last && !in_mouth && gap <= self.short_within && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
