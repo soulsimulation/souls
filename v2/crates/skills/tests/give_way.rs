@@ -431,6 +431,15 @@ fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
         }
         was = next;
         now += TICK;
+        if std::env::var("DEBUG7122").is_ok() && tick < 160 {
+            let (x, y) = (&was[&a], &was[&b]);
+            eprintln!(
+                "t{tick} a ({},{}) v ({},{}) b ({},{}) v ({},{}) gw {:?} {:?}",
+                x.at.x / 1000, x.at.z / 1000, x.velocity.x / 1000, x.velocity.z / 1000,
+                y.at.x / 1000, y.at.z / 1000, y.velocity.x / 1000, y.velocity.z / 1000,
+                x.fields.get(&F_GIVES_WAY).is_some(), y.fields.get(&F_GIVES_WAY).is_some()
+            );
+        }
         for w in [a, b] {
             let named = was[&w]
                 .fields
