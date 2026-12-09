@@ -494,10 +494,9 @@ impl Planner {
                 };
                 match view.plan(&body, floor, to) {
                     Ok(legs) if !legs.is_empty() => FormResult::Walk(Ok(legs)),
-                    Ok(_) => FormResult::Walk(Err(no_way(format!(
-                        "no route to {} in {on}",
-                        mm(to)
-                    )))),
+                    Ok(_) => {
+                        FormResult::Walk(Err(no_way(format!("no route to {} in {on}", mm(to)))))
+                    }
                     Err(r) => FormResult::Walk(Err(no_way(format!(
                         "no route to {} in {on}: {} ({})",
                         mm(to),

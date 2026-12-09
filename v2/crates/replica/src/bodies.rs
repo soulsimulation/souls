@@ -246,7 +246,11 @@ impl Body {
                 } else {
                     refuse(
                         why,
-                        format!("{what} by {} (instance {m})", i.shape.name.as_str()),
+                        format!(
+                            "{what} by {} (instance {m}); try again once that ends: a stop, a leave or a rise \
+                             ends it",
+                            i.shape.name.as_str()
+                        ),
                     )
                 }
             };

@@ -340,7 +340,10 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     )]));
     assert_eq!(
         sight.plan_walk(id, 0, ground, goal, 0),
-        WalkPlan::Refused(Name::new(sim::planner::GROUND_CHANGED).unwrap(), String::new())
+        WalkPlan::Refused(
+            Name::new(sim::planner::GROUND_CHANGED).unwrap(),
+            String::new()
+        )
     );
     planning.borrow_mut().keep(&BTreeMap::new());
     assert!(
