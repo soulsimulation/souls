@@ -245,6 +245,23 @@ pub(crate) fn a_choice(take: &Json, names: &[(String, Json)], slot: u64) -> bool
     name.is_some_and(|(n, _)| of.iter().any(|x| x.str() == Some(n.as_str())))
 }
 
+/// Whether form `f` moves its thing argument `key` into a place of the thing (an effect's `reparent` of it into a slot
+/// argument or a named slot): not into a hand, where its take walks to it first, nor loose `here`.
+fn puts_in_place(f: &Json, key: &str) -> bool {
+    f.get("effects")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .any(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
+                && !matches!(
+                    e.get("into").and_then(Json::str),
+                    Some("actor_hand" | "here")
+                )
+        })
+}
+
 /// Whether slot argument `take` of a form is a thing's place chosen from this thing's own free slots (`select` of
 /// `free_slots` `in` `this`): a stand of a rack a bicycle is parked in, a bay a crate is stowed in (#7196).
 fn selects_thing_slot(take: &Json) -> bool {
@@ -256,8 +273,8 @@ fn selects_thing_slot(take: &Json) -> bool {
 
 /// The slot of `entry` a left-out slot argument `take` ([`selects_thing_slot`]) is given (#7196): among the slots
 /// that admit things, are among its choices ([`a_choice`]) and are not `full`, the one its selector ranks, by each
-/// slot's stand point (else its point) in mm of the thing's frame, measured by `far` (squared, from the anchor; none
-/// unmeasured, ranked after, ties by slot number). None when none is free.
+/// slot's own point in mm of the thing's frame (where the thing goes; a rack's stands share one stand point),
+/// measured by `far` (squared, from the anchor; unmeasured ranked after, ties by slot number). None when none is free.
 fn thing_slot_pick(
     entry: &Json,
     take: &Json,
@@ -265,7 +282,6 @@ fn thing_slot_pick(
     far: &dyn Fn([i64; 3]) -> Option<i128>,
 ) -> Option<String> {
     let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
-    let points = entry.get("points");
     let select = take.get("select");
     let mm = |v: Option<&Json>| -> Option<[i64; 3]> {
         let a = v?.arr()?;
@@ -284,12 +300,8 @@ fn thing_slot_pick(
                 && a_choice(take, names, slot)
                 && !full(slot))
             .then_some(())?;
-            let at = d
-                .get("stand")
-                .and_then(Json::str)
-                .and_then(|p| points?.get(p)?.get("at_mm"))
-                .or(d.get("at_mm"));
-            Some((mm(at).and_then(far), slot, name.as_str()))
+            // By the slot's own point, where the thing goes: a rack's stands share one stand point.
+            Some((mm(d.get("at_mm")).and_then(far), slot, name.as_str()))
         })
         .collect();
     let furthest = select.and_then(|s| s.get("order")).and_then(Json::str) == Some("furthest");
@@ -3641,6 +3653,7 @@ impl Acts {
             // A thing the caller left out, which the form describes by a selector, is bound by it now (#3914); a
             // selector that finds nothing is refused by name, before any walk.
             let mut none_selected = None;
+            let mut selected: Vec<(String, Id)> = Vec::new();
             // The body's place in the zone's frame when it is not a node of the tree: its controller's pose carried
             // up from its frame (a seat's, when seated).
             let body_at = bodies
@@ -3665,6 +3678,7 @@ impl Acts {
                     match select_thing(tree, &self.kinds, &near, select, *node, body, body_at) {
                         Ok(Some(t)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Node(t));
+                            selected.push((key.clone(), t));
                             picked = true;
                         }
                         Ok(None) => {
@@ -3697,6 +3711,24 @@ impl Acts {
             // A thing's place the caller left out, which the form selects from this thing's free slots (a stand of a
             // rack, #7196), is the free one its selector ranks from the body; none free is refused by name, as a
             // body's seat is. After the things are chosen: a missing bicycle is told before its stand.
+            // A thing so chosen that the form puts into a place of its own, with no take of it first (a bicycle
+            // wheeled into a rack's stand, #7196 review), is one the body holds or has within reach now: one further
+            // off is refused `out-of-reach` by its name before any walk, never moved to the place from afar.
+            let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
+                selected.iter().find(|(key, t)| {
+                    puts_in_place(f, key)
+                        && tree.node(tree.handle(*t)?)?.parent() != Some(body)
+                        && !tree
+                            .handle(*t)
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| entry_in(&self.kinds, tree, &n))
+                            .is_some_and(|e| within_reach(tree, &e, body, body_at, *t, more))
+                })
+            });
+            if let Some((key, _)) = far_off {
+                first.get_or_insert(refusal("out-of-reach", key.clone()));
+                continue;
+            }
             let mut no_place = None;
             if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
                 for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {

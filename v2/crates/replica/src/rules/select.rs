@@ -107,10 +107,12 @@ fn chosen_slots(
         );
         let far = |name: &str| -> Option<i128> {
             let d = has(slots, name)?;
+            // A thing's place by its own point, where the thing goes (a rack's stands share one stand point).
             let stand = d
                 .get("stand")
                 .and_then(Value::str)
-                .and_then(|p| has(entry.get("points"), p));
+                .and_then(|p| has(entry.get("points"), p))
+                .filter(|_| !things);
             let p = at(stand.map_or(d.get("at_mm"), |s| s.get("at_mm")))?;
             let (o, m) = (origin?, me?);
             Some((0..3).map(|k| (m[k] - (o[k] + p[k])).pow(2)).sum())

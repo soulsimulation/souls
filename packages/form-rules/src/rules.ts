@@ -841,8 +841,9 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     });
     if (!free.length) return { none: key };
     const origin = self.at_mm, from = t.select.anchor === 'this' ? origin : actor?.at_mm;
+    // by the slot's own point, where the thing goes (a rack's stands share one stand point)
     const far = (name: string): bigint | null => {
-      const d = entry.slots![name], p = d.stand && has(entry.points, d.stand) ? entry.points![d.stand].at_mm : d.at_mm;
+      const p = entry.slots![name].at_mm;
       return Array.isArray(origin) && Array.isArray(from) && Array.isArray(p) ? sq(from, [0, 1, 2].map((k) => (origin[k] ?? 0) + (p[k] ?? 0))) : null;
     };
     let best = free[0];

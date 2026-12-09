@@ -2422,8 +2422,8 @@ fn a_slot_argument_with_choices_picks_only_among_them() {
 }
 
 /// #7196: a thing's place a form selects from its own free slots (the bike rack's `park` stand), left out by the act,
-/// is the free one nearest the anchor; a stand already holding a bicycle is never given, and with none free there is
-/// none. A slot of a body is never a thing's place.
+/// is the free one nearest the anchor, by the slot's own point (the stands share one stand point); a stand already
+/// holding a bicycle is never given, and with none free there is none. A slot of a body is never a thing's place.
 #[test]
 fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
     let entry = content_entry("vehicles/bike_rack");
@@ -2434,6 +2434,15 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
         .and_then(|t| t.get("stand"))
         .unwrap();
     assert!(selects_thing_slot(take), "park's stand is a thing's place");
+    let form = |f: &str| entry.get("forms").and_then(|x| x.get(f)).unwrap();
+    assert!(
+        puts_in_place(form("park"), "bike"),
+        "park puts the bicycle in a stand with no take first: it must be held or within reach"
+    );
+    assert!(
+        !puts_in_place(form("take_out"), "bike"),
+        "take_out takes it into a hand, walking to it first"
+    );
     // Measured across x from 1 m right of the rack: stand_3 (x 800 mm) is nearest, then stand_2, then stand_1.
     let far = |p: [i64; 3]| Some(i128::from(p[0] - 1000).pow(2));
     let none_full = |_: u64| false;

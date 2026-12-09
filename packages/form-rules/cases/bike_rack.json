@@ -348,6 +348,64 @@
    }
   },
   {
+   "name": "bike_rack_park_nothing_named_no_bicycle_near",
+   "act": {
+    "this": "t1",
+    "form": "park",
+    "args": {}
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:bike_rack"
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "bad_input",
+    "need": 0,
+    "detail": {
+     "what": "argument_missing",
+     "arg": "bike"
+    },
+    "fix": null
+   }
+  },
+  {
    "name": "bike_rack_take_out",
    "act": {
     "this": "t1",
