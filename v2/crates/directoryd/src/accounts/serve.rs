@@ -1815,7 +1815,6 @@ mod serving_tests {
     /// gateways' paths alone.
     #[test]
     fn t6539_unlisted_senders_hold_nothing_and_a_listed_one_gets_the_gateway_paths_alone() {
-        let threads = || std::fs::read_dir("/proc/self/task").map(|d| d.count()).ok();
         let serving = |listed: Listed| {
             let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
             let at = listener.local_addr().unwrap();
@@ -1825,9 +1824,8 @@ mod serving_tests {
         };
         // Not listed: 100 that send nothing and 100 slow senders (a byte, never a whole request), all held open at
         // once. The first are each answered 403; every one is ended by the directory at once (a slow sender's close
-        // may reach it as a reset, its byte unread), none held.
+        // may reach it as a reset, its byte unread), none held. (Threads are not counted: the tests share the process.)
         let at = serving(Arc::new(|_| false));
-        let before = threads();
         let mut held = Vec::new();
         for k in 0..200 {
             let mut c = TcpStream::connect(at).unwrap();
@@ -1862,9 +1860,6 @@ mod serving_tests {
                     "a slow sender was held: {kind:?}"
                 );
             }
-        }
-        if let (Some(before), Some(after)) = (before, threads()) {
-            assert!(after <= before + 1, "threads {before} -> {after}");
         }
         // Listed: a gateway path is served, another is not.
         let at = serving(Arc::new(|peer| peer.is_loopback()));
