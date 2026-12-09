@@ -1,13 +1,12 @@
 // #5612: what the client's own code (`carryIntents`, src/carry/carry.mjs) sends for a request, from a snapshot on
 // stdin: `carry grip`, `carry to` a point, `part put <crew> here`. From the #5612 diagnosis's probe helper. It is that
 // code alone, not the whole client (no daemon, no answer rewritten).
-// The code is the pinned release's (v2/client/release.json, 0.5.0): its `src/carry/carry.mjs` and `spot.mjs`, copied
-// unchanged into `client/` beside this file (#7360), so the test needs no read of soulsimulation/soul, their source.
-// When the pin moves and the test should follow, copy that release's two files there.
+// The code is the pinned release's (v2/client/release.json), fetched by its hash and unpacked once (#7360): the client
+// people are served, never a copy. Fetching needs gh's sign-in or GH_TOKEN (the worldd-nightly leg's), or SOUL_RELEASE_FROM.
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { pinnedClient } from '../../../../client/test/compat/pinned/source.mjs';
 
-const { carryIntents } = await import(pathToFileURL(process.argv[2]).href);
+const { carryIntents } = await (await pinnedClient()).module('carry/carry.mjs');
 const s = JSON.parse(readFileSync(0, 'utf8'));
 const row = new Map(s.rows.map((r) => [r.id, r]));
 const placeOf = (id) => { const r = row.get(id); return r ? { pos: r.pos, rot: r.rot } : null; };
