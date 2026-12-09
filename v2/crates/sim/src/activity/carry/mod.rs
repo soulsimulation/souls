@@ -2399,18 +2399,35 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
-    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) with
-    /// no body in it (#7270: `bodies`, those standing inside an outline, its carriers too), reached straight across at
-    /// the height it is held, each 100 mm of the way meeting no body but those already under it and no fixed box of
-    /// `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135 C7; a box lower than that is one it then
-    /// comes down onto, as any release does): searched outward from there in rings 100 mm apart, sixteen ways round
-    /// each, out to the load's own length, the offset on the plan, µm. None when no such place is that near, or the
-    /// landing has no outline.
+    /// The heights the load spans resting where breaking the carry off now would set it ([`Carry::release_landing`]),
+    /// µm in its ground's frame: from its carriers' floor (its node's height less [`Load::carried`], as
+    /// [`Carry::release`] lowers it) up its upright side. None when [`Carry::release_landing`] has no outline.
+    pub fn release_band(&self, here: Option<(Vec3, Quat)>) -> Option<[i64; 2]> {
+        let held = match self.hoist {
+            Some(h) if h.phase == Phase::Lift && !self.back => {
+                self.track.last().map_or(h.to.0.y, |t| t.1.y)
+            }
+            Some(_) => return None,
+            None => self.track.last().map(|t| t.1.y).or(here.map(|h| h.0.y))?,
+        };
+        let floor = held - self.load.carried;
+        Some([floor, floor + 2 * self.load.rest])
+    }
+
+    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
+    /// it may rest (#7270; `rests`, the landing's own judgement of the bodies about it, its carriers too, so the place
+    /// found is never one its landing then refuses), reached straight across at the height it is held, each 100 mm of
+    /// the way meeting no body (`bodies`, those standing inside an outline) but those already under it and no fixed box
+    /// of `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135 C7; a box lower than that is one it
+    /// then comes down onto, as any release does): searched outward from there in rings 100 mm apart, sixteen ways
+    /// round each, out to the load's own length, the offset on the plan, µm. None when no such place is that near, or
+    /// the landing has no outline.
     pub fn clear_aside(
         &self,
         here: Option<(Vec3, Quat)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad) -> bool,
     ) -> R<Option<Xz>> {
         let Some(landing) = self.release_landing(here)? else {
             return Ok(None);
@@ -2448,7 +2465,7 @@ impl Carry {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if way && bodies(&shifted(d)).is_empty() {
+                if way && rests(&shifted(d)) {
                     return Ok(Some(d));
                 }
             }

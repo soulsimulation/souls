@@ -3032,7 +3032,8 @@ impl Engine {
 
     /// A carry broken off as a carrier is gone from the world (`why`, #7270): nobody holds that end, so it is never
     /// kept while it could come down. Straight down when no body outside the crew is there ([`Engine::release_onto`]);
-    /// else on the nearest clear ground beside it ([`Carry::clear_aside`]: no body in it and no fixed box over it), the
+    /// else on the nearest clear ground beside it ([`Carry::clear_aside`]: none its landing would wait on, by the
+    /// landing's own judgement, [`crate::setdown::landing_blockers`], and no fixed box over it), the
     /// world saying why on the crew with where ([`Engine::say_waiting`]). The carry is handed back to be broken off.
     /// With no clear ground within the load's own length it stays where it is, unsupported, kept as
     /// [`Engine::kept_over`] keeps one, and the world says so by name (`carry.no-clear-ground`, once): None.
@@ -3053,9 +3054,17 @@ impl Engine {
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
         // Every body counts where it is set down, its own carriers' too; with no map of the ground, nowhere is clear.
         let bodies = |q: &sim::activity::carry::Quad| under(c, ground, q, &[]);
-        let aside = Fixed::of(tree, ground)
+        // The place beside is judged as its landing will be (`landing_blockers`: a body's contact and the walkers'
+        // ground cut round the load), so it is never one the landing then waits on; unjudged, it is not clear.
+        let (band, t): (_, &Tree) = (carry.release_band(from), tree);
+        let rests = |q: &sim::activity::carry::Quad| {
+            band.is_some_and(|b| {
+                crate::setdown::landing_blockers(t, c, ground, q, b).is_ok_and(|v| v.is_empty())
+            })
+        };
+        let aside = Fixed::of(t, ground)
             .ok()
-            .and_then(|f| carry.clear_aside(from, &f, bodies).ok().flatten());
+            .and_then(|f| carry.clear_aside(from, &f, bodies, rests).ok().flatten());
         match aside {
             Some(d) => {
                 carry.aside = Some(d);
