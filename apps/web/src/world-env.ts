@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
-import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, strandBulbs, paintOnlySources, setNightLightStrength, worldNightBounds, type AuthoredLight, type NightSource } from './WorldNightLights.ts';
+import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, storeyLayers, strandBulbs, paintOnlySources, setNightLightStrength, worldNightBounds, type AuthoredLight, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } } | null | undefined;
@@ -127,22 +127,28 @@ const POOL_RADIUS = (() => { const v = typeof location !== 'undefined' ? Number(
 /** #5904: a strand's per-bulb pool radius per metre its bulb hangs above the ground, its halo per metre of radius, and
  *  its band's peak against a lamp's; the light of a strand def that names none. */
 const STRAND_RADIUS = 0.75, STRAND_HALO = 1.6, STRAND_PEAK = 1.4, STRAND_LIGHT: AuthoredLight = { color: '#ffd9a0', range: 4 };
-/** #6672: the night map holds one ground height per place, so a pool lights every storey under it. A light standing on an
- *  upper storey (a holder, or a floor just under where it stands, more than this many metres above the ground) paints no
- *  pool, or it would light the rooms below through their ceilings and drown the pools of the lights there; its bulb and
- *  halo are still drawn. A light standing high with nothing under it (a tall street lamp, a pendant over open ground)
- *  still lights the ground. */
+/** #6672, #6678: a light standing on an upper storey (a holder, or a floor just under where it stands, more than this many
+ *  metres above the ground) paints its pool on its storey's own layer of the night map, lighting only what is at or above
+ *  its floor, never the rooms below through their ceilings. A light standing high with nothing under it (a tall street
+ *  lamp, a pendant over open ground) lights the ground. */
 const UPPER_STOREY = 2;
+/** #6678: the floor is the lowest surface this far under where a light stands (a desk lamp's desk stands on it). */
+const FLOOR_REACH = 1.2;
 const STOREY_PROBE = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
-/** Whether something drawn (not the light itself) is solid just under (x, y, z): the floor or the furniture it stands on. */
-function standsOnSomething(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x: number, y: number, z: number): boolean {
-  if (!roots.length) return false;
-  STOREY_PROBE.set(_p.set(x, y + 0.3, z), DOWN); STOREY_PROBE.far = 0.6;
-  return STOREY_PROBE.intersectObjects(roots, true).some((h) => {
-    if (!h.object.visible || (h.object as THREE.Sprite).isSprite || (h.object.userData as { cameraTransparent?: boolean }).cameraTransparent) return false;
-    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) return false;
-    return true;
-  });
+/** The floor under a light standing at (x, y, z): the lowest surface drawn (not the light itself) within FLOOR_REACH under
+ *  it, when something is solid just under it (the floor or the furniture it stands on); else null. */
+function floorUnder(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x: number, y: number, z: number): number | null {
+  if (!roots.length) return null;
+  STOREY_PROBE.set(_p.set(x, y + 0.3, z), DOWN); STOREY_PROBE.far = 0.3 + FLOOR_REACH;
+  let stands = false, floor = Infinity;
+  for (const h of STOREY_PROBE.intersectObjects(roots, true)) {
+    if (!h.object.visible || (h.object as THREE.Sprite).isSprite || (h.object.userData as { cameraTransparent?: boolean }).cameraTransparent) continue;
+    let mine = false; for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) { mine = true; break; }
+    if (mine) continue;
+    if (h.point.y >= y - 0.3) stands = true;
+    floor = Math.min(floor, h.point.y);
+  }
+  return stands ? floor : null;
 }
 type SkyModel = Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'readPass' | 'constants'> & { ground?(): { waters?: { area?: [number, number][]; level?: number }[] } };
 /** W2b: the balloons' loops ([cx, cz, rx, rz] × 4, or null for none) and the fog band ([x0, z0, x1, z1] over the largest
@@ -247,7 +253,7 @@ export class GodWorldLiving {
     if (typeof seq === 'number' && s && s.model === m && s.seq === seq && nowMs - s.at < 10_000) return;
     this.scanned = typeof seq === 'number' ? { model: m, seq, at: nowMs } : null;
     this.scans++;
-    const sources: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
+    const sources: NightSource[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
     this.sourceScans++;
     const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
@@ -281,12 +287,15 @@ export class GodWorldLiving {
           sources.push({ x, z, base, radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: radius * STRAND_HALO, pattern: light.pattern, phase: lightPhase(e.id, i, own.length, light.pattern) });
         }
       }
-      // on an upper storey: held by a thing standing that high (a lamp on an upstairs desk), or standing that high on a
-      // floor or thing drawn just under it; a light high up with nothing under it lights the ground as before
+      // on an upper storey: held by a thing standing that high (a lamp on an upstairs desk: the holder's feet are the
+      // floor), or standing that high on a floor or thing drawn just under it; a light high up with nothing under it
+      // lights the ground as before. An upper light's pool goes on its storey's layer, from its floor up (#6678).
       const ground = (this.layer.groundPeek ? this.layer.groundPeek(p.x, p.z) : this.layer.groundAt(p.x, p.z)) ?? 0;
       const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
-      const upper = !moving && ((!!holder && m.worldPose(holder).y - ground > UPPER_STOREY)
-        || (p.y - ground > UPPER_STOREY && standsOnSomething(this.layer.coverCandidates?.(p.x, p.z) ?? [this.layer.group], this.layer.lightObject?.(e.id), p.x, p.y, p.z)));
+      const held = !moving && holder ? m.worldPose(holder).y : null;
+      const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
+        : p.y - ground > UPPER_STOREY ? floorUnder(this.layer.coverCandidates?.(p.x, p.z) ?? [this.layer.group], this.layer.lightObject?.(e.id), p.x, p.y, p.z) : null;
+      const upper = floor !== null;
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
         const at = light.at, dx = (at?.[0] ?? 0) * scale, dz = (at?.[at.length - 1] ?? 0) * scale;
@@ -294,7 +303,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand && !upper) sources.push({ x, z, base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase });
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
@@ -304,6 +313,7 @@ export class GodWorldLiving {
       }
     } };
     if (m.readPass) m.readPass(scan); else scan();
+    storeyLayers(upperPools);
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
     this.portable=portable;
@@ -311,10 +321,11 @@ export class GodWorldLiving {
     this.signature = sig; this.lights = sources.length;
     this.sourcePools=sources;this.sourceHalos=marks;
     this.patterned=sources.some(s => s.pattern && s.pattern !== 'steady');
-    if (this.renderer && (this.patterned||portable.size>0)) {
+    // #6678: upper storeys' layers are drawn by the pattern map only (the byte map holds one ground height per place)
+    if (this.renderer && (this.patterned||portable.size>0||upperPools.length>0)) {
       this.patterns ??= new PatternNightMap(); this.patterns.setSources(sources, bounds);
       this.patterns.render(this.renderer, worldSeconds(nowMs / 1000), reducedMotion);
-    } else { this.patterns?.dispose(); this.patterns = null; paintOnlySources(sources, bounds); }
+    } else { this.patterns?.dispose(); this.patterns = null; paintOnlySources(sources.filter((s) => !s.layer), bounds); }
     this.group.userData.edenLightSources = marks;
     this.group.userData.edenLighthouses = beacons;
   }
