@@ -339,6 +339,10 @@ pub struct Bodies {
     reached: BTreeMap<ReachKey, [i64; 2]>,
     /// Sits and rises waiting for their reach, in the order asked.
     waiting: Vec<Waiting>,
+    /// Bare sits and lies out of their place's reach where the body stood, each walking to the place's stand point first
+    /// (#7253: as a form's sit walks to its seat), by intent: the thing and the stance. Kept until the sit is answered:
+    /// once its walk has ended it is asked once more, and answered however it goes.
+    approach: BTreeMap<Id, (Id, Stance)>,
     /// Every body's interest set (B11, R4), kept as the bodies move.
     hearing: Hearing,
     /// The utterances started since the world last took them, each with its speaker, its record (hearers resolved
@@ -614,6 +618,7 @@ impl Bodies {
             forms_out: BTreeMap::new(),
             reached: BTreeMap::new(),
             waiting: Vec::new(),
+            approach: BTreeMap::new(),
             // The controller's input log is a test's: a served world keeps its inputs in its own log (#2803).
             runner: {
                 let mut runner = Runner::new(tick);
@@ -1762,12 +1767,14 @@ impl Bodies {
     fn replace(&mut self, body: Id) {
         if let Some(k) = self.waiting.iter().position(|w| w.body == body) {
             let w = self.waiting.remove(k);
+            self.approach.remove(&w.id);
             self.ended.push((w.id, Err("claim-taken".into())));
         }
         if let Some(&(old, Live::Walk)) = self.live.get(&body) {
             self.runner.end_order(body);
             self.live.remove(&body);
             self.walked_to.remove(&old);
+            self.approach.remove(&old);
             self.ended.push((old, Err("claim-taken".into())));
         }
     }
@@ -2456,9 +2463,44 @@ impl Bodies {
                 });
                 continue;
             }
+            // #7253: out of its place's reach where it stands, a bare sit or lie walks to the place's stand point
+            // first, once, as a form's sit walks to its seat; it is asked again where that walk ends.
+            if r.as_ref().is_err_and(|e| e.name == "out-of-reach")
+                && !self.approach.contains_key(&id)
+                && self.walk_to_place(id, body, thing, slot)
+            {
+                self.approach.insert(id, (thing, stance));
+                continue;
+            }
+            self.approach.remove(&id);
             out.push((id, self.started(id, body, r)));
         }
         out
+    }
+
+    /// #7253: sends `body` under intent `id` to the stand point of `thing`'s place `slot` (its nearest free one when
+    /// none is bound), a walk as an intent's to a point. Whether it was sent.
+    fn walk_to_place(&mut self, id: Id, body: Id, thing: Id, slot: Option<u64>) -> bool {
+        let Some((floor, to)) = self
+            .slots
+            .places_of(thing)
+            .find(|p| slot.is_none_or(|s| p.place.slot == s))
+            .and_then(|p| Some((p.floor, p.stand().ok()?)))
+        else {
+            return false;
+        };
+        let goal = self.goal(body, floor, Some(to));
+        self.replace(body);
+        let walk = Box::new(Route::sent(WALK, self.runner.tick));
+        if goal
+            .and_then(|g| self.runner.send(body, walk, g, id))
+            .is_err()
+        {
+            return false;
+        }
+        self.live.insert(body, (id, Live::Walk));
+        self.walked_to.insert(id, (floor, Some(to)));
+        true
     }
 
     fn started(&mut self, id: Id, body: Id, r: R<Instance>) -> R<()> {
@@ -2777,6 +2819,25 @@ impl Bodies {
                     }
                     self.face(body, t);
                 }
+                // #7253: a bare sit's walk to its place, ended: done (or as near as the crowd allows), the sit is asked
+                // again from there; ended otherwise, the sit is answered with how its walk ended.
+                if let Some((thing, stance)) = self.approach.get(&id).copied() {
+                    self.short.remove(&id);
+                    self.stopped_short.remove(&id);
+                    self.goal_moved.remove(&id);
+                    self.away_of.remove(&id);
+                    self.held_off_by.remove(&id);
+                    if how.is_ok() {
+                        self.waiting.push(Waiting {
+                            id,
+                            body,
+                            place: Some(thing),
+                            stance: Some(stance),
+                        });
+                        continue;
+                    }
+                    self.approach.remove(&id);
+                }
                 out.push((id, how));
             }
         }
@@ -2846,6 +2907,7 @@ impl Bodies {
 
     fn end_move(&mut self, id: Id, step_back: bool) -> Option<Cut> {
         self.waiting.retain(|w| w.id != id);
+        self.approach.remove(&id);
         let (&body, &(_, live)) = self.live.iter().find(|(_, (i, _))| *i == id)?;
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);
