@@ -7,7 +7,7 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {WorldModel,CORE_KIT,applyBatch,hashOf,correctKitDefines} from '../../packages/world-compiler/src/index.ts';
-import {AssetStore} from '../../apps/server/src/god/assets.ts';
+import {assetLookup} from '../../packages/conformance/src/measure.ts';
 import {makePatch as fidelity,originalDefs} from '../mars-fidelity/patch.mjs';
 import {makePatch as rotate} from '../mars-rotation/patch.mjs';
 import {makePatch as add,loadSpec} from '../mars-rotation/add-patch.mjs';
@@ -20,8 +20,8 @@ export function applyOps(world,ops,note='meaning batch'){
   return result;
 }
 export function replay(template,{seed='meaning-replay'}={}){
-  const assets=new AssetStore({dir:resolve(ROOT,'.lane/meaning-assets-readonly')});
-  const world=new WorldModel({constants:{ground:'land',extent:1000,...template.constants},seed,assets:assets.lookup});
+  // The repository's core asset indexes (worlds/core-assets), as the conformance package reads them.
+  const world=new WorldModel({constants:{ground:'land',extent:1000,...template.constants},seed,assets:assetLookup});
   for(const def of CORE_KIT)world.defineDef(def,'core',0);
   if(template.state)applyOps(world,[{op:'world',state:template.state}],'state');
   for(const [i,b] of template.batches.entries())applyOps(world,b.ops,`base ${i}: ${b.note??''}`);

@@ -1,15 +1,11 @@
 // Provision a local dev world from a server root (the SOUL3 integration worktree) and describe it in world.json.
 // DESIGN §4.1. Only world.kind "dev" is supported at this stage; fork/template-eden2/live are refused.
-import { spawn } from 'node:child_process';
-import { openSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { mkdirSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { sha256 } from '../lib/hash.mjs';
 import { writeJson } from '../lib/jsonl.mjs';
 import { sleep } from '../lib/clock.mjs';
-import { seedSnapshot } from './snapshot-seed.mjs';
-import { bootPhysicalSha256 } from '../lib/physical-fixture.mjs';
 
 export const RESERVED_KINDS = ['fork', 'template-eden2', 'live'];
 export function assertKind(kind = 'dev') {
@@ -77,52 +73,11 @@ export async function waitForCatalog(base, { deadline, fetchImpl = fetch, now = 
   throw new Error('world catalog did not become ready within the boot deadline');
 }
 
-/** startWorld({serverRoot, slug, port, genesis, dataDir, log, fresh, onSpawn}) → {base, pid, build, healthz, child, dataDir} */
-export async function startWorld({ serverRoot, slug, port, genesis, snapshot, dataDir, log, fresh = true, kind = 'dev', bootTimeoutMs = 900000, natives = false, onSpawn = null, requestRecord = null }) {
+/** The old server's dev world, which this started, left the tree with it (#2839, #7135). A playtest runs on the new
+ *  engine: `--engine v2` (tools/playtest/arena/new-engine). Refused here with that reason, never started. */
+export async function startWorld({ kind = 'dev' } = {}) {
   assertKind(kind);
-  const root = resolve(serverRoot);
-  if (!existsSync(join(root, 'apps/server/src/main.ts'))) throw new Error(`no server under ${root}`);
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(slug ?? '')) throw new Error('slug: lowercase letters, digits, dashes');
-  const env = worldEnv(root);
-  for (const [k, v] of Object.entries(env)) if (k !== 'INVITE_REQUIRED' && !existsSync(v)) throw new Error(`${k} missing: ${v}`);
-  const data = resolve(dataDir ?? join(root, `.lane/data-${slug}`));
-  if (snapshot && !fresh) throw Error('snapshot seed requires a fresh isolated world');
-  if (fresh) rmSync(data, { recursive: true, force: true });
-  mkdirSync(data, { recursive: true });
-  const fixture = snapshot ? await seedSnapshot({snapshotPath:resolve(root,snapshot),dataDir:data,worldId:`${slug}-1`}) : null;
-  if(fixture)writeJson(join(data,'fixture-seed.json'),fixture);
-  const marsWeb = marsWebDir(root);
-  // natives: scenario.world.natives seeds native residents (production worlds have them; dev worlds default to none).
-  const base = `http://127.0.0.1:${port}/w/${slug}`;
-  // The same environment tools/god-skill/dev-world.mjs sets, plus §0, with a boot wait long enough for a loaded
-  // machine and a large genesis (dev-world.mjs gives up after 180 s; Eden 2026 under load 19 took longer).
-  const worldEnvironment = { ...process.env, ...env, WORLD_KEY: slug, WORLD_ID: `${slug}-1`, ENGINE: 'mars', PORT: String(port), DEV_AUTH: '1', BRAIN_MODE: 'fake', SEED_NATIVES: natives ? '1' : '0', EDGE_FADING: '1', DATA_DIR: data, PUBLIC_URL: `http://127.0.0.1:${port}`, ...(existsSync(marsWeb) ? { MARS_WEB_DIR: marsWeb } : {}), ...(genesis ? { GENESIS_FILE: resolve(root, genesis) } : {}) };
-  // #1774 A4: the world's own per-request record (apps/server/src/load/request-record.ts), laid beside the client's in a run
-  delete worldEnvironment.SIM_REQUEST_RECORD;
-  if (requestRecord) { mkdirSync(resolve(requestRecord, '..'), { recursive: true }); worldEnvironment.SIM_REQUEST_RECORD = resolve(requestRecord); }
-  if (log) mkdirSync(resolve(log, '..'), { recursive: true });
-  const out = log ? openSync(resolve(log), 'a') : 'ignore';
-  const child = spawn(process.execPath, ['apps/server/src/main.ts'], { cwd: root, env: worldEnvironment, stdio: ['ignore', out, out], detached: true });
-  child.unref();
-  onSpawn?.(child); // an owning lifecycle (tools/playtest/runs/) records the process before boot, so a cancel during boot can stop it
-  const t0 = Date.now();
-  let h = null;
-  while (Date.now() - t0 < bootTimeoutMs) {
-    if (child.exitCode != null) throw new Error(`world ${slug} exited during boot (code ${child.exitCode}); see ${log}`);
-    try { const r = await fetch(`${base}/healthz`); if (r.ok) { h = await r.json(); break; } } catch { /* booting */ }
-    await sleep(500);
-  }
-  if (!h) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } throw new Error(`world ${slug} did not come up on :${port} within ${Math.round(bootTimeoutMs / 1000)} s`); }
-  let catalog;
-  try { catalog = await waitForCatalog(base, { deadline: t0 + bootTimeoutMs, exited: () => child.exitCode != null }); }
-  catch (error) { await stopWorld({ pid: child.pid }); throw error; }
-  if(fixture){
-    // Health can answer before the first native reconciliation; validate after startup settles.
-    await sleep(3000);
-    try { const r=await fetch(`${base}/v1/world/snapshot`,{signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('snapshot unavailable after boot');const actual=bootPhysicalSha256(await r.json());if(actual!==fixture.bootPhysicalSha256)throw Error(`snapshot physical state changed during boot: expected ${fixture.bootPhysicalSha256}, got ${actual}`); }
-    catch(error){await stopWorld({pid:child.pid});throw error;}
-  }
-  return { fixture, catalog, base, pid: child.pid, build: h.build ?? null, healthz: h, bootMs: Date.now() - t0, child, dataDir: data, marsWebDir: marsWeb };
+  throw new Error('the old server left the tree (#2839): run this playtest on the new engine (--engine v2, tools/playtest/arena/new-engine)');
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };

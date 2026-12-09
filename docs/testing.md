@@ -61,25 +61,9 @@ current.
 
 ## Walk gate
 
-Walkability is a release invariant. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
-a fresh genesis and a generated fuzz world (every building type at several yaws and grounds, packed, furnished,
-stacked and nested), and the gate fails when any place is worse than `tools/test-harness/walk/baseline/`: more
-destinations a Soul cannot walk to and back, more one-way links, more goalless things, or floating things.
-
-```sh
-node tools/test-harness/walk/walk.mjs                       # audit and compare (about a minute)
-node tools/test-harness/walk/walk.mjs --world fuzz,bench-hamlet
-node tools/test-harness/walk/walk.mjs --write               # accept a deliberate change as the new baseline
-node tools/test-harness/walk/walk.mjs --from <gate out>/candidate/out/suite/walk --write
-node tools/test-harness/walk/walk.mjs --keep                # keep each audit's walk-audit-* scratch world copy
-```
-
-Each audit copies its world into a `walk-audit-*` folder in the temp directory and removes it when it exits, also
-after a failure or a kill (a detached watcher removes a killed audit's copy); `--keep` keeps it (`WALK_KEEP=1` for
-`walk-gate.test.mjs`).
-
-The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
-its own reviewed commit before the final gate.
+The old engine's walk audit (`tools/test-harness/walk/`, V3-walk) left with the old server (#7135): it audited old-server
+world fixtures with the old server's navigation. Walking on the new engine is checked by the crowd gate below and by
+worldd's own tests (BUILDSAFE, `v2/crates/gatewayd/tests/edit_buildsafe.rs`).
 
 ## Crowd gate
 

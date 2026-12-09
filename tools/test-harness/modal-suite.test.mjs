@@ -62,7 +62,7 @@ for node in tree.body:
 with tempfile.TemporaryDirectory() as root:
     ns['SRC'] = root
     with open(os.path.join(root, 'RUN-METADATA.json'), 'w') as f: json.dump({'source': 'fixture'}, f)
-    jobs = [('a', 'V1-types', ''), ('s', 'V3-walk', '')]
+    jobs = [('a', 'V1-types', ''), ('s', 'V3-mars-engine', '')]
     def artifact(name, step, collision):
         files = {
             'out/RUN-METADATA.json': json.dumps({'suiteCompleted': True, 'suiteExit': 0, 'nodeVersion': 'v22', 'pnpmVersion': '10'}),

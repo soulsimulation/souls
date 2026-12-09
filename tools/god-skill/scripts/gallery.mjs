@@ -13,7 +13,6 @@
 //                   set (SA-P4, tools/entry/look.mjs); marks are named places drawn over it, metres in the def's frame
 //   --title <text>  the sheet's title line
 //   --frames <n>    creatures: one row of n stride phases each (judge the walk cycle)
-//   --serve <port>  start an own small studio world (240 m, fresh) for --world and stop it after
 //   --deadline <min> a run still going after this many minutes (default 45) closes its browser and exits 124
 //
 // Pixels come from Playwright's own Chromium (channel chromium: new headless, hardware GPU), never the installed Google
@@ -39,20 +38,8 @@ const cols = Number(flag('cols', 8));
 if (!Number.isInteger(cols) || cols < 1 || cols > 16) throw new Error('--cols must be 1–16');
 const cw = Number(flag('cw', 220)), ch = Number(flag('ch', 180)); // cell size in px (SA-P5: body sheets use larger cells)
 let base = (argv.find((a) => /^https?:/.test(a)) ?? '').replace(/\/$/, '').replace(/\?.*$/, '');
-let served = null;
-if (flag('serve')) {
-  // a small studio world: flat, 240 m, nothing else in it
-  const genesis = resolve(out, 'studio-genesis.json'), port = Number(flag('serve')), dataDir = resolve(out, 'data');
-  writeFileSync(genesis, JSON.stringify({ schema: 'genesis/1', name: 'Gallery studio', constants: { extent: 240, ground: 'land' }, state: { sky: { palette: 'clear-day', sun: 0.7 } }, batches: [] }));
-  rmSync(dataDir, { recursive: true, force: true }); mkdirSync(dataDir, { recursive: true });
-  const marsWeb = resolve(root, '.lane/mars-web'), logFd = openSync(resolve(out, 'server.log'), 'a');
-  const env = { ...process.env, WORLD_KEY: 'gallery', WORLD_ID: 'gallery-1', ENGINE: 'mars', PORT: String(port), DEV_AUTH: '1', BRAIN_MODE: 'fake', SEED_NATIVES: '0', DATA_DIR: dataDir, PUBLIC_URL: `http://127.0.0.1:${port}`, GENESIS_FILE: genesis, ...(existsSync(marsWeb) ? { MARS_WEB_DIR: marsWeb } : {}) };
-  const child = spawn(process.execPath, ['apps/server/src/main.ts'], { cwd: root, env, stdio: ['ignore', logFd, logFd] });
-  served = { child }; base = `http://127.0.0.1:${port}/w/gallery`;
-  let up = false; for (let i = 0; i < 1500 && !up; i++) { try { up = (await fetch(`${base}/healthz`)).ok; } catch { /* booting */ } if (!up) await new Promise((r) => setTimeout(r, 200)); }
-  if (!up) { child.kill(); throw new Error(`studio world did not come up on :${port} (see ${resolve(out, 'server.log')})`); }
-}
-process.on('exit', () => { try { served?.child.kill(); } catch { } });
+// --serve (an own studio world on the old server) left with apps/server (#7135): --world takes a world's URL.
+if (flag('serve')) throw new Error('--serve left with the old server (#7135): pass a world URL');
 
 let token = flag('token', '');
 async function api(path, body, auth = token) {

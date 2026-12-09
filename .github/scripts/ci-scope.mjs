@@ -77,7 +77,7 @@ export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$
 export const JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
   { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
-  { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages', 'V3-walk'] },
+  { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages'] },
   { name: 'web', kind: 'web', light: true, assets: true, steps: ['V4-web'] },
   // V3-launcher-unit in TEST_LEGS.launcher.legs duration-balanced legs (test-legs.mjs), each file one at a time as before.
   ...Array.from({ length: TEST_LEGS.launcher.legs }, (_, shard) => ({ name: `launcher-${shard}`, kind: 'launcher', shard, assets: true, heavy: true, steps: ['V3-launcher-unit'] })),

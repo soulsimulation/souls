@@ -42,7 +42,7 @@ export function kitFiles(kit) {
   walk(kit); return [...out].sort();
 }
 
-/** Environment GLB names referenced by a server root's web and server sources (tests and fixtures skipped). */
+/** Environment GLB names referenced by a server root's web sources (tests and fixtures skipped). */
 export function scanEnvironment(serverRoot) {
   const names = new Set();
   const walk = (d) => {
@@ -54,7 +54,7 @@ export function scanEnvironment(serverRoot) {
       for (const m of readFileSync(p, 'utf8').matchAll(/\/modular\/environment\/([\w.-]+\.glb)/g)) names.add(m[1]);
     }
   };
-  for (const sub of ['apps/web/src', 'apps/server/src']) walk(join(serverRoot, sub));
+  for (const sub of ['apps/web/src']) walk(join(serverRoot, sub));
   return [...names].sort();
 }
 

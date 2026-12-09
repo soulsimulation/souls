@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {extractStairSupports,stairGeometryDigest} from '../../mars/viewer/app/engine-view/stair-mesh-profile.ts';
-const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'apps/server/package.json'));
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'package.json'));
 const {NodeIO}=req('@gltf-transform/core'),req2=createRequire(req.resolve('@gltf-transform/functions')),{ALL_EXTENSIONS}=req2('@gltf-transform/extensions');
 const {MeshoptDecoder}=await import(resolve(root,'apps/web/node_modules/meshoptimizer/index.js'));await MeshoptDecoder.ready;
 const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.decoder':MeshoptDecoder});
