@@ -16,13 +16,13 @@ const START = '<!-- catalogue:start -->', END = '<!-- catalogue:end -->';
 const look = await import(pathToFileURL(join(HUMANOID, 'look.ts')).href);
 // Every module that may export descriptions; each is optional (it may not exist yet, or not load in node).
 const modules = [look];
-for (const file of ['hair.ts', 'garments.ts', 'props.ts', 'compose.ts']) {
+for (const file of ['hair.ts', 'hair-long.ts', 'garments.ts', 'props.ts', 'compose.ts']) {
   if (!existsSync(join(HUMANOID, file))) continue;
   try { modules.push(await import(pathToFileURL(join(HUMANOID, file)).href)); } catch (e) { console.error(`look-catalogue: ${file} not read (${e.message.split('\n')[0]})`); }
 }
 const camel = (s) => s.toLowerCase().replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 const maps = new Map(); // camel name → map
-for (const m of modules) for (const [name, v] of Object.entries(m)) if (/_DESCRIPTIONS$/.test(name) && v && typeof v === 'object') maps.set(camel(name.replace(/_DESCRIPTIONS$/, '')), v);
+for (const m of modules) for (const [name, v] of Object.entries(m)) if (/_DESCRIPTIONS$/.test(name) && v && typeof v === 'object') { const k = camel(name.replace(/_DESCRIPTIONS$/, '')); maps.set(k, {...maps.get(k), ...v}); } // two modules may describe one param (hair.ts, hair-long.ts)
 
 /** What each setting is, where no `PARAM_DESCRIPTIONS` export says. */
 const CUES = {

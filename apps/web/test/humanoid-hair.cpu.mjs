@@ -7,13 +7,13 @@ const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
-const L=await import('../src/humanoid/look.ts');const H=await import('../src/humanoid/hair.ts');
+const L=await import('../src/humanoid/look.ts');const H=await import('../src/humanoid/hair.ts');const {LONG_STYLES,HAIR_DESCRIPTIONS:LONG_DESCRIPTIONS}=await import('../src/humanoid/hair-long.ts');
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const manifest=JSON.parse(readFileSync(M+'public/modular/humanoid/kit.json','utf8'));
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const KIT_MAX=Math.max(...Object.values(manifest.parts.hair).map(p=>p.tris));
 const recipes=L.HUMANOID_PARAMS.hair.values.filter(v=>!L.KIT_HAIR.includes(v));
-ok('every recipe style in the enum has a recipe and a description',recipes.length>=12&&recipes.every(s=>H.HAIR_STYLES[s]&&H.HAIR_DESCRIPTIONS[s]),recipes.join('/'));
+ok('every recipe style in the enum has a recipe and a description',recipes.length>=12&&recipes.every(s=>H.HAIR_STYLES[s]&&H.HAIR_DESCRIPTIONS[s]||LONG_STYLES[s]&&LONG_DESCRIPTIONS[s]),recipes.join('/'));
 ok('the kit\'s hairstyles are unchanged and come before bald',L.KIT_HAIR.length===19&&L.KIT_HAIR.at(-1)==='bald');
 // budget: style × texture × frame, on a full-skull face and an open-backed one
 let max=0,where='';

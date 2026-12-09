@@ -238,8 +238,14 @@ const ACCENT = ['#af8749', '#c5a154', '#adb7bc', '#2a2a2a', '#8c3a3a'];
 /** Share of seeded looks with a recipe hairstyle, and the weights per frame (the second table's styles are appended here). */
 const SEEDED_RECIPE_SHARE = 0.4;
 export const SEEDED_RECIPE_HAIR: {masc: [string, number][]; fem: [string, number][]} = {
-  masc: [['crop', 3], ['buzz', 2], ['receding', 2], ['textured-top', 2.5], ['slick-back', 1.2], ['curly-top', 1.5], ['halo', 0.6], ['afro', 0.8], ['cornrows', 0.5], ['shaved', 1.2], ['side-shave', 0.3]],
-  fem: [['pixie', 2.5], ['crop', 0.8], ['side-shave', 0.8], ['curly-top', 0.8], ['halo', 1.2], ['afro', 0.8], ['cornrows', 0.6], ['buzz', 0.3]],
+  masc: [['crop', 3], ['buzz', 2], ['receding', 2], ['textured-top', 2.5], ['slick-back', 1.2], ['curly-top', 1.5], ['halo', 0.6], ['afro', 0.8], ['cornrows', 0.5], ['shaved', 1.2], ['side-shave', 0.3],
+    // part B's long styles (hair-long.ts): on masc mostly buns, locs, mullets and shoulder lengths, a few each
+    ['man-bun', 0.6], ['locs', 0.4], ['short-locs', 0.4], ['mullet', 0.4], ['shag', 0.3], ['mid-wavy', 0.3], ['curly-shoulder', 0.3], ['slick-pony', 0.2], ['top-knot', 0.2], ['long-straight', 0.15]],
+  fem: [['pixie', 2.5], ['crop', 0.8], ['side-shave', 0.8], ['curly-top', 0.8], ['halo', 1.2], ['afro', 0.8], ['cornrows', 0.6], ['buzz', 0.3],
+    // part B's long styles: most of fem's recipe hair
+    ['long-straight', 1.2], ['long-wavy', 1.2], ['mid-wavy', 1], ['wavy-bob', 0.8], ['chin-bob', 0.8], ['curly-shoulder', 0.8], ['curtain', 0.7], ['ponytail-low', 0.7], ['very-long', 0.5],
+    ['shag', 0.5], ['bob-bangs', 0.5], ['half-up', 0.5], ['messy-bun', 0.5], ['high-bun', 0.4], ['braid', 0.4], ['braids-two', 0.4], ['slick-pony', 0.3], ['locs', 0.4], ['short-locs', 0.3],
+    ['two-buns', 0.2], ['man-bun', 0.15], ['top-knot', 0.15], ['mullet', 0.1]],
 };
 const pickW = <T,>(r: () => number, items: readonly (readonly [T, number])[]) => { let x = r() * items.reduce((a, [, w]) => a + w, 0); for (const [v, w] of items) { if ((x -= w) < 0) return v; } return items[items.length - 1][0]; };
 const pick = <T,>(r: () => number, items: readonly T[]) => items[Math.floor(r() * items.length) % items.length];

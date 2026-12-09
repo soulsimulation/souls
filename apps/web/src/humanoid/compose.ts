@@ -13,6 +13,7 @@ import {humanoidMaterial} from './material.ts';
 import {BASE} from '../base-path.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
 import {hairPieces, isRecipeHair, type HairRig} from './hair.ts';
+import {LONG_HAIR} from './hair-long.ts';
 import {hatPieces, glassesPieces, bagPieces, skinned, facialHairLayers, facialHairPieces, HAT_HIDES, maskLayer, scarfWrap, scarfEndPieces, gloveLayer, earringPieces, necklacePieces, type HeadFit} from './props.ts';
 
 type Landmarks = {min: number[]; max: number[]; cz?: number; rx?: number; rz?: number; top?: number; eye?: [number, number, number]; eyeX?: number; templeX?: number; back?: number; front?: number};
@@ -168,7 +169,7 @@ export function mergeBodyParts(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   let at = 0; merged.userData.parts = geos.map((g, i) => { const part = { name: PART_NAMES[i], start: at, count: g.index!.count }; at += g.index!.count; return part; });
   merged.name = 'body'; return merged;
 }
-const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hairTexture, ...(isRecipeHair(look.hair) ? [look.top] : []), look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look), look.facialHair === 'beard' ? look.beardLength : 0.35];
+const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hairTexture, ...(isRecipeHair(look.hair, LONG_HAIR) ? [look.top] : []), look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look), look.facialHair === 'beard' ? look.beardLength : 0.35];
 const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look), ...topGarments(look)];
 export type KitReader = (url: string) => Promise<ArrayBuffer>;
 let shared: HumanoidKit | null = null;
@@ -237,7 +238,7 @@ export class HumanoidKit {
       const m = await this.manifest(), fr = m.frames[look.frame], lf = m.parts.face[look.face].landmarks[look.frame];
       // looks T1: the jaw shapes the face part before facial hair and the mask are built from it, so beards follow the jaw
       const kitFace = await this.part('face', look.face, look.frame), face = lf.eye ? withJaw(kitFace, jawOf(look), lf.eye[1], fr.index.head) : kitFace;
-      const recipe = isRecipeHair(look.hair), hair = look.hair === 'bald' || recipe ? null : await this.part('hair', look.hair, look.frame);
+      const recipe = isRecipeHair(look.hair, LONG_HAIR), hair = look.hair === 'bald' || recipe ? null : await this.part('hair', look.hair, look.frame);
       const lh = hair ? m.parts.hair[look.hair].landmarks[look.frame] : null;
       const fit: HeadFit = {cz: (lh ?? lf).cz!, rx: Math.max(lf.rx!, lh?.rx ?? 0), rz: Math.max(lf.rz!, lh?.rz ?? 0), top: Math.max(lf.top!, lh?.top ?? 0), eye: lf.eye!, eyeX: lf.eyeX!, templeX: lf.templeX ?? lf.rx!};
       // a face with its own headgear takes no extra hat or glasses (HEADGEAR_FACES); glasses need the face's eye line
@@ -254,7 +255,9 @@ export class HumanoidKit {
       if (recipe && lf.eye) { // a face without an eye line is a helmet: no hair shows
         const rig = await this.rig(look.frame), j = fr.joints, lt = m.parts.top[look.top]?.landmarks[look.frame];
         const hr: HairRig = {bones: {head: fr.index.head, neck: rig.names.indexOf('Neck'), chest: fr.index.chest}, joints: {head: j.head, neck: j.neck, chest: j.chest, shoulderL: j.shoulderL, shoulderR: j.shoulderR}, back: lt?.back ?? j.chest[2] - 0.12};
-        layers.push(...hairPieces(look.hair, look, face, fit, hr, undefined, HAT_HIDES[look.hat] !== 'none' || gear));
+        // long styles (hair-long.ts) mark what lies above a hat's brim (a top knot, a bun's top): dropped under a hat
+        const hidden = HAT_HIDES[look.hat] !== 'none' || gear;
+        layers.push(...hairPieces(look.hair, look, face, fit, hr, LONG_HAIR, hidden).map(g => hidden ? withoutFlag(g, HIDE_UNDER_HAT) : g));
       }
       const geo = mergeParts([face, ...(hair ? [HAT_HIDES[look.hat] !== 'none' || gear ? withoutFlag(hair, HIDE_UNDER_HAT) : hair] : []), ...pieces, ...layers]);
       return scaleHead(geo, [look.headSize * look.faceWidth, look.headSize * look.faceLength, look.headSize], fr.joints.head, fr.index.head);
