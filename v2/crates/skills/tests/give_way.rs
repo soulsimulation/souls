@@ -349,7 +349,8 @@ struct ByLink {
 /// #7122: a link taken in turns (a stair, a narrow door) ends on the strip at x 3 m and lets nobody in. One walker
 /// (`out`) has just come out of it, walking away along the strip; the other (`into`) walks to it to wait its turn,
 /// marked waiting from its first step (within `MARK` of the link's end, not yet in its queue). They meet head-on along
-/// the strip's two sides, 218 mm apart across it: no way round, alone. Both walkers run the walk skill, each stepped as the world would.
+/// the strip's two sides, 218 mm apart across it: no way round, alone. Here the mover keeps each body to its side (a
+/// step across is refused, as a step off the strip is), so a body held stands still, as the two did on Eden's landing. Both walkers run the walk skill, each stepped as the world would.
 fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
     let (a, b, link) = (id(out), id(into), id(99));
     let end = Vec3::new(3_000_000, 0, -HALF);
@@ -417,7 +418,8 @@ fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
                 0,
                 body.at.z + v.z * TICK / 1_000_000,
             );
-            if at.z.abs() <= HALF && at != body.at {
+            // Each keeps its side of the passage: a step across it is refused.
+            if at.z == body.at.z && at != body.at {
                 (body.at, body.velocity) = (at, v);
             } else {
                 body.velocity = Vec3::ZERO;
@@ -431,15 +433,6 @@ fn head_on_by_a_link(out: u64, into: u64) -> ByLink {
         }
         was = next;
         now += TICK;
-        if std::env::var("DEBUG7122").is_ok() && tick < 160 {
-            let (x, y) = (&was[&a], &was[&b]);
-            eprintln!(
-                "t{tick} a ({},{}) v ({},{}) b ({},{}) v ({},{}) gw {:?} {:?}",
-                x.at.x / 1000, x.at.z / 1000, x.velocity.x / 1000, x.velocity.z / 1000,
-                y.at.x / 1000, y.at.z / 1000, y.velocity.x / 1000, y.velocity.z / 1000,
-                x.fields.get(&F_GIVES_WAY).is_some(), y.fields.get(&F_GIVES_WAY).is_some()
-            );
-        }
         for w in [a, b] {
             let named = was[&w]
                 .fields
