@@ -191,6 +191,9 @@ impl Watch {
         let on_left = first.left - s.left >= GAIN;
         let on_corner = t.aimed <= first.at && first.near - s.near >= GAIN;
         let on_aim = len(first.here, aim).saturating_sub(len(here, aim)) >= GAIN;
+        if std::env::var_os("STALL_TRACE").is_some() {
+            eprintln!("STALL {who:?} now {now} aimed {} first.at {} here {here:?} aim {aim:?} to {to:?} left {}->{} near {}->{} on {on_left} {on_corner} {on_aim} mark {:?}", t.aimed, first.at, first.left, s.left, first.near, s.near, t.mark);
+        }
         !(on_left || on_corner || on_aim)
     }
 
