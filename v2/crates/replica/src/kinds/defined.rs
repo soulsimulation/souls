@@ -22,7 +22,10 @@
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
 //! - `kind.board-too-far`: such a place boarded from farther than [`BOARD_MOST_MM`] (`board_mm`);
 //! - `kind.holds-not-a-line`: such a place's line of holds (`holds_mm`, #7373) empty, reaching outside the bounds, not
-//!   rising hold by hold from the floor to the place, or rising more than [`HOLD_STEP_MOST_MM`] in one step;
+//!   rising hold by hold from the floor to the place, or rising more than [`HOLD_STEP_MOST_MM`] in one step; or grips
+//!   (`grips_mm`, #7525) on a place with no holds;
+//! - `kind.grip-in-path`: a grip of such a line (a point only the hands hold) outside the bounds, or within
+//!   [`GRIP_CLEAR_MM`] of the line the feet take (the stand point, each hold, the place): the body passes through it;
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -768,6 +771,28 @@ fn places_within(entry: &Json) -> Result<(), Why> {
         }
         // A line of holds (#7373): each hold on the thing, rising from the floor to the place, no step more than
         // [`HOLD_STEP_MOST_MM`] up, so a body climbs it hold by hold.
+        let mut feet: Vec<[i64; 3]> = Vec::new();
+        if let Some(p) = d.get("stand").and_then(Json::str)
+            && let Some(s) = row(
+                entry
+                    .get("points")
+                    .and_then(|ps| ps.get(p))
+                    .and_then(|p| p.get("at_mm")),
+                3,
+                &format!("points.{p}.at_mm"),
+            )?
+        {
+            feet.push([s[0], s[1], s[2]]);
+        }
+        if d.get("grips_mm").is_some() && d.get("holds_mm").is_none() {
+            return Err((
+                "kind.holds-not-a-line",
+                format!(
+                    "{}: grips belong to a line of holds (holds_mm)",
+                    what("grips_mm")
+                ),
+            ));
+        }
         if let Some(rows) = d.get("holds_mm") {
             let bad = |why: String| -> Result<(), Why> {
                 Err((
@@ -795,6 +820,7 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                     ));
                 }
                 below = p[1];
+                feet.push([p[0], p[1], p[2]]);
             }
             if at[1] < below || at[1] - below > HOLD_STEP_MOST_MM {
                 return bad(format!(
@@ -802,9 +828,60 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                     at[1] - below
                 ));
             }
+            feet.push([at[0], at[1], at[2]]);
+        }
+        // A line's grips (#7525): points of the thing only the hands hold, clear of the line its feet take.
+        if let Some(rows) = d.get("grips_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err(("kind.grip-in-path", format!("{}: {why}", what("grips_mm"))))
+            };
+            let Some(rows) = rows.arr() else {
+                return bad("a list of grips, each [x, y, z] in whole mm".to_owned());
+            };
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("grips_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                let q = [p[0], p[1], p[2]];
+                if feet
+                    .windows(2)
+                    .any(|s| near_segment(q, s[0], s[1], GRIP_CLEAR_MM))
+                {
+                    return bad(format!(
+                        "row {k} {p:?} mm is within {GRIP_CLEAR_MM} mm of the line the feet take (the stand point, \
+                         each hold, the place); a grip is held, never stood on or passed through"
+                    ));
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// How near the line a body's feet take (its stand point, each hold, its place) a grip may not be, mm (#7525): a foot
+/// beside the line's point and its width. Nearer, the body steps on it or passes through it.
+pub const GRIP_CLEAR_MM: i64 = 150;
+
+/// Whether `q` is less than `most` from the segment `a` to `b`, all mm: exactly, in whole numbers.
+fn near_segment(q: [i64; 3], a: [i64; 3], b: [i64; 3], most: i64) -> bool {
+    let u: Vec<i128> = (0..3).map(|i| i128::from(b[i] - a[i])).collect();
+    let v: Vec<i128> = (0..3).map(|i| i128::from(q[i] - a[i])).collect();
+    let dot = |x: &[i128], y: &[i128]| x.iter().zip(y).map(|(p, q)| p * q).sum::<i128>();
+    let (uv, uu, vv) = (dot(&u, &v), dot(&u, &u), dot(&v, &v));
+    let m = i128::from(most) * i128::from(most);
+    if uv <= 0 || uu == 0 {
+        vv < m
+    } else if uv >= uu {
+        let e: Vec<i128> = (0..3).map(|i| v[i] - u[i]).collect();
+        dot(&e, &e) < m
+    } else {
+        vv * uu - uv * uv < m * uu
+    }
 }
 
 /// The most a line of holds rises from the floor to its first hold, between two holds, or from its top hold to its
@@ -1746,6 +1823,56 @@ mod tests {
             place("[[0, 350]]"),
             Err("kind.invalid"),
             "a hold is three numbers"
+        );
+    }
+
+    /// #7525: a line may name grips, points only the hands hold, on its thing and clear of the line the feet take; one
+    /// in the body's path, off the thing, or on a place with no holds is refused by name. A bunk's upper berth, its
+    /// ladder at the berth's foot and a guard rail along the berth's edge: no ladder's own rails.
+    #[test]
+    fn a_lines_grips_lie_on_its_thing_clear_of_the_feet() {
+        let bunk = |holds: &str, grips: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:bunk", "owner": "thing",
+                    "geometry": {{"bounds_mm": [900, 2000, 2000]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 850]}}}},
+                    "slots": {{"berth": {{"admits": "body", "posture": "lie", "at_mm": [0, 1430, 0],
+                                          "stand": "foot"{holds}{grips}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        let rungs = r#", "holds_mm": [[0, 300, 400], [0, 700, 400], [0, 1100, 400]]"#;
+        // the guard rail: two points along the berth's edge, 300 mm over the mattress
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, 150], [0, 1730, -400]]"#),
+            Ok(())
+        );
+        assert_eq!(bunk(rungs, ""), Ok(()), "no grips: as before");
+        for (grips, why) in [
+            ("[[0, 1100, 400]]", "on a rung"),
+            ("[[0, 900, 400]]", "between two rungs"),
+            ("[[80, 1430, 0]]", "beside the place"),
+            ("[[0, 100, 700]]", "on the way from the stand point"),
+            ("[[0, 2100, 0]]", "above the bounds"),
+            ("[[0, 1730, 1001]]", "past the bounds"),
+        ] {
+            assert_eq!(
+                bunk(rungs, &format!(r#", "grips_mm": {grips}"#)),
+                Err("kind.grip-in-path"),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            bunk("", r#", "grips_mm": [[0, 1730, 150]]"#),
+            Err("kind.holds-not-a-line"),
+            "grips with no holds"
+        );
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730]]"#),
+            Err("kind.invalid"),
+            "a grip is three numbers"
         );
     }
 }

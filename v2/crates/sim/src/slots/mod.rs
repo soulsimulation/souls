@@ -861,6 +861,9 @@ pub struct Slots {
     /// Each place's line of holds (#7373, [`holds`]): each hold's offset from the slot's point in its frame, µm, foot to
     /// top. A place with none is got into as before.
     holds: BTreeMap<Key, Vec<Vec3>>,
+    /// Each line's grips (#7525): points of the thing only hands hold, never stood on or passed through, as offsets
+    /// from the slot's point in its frame, µm, as its holds are.
+    grips: BTreeMap<Key, Vec<Vec3>>,
     /// The line each climb down begun at a rise's contact publishes, and where and when it lands, by body: taken by
     /// [`Slots::fire`] onto the rise's record.
     down: BTreeMap<Id, (replica::moves::HoldLine, replica::moves::Landing)>,
@@ -1243,6 +1246,21 @@ impl Slots {
         } else {
             self.holds.insert((thing, slot), holds);
         }
+    }
+
+    /// Gives `thing`'s place in `slot`'s line of holds its grips (#7525): points only the hands hold, each an offset
+    /// from the slot's point in the slot's frame, µm, as a hold is; none takes them away.
+    pub fn set_grips(&mut self, thing: Id, slot: u64, grips: Vec<Vec3>) {
+        if grips.is_empty() {
+            self.grips.remove(&(thing, slot));
+        } else {
+            self.grips.insert((thing, slot), grips);
+        }
+    }
+
+    /// `thing`'s place in `slot`'s line's grips ([`Slots::set_grips`]); empty when it has none.
+    pub fn grips_of(&self, thing: Id, slot: u64) -> &[Vec3] {
+        self.grips.get(&(thing, slot)).map_or(&[], Vec::as_slice)
     }
 
     /// A body still climbing down `thing`'s line of holds (#7373): the world carries it toward the foot it lands at. The
@@ -2074,6 +2092,7 @@ impl Slots {
         let contacts = holds::contacts(
             at.floor,
             &line,
+            &self.grip_points(at),
             at.point,
             from,
             to,
@@ -2325,6 +2344,7 @@ impl Slots {
         let contacts = holds::holding(
             at.floor,
             &line,
+            &self.grip_points(at),
             at.point,
             from,
             k,
@@ -2448,6 +2468,7 @@ impl Slots {
         let line = holds::contacts(
             at.floor,
             &via,
+            &self.grip_points(at),
             to,
             from,
             to,
@@ -2605,6 +2626,11 @@ impl Slots {
     /// The points of `at`'s place's line of holds on its floor's frame (#7373); empty when it has none.
     fn hold_points(&self, at: &PlaceAt) -> Vec<Vec3> {
         holds::points(at, self.holds_of(at.thing, at.place.slot)).unwrap_or_default()
+    }
+
+    /// The points of `at`'s place's line's grips on its floor's frame (#7525); empty when it has none.
+    fn grip_points(&self, at: &PlaceAt) -> Vec<Vec3> {
+        holds::points(at, self.grips_of(at.thing, at.place.slot)).unwrap_or_default()
     }
 
     fn set(&mut self, key: Spot, state: State) {

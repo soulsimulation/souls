@@ -4644,8 +4644,9 @@ fn serve(args: &[String]) -> R<()> {
                 b.slots.give_course(*thing, course.clone());
             }
             // Each place a line of holds leads to is climbed to (#7373).
-            for (thing, slot, line) in &holds {
+            for (thing, slot, line, grips) in &holds {
                 b.slots.set_holds(*thing, *slot, line.clone());
+                b.slots.set_grips(*thing, *slot, grips.clone());
             }
             b
         });

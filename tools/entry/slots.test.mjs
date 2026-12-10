@@ -119,3 +119,17 @@ test('#7373: a body slot may be reached by a line of holds, rising from the floo
   const thing = copy(bunk); const [name] = Object.keys(thing.slots).filter(n => thing.slots[n].admits === 'thing');
   if (name) { thing.slots[name].holds_mm = [[0, 300, 0]]; refused(thing, `slots.${name}.holds_mm`, "a body's slot only"); }
 });
+
+test('#7525: a line may name grips the hands hold, clear of the line the feet take', () => {
+  const bunk = load('content/kinds/rest/bunk.json');
+  const rungs = [[805, 300, 450], [805, 700, 450], [805, 1100, 450]];
+  // the upper berth's guard rail, 300 mm over the mattress along its open edge
+  const ok = copy(bunk); ok.slots.upper.holds_mm = rungs; ok.slots.upper.grips_mm = [[350, 1730, 150], [350, 1730, -400]];
+  assert.deepEqual(F.validateEntry(ok), []);
+  for (const grips of [[[805, 1100, 450]], [[805, 900, 450]], [[80, 1430, 0]], [[805, 100, 550]], [[350, 1730.5, 150]]]) {
+    const bad = copy(bunk); bad.slots.upper.holds_mm = rungs; bad.slots.upper.grips_mm = grips;
+    refused(bad, 'slots.upper.grips_mm', 'the line the feet take');
+  }
+  const none = copy(bunk); none.slots.upper.grips_mm = [[350, 1730, 150]];
+  refused(none, 'slots.upper.grips_mm', "a line of holds' grips only");
+});

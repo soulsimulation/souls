@@ -144,6 +144,16 @@ export function parseEntry(text) {
 }
 
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
+/** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
+const GRIP_CLEAR_MM = 150;
+
+/** The distance from point `q` to the segment `a` to `b`, mm. */
+function segmentDistance(q, a, b) {
+  const u = [0, 1, 2].map(i => b[i] - a[i]), v = [0, 1, 2].map(i => q[i] - a[i]);
+  const uu = u.reduce((t, x) => t + x * x, 0), t = uu === 0 ? 0 : Math.max(0, Math.min(1, u.reduce((s, x, i) => s + x * v[i], 0) / uu));
+  return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -208,7 +218,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -231,6 +241,15 @@ export function validateEntry(entry) {
       const ys = ok ? [0, ...s.holds_mm.map(h => h[1]), Array.isArray(s.at_mm) ? s.at_mm[1] : NaN] : [];
       const rises = ys.every((y, i) => i === 0 || (y - ys[i - 1] <= 600 && (i === ys.length - 1 ? y >= ys[i - 1] : y > ys[i - 1])));
       if (!ok || !rises) err(`${p}.holds_mm`, "a body's slot only: its line of holds, foot to top, each [x, y, z] in whole millimetres, rising from the floor to the slot's point at most 600 mm a step");
+    }
+    // #7525: a line's grips, points only the hands hold, each at least 150 mm from the line the feet take (the stand
+    // point, each hold, the place) (replica::kinds::defined, `kind.grip-in-path`)
+    if (s.grips_mm !== undefined) {
+      const isPt = (h) => Array.isArray(h) && h.length === 3 && h.every(isInt);
+      const ok = Array.isArray(s.holds_mm) && Array.isArray(s.grips_mm) && s.grips_mm.every(isPt);
+      const feet = [points[s.stand]?.at_mm, ...(Array.isArray(s.holds_mm) ? s.holds_mm : []), s.at_mm].filter(isPt);
+      const clear = (q) => feet.every((a, i) => i === 0 || segmentDistance(q, feet[i - 1], a) >= GRIP_CLEAR_MM);
+      if (!ok || !s.grips_mm.every(clear)) err(`${p}.grips_mm`, `a line of holds' grips only: points the hands hold, each [x, y, z] in whole millimetres, at least ${GRIP_CLEAR_MM} mm from the line the feet take (the stand point, each hold, the slot's point)`);
     }
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }

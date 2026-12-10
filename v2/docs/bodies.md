@@ -307,11 +307,15 @@ line through its drawn deck: steps or a ramp are content. A place reached by a l
 climbed instead (`slots::holds`): the sit, lie or stand glides the body from where it stands through each hold in turn
 into its place, never straight across, the start-up long enough that no tick moves it more than 35 mm along the line;
 the rise hands it onto the floor's frame at its place and carries it back down the holds to its stand point at that
-rate. A cut climb comes back down the holds below it. Each climb's move record carries field 11, the line (each
-hold's point, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each hold as the
-feet reach it, a hand on the highest free hold in its band over the feet, 600 to 1400 mm for the standard 1.75 m body
-and scaled by height (#7502); a hand whose hold leaves the band moves to one in it, and lets go when no hold is in it,
-so near the top of a line the hands are free until a line has grip points of its own (#7525); `[at, limb]` lets go),
+rate. A cut climb comes back down the holds below it. A line may name **grips** (`grips_mm`, #7525): points only the
+hands hold, never stood on or passed through (a ladder's rails above its top rung, a bunk's guard rail). Each lies on
+the thing and at least 150 mm from the line the feet take (the stand point, each hold, the place); a nearer one is in
+the body's path and refused `kind.grip-in-path`. Each climb's move record carries field 11, the line (each hold's
+point, then each grip's, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each
+hold as the feet reach it, never a grip; a hand on the highest free hold or grip in its band over the feet, 600 to
+1400 mm for the standard 1.75 m body and scaled by height (#7502), two hands sharing a grip when no free point is in
+reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
+line with no grips the hands are free; `[at, limb]` lets go),
 so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
