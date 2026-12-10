@@ -2,7 +2,7 @@
 //   node --test tools/camera-reel/reel.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl, parseHand } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, backIn, variantUrl, parseHand } from './reel.mjs';
 import { parseRange } from './sheet.mjs';
 import { faultsOf, watchFaults } from './take.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
@@ -55,6 +55,9 @@ test('a scene\'s words: things, bodies and captured values', () => {
   assert.equal(findKey({ ok: true, events: [{ invite: { conversation: 'cv-1' } }] }, 'conversation'), 'cv-1');
   assert.equal(takeoffIn({ aboard: 'you are aboard; it takes off in 42 s' }), 42);
   assert.equal(takeoffIn({ ok: true }), null);
+  // (#7704: a ride away from its stop names when it is back, and boarding waits that long)
+  assert.equal(backIn({ reason: 'boarding-frame-away', detail: 'eden-balloon (x-5740) is not at its stop; back at its stop at 1796904844067707 us, in 172 s' }), 172);
+  assert.equal(backIn({ reason: 'boarding-frame-away', detail: 'not at its station' }), null);
   assert.deepEqual(matchThing([{ id: 1, name: 'bench', in: 'garden' }, { id: 2, name: 'bench', in: 'cottage, hamlet' }, { id: 3, name: 'bench', kind: 'souls:body' }], { name: 'bench', in: 'cottage' }).map((r) => r.id), [2]);
 });
 
