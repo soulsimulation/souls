@@ -84,17 +84,17 @@ fn add(entry: &mut Json, key: &str, name: &str, value: Json) {
     o.push((name.to_owned(), value));
 }
 
-/// The party scene's town, its table's entry given a form that walks to each of `points` (name, `at_mm`) and waits
-/// there and `seats` seats more, with the entries and the table's id.
-fn party_town(
-    points: &[(&str, &str)],
-    seats: usize,
-) -> (
+/// The party's town, its entries, its table's id and each thing's name in the facts.
+type Party = (
     sim::walk::town::Town,
     Vec<(String, Json)>,
     Id,
     BTreeMap<Id, String>,
-) {
+);
+
+/// The party scene's town, its table's entry given a form that walks to each of `points` (name, `at_mm`) and waits
+/// there and `seats` seats more, with the entries and the table's id.
+fn party_town(points: &[(&str, &str)], seats: usize) -> Party {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = party_facts();
     let mut found = Vec::new();
