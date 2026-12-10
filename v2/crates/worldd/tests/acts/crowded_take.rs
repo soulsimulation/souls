@@ -68,7 +68,10 @@ fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
             .unwrap();
         ran.recv().unwrap();
         let frames: Vec<_> = rx.try_iter().collect();
-        progress += frames.iter().filter(|f| answers::progress_of(f).is_some()).count();
+        progress += frames
+            .iter()
+            .filter(|f| answers::progress_of(f).is_some())
+            .count();
         if let Some(f) = frames.iter().find(|f| answers::progress_of(f).is_none()) {
             ended = Some((tick, answer_in(f).1));
             break;

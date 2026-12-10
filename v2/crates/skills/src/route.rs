@@ -972,10 +972,24 @@ impl Skill for Route {
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
         // #7497: a walk that may end short only near its goal (a form's walk before a step that needs its place within
-        // reach) and is held farther off, within CROWDED, ends short there too once held so CROWD_TICKS ticks in all:
-        // a way round has had its turn, and the step after it judges its own reach from there (done, or refused by
-        // name), never a run held for a minute.
+        // reach) and is kept farther off, within CROWDED, by bodies at rest nearer the goal (within RANGE of it, a way
+        // round going along them or not) ends short where it is next held once so kept CROWD_TICKS ticks in all: a way
+        // round has had its turn, and the step after it judges its own reach from there (done, or refused by name),
+        // never a run held for a minute.
         let far = gap > self.short_within.max(BESIDE);
+        if far
+            && last
+            && !in_mouth
+            && gap <= CROWDED
+            && near.iter().any(|n| {
+                n.velocity.x == 0
+                    && n.velocity.z == 0
+                    && dist(n) <= RANGE
+                    && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < gap
+            })
+        {
+            self.crowd += 1;
+        }
         if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
@@ -1000,10 +1014,7 @@ impl Skill for Route {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
                 })
-                && (!far || {
-                    self.crowd += 1;
-                    self.crowd >= CROWD_TICKS
-                });
+                && (!far || self.crowd >= CROWD_TICKS);
             // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
             // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
             // beside the stand point is not nearer the goal, so the rule above never ends it.
