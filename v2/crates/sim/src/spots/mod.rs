@@ -31,7 +31,10 @@
 //!   asker's order; the same marks give the same grants every run (integers, id order, no hashing).
 //! - **Released** when its holder no longer asks for it: it left (its mark asks for another target or none,
 //!   `spot-left`) or its order ended (no mark, `order-ended`), and when its walk there ended short of it, as near as
-//!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled).
+//!   the crowd allows (0.133 A2-4: no mark, `order-ended`; the body is not settled). A holder on its way whose place
+//!   a body has since come to rest inside the room of (it rose from a seat, or its walk ended short there) lets it go
+//!   (`room-taken`, #7640) and is granted again in the same pass by the rule a new ask meets; the runner plans it
+//!   again ([`Spots::revoked`]), so a walk never ends inside a body at rest's room for a grant made before it came.
 //! - **Bodies holding no place** (#5617). A body standing on walkable ground that asks for no place (its grant lost at
 //!   a restart, which builds the bodies from the log's rows, not their asks; its walk ended short; at rest, its grant
 //!   taken by a change of the ground, #5760; it rose, was born or arrived some other way), that no skill runs on, not
@@ -563,6 +566,9 @@ pub struct Spots {
     /// Each holder on its way to its place (#6040): where it stood and since when, while it has moved less than
     /// [`STIR`] since.
     stood: BTreeMap<Id, (Vec3, Micros)>,
+    /// The bodies at rest that ask for no place as the last pass saw them (who, node, where; #7640): a holder's place
+    /// is checked against them again only when they change.
+    rested: Vec<(Id, Id, Vec3)>,
 }
 
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
@@ -1577,6 +1583,53 @@ impl Spots {
             self.stood.remove(who);
         }
         self.revoked.extend(shut.iter().copied());
+        // #7640: a body come to rest since a holder on its way was granted its place (it rose from a seat, or its walk
+        // ended short), inside the room that place keeps from a body at rest ([`stand`]): the holder lets the place go
+        // and is granted again, in this pass, by the same rule a new ask is (`room-taken`), so its walk never ends
+        // inside that body's room. Asked again only when the bodies at rest have changed since the last pass.
+        let resting: Vec<(Id, Id, Vec3)> = others.iter().map(|&(w, n, p, _)| (w, n, p)).collect();
+        let mut taken = BTreeSet::new();
+        if resting != self.rested {
+            let now: Vec<(Id, Vec3, Size)> = others
+                .iter()
+                .filter_map(|&(who, node, p, size)| {
+                    grounds.start(size, node, p).map(|(_, w)| (who, w, size))
+                })
+                .collect();
+            for &(who, _) in &on_way {
+                let h = self.held[&who];
+                if h.overflow.is_some() || h.stepped || shut.contains(&who) {
+                    continue;
+                }
+                let table = match h.size {
+                    Size::Standard => self
+                        .owners
+                        .get(&h.target.node)
+                        .and_then(|m| m.get(&h.target.at)),
+                    _ => self.sized.get(&(h.size, h.target)),
+                };
+                let Some(p) = table.and_then(|tb| tb.places.get(h.index)) else {
+                    continue;
+                };
+                let stay = Stay {
+                    still: &now,
+                    holders: &[],
+                    places_of: &self.places_of,
+                };
+                let g = Selected {
+                    ground: &mut *grounds,
+                    size: h.size,
+                };
+                if stand(stay, who, h.size, p, &g, h.target.node).is_none() {
+                    taken.insert(who);
+                }
+            }
+            self.rested = resting;
+        }
+        for who in &taken {
+            self.stood.remove(who);
+        }
+        self.revoked.extend(taken.iter().copied());
         let gone: Vec<(Id, &'static str)> = self
             .held
             .iter()
@@ -1585,6 +1638,7 @@ impl Spots {
                 Some((a, _)) if a.target != held.target => Some((*who, "spot-left")),
                 Some((_, size)) if *size != held.size => Some((*who, "body-class-changed")),
                 Some(_) if shut.contains(who) => Some((*who, "way-shut")),
+                Some(_) if taken.contains(who) => Some((*who, "room-taken")),
                 Some(_) => None,
             })
             .collect();

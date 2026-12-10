@@ -11,6 +11,7 @@ use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, 
 use replica::encode::{Value, encode};
 use replica::host::Progress;
 use replica::ids::{Id, Scope, Version};
+use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Vec3};
 use replica::tree::Tree;
 use replica::world_model::{Audience, show};
@@ -1024,31 +1025,66 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
     }
 }
 
-/// 0.133 A2-4 (review of #4364): a walk whose granted spot a body at rest stands on ends short of it, as near as the
-/// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick. The body comes
-/// to rest there after the grant; one at rest before it keeps its room and is never granted over (#5617).
+/// 0.133 A2-4 (review of #4364), as #7640 has it: a walk whose granted spot a body comes to rest on after the grant
+/// lets the spot go (`room-taken`) and is granted again beside it by the rule a new ask meets, outside the room the
+/// two keep at rest: it ends a plain `done` there, settled on its new spot, never on the body. Before #7640 it ended
+/// short of the old spot, as near as the crowd allows, and gave it back. One at rest before the grant keeps its room
+/// and is never granted over (#5617).
 #[test]
-fn a2_4_a_walk_ended_short_of_its_spot_releases_it() {
-    let (mut c, mut t) = sent_past(-6_000_000, &[(0, 0)], true);
+fn a2_4_a_walk_whose_spot_a_body_comes_to_rest_on_is_granted_again_beside_it() {
+    let (c, t) = sent_past(-6_000_000, &[(0, 0)], true);
     let p = c.controller.body(id(1)).unwrap().pose.position;
+    let spot = c.granted.get(&id(1)).copied();
     println!(
-        "A2-4 spot taken: ended {:?}; {} mm from the point; spot {:?}; short {}",
+        "A2-4 spot taken: ended {:?}; {} mm from the point; spot {spot:?}; short {}",
         c.ended.get(&id(1)),
         flat(p, Vec3::new(0, 0, 0)) / 1000,
-        c.granted.get(&id(1)),
         short(&c)
     );
     assert!(matches!(c.ended.get(&id(1)), Some((_, Progress::Done))));
-    assert!(short(&c), "ended short of its spot");
-    assert!(!c.settled(id(1)), "not settled on a spot it never reached");
-    assert!(!c.granted.contains_key(&id(1)), "its grant is given back");
-    c.tick(&mut t).unwrap();
     assert!(
         t.spots
             .record
             .iter()
-            .any(|e| matches!(e, Entry::Release { who, .. } if *who == id(1))),
-        "the spot is released"
+            .any(|e| matches!(e, Entry::Release { who, why: "room-taken", .. } if *who == id(1))),
+        "the old spot is let go, room-taken"
+    );
+    assert!(!short(&c), "a plain done at its new spot");
+    assert!(
+        spot.is_some_and(|s| s != Vec3::new(0, 0, 0) && flat(p, s) <= skills::route::AT_SPOT),
+        "on a new spot: {spot:?}"
+    );
+    assert!(
+        flat(p, Vec3::new(0, 0, 0)) >= Size::Standard.apart_mm(Size::Standard) * 1000,
+        "outside the body's room at rest"
+    );
+    assert!(c.settled(id(1)), "settled on its new spot");
+}
+
+/// #7640 (crowd gate bar 4, indoors-12): a body comes to rest 0.4 m from a walker's granted spot after the grant (as
+/// one rises from a seat beside the point the walker was sent to). The walker on its way lets the spot go and is
+/// granted again by the rule a new ask meets: its walk ends done at a place outside the room the two keep at rest
+/// (both radii, `Size::apart_mm`), never on the old spot inside it.
+#[test]
+fn a_walk_whose_spot_a_body_comes_to_rest_beside_ends_outside_its_room() {
+    let apart = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let (c, _) = sent_past(-6_000_000, &[(0, 400_000)], true);
+    let p = c.controller.body(id(1)).unwrap().pose.position;
+    let d = flat(p, Vec3::new(0, 0, 400_000));
+    println!(
+        "#7640: ended {:?}; at ({}, {}) mm, {} mm from the body at rest; short {}",
+        c.ended.get(&id(1)),
+        p.x / 1000,
+        p.z / 1000,
+        d / 1000,
+        short(&c)
+    );
+    assert!(matches!(c.ended.get(&id(1)), Some((_, Progress::Done))));
+    assert!(
+        d >= apart,
+        "it ends {} mm from the body at rest, inside both radii ({} mm)",
+        d / 1000,
+        apart / 1000
     );
 }
 
