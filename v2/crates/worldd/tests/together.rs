@@ -3222,6 +3222,22 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
 /// world's, never a loaded machine's timing (#7470).
 #[test]
 fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
+    twenty_in_rows(|_| 5);
+}
+
+/// [`i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat`] with the accepts spread over the ticks, as a loaded machine
+/// or nineteen agents spread them (#7475): the rows end the same, 1.5 m apart, every member on one beat.
+#[test]
+fn i7475_staggered_accepts_end_in_the_same_rows() {
+    let every: i64 = std::env::var("STAGGER")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    twenty_in_rows(|n| 5 + every * (n as i64 - 2));
+}
+
+/// Twenty Souls in content's group jumping jacks, Soul `n`'s accept at tick `accept_at(n)` (#6481 A2, #7475).
+fn twenty_in_rows(accept_at: impl Fn(u64) -> i64) {
     const N: u64 = MOST_SOULS;
     const TICK: Micros = 50_000;
     let store = Mem::with(Vec::new());
@@ -3274,15 +3290,19 @@ fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
         })
         .expect("the rows offered");
     let accepts: Vec<_> = (2..=N)
-        .map(|n| arrive(5, intent_bytes(n, 1, "activity:accept", rows, &[])))
+        .map(|n| {
+            let bytes = intent_bytes(n, 1, "activity:accept", rows, &[]);
+            arrive(accept_at(n), bytes)
+        })
         .collect();
-    run_to(w, 6);
+    let accepted = (2..=N).map(&accept_at).max().unwrap() + 1;
+    run_to(w, accepted);
     for a in &accepts {
         receipt(a, "accepted");
     }
     // Until every member has made a move, or 40 s of world time; then 2 s more.
-    let mut tick = 6;
-    while tick < 6 + 800 {
+    let mut tick = accepted;
+    while tick < accepted + 800 {
         let moved: BTreeSet<Id> = run.starts(rows).into_iter().map(|s| s.0).collect();
         if moved.len() == N as usize {
             break;
