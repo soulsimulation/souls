@@ -85,6 +85,8 @@ pub struct Mine {
     pub picture: Option<(String, Vec<u8>)>,
     /// The portrait its owner's world page drew of it (#7074), as a picture: its format and its bytes.
     pub portrait: Option<(String, Vec<u8>)>,
+    /// The look it was paired with (#7561), its params as JSON text: the home draws its portrait from it (#7598).
+    pub look: Option<String>,
     /// Its agent asked to retire it; nothing happens until the owner confirms.
     pub retire_asked: bool,
 }
@@ -531,11 +533,12 @@ impl Pairing {
         let db = self.db.lock().expect("the store");
         let mut q = store(db.prepare(
             "SELECT s.grant_text, CASE WHEN s.token_hash IS NULL THEN NULL ELSE s.device END, p.world, p.name,
-                    p.description, c.format, c.bytes, COALESCE(p.retire_asked, 0), f.format, f.bytes
+                    p.description, c.format, c.bytes, COALESCE(p.retire_asked, 0), f.format, f.bytes, l.look
              FROM paired_souls_v1 s
                LEFT JOIN soul_profiles_v1 p ON p.grant_text = s.grant_text
                LEFT JOIN soul_pictures_v1 c ON c.grant_text = s.grant_text
                LEFT JOIN soul_portraits_v1 f ON f.grant_text = s.grant_text
+               LEFT JOIN soul_looks_v1 l ON l.grant_text = s.grant_text
              WHERE s.account = ?1 AND s.grant_text LIKE 'soul-%' AND p.retired_at IS NULL ORDER BY 1",
         ))?;
         let rows = store(q.query_map(params![account], |r| {
@@ -551,6 +554,7 @@ impl Pairing {
                 description: r.get(4)?,
                 picture: format.zip(bytes),
                 portrait: portrait_format.zip(portrait_bytes),
+                look: r.get(10)?,
                 retire_asked: r.get::<_, i64>(7)? != 0,
             })
         }))?;
@@ -588,6 +592,7 @@ impl Pairing {
                 device: None,
                 picture: None,
                 portrait,
+                look: None,
                 retire_asked: false,
             });
         }

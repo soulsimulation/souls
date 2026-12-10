@@ -34,7 +34,8 @@
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
 //!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. A listed Soul's `portrait` (a `data:` URL, or null) is
 //!   the face its owner's world page drew of it, kept by `POST /v1/account/souls/portrait` `{soul, portrait:
-//!   <base64url>}`, signed in (#7074). The agent asks a retire with
+//!   <base64url>}`, signed in (#7074). Its `look` is the look it was paired with (#7561), the params object, or null:
+//!   the home draws the portrait from it when none is kept (#7598). The agent asks a retire with
 //!   `POST /v1/pair/retire` `{token}`, which changes nothing until the owner's retire or keep
 //!   (`POST /v1/account/souls/keep` `{soul}`, signed in, which clears the ask). The agent sets its Soul's profile
 //!   with `POST /v1/pair/profile` `{token, name?, description?, picture?}` (`picture: null` clears it), answered with
@@ -74,11 +75,13 @@ fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
     format!("data:image/{format};base64,{b}")
 }
 
-/// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs.
+/// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs, its look (#7561) as the
+/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept).
 fn listed(m: &Mine) -> Value {
+    let look = m.look.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(Value::is_object);
     json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
            "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
-           "retire_asked": m.retire_asked})
+           "look": look, "retire_asked": m.retire_asked})
 }
 
 /// The signed-in account of a request, as W1 signs one in.
