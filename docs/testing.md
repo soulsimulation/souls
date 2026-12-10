@@ -19,6 +19,7 @@ All of them use fake minds and isolated data directories. None touches productio
 pnpm typecheck                               # every package (tsc --noEmit)
 pnpm --filter @souls/server test               # one package
 node --test apps/server/src/god/buildsafe.test.ts   # one file
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
 pnpm test:mars                               # the vendored engine's deterministic suite
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
@@ -31,6 +32,10 @@ replay corpus among them; none needs a browser or a live server) runs on the `se
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
 with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
 when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
+
+Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
+the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
+fail at import under a bare `node --test`; that is not a failure of the code.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI
