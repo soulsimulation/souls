@@ -7513,6 +7513,10 @@ impl Clock {
                 }
             }
             self.publisher.publish(parts.clone());
+            measures::FROZEN_KEPT.store(
+                self.publisher.counts().kept,
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);

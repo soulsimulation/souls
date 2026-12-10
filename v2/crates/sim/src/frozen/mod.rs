@@ -180,26 +180,18 @@ fn run(s: &Shared, ticks: &Receiver<Vec<Arc<Part>>>) {
                 break;
             }
         }
+        // The spares and the parts kept for them are settled before the copy is published, so a reader woken by it
+        // reads this round's gauge (`kept`), never the last round's.
+        let newest = if ok { copy.version() } else { latest.version() };
         if ok {
-            let old = {
-                let mut l = s.latest.lock().unwrap_or_else(PoisonError::into_inner);
-                std::mem::replace(&mut *l, Arc::new(copy))
-            };
-            s.published.notify_all();
-            s.published_n.fetch_add(1, Relaxed);
-            spares.insert(0, old);
+            spares.insert(0, Arc::clone(&latest));
         }
-        drop(latest);
         // The oldest spares go; dropping one a reader holds leaves it to that reader.
         spares.truncate(SPARES);
         let oldest = spares
             .iter()
             .map(|f| f.version())
-            .chain([s
-                .latest
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .version()])
+            .chain([newest])
             .min()
             .unwrap_or(0);
         while kept
@@ -210,6 +202,16 @@ fn run(s: &Shared, ticks: &Receiver<Vec<Arc<Part>>>) {
         }
         s.kept
             .store(u64::try_from(kept.len()).unwrap_or(u64::MAX), Relaxed);
+        if ok {
+            // The copy it replaces is the one just kept as a spare.
+            drop(std::mem::replace(
+                &mut *s.latest.lock().unwrap_or_else(PoisonError::into_inner),
+                Arc::new(copy),
+            ));
+            s.published_n.fetch_add(1, Relaxed);
+            s.published.notify_all();
+        }
+        drop(latest);
         let ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         s.busy_ns.fetch_add(ns, Relaxed);
     }
