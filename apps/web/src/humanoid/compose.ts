@@ -251,7 +251,7 @@ export class HumanoidKit {
       if (!covered && look.mask !== 'none') { const m = maskLayer(face, fit, fr.index.head); if (m) layers.push(m); }
       if (look.scarf !== 'none') { const rig = await this.rig(look.frame), w = scarfWrap(face, rig.names.indexOf('Neck'), fr.index.chest, fr.index.head, fr.joints.neck[1]); if (w) layers.push(w); }
       if (earrings(look) && !covered) pieces.push(...earringPieces(fit, fr.index.head).map(skinned));
-      if (!covered) pieces.push(...facialHairPieces(look.facialHair, face, fit, fr.index.head, look.beardLength).map(skinned));
+      if (!covered) pieces.push(...facialHairPieces(look.facialHair, face, fit, fr.index.head).map(skinned));
       // looks T3: a recipe hairstyle's pieces (hair.ts), fitted to this face and frame; any hat hides its cap and fringe
       if (recipe && lf.eye) { // a face without an eye line is a helmet: no hair shows
         const rig = await this.rig(look.frame), j = fr.joints, lt = m.parts.top[look.top]?.landmarks[look.frame];

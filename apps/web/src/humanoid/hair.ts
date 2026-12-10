@@ -173,7 +173,7 @@ function skinTriangles(face: THREE.BufferGeometry, headBone: number): Float32Arr
   return Float32Array.from(out);
 }
 /** Farthest hit along o + t·d (t > 0) over the triangles, or -1. */
-function farthestHit(tris: Float32Array, o: THREE.Vector3, d: THREE.Vector3) {
+export function farthestHit(tris: Float32Array, o: THREE.Vector3, d: THREE.Vector3) {
   let best = -1;
   for (let i = 0; i < tris.length; i += 9) {
     const ax = tris[i], ay = tris[i + 1], az = tris[i + 2], e1x = tris[i + 3] - ax, e1y = tris[i + 4] - ay, e1z = tris[i + 5] - az, e2x = tris[i + 6] - ax, e2y = tris[i + 7] - ay, e2z = tris[i + 8] - az;

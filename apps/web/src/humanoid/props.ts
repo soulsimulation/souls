@@ -3,6 +3,7 @@
 // so they merge into the part's geometry and draw with it (no extra draw call).
 import * as THREE from 'three';
 import {SLOTS, type Look} from './look.ts';
+import {faceMarks, facialHairGrid} from './beard.ts';
 
 export type HeadFit = {cz: number; rx: number; rz: number; top: number; eye: [number, number, number]; eyeX: number; templeX: number};
 export type TorsoFit = {back: number; front: number; chestY: number; hipsY: number};
@@ -223,74 +224,28 @@ function rayZ(g: THREE.BufferGeometry, x: number, y: number) {
  *  finds a point further forward on a low-poly face and leaves the hair standing off the cheek), else the eye plane. */
 const onFace = (face: THREE.BufferGeometry, fit: HeadFit, x: number, y: number, gap = 0.003) => { const z = rayZ(face, x, y);
   return new THREE.Vector3(x, y, z !== null ? z + gap : surfaceZ(face, x, y, 1, gap, 0.02) ?? fit.eye[2] + 0.01 - Math.abs(x) * 0.6); };
-/** A mustache: on each side two tapered bars along the face under the nose, the outer one bending down at the mouth's
- *  corner, close to the skin (low-poly faces have no lip band to follow). */
-export function mustachePieces(face: THREE.BufferGeometry, fit: HeadFit, headBone: number): Piece[] {
-  const y = fit.eye[1] - 0.08;
-  return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.003, y, 0.004), onFace(face, fit, sx * 0.024, y - 0.004, 0.004), onFace(face, fit, sx * 0.035, y - 0.019, 0.003)], 0.013, 0.008, 0.009, headBone));
-}
-/** A bar of hair along points on the face (handlebar, walrus), tapering from `w0` to `w1`. */
+/** A bar of hair along points on the face (the handlebar's curled tips), tapering from `w0` to `w1`. */
 function strand(pts: THREE.Vector3[], w0: number, w1: number, t: number, bone: number): Piece[] {
   return pts.slice(1).map((b, i) => { const k = i / Math.max(1, pts.length - 2), w = w0 + (w1 - w0) * k; return beardPiece(bar(pts[i], b, w, t, new THREE.Vector3(0, 0, 1)), bone); });
 }
-/** The face's chin: its lowest front skin point (near the middle). */
-function chinOf(face: THREE.BufferGeometry, fit: HeadFit) {
-  const P = face.attributes.position, H = face.attributes.hinfo; let y = Infinity, z = fit.eye[2];
-  for (let i = 0; i < P.count; i++) { if (H.getX(i) > 1 || Math.abs(P.getX(i)) > 0.03 || P.getZ(i) < fit.eye[2] - 0.02 || P.getY(i) > fit.eye[1] - 0.08) continue; if (P.getY(i) < y) { y = P.getY(i); z = P.getZ(i); } }
-  return Number.isFinite(y) ? {y, z} : {y: fit.eye[1] - 0.15, z: fit.eye[2] - 0.01};
-}
-/** A long beard's tapered, slightly rounded wedge hanging from the jaw line under the chin (rigid to the head). */
-function beardWedge(face: THREE.BufferGeometry, fit: HeadFit, length: number, bone: number): Piece[] {
-  const chin = chinOf(face, fit), len = (length - 0.35) / 0.65 * 0.2; if (len <= 0.004) return [];
-  const seg = 10, levels = [0, 0.45, 0.8, 1], rings = levels.map(t => {
-    const w = 0.068 * (1 - 0.62 * t * t) * (t === 1 ? 0.75 : 1), d = 0.05 * (1 - 0.45 * t), y = chin.y + 0.035 - t * (len + 0.035), zc = chin.z - d * 0.85 + t * len * 0.35;
-    return Array.from({length: seg}, (_, i) => { const a = i / seg * Math.PI * 2; return new THREE.Vector3(Math.sin(a) * w, y, zc + Math.cos(a) * d); });
-  });
-  const pos: number[] = [], push = (...v: THREE.Vector3[]) => v.forEach(p => pos.push(p.x, p.y, p.z));
-  for (let l = 0; l < rings.length - 1; l++) for (let i = 0; i < seg; i++) { const j = (i + 1) % seg, a = rings[l][i], b = rings[l][j], c = rings[l + 1][j], d = rings[l + 1][i]; push(a, d, c, a, c, b); }
-  const last = rings[rings.length - 1], tip = last.reduce((m, p) => m.add(p), new THREE.Vector3()).divideScalar(seg).add(new THREE.Vector3(0, -0.012, 0));
-  for (let i = 0; i < seg; i++) push(last[i], tip, last[(i + 1) % seg]);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return [beardPiece(g, bone)];
-}
-/** Code-built facial hair: the mustache every bearded style has, the handlebar's and walrus's own, the soul patch,
- *  the Van Dyke's point and a long beard's wedge (`length` > 0.35). */
-export function facialHairPieces(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number, length = 0.35): Piece[] {
-  const ey = fit.eye[1], y = ey - 0.08;
+/** Code-built facial hair besides the grid (beard.ts): the handlebar's curled tips, the Van Dyke's point and the soul patch. */
+export function facialHairPieces(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number): Piece[] {
+  if (kind !== 'handlebar' && kind !== 'vandyke' && kind !== 'soulpatch') return [];
+  const m = faceMarks(face, fit), y = m.mouthY + 0.005;
   switch (kind) {
-    case 'mustache': case 'goatee': return mustachePieces(face, fit, headBone);
-    case 'beard': return [...mustachePieces(face, fit, headBone), ...(length > 0.35 ? beardWedge(face, fit, length, headBone) : [])];
-    case 'vandyke': { const chin = chinOf(face, fit), tip = new THREE.ConeGeometry(0.014, 0.03, 5); tip.rotateX(Math.PI); tip.scale(1, 1, 0.6);
-      return [...mustachePieces(face, fit, headBone), beardPiece(at(tip, 0, chin.y - 0.008, chin.z - 0.002, 0.25, 0, 0), headBone)]; }
-    case 'handlebar': return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.004, y), onFace(face, fit, sx * 0.026, y - 0.004), onFace(face, fit, sx * 0.042, y - 0.012), onFace(face, fit, sx * 0.05, y - 0.008, 0.003), onFace(face, fit, sx * 0.052, y + 0.002, 0.003)], 0.013, 0.005, 0.009, headBone));
-    case 'walrus': { const z = onFace(face, fit, 0, y, 0.002).z; return [-1, 1].flatMap(sx => [[0.052, 0.026, 0.016, 0, 0.12], [0.046, 0.02, 0.012, -0.014, 0.3]].map(([w, h, d, dy, droop]) => { // bushy, drooping over the mouth
-      const g = new THREE.BoxGeometry(w, h, d); g.translate(sx * w / 2, -h / 2, 0); return beardPiece(at(g, sx * 0.002, y + 0.012 + dy, z - 0.002 + (dy ? 0.003 : 0), 0, sx * 0.55, -sx * droop), headBone); })); }
-    case 'soulpatch': { const p = onFace(face, fit, 0, ey - 0.128, 0.002), g = new THREE.ConeGeometry(0.01, 0.024, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.45);
+    case 'handlebar': return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.026, y), onFace(face, fit, sx * 0.04, y - 0.004), onFace(face, fit, sx * 0.05, y, 0.003), onFace(face, fit, sx * 0.053, y + 0.01, 0.003)], 0.009, 0.004, 0.007, headBone));
+    case 'vandyke': { const z = onFace(face, fit, 0, m.chinY + 0.004, 0).z, tip = new THREE.ConeGeometry(0.013, 0.03, 5); tip.rotateX(Math.PI); tip.scale(1, 1, 0.6);
+      return [beardPiece(at(tip, 0, m.chinY - 0.01, z - 0.006, 0.25, 0, 0), headBone)]; }
+    default: { const p = onFace(face, fit, 0, m.mouthY - 0.02, 0.002), g = new THREE.ConeGeometry(0.01, 0.024, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.45);
       return [beardPiece(at(g, p.x, p.y, p.z, 0.15, Math.PI / 4, 0), headBone)]; }
-    default: return [];
   }
 }
-/** Facial hair over the face part's skin (the shells; `facialHairPieces` adds the code-built parts): stubble, goatee,
- *  Van Dyke, chin strap, mutton chops or the full beard, whose thickness follows `length` (0.35: today's beard). */
+/** Facial hair over the face (beard.ts: a grid shrink-wrapped onto the face part's skin): stubble, mustache, handlebar,
+ *  walrus, goatee, Van Dyke, chin strap, mutton chops or the full beard, whose bulk and hang follow `length`. */
 export function facialHairLayers(kind: Look['facialHair'], face: THREE.BufferGeometry, fit: HeadFit, headBone: number, length = 0.35): THREE.BufferGeometry[] {
   if (kind === 'none') return [];
-  const ey = fit.eye[1], front = fit.cz;
-  const lower = (p: THREE.Vector3) => p.y < ey - 0.05 && p.y > ey - 0.2;
-  const goatee = (p: THREE.Vector3) => p.y < ey - 0.098 && p.y > ey - 0.2 && Math.abs(p.x) < 0.042 && p.z > front + 0.02;
-  const vandyke = (p: THREE.Vector3) => p.y < ey - 0.115 && p.y > ey - 0.2 && Math.abs(p.x) < 0.03 && p.z > front + 0.02;
-  const lips = (p: THREE.Vector3) => p.y > ey - 0.115 && p.y < ey - 0.095 && Math.abs(p.x) < 0.028 && p.z > front + 0.05;
-  const beard = (p: THREE.Vector3) => lower(p) && p.z > front - 0.05 && !lips(p); // leaves the lips
-  const chin = chinOf(face, fit).y;
-  // stubble: the jaw, chin and upper lip only, below the nose and the cheekbones (a light shadow, not a mask)
-  const stubble = (p: THREE.Vector3) => beard(p) && (p.y < ey - 0.095 || (Math.abs(p.x) < 0.04 && p.y < ey - 0.07));
-  const chinstrap = (p: THREE.Vector3) => beard(p) && (p.y < chin + 0.045 || Math.abs(p.x) > 0.058);
-  const chops = (p: THREE.Vector3) => p.y < ey - 0.01 && p.y > chin + 0.02 && Math.abs(p.x) > 0.06 && p.z > front - 0.06;
-  const region = {stubble, goatee, vandyke, chinstrap, muttonchops: chops, beard}[kind as string];
-  if (!region) return [];
-  // a full beard's thickness: 4.5 mm short boxed (0), 8 mm today's medium (0.35), 12 mm long (1)
-  const offset = kind === 'beard' ? (length <= 0.35 ? 0.008 - (0.35 - length) / 0.35 * 0.0035 : 0.008 + (length - 0.35) / 0.65 * 0.004) : kind === 'stubble' ? 0.0015 : kind === 'goatee' ? 0.005 : 0.006;
-  const layer = shell(face, (i, _p, bone) => bone === headBone && isSkin(face, i), offset, 'beard', HAIR_ROLE, 0.8, region);
-  return layer ? [layer] : [];
+  const g = facialHairGrid(kind, face, fit, headBone, length);
+  return g ? [g] : [];
 }
 /** A cloth mask over the nose, mouth and chin (accessory colour). */
 export function maskLayer(face: THREE.BufferGeometry, fit: HeadFit, headBone: number): THREE.BufferGeometry | null {
