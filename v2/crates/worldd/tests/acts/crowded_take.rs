@@ -1,0 +1,93 @@
+//! #7497: a take's approach held off by a crowd at rest round its thing. A Soul's `pick_up` of a cup from the crowded
+//! side of a long table stayed `running` for over a minute, with no progress and no word. Here a can lies 2.2 m south
+//! of the first walker, ringed 0.5 m round by six bodies standing still (none of them walking), too close together for
+//! a body to pass between them. The first walker asks to take the can: its approach walks to the can's place and is
+//! held outside the ring by the bodies nearer it. Its run must end, done or by name, within a bounded time.
+use super::*;
+
+/// The ring round the can, 0.5 m out: six bodies, 0.5 m apart, the second walker first.
+fn ring() -> Vec<(Id, Vec3)> {
+    let can = south(2_200_000);
+    [
+        (0, 500_000),
+        (433_013, 250_000),
+        (433_013, -250_000),
+        (0, -500_000),
+        (-433_013, -250_000),
+        (-433_013, 250_000),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(k, (dx, dz))| {
+        let who = if k == 0 { w2() } else { id(90 + k as u64) };
+        (who, Vec3::new(can.x + dx, 0, can.z + dz))
+    })
+    .collect()
+}
+
+/// The first walker where it stands, and the ring round the can.
+fn crowded() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut placed = vec![town.surfaces[&ground].place(w1(), frame, at1(), Quat::IDENTITY)?];
+    for (who, at) in ring() {
+        placed.push(town.surfaces[&ground].place(who, frame, at, Quat::IDENTITY)?);
+    }
+    let mut b = Bodies::new(town, 50_000)?;
+    for p in placed {
+        b.add_body(humanoid(), p)?;
+    }
+    Ok(b)
+}
+
+/// The most a take held off by a crowd may run, ticks of 50 ms: 10 s.
+const BOUND: u64 = 200;
+
+#[test]
+fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
+    let run = lockstep_with(crowded);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(w1(), 1, "test:take", Some(beyond_can()), BTreeMap::new());
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 1,
+            bytes,
+            reply: tx,
+        })
+        .unwrap();
+    // The world run on a second at a time until the take's final answer, for at most 70 s.
+    let mut ended = None;
+    for tick in (20..=1400).step_by(20) {
+        let (done, ran) = std::sync::mpsc::channel();
+        run.world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+        if let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none()) {
+            ended = Some((tick, answer_in(&f).1));
+            break;
+        }
+    }
+    let r = run.replay();
+    let (body, can) = (at(&r, w1()), at(&r, beyond_can()));
+    let gap = (i128::from(body.x - can.x).pow(2) + i128::from(body.z - can.z).pow(2)).isqrt();
+    println!(
+        "#7497 the take ended {ended:?}; the body {gap} um from the can; the can's parent {:?}",
+        parent(&r, beyond_can())
+    );
+    run.stop();
+    let (tick, answer) = ended.expect("the take ended within 70 s");
+    assert!(
+        tick <= BOUND,
+        "the take ran {tick} ticks ({answer:?}), more than {BOUND}: a Soul held by a crowd is stuck"
+    );
+    match answer {
+        Ok(_) => assert_eq!(parent(&r, beyond_can()).0, Some(w1()), "taken: in the hand"),
+        Err(name) => assert!(!name.is_empty(), "ended by name"),
+    }
+}
