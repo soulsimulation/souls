@@ -833,11 +833,14 @@ struct Measured {
     stuck: Vec<(String, String, usize, i64)>,
     /// Bar 4: pairs at rest nearer than 540 mm: (a, b, mm, tick).
     rest_pairs: Vec<(usize, usize, i64, i64)>,
-    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
+    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
+    /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
     walk_close_first: Option<Close>,
     /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
     walk_close_kinds: BTreeMap<&'static str, (usize, Close)>,
+    /// The traced pair's first walking tick under 300 mm ([`pair_traced`]), when it never came to rest so near.
+    pair_close: Option<i64>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
@@ -1436,19 +1439,23 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         m.first_move_p95_s = first_moves[first_moves.len() * 95 / 100] as f64 / TPS as f64;
     }
     // Bars 4 and 5, and the radii pairs: tick by tick over the ticks with rows.
-    // Each body's orders by the tick sent: what it was doing at a tick is its last one sent by then (#6719).
-    let mut sent: Vec<Vec<(i64, Verb)>> = vec![Vec::new(); n];
+    // Each body's orders by the tick sent, to the tick answered: what it is doing at a tick is the order it was sent
+    // by then and that is not yet answered (#6719); a body that rose, or whose sit was refused, does nothing until its
+    // next order.
+    let mut sent: Vec<Vec<(i64, i64, Verb)>> = vec![Vec::new(); n];
     for o in orders {
-        sent[o.body].push((o.sent, o.verb));
+        let until = o.answered.as_ref().map_or(end, |(t, _)| *t);
+        sent[o.body].push((o.sent, until, o.verb));
     }
     for v in &mut sent {
-        v.sort_by_key(|(t, _)| *t);
+        v.sort_by_key(|(t, _, _)| *t);
     }
     let doing = |k: usize, t: i64| -> Option<Verb> {
         let v = &sent[k];
-        v.partition_point(|(s, _)| *s <= t)
+        v.partition_point(|(s, _, _)| *s <= t)
             .checked_sub(1)
-            .map(|i| v[i].1)
+            .filter(|&i| t < v[i].1)
+            .map(|i| v[i].2)
     };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
@@ -1492,8 +1499,25 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 }
                 if moving[a] || moving[b] {
                     if d < WALK_APART_UM {
-                        m.walk_close += 1;
-                        m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        // #6719: two left out of bar 5, as a seated body is. A body under a sit or rise order (the
+                        // seat's own move passes close by design), and a walker squeezing past a still body one
+                        // radius and slack off (E16's shoulder turn, so one standing in the only way never walls it).
+                        let rising = [a, b]
+                            .iter()
+                            .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)));
+                        // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`), past a
+                        // body still for [`STILL_TICKS`] (a walker's one-tick pause is no still body).
+                        let still_one = if moving[a] { b } else { a };
+                        let squeezing = moving[a] != moving[b]
+                            && t - moved_at[still_one] >= STILL_TICKS
+                            && d >= skills::route::ROOM + skills::route::SLACK;
+                        if pair_traced().is_some_and(|p| (p.1.min(p.2), p.1.max(p.2)) == (a, b)) {
+                            m.pair_close.get_or_insert(t);
+                        }
+                        if !rising && !squeezing {
+                            m.walk_close += 1;
+                            m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        }
                         let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
                             "on two levels"
                         } else if [a, b]
@@ -1507,6 +1531,15 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                             "walking by one standing"
                         };
                         let kind = match (frame[a] == frame[b], kind) {
+                            (_, "one sitting down or rising") => {
+                                "one sitting down or rising (left out)"
+                            }
+                            (true, "walking by one standing") if squeezing => {
+                                "walking by one standing, the squeeze (left out)"
+                            }
+                            (false, "walking by one standing") if squeezing => {
+                                "walking by one standing, in two frames, the squeeze (left out)"
+                            }
                             (true, k) => k,
                             (false, "both walking") => "both walking, in two frames",
                             (false, "walking by one standing") => {
@@ -1533,7 +1566,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             .rest_pairs
             .iter()
             .find(|p| (p.0, p.1) == (a.min(b), a.max(b)))
-            .map_or(end, |p| p.3);
+            .map_or(m.pair_close.unwrap_or(end), |p| p.3);
         for k in [a, b] {
             for o in orders.iter().filter(|o| o.body == k && o.sent <= t0 + 20) {
                 println!(
@@ -1835,7 +1868,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     let count: usize = runs.iter().map(|m| m.walk_close).sum();
     lines.push(Line {
         bar: 5,
-        what: "pair-ticks with a walking body's centre under 300 mm from another's",
+        what: "pair-ticks with a walking body's centre under 300 mm from another's (not a body sitting down or rising, nor a walker squeezing past a still body one radius and slack off)",
         value: count.to_string(),
         limit: "0".into(),
         pass: count == 0,

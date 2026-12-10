@@ -80,7 +80,7 @@ use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
 };
 use replica::effects::Refusal;
 use replica::encode::Value;
@@ -703,7 +703,7 @@ impl Map {
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
-    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
+    /// between their floors ([`crate::links::floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
     /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
     /// height a body stands at there: a link's end on the open ground stands on it (#6817).
     #[allow(clippy::too_many_arguments)]
@@ -869,7 +869,10 @@ impl Map {
         // What was read, before the joins: the town's own list (S5), which it joins itself.
         let read: Vec<Building> = buildings.iter().map(|(b, _)| b.clone()).collect();
         // Steps from one thing's floor onto another's (#3227), and every floor's first piece and piece count.
-        let joins = floor_joins(&buildings.iter().map(|(b, _)| b).collect::<Vec<_>>());
+        let joins = floor_joins_on(
+            &buildings.iter().map(|(b, _)| b).collect::<Vec<_>>(),
+            threads,
+        );
         for (i, l) in joins.iter().cloned() {
             buildings[i].0.join(l);
         }

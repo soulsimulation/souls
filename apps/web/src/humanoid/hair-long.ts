@@ -154,12 +154,15 @@ export function weightsAt(y: number, body: BodyFit): W {
   if (y >= yC) { const t = smooth(yC, body.neckY, y); return [[neck, t], [chest, 1 - t]]; }
   return [[chest, 1]];
 }
-const GAP = 0.014;
+const GAP = 0.014, COLLAR = 0.035;
 /** How far back (z) hair must stay at height y: behind the clothes' back (deeper across the shoulder blades and a
- *  hood), rising steeply above the shoulders so strands from the temples sweep back over them. */
-export function backLimit(y: number, body: BodyFit) {
+ *  hood), rising steeply above the shoulders so strands from the temples sweep back over them. Given the strand's x,
+ *  the rise starts above the collar behind the neck (a collar stands about 3.5 cm above the shoulders' top), so a fall
+ *  hangs behind the collar there instead of through it. */
+export function backLimit(y: number, body: BodyFit, x?: number) {
   const blades = smooth(body.chestY - 0.03, body.chestY + 0.05, y) * (1 - smooth(body.neckY - 0.01, body.neckY + 0.03, y));
-  const shoulderTop = body.neckY + 0.015;
+  const collar = x === undefined ? 0 : COLLAR * (1 - smooth(0.06, 0.1, Math.abs(x)));
+  const shoulderTop = body.neckY + 0.015 + collar;
   return body.back - 0.03 * blades - GAP + 2.5 * Math.max(0, y - shoulderTop);
 }
 /** One strand of a fall or a loc: from a rim point at angle phi straight down (flaring) to height y, kept behind the
@@ -174,7 +177,7 @@ function hang(rim: Rim, phi: number, y: number, body: BodyFit, flare: number, vo
   const p = new THREE.Vector3(Math.sin(phi) * r, y, rim.cz + Math.cos(phi) * r);
   const below = smooth(shoulderTop, shoulderTop - 0.08, y);
   if (below > 0) { const xm = 0.15, sx = Math.sign(p.x), ax = Math.abs(p.x); p.x = lerp(p.x, sx * xm * Math.tanh(ax / xm), below); }
-  const zMax = backLimit(y, body);
+  const zMax = backLimit(y, body, p.x);
   if (p.z > zMax) p.z = zMax;
   // below the blades, lie on the back rather than hang off it like a cape
   const lie = smooth(body.chestY + 0.02, body.chestY - 0.12, y) * 0.6;
@@ -251,6 +254,8 @@ const skullAtHeight = (rim: Rim, fit: HeadFit, phi: number, y: number, out = 0.0
 const brimOf = (fit: HeadFit) => fit.eye[1] + 0.062;
 /** How far the fall's ends rise between locks (alternate columns end higher), so its edge is ragged, not cut straight. */
 const JAG = 0.024;
+/** How deep (m) a fall is over the back below the shoulders. */
+const DEPTH = 0.022;
 export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit): THREE.BufferGeometry {
   const open = (spec.open ?? 55) * Math.PI / 180, flare = spec.flare ?? 0.5, volume = spec.volume ?? 1, wave = spec.wave ?? 0, layers = spec.layers ?? 0;
   const yEnd = lengthY(spec.length, fit, body), yBack = lengthY(spec.back ?? spec.length, fit, body), brim = brimOf(fit);
@@ -260,7 +265,11 @@ export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit)
   const nRows = Math.max(4, Math.min(22, Math.round(top / 0.028)));
   // rows from the rim down: each column ends at its own length (rows squeezed toward its end)
   const rows: V[][] = [];
-  for (let i = 0; i <= nRows; i++) rows.push(phis.map((phi, j) => { const y = lerp(rim.y, endOf(phi, j), i / nRows); return vert(hang(rim, phi, y, body, flare, volume, wave), body, brim); }));
+  // below the shoulders the hair is DEPTH deep over the back (thinning to a third at the ends): the outer layer stands
+  // that far off the back's limit, an inner layer lies on it (below)
+  const shoulderTop = body.neckY + 0.015, deepAt = (y: number, u: number) => smooth(shoulderTop, shoulderTop - 0.06, y) * DEPTH * (1 - 0.67 * u * u);
+  for (let i = 0; i <= nRows; i++) rows.push(phis.map((phi, j) => { const y = lerp(rim.y, endOf(phi, j), i / nRows), p = hang(rim, phi, y, body, flare, volume, wave);
+    const dz = deepAt(y, i / nRows); if (dz > 0) p.z = Math.min(p.z, backLimit(y, body, p.x) - dz); return vert(p, body, brim); }));
   // a parting: rows over the skull from the part line down to the rim (they cover the cap and frame the face); without
   // one, a few rows climb from the rim onto the cap, so the fall joins the cap instead of standing off it at the rim
   const above: V[][] = [];
@@ -295,6 +304,17 @@ export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit)
   }
   const tris: V[][] = [];
   gridTris([...above, ...rows], tris);
+  // below the shoulders the fall is a mass, not a sheet: an inner layer on the back's limit, joined to the outer one along
+  // the ends and the two side edges, so side-on it reads as hair with depth (a single sheet seen edge-on is a thin pale line)
+  const inner = rows.map(row => row.map(v => { const k = smooth(shoulderTop, shoulderTop - 0.06, v.p.y); if (k <= 0) return v;
+    const p = v.p.clone(); p.z = lerp(p.z, Math.max(p.z, backLimit(p.y, body, p.x)), k); return vert(p, body, brim); }));
+  const deep = (a: V, b: V) => a.p.distanceToSquared(b.p) > 1e-8;
+  // only rows below the shoulders (above, the two layers are one); every other column, the inner layer lies on the back
+  const first = Math.max(0, inner.findIndex(row => row.some((v, j) => v !== rows[inner.indexOf(row)][j])) - 1);
+  if (first >= 0) gridTris(inner.slice(first).map(row => row.filter((_, j) => j % 2 === 0 || j === cols)), tris);
+  const last = rows.length - 1;
+  for (let j = 0; j < cols; j++) { const a = rows[last][j], b = rows[last][j + 1], c = inner[last][j], d = inner[last][j + 1]; if (deep(a, c) || deep(b, d)) tris.push([a, c, b], [b, c, d]); }
+  for (const j of [0, cols]) for (let i = 0; i < last; i++) { const a = rows[i][j], b = rows[i + 1][j], c = inner[i][j], d = inner[i + 1][j]; if (deep(a, c) || deep(b, d)) tris.push([a, c, b], [b, c, d]); }
   return kitGeometry(tris);
 }
 
@@ -325,11 +345,14 @@ export function knotPieces(specs: KnotSpec[], fit: HeadFit, rim: Rim, body: Body
       const r = spec.size ?? (spec.kind === 'top-knot' ? 0.04 : spec.kind === 'two-buns' ? 0.04 : 0.05);
       const spots = spec.kind === 'two-buns' ? [[Math.PI * 0.62, Math.PI * 0.3], [Math.PI * 1.38, Math.PI * 0.3]] : [[Math.PI, spec.kind === 'top-knot' ? Math.PI * 0.47 : ELEV[spec.at ?? 'crown']]];
       spots.forEach(([phi, e], s) => {
-        const base = skullPoint(rim, fit, phi, e, 0), n = outward(rim, base), c = base.clone().addScaledVector(n, r * 0.62);
+        // a knot sits into the hair under it (SEAT of its radius out from the skull: less for a pair of buns low on the
+        // head's curve, which otherwise touch it at a point and float off it seen from behind)
+        const seat = spec.kind === 'two-buns' ? 0.36 : 0.62;
+        const base = skullPoint(rim, fit, phi, e, 0), n = outward(rim, base), c = base.clone().addScaledVector(n, r * seat);
         const v = vertsAt(base.y);
-        lump(c, r, n, spec.kind === 'top-knot' ? 1.15 : 0.82, v, tris, spec.messy ? 0.5 : 0, s * 31);
+        lump(c, r, n, spec.kind === 'top-knot' ? 1.15 : spec.kind === 'two-buns' ? 0.72 : 0.82, v, tris, spec.messy ? 0.5 : 0, s * 31);
         // a band where the knot meets the head
-        tube([{p: base.clone().addScaledVector(n, -0.004), r: r * 0.55}, {p: base.clone().addScaledVector(n, r * 0.18), r: r * 0.5}], 8, v, tris);
+        tube([{p: base.clone().addScaledVector(n, -0.004), r: r * (spec.kind === 'two-buns' ? 0.8 : 0.55)}, {p: base.clone().addScaledVector(n, r * 0.18), r: r * (spec.kind === 'two-buns' ? 0.75 : 0.5)}], 8, v, tris);
         if (spec.messy) lump(c.clone().addScaledVector(n, r * 0.25).add(new THREE.Vector3(r * 0.3, r * 0.2, 0)), r * 0.62, n, 0.9, v, tris, 0.6, 5);
       });
       if (spec.messy) for (const sx of [-1, 1]) {

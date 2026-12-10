@@ -52,6 +52,9 @@
 #                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
+#                                  So is one whose directory row is archiving or archived with no fence (#7677: an
+#                                  archive that failed after the row changed): `deploy archived` gives the launch guard's
+#                                  verdict, and the move names it `left as it is: its directory row is archived …`
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -345,6 +348,16 @@ why_stopped() {
 worlds() {
   local w
   for w in $(every_world); do stopped "$w" || echo "$w"; done
+}
+# #7677: the launch guard reads the directory row too (supervisor `archive_guard`): an archive asked for marks the row
+# before the host's archive runs, and one that then fails (#7582) leaves the world serving with no fence, which no
+# restart on any build brings back (0.166). The move asks its own release's deploy for the guard's verdict
+# (`deploy archived`, RELEASE_DEPLOY, set by the move) and leaves such a world as it is, recorded in `left/<world>`.
+ARCHIVED_ROW_LEFT="left as it is: its directory row is archived or being archived, so it would not start again"
+archived_row() {
+  [ -n "${RELEASE_DEPLOY:-}" ] || return 1
+  case $(SOULS_ARCHIVE_FENCES="$ETC/placement-data/archived" "$RELEASE_DEPLOY" archived "$1" 2> /dev/null) in archived*) return 0 ;; esac
+  return 1
 }
 # A world that does not serve before the move (#7527) is dead on any build: 0.164's move deployed one, the canary watch
 # saw it end while starting, pinned it back, and the old build did not serve either (`canary.not-serving`), so one dead
@@ -736,8 +749,13 @@ move() {
   rm -rf "$LEFT"
   mkdir -p "$LEFT"
   local serving_now=""
+  # the directory's store, for the archive rows below and deploy's pins
+  directory_env
+  RELEASE_DEPLOY=$rel/bin/deploy
   while IFS= read -r w; do
-    if [ -f "$rel/moved/$w" ] || serving "$w"; then serving_now+="$w"$'\n'
+    if [ -f "$rel/moved/$w" ]; then serving_now+="$w"$'\n'
+    elif archived_row "$w"; then echo "$ARCHIVED_ROW_LEFT" > "$LEFT/$w"; echo "move: $w $ARCHIVED_ROW_LEFT"
+    elif serving "$w"; then serving_now+="$w"$'\n'
     else echo "$NOT_SERVING" > "$LEFT/$w"; echo "move: $w $NOT_SERVING"; fi
   done <<< "$all"
   all=${serving_now%$'\n'}
@@ -752,7 +770,6 @@ move() {
   grep -qxF -- "$canary" <<< "$all" || refuse "release.no-such-world: $canary"
   order=("$canary")
   while IFS= read -r w; do [ "$w" = "$canary" ] || order+=("$w"); done <<< "$all"
-  directory_env
   echo "move: ${sha:0:12}: worldd ${worldd:0:16}…, canary $canary, then ${#order[@]} worlds in all"
   # each world's catalogue before its deploy, which restarts it: worldd reads bodies.json at start
   bodies_worlds "$WORLDS_ROOT/builds/$page/page.tar" "${order[@]}"
@@ -764,6 +781,11 @@ move() {
     # an archive asked for while the move ran fences the world: its deploy could only fail, so it is left (#7498)
     if archiving "$w"; then
       echo "move: $w $(why_stopped "$w") (set during the move)"
+      continue
+    fi
+    if archived_row "$w"; then
+      echo "$ARCHIVED_ROW_LEFT" > "$LEFT/$w"
+      echo "move: $w $ARCHIVED_ROW_LEFT (set during the move)"
       continue
     fi
     # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
@@ -815,7 +837,7 @@ move() {
     install -m 755 "$rel/bin/assets-check" "$LIB/.assets-check.new" && mv "$LIB/.assets-check.new" "$LIB/assets-check"
     # a world fenced during the move keeps its gateway: the fence refuses its start too (#7498)
     local up=()
-    for w in "${order[@]}"; do archiving "$w" || up+=("$w"); done
+    for w in "${order[@]}"; do archiving "$w" || [ -f "$LEFT/$w" ] || up+=("$w"); done
     "$rel/bin/gateway-upgrade" "$WORLDS_ROOT/builds/$gw/gatewayd" ${up[@]+"${up[@]}"} --lib "$LIB" || refuse "release.gateway-failed"
     touch "$rel/moved/gateway"
   fi

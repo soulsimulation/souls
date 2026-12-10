@@ -26,7 +26,7 @@
 // `--out` keeps no addresses or ids beyond the world's own thing ids; run tools/proof/publication.mjs on it before it
 // leaves the machine.
 import { spawn, execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -243,8 +243,88 @@ export function finalAnswer(a, r) {
   return null;
 }
 
-/** Tries every offer of one kind with `seat`; → rows */
-export async function tryKind(seat, k, catalogNearest) {
+/** The world's entries as a Soul's client keeps them (the `kinds/` folder of its home, under `folder`): the published
+ *  facts an agent reads (`help <thing>`). → Map kind → entry */
+export function entriesIn(folder) {
+  const out = new Map();
+  const walk = (d, depth) => {
+    let names = [];
+    try { names = readdirSync(d); } catch { return; }
+    for (const n of names) {
+      const p = join(d, n);
+      let dir = false;
+      try { dir = statSync(p).isDirectory(); } catch { continue; }
+      if (dir && n === 'kinds') {
+        for (const f of readdirSync(p).filter((x) => x.endsWith('.json'))) {
+          try { const e = JSON.parse(readFileSync(join(p, f), 'utf8')); if (e?.format === 'souls-entry/1' && typeof e.kind === 'string') out.set(e.kind, e); } catch { /* not an entry */ }
+        }
+      } else if (dir && depth < 4) walk(p, depth + 1);
+    }
+  };
+  walk(folder, 0);
+  return out;
+}
+
+/** How many Souls a kind's acts need, from its entry: one for each role it requires (chess: white and black). */
+export const soulsNeeded = (entry) => Math.max(1, Object.values(entry?.roles ?? {}).filter((r) => r?.need === 'required').length);
+
+/** The links a form makes for its actor (`{"change": "link", "from": "actor"}`). */
+const linksMade = (form) => (form?.effects ?? []).filter((e) => e?.change === 'link' && e.from === 'actor').map((e) => e.link);
+
+/** The links a form ends for its actor (`{"change": "unlink", "from": "actor"}`): leaving a side, getting up. */
+const endsOwnLink = (form) => (form?.effects ?? []).some((e) => e?.change === 'unlink' && e.from === 'actor');
+
+/** The order a kind's acts are tried in, each with the Soul that does it and its step's values, from the entry alone:
+ *  its how-tos' steps first, then each other offer (`offers`, when given). A form that makes a link no Soul holds yet
+ *  is done by the next Soul holding none here (one Soul takes one part, up to `souls`), a form whose `who` is a link by
+ *  the Soul holding it, any other by the first Soul. A form that ends its actor's own link (leave, get up) comes after
+ *  the rest, so what that link allows is tried first. → {plan: [{form, soul, args}], holder: Map link → Soul} */
+export function planOf(entry, { offers = null, souls = Infinity } = {}) {
+  const forms = entry?.forms ?? {}, holder = new Map(), plan = [];
+  const add = (form, args) => {
+    const f = forms[form];
+    if (!f || plan.some((p) => p.form === form) || (offers && !offers.includes(form))) return;
+    let soul = soulOf(f, holder);
+    const made = linksMade(f);
+    if (made.length && !holder.has(made[0])) {
+      let next = 0;
+      while ([...holder.values()].includes(next)) next++;
+      soul = next < souls ? next : 0;
+      for (const l of made) holder.set(l, soul);
+    }
+    plan.push({ form, soul, args: args ?? {} });
+  };
+  for (const h of Object.values(entry?.howtos ?? {})) for (const step of h?.steps ?? []) add(step?.form, step?.args);
+  for (const form of offers ?? []) if (forms[form]) add(form, null); else if (!plan.some((p) => p.form === form)) plan.push({ form, soul: 0, args: {} });
+  return { plan: [...plan.filter((p) => !endsOwnLink(forms[p.form])), ...plan.filter((p) => endsOwnLink(forms[p.form]))], holder };
+}
+
+/** The Soul a form needs by its `who` (a link): the one holding it, else the first. */
+const soulOf = (form, holder) => (form?.who?.link && holder.has(form.who.link) ? holder.get(form.who.link) : 0);
+
+/** The arguments of form `name` an agent fills from published facts: a how-to step's own values (`given`, else any
+ *  how-to step of the form), a choice's first value, a text a word, a part its first listed name. A count no how-to
+ *  step gives, or a thing or slot the entry neither selects nor names, is the missing fact. Arguments the world chooses (`select`) and optional ones are left out.
+ *  → {args: ['name=value'], missing: string | null} */
+export function argsFromFacts(entry, name, offer, parts = [], given = null) {
+  const form = entry?.forms?.[name], optional = optionalArgs(offer?.usage);
+  const stepArgs = given && Object.keys(given).length ? given
+    : Object.values(entry?.howtos ?? {}).flatMap((h) => h?.steps ?? []).find((s) => s?.form === name && s.args)?.args ?? {};
+  const out = argsFor(offer, parts), filled = new Set(out.map((a) => a.split('=')[0]));
+  for (const [k, t] of Object.entries(form?.takes ?? {})) {
+    if (filled.has(k) || t?.select || optional.includes(k)) continue;
+    if (Object.hasOwn(stepArgs, k)) out.push(`${k}=${stepArgs[k]}`);
+    else if (Array.isArray(t?.of) && t.of.length) out.push(`${k}=${t.of[0]}`);
+    else if (t?.type === 'text' || t?.type === 'part') continue;
+    else if (t?.type === 'thing' || t?.type === 'slot') return { args: out, missing: `${name}'s ${k}: a ${t.type} its entry neither selects (\`select\`) nor names the kind of` };
+    else return { args: out, missing: `no how-to step gives ${name}'s ${k} (${t?.type ?? 'a value'})` };
+  }
+  return { args: out, missing: null };
+}
+
+/** Tries every offer of one kind with `seat` (and `team`'s other Souls, when its entry asks for more), in its how-to's
+ *  order first; → rows */
+export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat] } = {}) {
   const offers = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o));
   const base = { kind: k.kind, count: k.count ?? null };
   if (!offers.length) return [];
@@ -265,28 +345,38 @@ export async function tryKind(seat, k, catalogNearest) {
   // a walk still going when the wait ends never arrived; one the world took and ended arrived
   const walked = walk?.ongoing ? { result: 'defect', why: 'walk-not-arrived' } : judge(walk);
   const rows = [];
-  const pending = [...offers];
+  // The how-to's order and Souls first, then every other offer; each act by the Soul its `who` names.
+  const { plan: steps } = planOf(entry, { offers, souls: team.length });
+  const pending = steps.map((p) => p.form);
+  const stepOf = new Map(steps.map((p) => [p.form, p]));
+  const arrived = new Set([seat.name]);
   const second = [];
   const tried = async (act, retry) => {
     const t = Date.now();
-    const args = argsFor(offered.get(act), parts);
-    const a = await finish(seat, await seat.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
-    let v = judge(a, RULES, { actor: seat.name });
+    const step = stepOf.get(act);
+    const who = team[step.soul];
+    if (!who) return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: `a Soul for ${act}: the sweep has ${team.length}` };
+    const { args, missing } = entry ? argsFromFacts(entry, act, offered.get(act), parts, step.args) : { args: argsFor(offered.get(act), parts), missing: null };
+    if (missing) return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: missing };
+    if (!arrived.has(who.name)) { arrived.add(who.name); await finish(who, await who.cli('act', `walk:${thing.id}`, 'gait=run', '--wait')); }
+    const a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+    let v = judge(a, RULES, { actor: who.name });
     // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
     v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
-    if (a?.phase === 'running' || a?.stillRunning) await seat.cli('stop');
-    return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+    if (a?.phase === 'running' || a?.stillRunning) await who.cli('stop');
+    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
-  // first pass; a refusal before the thing's last act is tried again after the rest (`lie` then `get_up`)
+  // first pass; a refused act is tried once more after the rest (`lie` then `get_up`; `leave` once `attend` is done)
   for (let i = 0; i < pending.length; i++) {
     const row = await tried(pending[i], false);
-    if (row.result !== 'done' && i < pending.length - 1) second.push({ act: pending[i], first: row });
+    if (row.result !== 'done' && row.result !== 'not-set-up') second.push({ act: pending[i], first: row });
     else rows.push(row);
   }
   for (const { act, first } of second) {
     const row = await tried(act, true);
     rows.push(row.result === 'done' ? row : { ...row, firstCode: first.code ?? first.why });
   }
+  for (const other of team.slice(1)) if (arrived.has(other.name)) await settle(other);
   await settle(seat);
   const notes = [...(!byWords ? [`find "${words}" names no ${k.kind}`] : []), ...(!named ? [`find "${thing.name}" does not name it`] : [])];
   for (const r of rows) {
@@ -297,6 +387,11 @@ export async function tryKind(seat, k, catalogNearest) {
   }
   return rows;
 }
+
+/** A refusal for setup the sweep did not do: a part no Soul holds (`not_linked`; `who may: its white, and it has none
+ *  now`) or an argument it did not give (`arg-missing`). Counted against main to show what the facts now set up. */
+export const missingSetup = (r) => r.result === 'refused' && (r.code === 'not_linked' || r.code === 'arg-missing'
+  || (r.code === 'not-permitted' && /and it has none now/.test(String(r.reason ?? ''))));
 
 /** Share of each result, and the defect causes by count. */
 export function summary(rows) {
@@ -310,6 +405,7 @@ export function summary(rows) {
   }
   const notNamed = rows.filter((r) => r.notNamed).length, walkFailed = rows.filter((r) => r.walk).length;
   return { tries: n, kinds: new Set(rows.map((r) => r.kind)).size, done: by('done'), refused: by('refused'), defect: by('defect'),
+    notSetUp: by('not-set-up'), setupRefused: rows.filter(missingSetup).length,
     share: { done: pct(by('done')), refused: pct(by('refused')), defect: pct(by('defect')) },
     defectCauses: Object.fromEntries(Object.entries(causes).sort((a, b) => b[1] - a[1])),
     notNamedByFind: notNamed, walkNotArrived: walkFailed };
@@ -321,10 +417,10 @@ export function markdown(rows, s = summary(rows)) {
   const rules = {};
   for (const r of rows) if (r.result === 'refused') rules[r.code] = (rules[r.code] ?? 0) + 1;
   const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${c} ${k}`).join(', ') || 'none';
-  return [`Tries ${s.tries} over ${s.kinds} kinds: done ${s.done} (${s.share.done}%), refused by a stated rule ${s.refused} (${s.share.refused}%), defect ${s.defect} (${s.share.defect}%).`,
-    '', `Defect causes: ${list(s.defectCauses)}.`, '', `Refused by rule, by code: ${list(rules)}.`, '',
+  return [`Tries ${s.tries} over ${s.kinds} kinds: done ${s.done} (${s.share.done}%), refused by a stated rule ${s.refused} (${s.share.refused}%), defect ${s.defect} (${s.share.defect}%), not set up ${s.notSetUp ?? 0}.`,
+    '', `Refusals for missing setup (a part no Soul holds, an argument not given): ${s.setupRefused ?? 0}.`, '', `Defect causes: ${list(s.defectCauses)}.`, '', `Refused by rule, by code: ${list(rules)}.`, '',
     '| kind | thing | act | result | reason |', '|---|---|---|---|---|',
-    ...rows.map((r) => `| ${esc(r.kind)} | ${esc(r.thing)} | ${esc(r.act)}${r.args?.length ? ` ${esc(r.args.map((a) => a.replace(/=.*-\d+$/, '=<part>')).join(' '))}` : ''} | ${r.result}${r.retried ? ' (2nd try)' : ''} | ${esc([r.code, r.why && r.why !== 'unruled-refusal' ? r.why : null, r.reason, r.walk ? `walk: ${r.walk}` : null, ...(r.notes ?? [])].filter(Boolean).join('; '))} |`)].join('\n') + '\n';
+    ...rows.map((r) => `| ${esc(r.kind)} | ${esc(r.thing)} | ${esc(r.act)}${r.args?.length ? ` ${esc(r.args.map((a) => a.replace(/=.*-\d+$/, '=<part>')).join(' '))}` : ''} | ${r.result === 'not-set-up' ? 'not set up' : r.result}${r.retried ? ' (2nd try)' : ''} | ${esc([r.code, r.why && r.why !== 'unruled-refusal' ? r.why : null, r.reason, r.walk ? `walk: ${r.walk}` : null, ...(r.notes ?? [])].filter(Boolean).join('; '))} |`)].join('\n') + '\n';
 }
 
 /** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
@@ -362,18 +458,26 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     const queue = all.filter((k) => (k.offers ?? []).some((o) => !NOT_ACTS.has(o)) && (!only || only.includes(k.kind)))
       .sort((a, b) => (a.nearest?.metres ?? 1e9) - (b.nearest?.metres ?? 1e9));
     log(`${all.length} kinds, ${queue.length} offer acts: ${queue.reduce((n, k) => n + k.offers.filter((o) => !NOT_ACTS.has(o)).length, 0)} tries`);
+    // The facts each act is set up from: the entries the world served the first Soul's client (#7615).
+    const entries = entriesIn(seats[0].folder);
+    log(`${entries.size} entries in the Soul's copy`);
     const rows = [];
-    await Promise.all(seats.map(async (seat) => {
-      for (let k; (k = queue.shift());) {
-        let got;
-        try { got = await tryKind(seat, k, nearest.get(k.kind)); } catch (e) {
-          got = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o)).map((act) => ({ kind: k.kind, thing: null, act, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }));
-        }
-        rows.push(...got);
-        for (const r of got) progress?.(r);
-        log(`${seat.name}: ${k.kind}: ${got.map((r) => `${r.act} ${r.result}${r.code ? ` ${r.code}` : r.why ? ` ${r.why}` : ''}`).join(', ')}`);
+    const one = async (team, k) => {
+      let got;
+      try { got = await tryKind(team[0], k, nearest.get(k.kind), { entry: entries.get(k.kind) ?? null, team }); } catch (e) {
+        got = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o)).map((act) => ({ kind: k.kind, thing: null, act, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }));
       }
-    }));
+      rows.push(...got);
+      for (const r of got) progress?.(r);
+      log(`${team.map((t) => t.name).join('+')}: ${k.kind}: ${got.map((r) => `${r.act} ${r.result}${r.code ? ` ${r.code}` : r.why ? ` ${r.why}` : ''}`).join(', ')}`);
+    };
+    // Kinds one Soul can set up, each Soul taking the next; then those whose entry asks for more, a team at a time.
+    const needs = (k) => soulsNeeded(entries.get(k.kind));
+    const many = queue.filter((k) => needs(k) > 1), single = queue.filter((k) => needs(k) === 1);
+    await Promise.all(seats.map(async (seat) => { for (let k; (k = single.shift());) await one([seat], k); }));
+    const size = Math.min(seats.length, Math.max(1, ...many.map(needs)));
+    const teams = Array.from({ length: Math.floor(seats.length / size) }, (_, i) => seats.slice(i * size, (i + 1) * size));
+    await Promise.all(teams.map(async (team) => { for (let k; (k = many.shift());) await one(team, k); }));
     rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.act.localeCompare(b.act));
     return { rows, summary: summary(rows), ms: Date.now() - t0 };
   } finally {

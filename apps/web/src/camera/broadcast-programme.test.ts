@@ -214,3 +214,39 @@ test('stuck for 5 s rejects the choice', () => {
   assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
   assert.deepEqual(p.next(1, choice('soul:a', 'a'), null, 0, 5), { why: 'stuck' });
 });
+
+test('the same Souls chosen under another name while their scene is on screen: its timetable goes on, the scene is not opened again (#6883)', () => {
+  // a conversation of three becomes their dance: before, the dance opened on the scene the member beat had just left
+  const p = new Programme(1), g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']);
+  const talk = film(p, choice('conversation:t', 'a', ['a', 'b', 'c']), g, 0, 20);
+  assert.deepEqual(talk.map((b) => b.kind), ['scene', 'member']);
+  const on = talk.at(-1)!, dance = choice('pair:dance:a:b', 'a', ['a', 'b', 'c']);
+  const b = p.next(20, dance, { ...g, age: 25 }, on.t, 0);
+  assert.ok(isBeat(b) && b.kind === 'member' && b.lead === on.lead, `${isBeat(b) ? `${b.kind} ${b.lead}` : b.why}: the member beat goes on`);
+  // under a new group id too (a group that formed again), and its next beat is the next member, not the scene
+  const later = film(p, dance, group('group:2', 5, ['a', 'b', 'c'], ['b', 'a', 'c']), 20.25, 15, on.t);
+  assert.ok(later.every((x) => x.kind === 'member'), later.map((x) => `${x.kind}:${x.lead}`).join());
+  // other Souls are another scene, opened as before
+  const other = p.next(40, choice('conversation:u', 'd', ['d', 'e']), group('group:3', 5, ['d', 'e']), 0, 0);
+  assert.ok(isBeat(other) && other.kind === 'scene' && other.lead === 'group:3');
+});
+
+test('a scene just shown does not open on all its Souls again: from the member on screen, else a member not just shown (#6883)', () => {
+  const g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']), scene = choice('conversation:t', 'a', ['a', 'b', 'c']);
+  // the scene, then the director's choice of one of its Souls alone (a plain Soul beat), then the scene's choice again
+  const p = new Programme(1);
+  assert.deepEqual(film(p, scene, g, 0, 5).map((b) => b.kind), ['scene']);
+  assert.equal(film(p, choice('soul:b', 'b'), null, 5, 10, 0).map((b) => `${b.kind}:${b.lead}`).at(-1), 'soul:b', 'once the cut rule allows');
+  const back = p.next(15, scene, { ...g, age: 20 }, 5, 0);
+  assert.ok(isBeat(back) && back.kind === 'member' && back.lead === 'b' && back.scene === 'group:1', `${isBeat(back) ? `${back.kind}:${back.lead}` : back.why}: b's beat goes on as the scene's`);
+  // after a cutaway to another Soul: a member of the scene not just shown, never the whole scene
+  const q = new Programme(1);
+  film(q, scene, g, 0, 5); film(q, choice('soul:x', 'x'), null, 5, 10, 0);
+  const open = q.next(15, scene, { ...g, age: 20 }, 5, 0);
+  assert.ok(isBeat(open) && open.kind === 'member' && ['a', 'b', 'c'].includes(open.lead), `${isBeat(open) ? `${open.kind}:${open.lead}` : open.why}`);
+  // two minutes later the scene opens as before
+  const r = new Programme(1);
+  film(r, scene, g, 0, 5); film(r, choice('soul:x', 'x'), null, 5, 10, 0);
+  const later = r.next(15 + PROGRAMME.again, scene, { ...g, age: 200 }, 5, 0);
+  assert.ok(isBeat(later) && later.kind === 'scene', `${isBeat(later) ? later.kind : later.why}`);
+});

@@ -22,6 +22,7 @@
 //! instant (the second is refused `form-running`), rebuilding the values from a checkpoint, any trigger but a value
 //! crossing a level (E18).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -206,12 +207,33 @@ impl Defaults {
         })
     }
 
-    /// `kind`'s timed field named `name`, with its number ([`Defaults::of`]).
-    pub fn named(&self, kind: &str, name: &str) -> Option<(u64, &Declared)> {
-        self.of(kind)?
+    /// `kind`'s timed fields: its entry's ([`Defaults::of`]), else, in a world's own table, the rows of the record
+    /// `held` gives for a kind the world defines (#6780, #7636), read as an entry's are.
+    fn timed_for(
+        &self,
+        kind: &str,
+        held: &dyn Fn(&str) -> Option<Arc<Defined>>,
+    ) -> Option<Cow<'_, BTreeMap<u64, Declared>>> {
+        if let Some(t) = self.of(kind) {
+            return Some(Cow::Borrowed(t));
+        }
+        if !self.held {
+            return None;
+        }
+        held(kind).map(|d| Cow::Owned(timed_of(&d.entry)))
+    }
+
+    /// `kind`'s timed field named `name`, with its number ([`Defaults::timed_for`]: a kind the world defines too).
+    pub fn named(
+        &self,
+        kind: &str,
+        name: &str,
+        held: &dyn Fn(&str) -> Option<Arc<Defined>>,
+    ) -> Option<(u64, Declared)> {
+        self.timed_for(kind, held)?
             .iter()
             .find(|(_, d)| d.name == name)
-            .map(|(n, d)| (*n, d))
+            .map(|(n, d)| (*n, d.clone()))
     }
 
     /// The fields a thing of `kind` made at `at` starts with: each timed field of its entry at the default's value
@@ -238,19 +260,10 @@ impl Defaults {
             Some(Value::Text(e)) => e.as_str().to_owned(),
             _ => kind.to_owned(),
         };
-        let read;
-        let timed = match (self.of(&entry), self.held) {
-            (Some(t), _) => t,
-            (None, true) => match held(&entry) {
-                Some(d) => {
-                    read = timed_of(&d.entry);
-                    &read
-                }
-                None => return,
-            },
-            (None, false) => return,
+        let Some(timed) = self.timed_for(&entry, held) else {
+            return;
         };
-        for (n, v) in set_at(timed, at) {
+        for (n, v) in set_at(&timed, at) {
             fields.entry(n).or_insert(v);
         }
     }
