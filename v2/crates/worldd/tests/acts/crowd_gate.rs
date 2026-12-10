@@ -1457,6 +1457,39 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         }
     }
     m.radii_rest = radii_rest.len();
+    // `CROWD_GATE_TRACE=rest` prints each pair at rest too near (bar 4) with each body's last orders before it, and
+    // where both stood over the 20 s before it, each second.
+    if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("rest") {
+        for &(a, b, mm, t) in &m.rest_pairs {
+            println!("trace rest seed {seed}: bodies {a} and {b} at rest {mm} mm apart at tick {t}");
+            for k in [a, b] {
+                let last: Vec<_> = orders.iter().filter(|o| o.body == k && o.sent <= t).collect();
+                for o in last.iter().rev().take(2) {
+                    println!(
+                        "trace rest seed {seed}: body {k} ({}) order {:?} to {} sent {} answered {:?}",
+                        class_of(k).name(),
+                        o.verb,
+                        o.place,
+                        o.sent,
+                        o.answered
+                    );
+                }
+            }
+            let at = |k: usize, u: i64| tr[k].iter().take_while(|r| r.tick <= u).last().map(|r| r.at);
+            for u in (t - 400..=t).step_by(TPS as usize) {
+                if let (Some(p), Some(q)) = (at(a, u), at(b, u)) {
+                    println!(
+                        "trace rest seed {seed}: tick {u}: {a} at ({}, {}), {b} at ({}, {}), {} mm",
+                        p.x / 1000,
+                        p.z / 1000,
+                        q.x / 1000,
+                        q.z / 1000,
+                        dist(p, q) / 1000
+                    );
+                }
+            }
+        }
+    }
     // Bar 7: sunk bodies, walk-outs, and rows off the class's ground (a seated body and a row on no surface of the
     // class's are not judged).
     m.sunk = events_named(s, "walk.body-sunk");
