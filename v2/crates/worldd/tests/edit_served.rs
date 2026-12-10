@@ -8038,6 +8038,14 @@ fn raise_past_the_seat_wait_beside_a_walker() {
     let mut ran = Duration::ZERO;
     while !words().iter().any(|s| s.contains("souls:map-busy")) {
         let said = words();
+        if ran.as_millis() % 500 == 0 {
+            println!(
+                "DIAG world {} walker {:?} last {:?}",
+                world_now(),
+                body_at(&w, walker),
+                said.last().map(|s| s.chars().take(60).collect::<String>())
+            );
+        }
         assert!(
             ran < Duration::from_secs(60) && !said.iter().any(|s| s.contains("raise-refused")),
             "frame A never stopped held: {:?}; crew A's words {said:?}",
