@@ -1323,9 +1323,9 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         (Some(site), Some(slots["cloth"])),
         "the cloth in its slot"
     );
-    for k in 0..4 {
+    for h in hands.iter_mut().take(4) {
         done(
-            hands[k].act("activity:leave", c, BTreeMap::new()),
+            h.act("activity:leave", c, BTreeMap::new()),
             "the cloth's carrier lets go",
         );
     }
