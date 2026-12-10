@@ -662,10 +662,18 @@ export class WorldDirector {
     const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
     if (share < FLOOR_LOW + (on ? LEAVE : STEP)) {
       if (!all.some(c => c.tier === 1)) return null;
-      // (#7724: nor when every one of them would be a return too soon: Souls just left are not brought back for it)
+      // (#7724: nor when every one of them would be a return too soon: Souls just left are not brought back for it.
+      // #7730: the share is filled from Souls together not shown lately first: one of a group's members on their own, a
+      // shot of them that is no return of the group, before the floor gives up and the camera turns away)
+      const others = all.filter(c => c.tier === 1 && c.key !== this.current?.key);
+      if (others.length && !others.some(c => this.allowed(c, input) !== 1)) {
+        const members = all.filter(c => c.tier === 1).flatMap(g => g.members.map((id): SubjectChoice => ({ kind: 'subjects', key: 'soul:' + id, label: g.label, score: g.score, focus: id, members: [id], phase: 'working', twoShot: false })))
+          .filter((c, i, a) => a.findIndex(x => x.key === c.key) === i && input.bodies.some(b => b.id === c.focus) && this.allowed(c, input) !== 1);
+        if (members.length) { const cur = all.find(c => c.key === this.current?.key && c.tier === 1); all.length = 0; all.push(...(cur ? [cur] : []), ...members); return 'only'; }
+      }
       if (!all.some(c => c.tier === 1 && this.allowed(c, input) !== 1)) return null;
       // (#6510: and a fresh tier-2 story: it lives seconds, and the interrupt rule keeps it from Souls together)
-      keep(c => c.tier === 1 || (c.tier === 2 && this.fresh(c, now))); return 'only';
+      keep(c => (c.tier === 1 && this.allowed(c, input) !== 1) || (c.tier === 2 && this.fresh(c, now))); return 'only'; // (#7730: no return among them)
     }
     // (it cuts away from a tier-1 shot; the shot cut to then has the usual rules, as any other, so a story takes the
     // camera back after one cut, as the director's other turns away do)

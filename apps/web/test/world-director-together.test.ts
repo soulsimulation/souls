@@ -96,8 +96,10 @@ test('#7724: Souls just shown and left do not come back as a new key over the sa
     // one activity of a and b all along, that turns into a dance at 40 s: the dance is the same event, not a new one
     const same = filmed(seed, (t) => ({ dance: t >= 40, acts: [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }] }), 240);
     const backs: string[] = [];
-    for (let i = 1; i < same.length; i++) if (ab(same[i]) && !ab(same[i - 1])) {
-      const left = same.slice(0, i).findLast(ab);
+    // (a return is the same Souls again, as the reel's scorer counts one: one of them on their own is another shot, #7730)
+    const set = (x: { souls: string[] }) => [...x.souls].sort().join();
+    for (let i = 1; i < same.length; i++) if (ab(same[i]) && set(same[i]) !== set(same[i - 1])) {
+      const left = same.slice(0, i - 1).findLast((x) => set(x) === set(same[i]));
       if (left && same[i].t0 - left.t1 < RETURN - 1e-9) backs.push(`${same[i].key}@${same[i].t0} (left ${left.t1})`);
     }
     assert.deepEqual(backs, [], `seed ${seed}: ${same.map((x) => `${x.key}@${x.t0}`).join(' ')}`);
@@ -105,5 +107,28 @@ test('#7724: Souls just shown and left do not come back as a new key over the sa
     const fresh = filmed(seed, (t) => ({ dance: false, acts: t < 50 ? [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }] : t >= 90 ? [{ id: 'y', started: true, members: [{ body: 'a' }, { body: 'b' }] }] : [] }), 140);
     const y = fresh.find((x) => x.key === 'activity:y'), last = fresh.filter((x) => ab(x) && x.t1 <= 90).at(-1);
     assert.ok(y && last && y.t0 - last.t1 < RETURN, `seed ${seed}: the new activity is shown: ${fresh.map((x) => `${x.key}@${x.t0}`).join(' ')}`);
+  }
+});
+
+test('#7730: with both groups together just shown and left, the floor fills its share from one of their members on their own, not by reopening a group or turning to someone else', () => {
+  for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true, stories: true });
+    let before: Story[] | null = null, on: { key: string; souls: string[]; t0: number } | null = null;
+    const shots: { key: string; souls: string[]; t0: number; t1: number }[] = [];
+    for (let t = 0; t < 300; t += 0.25) {
+      const input = { bodies: [body('a', 0, 0), body('b', 1, 0), body('c', -40, 30), body('d', -41, 30), body('r', 40, -5, 'read'), body('p', 30, 40, 'paint'), body('w', 10 + t * 0.5, -20, 'walk')], speaking: new Map(), now: t, landmarks: L };
+      before = stories({ activities: [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }, { id: 'y', started: true, members: [{ body: 'c' }, { body: 'd' }] }], bodies: input.bodies, speaking: input.speaking, now: t, before });
+      const c = d.choose({ ...input, stories: before }), key = c?.key ?? 'none';
+      if (on?.key !== key) {
+        if (on) { shots.push({ ...on, t1: t }); d.remember({ key: on.key, souls: on.souls, t0: on.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null }); }
+        on = { key, souls: c?.kind === 'subjects' ? [...c.members] : [], t0: t };
+      }
+    }
+    const told = shots.map((x) => `${x.key}@${x.t0}`).join(' '), set = (x: { souls: string[] }) => [...x.souls].sort().join();
+    for (let i = 1; i < shots.length; i++) {
+      const left = shots.slice(0, i - 1).findLast((x) => x.souls.length && set(x) === set(shots[i]));
+      assert.ok(!left || shots[i].t0 - left.t1 >= RETURN - 1e-9, `seed ${seed}: ${shots[i].key}@${shots[i].t0} is back ${left ? shots[i].t0 - left.t1 : 0} s after it was left: ${told}`);
+    }
+    assert.ok(shots.some((x) => x.t0 >= 60 && x.souls.length === 1 && 'abcd'.includes(x.souls[0])), `seed ${seed}: a member on their own: ${told}`);
   }
 });
