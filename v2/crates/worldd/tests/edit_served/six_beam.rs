@@ -31,6 +31,11 @@ fn holds_of(w: &Seeded, crew: Id) -> Vec<Holds> {
 async fn walk_all(s: &Site<'_>, souls: &mut [&mut GwSoul], to: &[Vec3], what: &str) {
     for (a, p) in souls.iter_mut().zip(to) {
         a.send("eden:walk", s.g, to_point(*p)).await;
+        if std::env::var("SIXBEAM_STAGGER").is_ok() {
+            let ms = (u64::from(std::process::id()) * 2_654_435_761 + p.z.unsigned_abs() + p.x.unsigned_abs()) % 400;
+            println!("probe stagger {what}: {ms} ms");
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
     }
     for (k, a) in souls.iter_mut().enumerate() {
         let got = a.end().await;
