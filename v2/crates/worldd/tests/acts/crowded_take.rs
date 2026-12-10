@@ -44,7 +44,7 @@ fn crowded() -> Result<Bodies, replica::effects::Refusal> {
 }
 
 /// The most a take held off by a crowd may run, ticks of 50 ms: 10 s.
-const BOUND: u64 = 200;
+const BOUND: i64 = 200;
 
 #[test]
 fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
