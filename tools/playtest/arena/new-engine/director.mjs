@@ -14,7 +14,8 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { join } from 'node:path';
-import { startWorld as startV2, stopWorld as stopV2, healthz as healthV2 } from './world.mjs';
+import { startWorld as startV2, stopWorld as stopV2, healthz as healthV2, ENGINE } from './world.mjs';
+export { ENGINE };
 import { pairSeat } from './seat.mjs';
 import { streamViewer, closeViewers, pageKey } from '../../observer/new-engine/stream.mjs';
 import { matchRule, stepArgs, stepOptions, bindPrev } from '../adapters/scripted-owner.mjs';
@@ -127,7 +128,7 @@ export function newEngineModules({ log = () => {} } = {}) {
       onSpawn?.({ pid: world.pid });
       viewer = await streamViewer({ world });
       log(`new engine: ${world.page}`);
-      return { kind: 'v2', base: world.page.replace(/\/$/, ''), pid: world.pid, build: null, page: world.page, directory: world.directory };
+      return { kind: 'v2', engine: ENGINE, base: world.page.replace(/\/$/, ''), pid: world.pid, build: null, page: world.page, directory: world.directory };
     },
     describeWorld: async () => ({}),
     healthz: async () => (world ? healthV2(world) : { ok: false }),

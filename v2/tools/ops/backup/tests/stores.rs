@@ -265,3 +265,67 @@ fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
+    use directoryd::directory::folder::Folder;
+    let root = scratch("i7797");
+    let world = root.join("worlds").join("w1");
+    std::fs::create_dir_all(&world).expect("world");
+    // Placed: the world's facts and its world.json, as `worldd seed` writes them.
+    std::fs::write(world.join("facts.json"), br#"{"world":"placed"}"#).unwrap();
+    std::fs::write(world.join("world.json"), br#"{"name":"w1"}"#).unwrap();
+    let names: Vec<String> = backup::world_stores("w1")
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert!(
+        names.contains(&"facts".to_owned()) && names.contains(&"world-json".to_owned()),
+        "{names:?}"
+    );
+    let key =
+        || backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
+    let mut shipper = backup::Shipper::new(
+        Folder::new(root.join("bucket")),
+        key(),
+        world.clone(),
+        backup::world_stores("w1").unwrap(),
+        root.join("staging"),
+    );
+    shipper.strip = "worlds/w1/".into();
+    let shipped = |s: Vec<backup::Shipped>| s.into_iter().map(|s| s.name).collect::<Vec<_>>();
+    let first = shipped(shipper.due(1).expect("ships"));
+    assert!(
+        first.contains(&"facts".to_owned()) && first.contains(&"world-json".to_owned()),
+        "{first:?}"
+    );
+    // Sealed: the copy is not the facts' bytes.
+    let copy = std::fs::read(root.join("bucket/store/worlds/w1/facts")).unwrap();
+    assert!(
+        !copy.windows(6).any(|w| w == b"placed"),
+        "the copy is sealed"
+    );
+    // A2: a reseed writes new facts; the shipper's next round ships them, and a restore gets the new ones.
+    std::fs::write(world.join("facts.json"), br#"{"world":"reseeded"}"#).unwrap();
+    let again = shipped(shipper.due(1 + 271_000_000).expect("ships"));
+    assert_eq!(again, vec!["facts".to_owned()], "only what changed ships");
+    let back = root.join("back");
+    backup::restore(
+        &Folder::new(root.join("bucket")),
+        Some(&key()),
+        &backup::world_stores("w1").unwrap(),
+        &back,
+        "worlds/w1/",
+    )
+    .expect("restores");
+    assert_eq!(
+        std::fs::read(back.join("facts.json")).unwrap(),
+        br#"{"world":"reseeded"}"#
+    );
+    assert_eq!(
+        std::fs::read(back.join("world.json")).unwrap(),
+        br#"{"name":"w1"}"#
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
