@@ -17,7 +17,12 @@
 //!   reaches clear of every body. Boxed in between rows (#7456), it goes in two legs through an opening in the row
 //!   ahead (two bodies at least two spaces apart) or past its end: sideways to before it, then through, each leg
 //!   straight and clear. Hemmed in, it steps back (half as far when a whole step would end too near a body) and looks
-//!   again from there. A standing body never pushes it and never makes it yield. Held a step short of a link's near
+//!   again from there; with no step back either, at a ground edge it slid along and not waiting its turn, it walks to
+//!   the middle of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms fit,
+//!   sliding round that body at the guard's bound (#6185); with no gap either, it steps back the way it came
+//!   ([`TRAIL`] points [`TRAIL_STEP`] apart), to a point a straight walk reaches clear and farther from that body.
+//!   Held to no step [`DETOUR_AFTER`] ticks on a way round at such an edge, it gives that way up for the same step
+//!   back (#6185). Each of these two is tried once for each body while it stays near. A standing body never pushes it and never makes it yield. Held a step short of a link's near
 //!   end (within [`NEAR_LINK`]), it asks to cross from there; it never stops as near as a crowd allows within
 //!   [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
@@ -27,7 +32,7 @@
 //!   its own body (`[link, distance µm]`), within [`MARK`] of the near end, and stands within [`QUEUE`] of it or
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
-//!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
+//!   its own link, one farther from the end or one that touches it, #6185) and for a walker not waiting that touches it, so a queue never stands in
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
 //!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
@@ -41,7 +46,8 @@
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
-//!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
+//!   counted only once it leaves the edge's line (held there, it is at the edge still, #6185), the part of a step
+//!   pressing into that edge that the mover slides along it keeps within the guard's bounds too (#4215, A2-2).
 //! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first
 //!   seen near), with no way round it (a passage narrower than two bodies' room) and no third body in reach, and
 //!   the other not waiting its turn at the link this walker's leg ends at (a walker on its way to a link taken in
@@ -140,7 +146,7 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
-/// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
+/// A walker the mover slid along a ground edge is taken to walk along it this many ticks off the edge's line.
 pub const SLID: u32 = 10;
 /// A walker giving way stands until the one it named has stood this many ticks in a row without passing (#6775).
 pub const GIVE: u32 = 20;
@@ -148,6 +154,11 @@ pub const GIVE: u32 = 20;
 pub const GIVE_MOST: u32 = 100;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
+/// How many of the points it stood at lately a walker keeps, the way it came (#6185), each [`TRAIL_STEP`] from the
+/// one before: two metres of its way.
+pub const TRAIL: usize = 20;
+/// The points kept of the way it came are this far apart, µm.
+pub const TRAIL_STEP: i64 = 100_000;
 
 /// The turns a stalled step is tried at, in order: none, then 45 degrees either way, then 70 either way (cosine and
 /// sine in thousandths).
@@ -213,10 +224,22 @@ pub struct Route {
     names: Option<Id>,
     /// The bodies it gave way to that did not pass: not given way to again while they stay near.
     vain: Vec<Id>,
+    /// The standing bodies near it has gone round through a gap ahead: once each while that body stays near, so a
+    /// walker in a crowd at an edge never weaves on for ever (#6185).
+    rounded: Vec<Id>,
+    /// The standing bodies near it has stepped back the way it came from: once each while that body stays near, so a
+    /// walker held at an edge never paces back and forth (#6185).
+    backed: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
-    /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
-    slide: Option<([i64; 2], u32)>,
+    /// Ticks in a row it has been held to no step on a way round (#6185).
+    stalled: u32,
+    /// Where it stood lately on this node, oldest first, [`TRAIL_STEP`] apart and at most [`TRAIL`]: the way it came
+    /// (#6185).
+    trail: Vec<Vec3>,
+    /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
+    /// off), and the ticks it is still taken to be there.
+    slide: Option<([i64; 2], [i64; 2], u32)>,
     /// The guard cut its last step to under half.
     short: bool,
     /// Where it last landed from a link.
@@ -271,7 +294,11 @@ impl Route {
             giving: None,
             names: None,
             vain: Vec::new(),
+            rounded: Vec::new(),
+            backed: Vec::new(),
             seen: Vec::new(),
+            stalled: 0,
+            trail: Vec::new(),
             slide: None,
             short: false,
             landed: None,
@@ -422,14 +449,15 @@ fn turned(v: [i64; 2], (c, s): (i64, i64)) -> [i64; 2] {
 /// tick) by at most half the gap beyond `room` (two radii and slack), and not at all when inside it (#4215). The
 /// other body keeps its own half from the same snapshot, so no pair ends a tick nearer than `room` that was not; one
 /// already inside never gets nearer. Each cut takes only the excess toward that body (a slide, its side step kept);
-/// a velocity still over a bound after three passes is a wait.
+/// a velocity still over a bound after three passes is a wait. With `slide` (an edge's line and the way into it), a
+/// step pressing into that edge keeps the part the mover slides along it within the same bounds.
 fn guard(
     p: [i64; 2],
     v: [i64; 2],
     dt: Micros,
     near: &[Near],
     room: i64,
-    slide: Option<[i64; 2]>,
+    slide: Option<([i64; 2], [i64; 2])>,
 ) -> [i64; 2] {
     guard_by(p, v, dt, near, |_| room, slide)
 }
@@ -442,7 +470,7 @@ fn guard_by(
     dt: Micros,
     near: &[Near],
     room: impl Fn(&Near) -> i64,
-    slide: Option<[i64; 2]>,
+    slide: Option<([i64; 2], [i64; 2])>,
 ) -> [i64; 2] {
     let dt = i128::from(dt.max(1));
     let bounds: Vec<([i128; 2], i128, i128)> = near
@@ -485,7 +513,10 @@ fn guard_by(
     }
     // Along an edge the mover slides the part of a step past it along the edge (its line `slide`): that part keeps
     // within each bound too, so any mix of the two does (#4215, A2-2). The step keeps `keep` millionths of itself.
-    if let Some(t) = slide.map(|t| [i128::from(t[0]), i128::from(t[1])]) {
+    // A step that does not press into the edge (the way into it, kept with its line) is not slid: it is the guarded
+    // step as it is (#6185).
+    let pressed = slide.filter(|(_, n)| v[0] * i128::from(n[0]) + v[1] * i128::from(n[1]) > 0);
+    if let Some(t) = pressed.map(|(t, _)| [i128::from(t[0]), i128::from(t[1])]) {
         let tl = (t[0] * t[0] + t[1] * t[1]).isqrt().max(1);
         let along = (v[0] * t[0] + v[1] * t[1]) / tl;
         let mut keep = 1_000_000i128;
@@ -595,6 +626,9 @@ impl Skill for Route {
         // Held while the world walks it out: it stands, unmarked.
         if host.field(body, F_HELD).is_some() {
             self.mark(host, body, None);
+            // Its move while held is the world's, not a step of its own the mover slid.
+            (self.last, self.slide) = (None, None);
+            self.trail.clear();
             return Progress::Going;
         }
         // The shoulder turn (N10's rung): the still bodies the world named as it began, to squeeze past (E16).
@@ -621,7 +655,8 @@ impl Skill for Route {
                 }
                 (Crossing::Carried, false) => {
                     self.crossing = None;
-                    self.last = None;
+                    (self.last, self.slide) = (None, None);
+                    self.trail.clear();
                     self.leg += 1;
                     self.landed = Some(p);
                     return Progress::Going;
@@ -708,16 +743,17 @@ impl Skill for Route {
                 // A walker let into its own narrow place close by: it stands aside, square to the line between
                 // them, so it never stands in the mouth that walker goes to (#4215, N8).
                 let reach = 2 * (2 * self.room + SLACK);
-                // For its own link, only one farther from the end than itself: one nearer it is not held by it.
-                // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
-                // one too, so a queue never walls a walker in (#4215).
+                // For its own link, only one farther from the end than itself, or one that touches it: one nearer
+                // the end beside it, held at an edge, is held by it (#6185). A walker not waiting that it touches
+                // (within two spaces and two steps): it stands aside from that one too, so a queue never walls a
+                // walker in (#4215).
                 let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
                 let by =
                     near.iter()
                         .filter(|n| dist(n) <= reach)
                         .find(|n| match mark_of(host, n.id) {
                             Some((l, g)) => {
-                                (Some(l) != leg.link || g > gap)
+                                (Some(l) != leg.link || g > gap || dist(n) <= touch)
                                     && host.read(l).and_then(|s| {
                                         s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
                                     }) == Some(n.id)
@@ -979,6 +1015,8 @@ impl Skill for Route {
             };
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
+        self.rounded.retain(|id| near.iter().any(|n| n.id == *id));
+        self.backed.retain(|id| near.iter().any(|n| n.id == *id));
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -999,18 +1037,34 @@ impl Skill for Route {
             })
             .map(|n| n.id)
             .collect();
-        // The edge it slid along lately: its move last tick when the mover turned it from the step asked.
+        // The edge it slid along lately: its move last tick when the mover turned it from the step asked. A walker
+        // that has not left that edge's line since (it stood, or moved along it) is at that edge still: the line is
+        // kept, not counted down, so a guard that holds it there never lets a step slide on after SLID ticks (#6185).
+        let slide = self.slide;
+        let fade = |moved: Option<[i64; 2]>| {
+            slide.and_then(|(t, n, k)| {
+                let along = moved.is_some_and(|m| {
+                    let off =
+                        i128::from(m[0]) * i128::from(t[1]) - i128::from(m[1]) * i128::from(t[0]);
+                    off.abs() <= 1_000 * i128::from(len(t).max(1))
+                });
+                (along || k > 1).then_some((t, n, if along { k } else { k - 1 }))
+            })
+        };
         self.slide = match self.last {
-            Some((q, w, _)) if w != [0, 0] => {
+            Some((q, w, _)) => {
                 let moved = [p.x - q.x, p.z - q.z];
                 let asked = [w[0] * self.tick / 1_000_000, w[1] * self.tick / 1_000_000];
-                if moved != [0, 0] && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
-                    Some((moved, SLID))
+                if w != [0, 0]
+                    && moved != [0, 0]
+                    && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000
+                {
+                    Some((moved, [asked[0] - moved[0], asked[1] - moved[1]], SLID))
                 } else {
-                    self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1)))
+                    fade(Some(moved))
                 }
             }
-            _ => self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1))),
+            None => fade(None),
         };
         // The shoulder turn (N10's rung, E16): a body the world named as it began keeps one radius and slack, not two,
         // so one standing still in the only way (a doorway, the one gap, by its own order to stay) never walls it in:
@@ -1032,7 +1086,7 @@ impl Skill for Route {
             self.tick,
             &near,
             |n| if squeezed(n) { squeeze } else { room },
-            self.slide.map(|(t, _)| t),
+            self.slide.map(|(t, n, _)| (t, n)),
         );
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
@@ -1158,6 +1212,31 @@ impl Skill for Route {
                 (n.id, k.saturating_add(1))
             })
             .collect();
+        // A way round it cannot take: held to no step DETOUR_AFTER ticks on it at a ground edge (the mover slides each
+        // step toward the body it goes round), it gives that way up for a step back the way it came, from the nearest
+        // body standing, and looks again from there (#6185).
+        let free = self.yielding.is_none() && self.giving.is_none();
+        self.stalled = if self.detour.is_some() && step == [0, 0] && free {
+            self.stalled + 1
+        } else {
+            0
+        };
+        if self.stalled >= DETOUR_AFTER && !wait && self.slide.is_some() {
+            self.stalled = 0;
+            self.detour = None;
+            let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
+            if let Some(b) = near
+                .iter()
+                .filter(|n| standing(n.id))
+                .min_by_key(|n| (dist(n), n.id))
+                && !self.backed.contains(&b.id)
+                && let Some(q) = self.came_back(host, p, b.position, &near)
+            {
+                self.detour = Some((q, self.leg, DETOUR_TICKS));
+                self.retry = Some(b.position);
+                self.backed.push(b.id);
+            }
+        }
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
@@ -1230,11 +1309,44 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(b.position);
+                        } else if !wait
+                            && self.slide.is_some()
+                            && !self.rounded.contains(&b.id)
+                            && let Some(m) = self.gap_ahead(host, (p, aim), b.position, &near)
+                        {
+                            // Held with the line of an edge it slid along still kept, no way round and no step
+                            // back: a gap ahead beside that body, once. Without that line a held walker waits as
+                            // before.
+                            self.detour = Some((m, self.leg, DETOUR_TICKS));
+                            self.yielding = None;
+                            self.rounded.push(b.id);
+                        } else if !wait
+                            && self.slide.is_some()
+                            && !self.backed.contains(&b.id)
+                            && let Some(q) = self.came_back(host, p, b.position, &near)
+                        {
+                            // Held at that edge with no gap ahead either: a step back the way it came, along the
+                            // points it stood at, and from there it looks for a way round again. A step back away
+                            // from its aim can run into the edge's corner; the way it came cannot.
+                            self.detour = Some((q, self.leg, DETOUR_TICKS));
+                            self.yielding = None;
+                            self.retry = Some(b.position);
+                            self.backed.push(b.id);
                         }
                     }
                 }
                 _ => self.blocked = 0,
             }
+        }
+        if self
+            .trail
+            .last()
+            .is_none_or(|q| len([p.x - q.x, p.z - q.z]) >= TRAIL_STEP)
+        {
+            if self.trail.len() >= TRAIL {
+                self.trail.remove(0);
+            }
+            self.trail.push(p);
         }
         self.last = Some((p, step, turn));
         walk(host, step);
@@ -1279,7 +1391,9 @@ impl Route {
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
-                if !self.clear_to(p, s, near) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
+                if !self.clear_to(p, s, near, None)
+                    || (wait && len([aim.x - s.x, aim.z - s.z]) >= l)
+                {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
@@ -1313,7 +1427,7 @@ impl Route {
                 p.z + side * r[1] * out / l - d[1] * pass / 2 / l,
             );
             if !wait
-                && self.clear_to(p, s, near)
+                && self.clear_to(p, s, near, None)
                 && matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
             {
                 return Some((s, false, None));
@@ -1360,8 +1474,8 @@ impl Route {
             for g in through {
                 let before = Vec3::new(g.x - d[0] * space / l, p.y, g.z - d[1] * space / l);
                 let past = Vec3::new(g.x + d[0] * space / l, p.y, g.z + d[1] * space / l);
-                if self.clear_to(p, before, near)
-                    && self.clear_to(before, past, near)
+                if self.clear_to(p, before, near, None)
+                    && self.clear_to(before, past, near, None)
                     && reaches(host, before)
                 {
                     return Some((before, false, Some(past)));
@@ -1372,16 +1486,78 @@ impl Route {
         // a whole step back would end too near a body (#7456).
         for k in [1, 2] {
             let back = Vec3::new(p.x - d[0] * pass / k / l, p.y, p.z - d[1] * pass / k / l);
-            if self.clear_to(p, back, near) && reaches(host, back) {
+            if self.clear_to(p, back, near, None) && reaches(host, back) {
                 return Some((back, true, None));
             }
         }
         None
     }
 
+    /// For a walker held at a ground edge by `b`, with no way round it and no step back: the middle
+    /// of a gap ahead, between that body and another standing ahead by it, that two bodies' rooms fit, the nearest
+    /// first. The guard keeps that body's room, so the walk slides round it where the straight way would cut through;
+    /// every other body is passed clear as on any way round (#6185). A body beside or behind the walker makes no gap
+    /// ahead: one ringed in stays held, for the world's make-way.
+    fn gap_ahead(
+        &self,
+        host: &mut dyn Host,
+        (p, aim): (Vec3, Vec3),
+        b: Vec3,
+        near: &[Near],
+    ) -> Option<Vec3> {
+        let body = host.body();
+        let d = [aim.x - p.x, aim.z - p.z];
+        let room = 2 * self.room + SLACK;
+        let ahead = |q: Vec3| {
+            i128::from(q.x - p.x) * i128::from(d[0]) + i128::from(q.z - p.z) * i128::from(d[1]) > 0
+        };
+        let mut gaps: Vec<(i64, Id, Vec3)> = near
+            .iter()
+            .filter(|n| {
+                (n.position.x != b.x || n.position.z != b.z)
+                    && ahead(n.position)
+                    && self
+                        .resting
+                        .iter()
+                        .any(|(i, k)| *i == n.id && *k >= STANDING)
+                    && len([n.position.x - b.x, n.position.z - b.z]) >= 2 * room
+            })
+            .map(|n| {
+                let m = Vec3::new((n.position.x + b.x) / 2, p.y, (n.position.z + b.z) / 2);
+                (len([m.x - p.x, m.z - p.z]), n.id, m)
+            })
+            .filter(|(_, _, m)| ahead(*m))
+            .collect();
+        gaps.sort_by_key(|g| (g.0, g.1));
+        gaps.into_iter().map(|(_, _, m)| m).find(|&m| {
+            self.clear_to(p, m, near, Some(b))
+                && matches!(host.ask(&Ask::Toward { from: body, to: m }), Some(Answer::Point(q)) if q.x == m.x && q.z == m.z)
+        })
+    }
+
+    /// For a walker held at a ground edge by `b`, with no way round, no step back and no gap ahead: the latest point it
+    /// stood at, at least a way round's pass from where it stands and farther from `b`, that a straight walk reaches
+    /// clear of every body (#6185). It stood there, so it is ground it may stand on.
+    fn came_back(&self, host: &mut dyn Host, p: Vec3, b: Vec3, near: &[Near]) -> Option<Vec3> {
+        let body = host.body();
+        let pass = 2 * self.room + SLACK + PASS;
+        let from_b = |q: Vec3| len([q.x - b.x, q.z - b.z]);
+        self.trail
+            .iter()
+            .rev()
+            .copied()
+            .filter(|q| len([q.x - p.x, q.z - p.z]) >= pass && from_b(*q) > from_b(p))
+            .filter(|q| self.clear_to(p, *q, near, None))
+            .take(3)
+            .find(|q| {
+                matches!(host.ask(&Ask::Toward { from: body, to: *q }), Some(Answer::Point(a)) if a.x == q.x && a.z == q.z)
+            })
+    }
+
     /// Whether a straight walk from `p` to `s` keeps out of every near body's space: no point of it comes nearer a
-    /// body than two radii, or than the body is now when that is less (A2-2).
-    fn clear_to(&self, p: Vec3, s: Vec3, near: &[Near]) -> bool {
+    /// body than two radii, or than the body is now when that is less (A2-2). A body at `round` is one the walk slides
+    /// round, held at its room by the guard: only the walk's end keeps two radii from it (#6185).
+    fn clear_to(&self, p: Vec3, s: Vec3, near: &[Near], round: Option<Vec3>) -> bool {
         let room = i128::from(2 * self.room + SLACK);
         let d = [i128::from(s.x - p.x), i128::from(s.z - p.z)];
         let l2 = d[0] * d[0] + d[1] * d[1];
@@ -1391,6 +1567,9 @@ impl Route {
                 i128::from(n.position.z - p.z),
             ];
             let now2 = o[0] * o[0] + o[1] * o[1];
+            if round.is_some_and(|b| b.x == n.position.x && b.z == n.position.z) {
+                return (o[0] - d[0]).pow(2) + (o[1] - d[1]).pow(2) >= room * room;
+            }
             let along = if l2 == 0 {
                 0
             } else {
