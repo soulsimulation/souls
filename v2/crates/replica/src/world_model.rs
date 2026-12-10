@@ -545,7 +545,11 @@ pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<
         };
         match (full_pin(world), full_pin(pin)) {
             (Some((a, _)), Some((b, _))) if a == b => {}
-            _ => return source(format!("a kind taken names two full pins of one name: {line}")),
+            _ => {
+                return source(format!(
+                    "a kind taken names two full pins of one name: {line}"
+                ));
+            }
         }
         // One whose `<pin>` the text has no kind line of (an activity the engine makes) has nothing to key; a world pin
         // the text defines already keeps its own line's kind.

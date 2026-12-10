@@ -278,16 +278,38 @@ fn a_kind_taken_at_the_worlds_revision_is_known_by_the_worlds_pin() {
         .unwrap()
         .clone();
     let theirs = format!("eden:laundry_line@1220{}", "ab".repeat(32));
-    assert!(!kinds.contains_key(&theirs), "the world's pin is no kind line");
-    take_revisions(&format!("{text}# souls-kind-taken {theirs} {ours}\n"), &mut kinds).unwrap();
+    assert!(
+        !kinds.contains_key(&theirs),
+        "the world's pin is no kind line"
+    );
+    take_revisions(
+        &format!("{text}# souls-kind-taken {theirs} {ours}\n"),
+        &mut kinds,
+    )
+    .unwrap();
     assert_eq!(kinds[&theirs], kinds[&ours]);
     assert!(kinds[&theirs].slots[&1].contains("eden:camp_linen"));
     let other = format!("eden:drying_line@1220{}", "cd".repeat(32));
     assert!(take_revisions(&format!("# souls-kind-taken {other} {ours}\n"), &mut kinds).is_err());
     assert!(take_revisions("# souls-kind-taken eden:laundry_line\n", &mut kinds).is_err());
     let none = format!("eden:laundry_line@1220{}", "ef".repeat(32));
-    take_revisions(&format!("# souls-kind-taken {none} {theirs}x\n"), &mut kinds).unwrap_err();
+    take_revisions(
+        &format!("# souls-kind-taken {none} {theirs}x\n"),
+        &mut kinds,
+    )
+    .unwrap_err();
     let before = kinds.len();
-    take_revisions(&format!("# souls-kind-taken {none} eden:laundry_line@1220{}\n", "01".repeat(32)), &mut kinds).unwrap();
-    assert_eq!(kinds.len(), before, "a line naming no kind of the text changes nothing");
+    take_revisions(
+        &format!(
+            "# souls-kind-taken {none} eden:laundry_line@1220{}\n",
+            "01".repeat(32)
+        ),
+        &mut kinds,
+    )
+    .unwrap();
+    assert_eq!(
+        kinds.len(),
+        before,
+        "a line naming no kind of the text changes nothing"
+    );
 }

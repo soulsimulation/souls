@@ -8017,12 +8017,18 @@ mod header_tests {
         let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
         assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
         adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
-        assert_eq!(b.rules.kinds[&theirs], b.rules.kinds[&ours], "served at the world's pin");
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
         let line = format!("# souls-kind-taken {theirs} {ours}");
         assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
         // The cause: the text's kind lines alone give the copy no kind of the world's pin.
         let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
-        assert!(!lines.contains_key(&theirs), "the kind lines are this build's");
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
         replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
         assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
