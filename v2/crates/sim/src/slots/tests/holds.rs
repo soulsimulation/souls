@@ -3,7 +3,8 @@
 //! [`HOLD_RATE`] along the line, and each climb's record publishes the line and which hold each hand and foot is on.
 
 use super::*;
-use crate::slots::holds::{ARM_OVER_FEET, HOLD_RATE};
+use crate::slots::holds::{HOLD_RATE, HandReach};
+use replica::kinds::sizes::Build;
 
 /// A standing place 1.55 m up (a stepladder's top step), its stand point 0.7 m out along +z, and three holds below it
 /// at 350, 750 and 1150 mm, leaning back toward the place (offsets from its point, µm).
@@ -103,7 +104,7 @@ fn a_place_with_holds_is_climbed_through_each_hold_and_its_contacts_are_publishe
     let v = rec.to_value();
     let Value::Map(m) = &v else { panic!("a map") };
     assert!(m.contains_key(&11), "field 11 is the line of holds");
-    // Its legs take each hold in turn, then both stand on the place at contact; its hands hold at or above its feet.
+    // Its legs take each hold in turn, then both stand on the place at contact; its hands hold in reach above its feet.
     assert_eq!(
         taken(&line, "souls:leg-left"),
         [Some(0), Some(2), Some(3)],
@@ -113,21 +114,12 @@ fn a_place_with_holds_is_climbed_through_each_hold_and_its_contacts_are_publishe
     assert_eq!(taken(&line, "souls:leg-right"), [Some(1), Some(3)]);
     assert!(line.contacts.windows(2).all(|c| c[0].at <= c[1].at));
     assert!(line.contacts.iter().all(|c| (0..=contact).contains(&c.at)));
-    let mut feet = 0;
-    for c in &line.contacts {
-        match (c.limb.as_str(), c.hold) {
-            (l, Some(k)) if l.starts_with("souls:leg") && k < 3 => feet = feet.max(k),
-            (l, Some(k)) if l.starts_with("souls:hand") => {
-                assert!(
-                    k >= feet && k < 3,
-                    "a hand on hold {k} with a foot on {feet}"
-                );
-                assert!(line.line[k as usize].y <= line.line[feet as usize].y + ARM_OVER_FEET);
-            }
-            (l, None) => panic!("{l} lets go on the way up"),
-            _ => {}
-        }
-    }
+    hands_in_reach(
+        &line,
+        start.y,
+        HandReach::of(Build::STANDARD),
+        "up a stepladder",
+    );
     // The body passes along the line, never across it, and is in the place from contact.
     let mut path = vec![start];
     let mut t = 0;
@@ -458,6 +450,154 @@ fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
     }
     assert_eq!(w.c.body(b).expect("a body").pose.position, land.position);
     assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
+}
+
+/// #7502: after all of `line`'s contacts at each time, each hand still holding a hold (taken then or kept from before)
+/// is in `reach` of the feet (the hold the newest leg took, else `from`, where the body began), and is a hold, never
+/// the place: no hand is kept on a hold at or below the feet as they rise.
+fn hands_in_reach(line: &replica::moves::HoldLine, from: i64, reach: HandReach, what: &str) {
+    let place = line.line.len() - 1;
+    let mut feet = from;
+    let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut ever = false;
+    let mut k = 0;
+    while k < line.contacts.len() {
+        let at = line.contacts[k].at;
+        while k < line.contacts.len() && line.contacts[k].at == at {
+            let c = &line.contacts[k];
+            let limb = c.limb.as_str();
+            match (limb.starts_with("souls:leg"), c.hold) {
+                (true, Some(h)) => feet = line.line[h as usize].y,
+                (false, Some(h)) => {
+                    held.insert(limb, h as usize);
+                    ever = true;
+                }
+                (false, None) => {
+                    held.remove(limb);
+                }
+                (true, None) => {}
+            }
+            k += 1;
+        }
+        for (limb, &h) in &held {
+            let y = line.line[h].y;
+            assert!(h < place, "{what}: {limb} holds the place at {at} µs");
+            assert!(
+                reach.reaches(feet, y),
+                "{what}: {limb} kept on hold {h}, {} mm over the feet, at {at} µs (reach {reach:?})",
+                (y - feet) / 1000
+            );
+        }
+    }
+    assert!(ever, "{what}: the hands hold on somewhere");
+}
+
+/// #7502: near the top of a line no hand is kept on a hold at or below the feet, for a small, a standard and a tall
+/// body, up (standing or lying at the top), down, and brought part-way and held: each hand's point is at least its
+/// build's [`HandReach::low`] over the feet at every contact. A ladder of rungs 300 mm apart to a place 2.4 m up.
+#[test]
+fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
+    let n = 7;
+    let ladder: Vec<Vec3> = (1..=n)
+        .map(|k| Vec3::new(80_000 * k, 300_000 * k, 0))
+        .collect();
+    let ladder_top = Vec3::new(80_000 * n + 300_000, 300_000 * (n + 1), 0);
+    // the stepladder fixture: three steps to a top 1.55 m up
+    let steps: Vec<Vec3> = STEPS
+        .iter()
+        .map(|h| Vec3::new(h[0], TOP + h[1], h[2]))
+        .collect();
+    let step_top = Vec3::new(0, TOP, 0);
+    let floor = Vec3::new(-100_000, 0, 0);
+    let legs: Vec<Name> = ["souls:leg-left", "souls:leg-right"]
+        .map(|n| Name::new(n).expect("a name"))
+        .to_vec();
+    let hands: Vec<Name> = ["souls:hand-left", "souls:hand-right"]
+        .map(|n| Name::new(n).expect("a name"))
+        .to_vec();
+    let at = |d: i64| d;
+    for (holds, place) in [(&ladder, ladder_top), (&steps, step_top)] {
+        for (size, height_mm) in [
+            (Size::Small, 1_000),
+            (Size::Standard, 1_750),
+            (Size::Medium, 1_950),
+        ] {
+            let build = Build {
+                size,
+                height_mm,
+                hover_mm: 0,
+            };
+            let reach = HandReach::of(build);
+            for (up, stands) in [(true, true), (true, false), (false, true)] {
+                let (body, end) = if up { (floor, place) } else { (place, floor) };
+                let line = crate::slots::holds::contacts(
+                    fixture(1),
+                    holds,
+                    place,
+                    body,
+                    end,
+                    up,
+                    stands,
+                    reach,
+                    &legs,
+                    &hands,
+                    0,
+                    &at,
+                );
+                hands_in_reach(
+                    &line,
+                    body.y,
+                    reach,
+                    &format!("{size:?} up {up} stands {stands}"),
+                );
+            }
+            // a restart part-way down, and a body brought to a hold and held there (#7478)
+            let mid = holds[holds.len() / 2];
+            let line = crate::slots::holds::contacts(
+                fixture(1),
+                holds,
+                place,
+                mid,
+                floor,
+                false,
+                true,
+                reach,
+                &legs,
+                &hands,
+                0,
+                &at,
+            );
+            hands_in_reach(&line, mid.y, reach, &format!("{size:?} down from mid-line"));
+            for k in [Some(0), Some(holds.len() - 1), Some(holds.len())] {
+                let line = crate::slots::holds::holding(
+                    fixture(1),
+                    holds,
+                    place,
+                    floor,
+                    k,
+                    reach,
+                    &legs,
+                    &hands,
+                    0,
+                    &at,
+                );
+                hands_in_reach(&line, floor.y, reach, &format!("{size:?} held at {k:?}"));
+            }
+        }
+    }
+    // the band, pinned: 600 to 1400 mm over the feet for the standard 1.75 m body, scaled by height (1.0 m: 342 to
+    // 800 mm), and a hovering body's is the standard one whatever its height
+    let band = |height_mm, hover_mm| {
+        let r = HandReach::of(Build {
+            size: Size::Standard,
+            height_mm,
+            hover_mm,
+        });
+        (r.low, r.high)
+    };
+    assert_eq!(band(1_750, 0), (600_000, 1_400_000));
+    assert_eq!(band(1_000, 0), (342_857, 800_000));
+    assert_eq!(band(1_000, 300), (600_000, 1_400_000));
 }
 
 /// #7472: a form's leave first asks, without moving anything, whether a body standing in its place has a way out

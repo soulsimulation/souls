@@ -316,8 +316,10 @@ into its place, never straight across, the start-up long enough that no tick mov
 the rise hands it onto the floor's frame at its place and carries it back down the holds to its stand point at that
 rate. A cut climb comes back down the holds below it. Each climb's move record carries field 11, the line (each
 hold's point, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each hold as the
-feet reach it, a hand on the highest hold within 1.4 m of the feet; `[at, limb]` lets go), so the page puts hands and
-feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+feet reach it, a hand on the highest free hold in its band over the feet, 600 to 1400 mm for the standard 1.75 m body
+and scaled by height (#7502); a hand whose hold leaves the band moves to one in it, and lets go when no hold is in it,
+so near the top of a line the hands are free until a line has grip points of its own (#7525); `[at, limb]` lets go),
+so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
