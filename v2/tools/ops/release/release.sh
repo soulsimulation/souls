@@ -15,9 +15,11 @@
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
-#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
+#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198),
+#                                                      from the pinned client (#7361);
 #                                                      proxy.tar the front door's files (v2/tools/ops/proxy:
-#                                                      frontdoor-install.sh and what it reads, #6558);
+#                                                      frontdoor-install.sh and what it reads, #6558, with the
+#                                                      older name's souls-game.caddy, #4972);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
@@ -51,9 +53,11 @@
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
-#                                  plan lists per world which entries change or are added, and which is refused and why,
-#                                  changing nothing; stage writes them as <world>/entries.next, never entries/ itself.
-#                                  A refused world, a fork (its boot pins its entries) and a world with none keep theirs
+#                                  plan lists per world which entries change or are added, which is kept (its change
+#                                  would not fit the world's state; the rest still go, #7412) and which world is refused
+#                                  and why, changing nothing; stage writes them as <world>/entries.next, never entries/.
+#                                  A refused world and a world with none keep theirs; a fork (its boot pins its entries)
+#                                  takes added kinds only
 #   bodies worlds <page.tar> [<world>...]   the page's body catalogue (assets/bodies/bodies.json) into each world's
 #                                  folder (every world when none is named) that has none, or whose own it admits
 #                                  every body of; a fork keeps its own (its boot pins it). worldd reads it at start
@@ -82,7 +86,11 @@
 #                                  release's file (frontdoor-install.sh render) and compares it with the live one
 #                                  ($CADDY_ETC/sites/soul-game.caddy): `front-door: same`, or `front-door: differs`
 #                                  with the path families (front-paths.json) the live file lacks and how many world
-#                                  lines differ, then the one root command that installs it; it never prints a line of
+#                                  lines differ, and a line for each older name's file (sites/souls-game.caddy, #4972)
+#                                  not installed or not the release's, then, when they differ, the install's own checks run read only
+#                                  (frontdoor-install.sh check, #7336): one that would refuse is `warn:
+#                                  release.front-door: the install would refuse: <its line>`; then the one root
+#                                  command that installs it; it never prints a line of
 #                                  either file (the live one holds the machine's port and proxy ranges, and a run's log
 #                                  is public). move unpacks proxy.tar
 #                                  to $LIB/proxy unless it already holds that tar (its .artifact), then by
@@ -127,7 +135,9 @@ export WORLDS_ROOT
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
-FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json)
+FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
+# The older names' files among them (#4972): each its own site, installed by frontdoor-install.sh as sites/<file>
+FRONT_DOOR_OLD_NAMES=(souls-game.caddy)
 CADDY_ETC=${RELEASE_CADDY_ETC:-/etc/caddy}
 ROUTES_TABLE=${RELEASE_ROUTES:-$DATA/routes/worlds.json}
 # The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
@@ -213,8 +223,6 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
-  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
-  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
   mkdir -p "$out/proxy"
   for t in "${FRONT_DOOR_FILES[@]}"; do cp "$(dirname "$0")/../proxy/$t" "$out/proxy/$t"; done
   COPYFILE_DISABLE=1 tar -C "$out/proxy" -cf "$out/artifacts/proxy.tar" .
@@ -227,6 +235,10 @@ bundle() {
   local stamp
   stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
+  # The chat-app connector (#7361): that same served client, unpacked (install.sh mcp).
+  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version" "$out/served"
+  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
+  rm -rf "$out/mcp"
   for t in "$out"/served/*; do
     case ${t##*/} in soul-client.json | release.json) continue ;; esac
     served+=("$(printf '{"served":"%s","version":"%s","hash":"%s","bytes":%s}' "${t##*/}" "$stamp" "$(hash "$t")" "$(wc -c < "$t" | tr -d ' ')")")
@@ -403,7 +415,7 @@ entries_world() {
   fi
   out=$("$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
-  grep -E '^(entries|refused|worldd entries)' <<< "$out" || true
+  grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
   [ "$s" = 0 ] || [ "$s" = 3 ] || echo "entries: $w: not upgraded: worldd entries $act exited $s"
   return "$s"
 }
@@ -899,11 +911,11 @@ mcp_move() {
 }
 
 # The front door (#6558). frontdoor <proxy dir> <args...>: that folder's frontdoor-install.sh on its own file (SRC),
-# with this machine's Caddy folder and routes table (ETC there is Caddy's folder, not this file's $ETC).
+# with this machine's Caddy folder and routes table (ETC there is Caddy's folder; this file's $ETC is its SOULS_ETC, the gateways' files).
 frontdoor() {
   local d=$1
   shift
-  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE bash "$d/frontdoor-install.sh" "$@"
+  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE SOULS_ETC=$ETC bash "$d/frontdoor-install.sh" "$@"
 }
 # A front-door script's line with its addresses hidden: a run's log is public, the machine's names, addresses, ports and
 # proxy ranges are not. IPv4 and IPv6 addresses (with a port or a range); this machine's own names; a URL's host; a
@@ -989,15 +1001,32 @@ front_door_compare() {
     rm -rf "$tmp"
     return 2
   fi
-  if cmp -s "$tmp/rendered" "$live"; then
-    echo "front-door: same"
-  else
+  if ! cmp -s "$tmp/rendered" "$live"; then
     node -e "$FRONT_DOOR_CMP" "$d/front-paths.json" "$tmp/rendered" "$live" || echo "front-door: differs (its path families could not be read)"
     rc=1
   fi
+  # the older names' files (#4972), by name only; a release staged before them carries none
+  for f in "${FRONT_DOOR_OLD_NAMES[@]}"; do
+    [ -f "$d/$f" ] && ! cmp -s "$d/$f" "$CADDY_ETC/sites/$f" || continue
+    echo "front-door: differs: sites/$f is $([ -f "$CADDY_ETC/sites/$f" ] && echo "not this release's" || echo "not installed")"
+    rc=1
+  done
+  [ "$rc" = 1 ] || echo "front-door: same"
   node -e "$FRONT_DOOR_MARS" "$CADDY_ETC" "$live" || true
   rm -rf "$tmp"
   return $rc
+}
+# front_door_checks <proxy dir>: the install's own checks, read only (`frontdoor-install.sh check`, #7336): nothing when
+# they pass; when one would refuse, the line the install would refuse with (its addresses hidden), as a warning. A
+# release whose script has no check mode says its checks were not run.
+front_door_checks() {
+  local d=$1 out
+  if ! grep -q '^install | check)' "$d/frontdoor-install.sh"; then
+    echo "front-door: this release's frontdoor-install.sh has no check mode: the install's checks were not run"
+    return 0
+  fi
+  out=$(frontdoor "$d" check 2>&1) && return 0
+  echo "warn: release.front-door: the install would refuse: $(tail -1 <<< "$out" | hidden)"
 }
 # The one root command that installs the release's front door, from where its move puts it.
 front_door_command() { echo "front-door: to install it, as root, once this release's move is done: sudo bash $LIB/proxy/frontdoor-install.sh"; }
@@ -1025,6 +1054,7 @@ front_door() {
     return 1
   fi
   front_door_compare "$tmp" || rc=$?
+  [ "$rc" != 1 ] || front_door_checks "$tmp"
   rm -rf "$tmp"
   [ "$rc" != 1 ] || front_door_command
   [ "$rc" != 2 ]

@@ -303,7 +303,21 @@ While its line is over the floor's cut (its thing's own boxes, the solids a thin
 slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
 With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
-line through its drawn deck: steps or a ramp are content. Getting on is its mirror (#5695): a body handed in
+line through its drawn deck: steps or a ramp are content. A place reached by a line of holds (its slot's `holds_mm`, #7373: a stepladder's top, a bunk's upper berth) is
+climbed instead (`slots::holds`): the sit, lie or stand glides the body from where it stands through each hold in turn
+into its place, never straight across, the start-up long enough that no tick moves it more than 35 mm along the line;
+the rise hands it onto the floor's frame at its place and carries it back down the holds to its stand point at that
+rate. A cut climb comes back down the holds below it. Each climb's move record carries field 11, the line (each
+hold's point, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each hold as the
+feet reach it, a hand on the highest hold within 1.4 m of the feet; `[at, limb]` lets go), so the page puts hands and
+feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
+it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
+never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
+as field 6. With the foot taken (another body within the pair's least distance of where it would land) or blocked (no
+floor there), it is never brought down into them (#7478): it is held on the line's lowest point clear of every other
+body (a hold, or the place while free), its entry named `holds-foot-taken` or `holds-foot-blocked` with the line and
+contacts, and it comes down the holds, `resume-holds` again, on the first tick the foot is clear. Getting on is its mirror (#5695): a body handed in
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
@@ -330,6 +344,10 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
 within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
+  gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
+  under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
+  walk ends; refused `out-of-reach` then, it is answered so (#7253). That walk is watched as a gateway walk is: its
+  act is due at its route's own deadline, and it is answered in progress once planned. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear

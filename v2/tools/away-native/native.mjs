@@ -10,13 +10,16 @@
 import { createServer } from 'node:net';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { atSocket, runtimeOf } from '../../client/src/home/home.mjs';
-import { installJob, removeJob } from '../../client/src/away/install.mjs';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 
-const CLI = fileURLToPath(new URL('../../client/src/cli/souls.mjs', import.meta.url));
+// the real client is the one people are served (v2/client/release.json; #7364), fetched by hash (gh's sign-in or GH_TOKEN)
+const client = await pinnedClient();
+const { atSocket, runtimeOf } = await client.module('home/home.mjs');
+const { installJob, removeJob } = await client.module('away/install.mjs');
+const CLI = client.cli;
 const STUB = fileURLToPath(new URL('./stub-claude.mjs', import.meta.url));
 const SOUL = 's_native1';
 const opt = (name, fallback) => { const k = process.argv.indexOf(`--${name}`); return k >= 0 ? process.argv[k + 1] : fallback; };
@@ -95,11 +98,24 @@ async function whyRefused(home) {
 /** Waits until `f()` is truthy or `ms` passes; gives f's last value. */
 async function until(f, ms, every = 2000) { const end = Date.now() + ms; for (;;) { const v = f(); if (v || Date.now() > end) return v; await sleep(every); } }
 
+/** The result with no device paths (the client's answers name the files it removed): the run's folder, the temporary
+ * folder and the user's home become placeholders, so the result can be published. */
+function published(result, work) {
+  const at = [[work, '<run folder>'], [tmpdir(), '<temp>'], [homedir(), '<user home>']].filter(([p]) => p);
+  const clean = (v) => typeof v === 'string' ? at.reduce((t, [p, name]) => t.split(p).join(name), v)
+    : Array.isArray(v) ? v.map(clean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v;
+  return clean(result);
+}
+
 async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true') { console.error('native.mjs installs a real OS job; it runs only on a disposable CI runner (GITHUB_ACTIONS=true).'); process.exit(2); }
   const idleMin = Number(opt('idle-minutes', '60'));
   const work = opt('work', mkdtempSync(join(tmpdir(), 'away-native-'))), home = join(work, '.souls'), stubDir = join(work, 'bin');
   mkdirSync(join(home, 'souls', SOUL, 'memory'), { recursive: true }); mkdirSync(stubDir, { recursive: true });
+  // The pinned client is an unpacked served client, so Away's job runs the home's installed client (`bin/eden.mjs`,
+  // #5893), as on a person's machine; here that file hands each run to the pinned client's own command.
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  writeFileSync(join(home, 'bin', 'eden.mjs'), `import { spawnSync } from 'node:child_process';\nprocess.exit(spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);\n`);
   writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { local: { url: 'http://127.0.0.1:1/', gateway: 'ws://127.0.0.1:1/v2/ws' } } }));
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: `soul-${'ab'.repeat(16)}-2.${'cd'.repeat(32)}` } } } }), { mode: 0o600 });
   // The harness on PATH the way an install leaves it: an executable `claude`, or npm's Windows shim and its JS entry.
@@ -170,7 +186,7 @@ async function main() {
     server.close();
     result.ok = checks.length > 0 && checks.every((c) => c.pass);
     result.turns = turns().length;
-    if (opt('out')) writeFileSync(opt('out'), JSON.stringify(result, null, 2) + '\n');
+    if (opt('out')) writeFileSync(opt('out'), JSON.stringify(published(result, work), null, 2) + '\n');
     console.log(JSON.stringify({ ok: result.ok, platform: result.platform, turns: result.turns, failed: checks.filter((c) => !c.pass).map((c) => c.id) }));
   }
   process.exit(result.ok ? 0 : 1);

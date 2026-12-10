@@ -47,9 +47,10 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', '
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
- * rust: its node steps import the client and the page (tools/origin, web/src/home); sim: the hatch step runs
- * client/src/hatch and web/src/hatch; wasm: tools/facts imports client/src/history; client: the client and page steps,
- * the served e2e and client/src/mcp's v2/docs/site/mcp.md. v2/docs outside docs/site is read by no leg.
+ * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: the hatch step runs
+ * web/src/hatch; wasm: tools/facts reads the pinned client's history (client/test/compat/pinned/source.mjs); client:
+ * the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
+ * docs/site/mcp.md; the old copy in this repository that read this one is gone).
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul, the pairing fixture's
  * apps/server modules) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
@@ -61,19 +62,19 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
-  sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/|${FORM_CASES}`),
+  sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
   worldd: v2Paths(''),
   'worldd-long': v2Paths(''),
   'worldd-edit': v2Paths(''),
-  wasm: v2Paths(String.raw`v2/client/src/history/`),
+  wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
   // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
-  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
-/** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, and the
- * release workflows. */
-export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|v2\/tools\/ops\/(?:release|proxy)\/|\.github\/workflows\/release(?:-v2)?\.yml$)/;
+/** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
+ * kit's pack, and the release and kit workflows; the connector's install, its unit and the client pin (0.159). */
+export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy)\/|v2\/tools\/ops\/(?:install\.sh|units\/souls-mcp\.service)$|v2\/client\/release\.json$|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [

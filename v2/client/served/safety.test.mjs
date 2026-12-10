@@ -1,34 +1,30 @@
-// #3706 (today's #3380): one safety page for agents, the text today's client ships, reachable two ways on Engine v2:
-// `help safety` prints it and a world serves it at /safety.md (build.mjs puts it in the served set; serve.mjs answers).
+// #3706 (today's #3380): one safety page for agents, the text the served client ships, reachable two ways on Engine v2:
+// `help safety` prints it and a world serves it at /safety.md (the release's served set lists it; serve.mjs answers).
+// #7362: the client is the pinned release (pinnedClient, the served set pin.mjs fetches), never an older copy.
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from './build.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+import { served as fetchServed } from '../pin.mjs';
 import { answer } from './serve.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const REPO = resolve(here, '../../..');
-// One source: the client's own page (src/help/safety.md), which `help safety` prints and build.mjs serves. The old
-// launcher's copy (tools/world-launcher/soul/safety.md) stays its own: its client has no `feedback` or `report` (#5950).
-const today = readFileSync(join(REPO, 'v2/client/src/help/safety.md'), 'utf8');
-
-test('#3706 A2: help safety prints today\'s safety text, and a world serves the same bytes at /safety.md', () => {
+test('#3706 A2: help safety prints the pinned client\'s safety text, and a world serves the same bytes at /safety.md', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'souls-safety-'));
   try {
-    const help = spawnSync(process.execPath, [join(here, '../src/cli/souls.mjs'), 'help', 'safety'], { cwd: dir, env: { PATH: process.env.PATH, SOULS_HOME: join(dir, '.souls') }, encoding: 'utf8' });
+    const client = await pinnedClient();
+    // One source: the client's own page, which `help safety` prints and its release serves.
+    const page = readFileSync(join(client.src, 'help/safety.md'), 'utf8');
+    const help = spawnSync(process.execPath, [client.cli, 'help', 'safety'], { cwd: dir, env: { PATH: process.env.PATH, SOULS_HOME: join(dir, '.souls') }, encoding: 'utf8' });
     assert.equal(help.status, 0, help.stderr);
-    assert.equal(help.stdout, today, 'help safety prints today\'s text, byte for byte');
-    const out = join(dir, 'served'), client = build({ out, version: '2.5.0' });
-    assert.ok(client.files.some((f) => f.name === 'safety.md'), 'listed in soulClient.files');
+    assert.equal(help.stdout, page, 'help safety prints the client\'s page, byte for byte');
+    const out = join(dir, 'served'), set = await fetchServed({ out });
+    assert.ok(set.files.some((f) => f.name === 'safety.md'), 'listed in soulClient.files');
     const served = answer(out, '/w/eden/safety.md');
     assert.equal(served.status, 200);
     assert.match(served.type, /^text\/markdown/);
-    assert.equal(served.body.toString('utf8'), today, 'the world serves the same text');
-    // The client carries it, so a home's own copy prints it with no world reached.
-    assert.ok(readFileSync(join(out, 'eden.mjs'), 'utf8').includes(JSON.stringify('v2/client/src/help/safety.md')));
+    assert.equal(served.body.toString('utf8'), page, 'the world serves the same text');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

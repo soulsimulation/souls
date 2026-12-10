@@ -362,6 +362,41 @@ pub struct Glide {
 }
 
 impl Glide {
+    /// Where the glide has the body after the step that ends at `t`, from `from` through each of `via`'s points to `to`
+    /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
+    /// straight line of that length; [`Glide::at`] itself when `via` is empty.
+    pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        if via.is_empty() {
+            return self.at(from, t);
+        }
+        let mut pts = Vec::with_capacity(via.len() + 2);
+        pts.push(from);
+        pts.extend_from_slice(via);
+        pts.push(self.to);
+        let lens: Vec<i64> = pts
+            .windows(2)
+            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
+            .collect();
+        let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
+        // How far along: a straight glide of the line's length from 0, read on its x.
+        let straight = Glide {
+            to: Vec3::new(total, 0, 0),
+            ..*self
+        };
+        let mut left = straight.at(Vec3::ZERO, t).x;
+        for (w, &len) in pts.windows(2).zip(&lens) {
+            if left <= len {
+                let f = |a: i64, b: i64| {
+                    a + i64::try_from(i128::from(b - a) * i128::from(left) / i128::from(len.max(1)))
+                        .unwrap_or(0)
+                };
+                return Vec3::new(f(w[0].x, w[1].x), f(w[0].y, w[1].y), f(w[0].z, w[1].z));
+            }
+            left -= len;
+        }
+        self.to
+    }
+
     /// Where the glide has the body after the step that ends at `t`, from `from`: `from + (to - from) * (3k²n - 2k³) /
     /// n³` on each axis, `k` the time since `from_at` and `n` the glide's length, in whole µs, rounded toward zero;
     /// exactly `to` once `k >= n` (and for a glide of no length).
@@ -508,6 +543,9 @@ struct Slot {
     lands: Option<Ground>,
     /// The glide under way, and where the body was when it began ([`Controller::glide`]).
     glide: Option<(Glide, Vec3)>,
+    /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
+    /// [`Controller::glide_along`]); empty for a straight glide.
+    glide_via: Vec<Vec3>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -559,6 +597,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
+    /// through their frames, [`Controller::crossers`]).
+    crossing: BTreeSet<Id>,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
@@ -777,6 +818,7 @@ impl Controller {
                 ground: Ground::Dry,
                 lands: None,
                 glide: None,
+                glide_via: Vec::new(),
             },
         );
         Ok(())
@@ -786,6 +828,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.crossing.remove(&body);
         let was = self
             .bodies
             .remove(&body)
@@ -811,6 +854,20 @@ impl Controller {
     /// The body as the mover last left it, or as it sits in its slot.
     pub fn body(&self, body: Id) -> Option<&Moved> {
         self.get(body).map(|s| &s.moved)
+    }
+
+    /// The names of `body`'s family's resources of `class`, in its order (#7373: its legs and its hands, each a limb a
+    /// line of holds' contacts name).
+    pub fn limbs(&self, body: Id, class: Class) -> Vec<Name> {
+        self.get(body).map_or_else(Vec::new, |s| {
+            s.claims
+                .family()
+                .resources
+                .iter()
+                .filter(|r| r.class == class)
+                .map(|r| r.name.clone())
+                .collect()
+        })
     }
 
     /// The admitted build, retained separately from the mover's position.
@@ -1094,6 +1151,10 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718), not where it was held in the slot (#6995's mark):
+        // another handed out of its seat this tick sees it there, a body stood still takes no step that would enter
+        // it, and who is near (a walk's guard, a rise's landing) must see it here.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1174,7 +1235,39 @@ impl Controller {
         s.track_activity = None;
         if across {
             self.near.remove_body(body);
+            self.crossing.insert(body);
         }
+        Ok(())
+    }
+
+    /// Carries `body` along `track` in place of the world's own carry under way (a restart's, no link) or a glide that
+    /// lands nowhere (a body held on a hold, #7478), or as [`Controller::carry`] does when neither is (#7373: a restart
+    /// that finds the body on a line of holds carries it down the holds, not straight down). `crossing-under-way` while
+    /// it crosses a link or glides to land.
+    pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
+        self.unheld(body)?;
+        self.carry(body, track)
+    }
+
+    /// Glides `body` through `via` to `g` ([`Controller::glide_along`]) in place of the world's own carry or held glide
+    /// under way, as [`Controller::recarry`] replaces them (#7478: a restart holds a body on a line of holds while the
+    /// foot is taken).
+    pub fn reglide(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.unheld(body)?;
+        self.glide_along(body, g, via)
+    }
+
+    /// Ends the world's own carry (no link) or a glide that lands nowhere under way of `body`, where it is.
+    fn unheld(&mut self, body: Id) -> R<()> {
+        let s = self.slot(body)?;
+        if s.glide.as_ref().is_some_and(|(g, _)| g.land.is_some())
+            || s.track.as_ref().is_some_and(|t| t.link.is_some())
+        {
+            return refuse("crossing-under-way", replica::world_model::show(body));
+        }
+        s.track = None;
+        s.glide = None;
+        s.glide_via = Vec::new();
         Ok(())
     }
 
@@ -1425,7 +1518,36 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
+        s.glide_via = Vec::new();
         Ok(())
+    }
+
+    /// [`Controller::glide`] through `via`'s points in order before its end (#7373: a line of holds climbed): eased as a
+    /// straight glide is, over the whole line's length, so it passes each point and never cuts a corner between them.
+    pub fn glide_along(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide(body, g)?;
+        self.slot(body)?.glide_via = via;
+        Ok(())
+    }
+
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
+    }
+
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
+    pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
+        self.bodies.iter().filter_map(|(id, s)| {
+            if let Some((g, _)) = &s.glide {
+                return g.land.map(|node| (*id, node, g.to));
+            }
+            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+        })
     }
 
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
@@ -1547,6 +1669,12 @@ impl Controller {
     /// The spatial index of the bodies not being carried across a link, as the mover last left them (N16).
     pub fn near(&self) -> &Index {
         &self.near
+    }
+
+    /// The bodies being carried across a link now, in id order (#6719): out of [`Controller::near`] while they cross,
+    /// each where the mover last left it in the frame it crosses in.
+    pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
+        self.crossing.iter().filter_map(|id| self.body(*id))
     }
 
     /// The bodies as the mover last left them, in id order.
@@ -1904,6 +2032,13 @@ impl Controller {
                 .filter(|(_, put)| *put)
                 .map(|(s, _)| &s.moved),
         );
+        // Those whose crossing ended are back among the near.
+        let bodies = &self.bodies;
+        self.crossing.retain(|id| {
+            bodies
+                .get(id)
+                .is_some_and(|s| s.track.as_ref().is_some_and(|t| t.link.is_some()))
+        });
         out
     }
 }
@@ -1984,7 +2119,7 @@ impl Slot {
             return;
         }
         let end = at;
-        let p = g.at(from, end);
+        let p = g.along(from, &self.glide_via, end);
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));

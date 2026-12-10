@@ -61,6 +61,7 @@ import {stairSoleFit} from './stair-sole.ts';
 import {stairShoeTrajectory} from './stair-trajectory.ts';
 import {stairShoeRefs} from './stair-shoe-refs.ts';
 import { frameCtx, framePose, stanceFacing, type FrameCtx, type FramePose } from './frame-gait.ts';
+import { holdLinePose, type HoldLineTake } from './hold-line-pose.ts';
 import { GIRDLE, LIP, PRONE_ACTS, engineTurn, lipAlong, RISE_STEP, approachProne, lerpProne, proneFrame, riseOf, solveProne, type ProneState } from './prone.ts';
 import { expressionAt, type Expression } from './expression.ts';
 import {waterMotionAt,type WaterMotion} from './water-motion.ts';
@@ -212,6 +213,9 @@ type View = {
   lastHandActuator?:HandActuatorMotion;
   sleepPose?: NonNullable<Entity['human']>['sleepPose'];
   shore?: ShoreContactV1;
+  /** #7453: the climb along a line of holds it is drawn on (hold-line-pose.ts), and the world time, µs. */
+  holdLine?: HoldLineTake;
+  holdTime?: number;
   shoreTime?: number;
   waterTransition?: WaterTransition;
   readingGaze?: { prev: number; cur: number };
@@ -420,6 +424,9 @@ export type SampledHuman = {
   transferTime?:number;
   sleepPose?: NonNullable<Entity['human']>['sleepPose'];
   shore?: ShoreContactV1;
+  /** #7453: a climb along a line of holds (hold-line-pose.ts) and the world time it is drawn at, µs. */
+  holdLine?: HoldLineTake;
+  holdTime?: number;
   shoreTime?: number;
   /** Small object in the hands for a body activity (engine human.prop, ACTIVITIES-v1). */
   prop?: string;
@@ -1095,6 +1102,7 @@ export class HumanViews {
       v.carryWeight = f.carryWeight;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
+      v.holdLine = f.holdLine; v.holdTime = f.holdTime;
       const seatHeight = seatPlan?.activity === 'stand-up' ? f.seatOrigin?.height ?? f.seatHeight : f.seatHeight;
       v.seat = act==='cycle'?BIKE_SADDLE:SEATED.has(base)&&!f.on&&!f.grip&&typeof seatHeight==='number'&&Number.isFinite(seatHeight)&&seatHeight>0&&seatHeight<=1.2?seatHeight:SEAT_DEFAULT;
       v.bench = LYING.has(act)||act==='bench-press'?(typeof f.seatHeight==='number'&&Number.isFinite(f.seatHeight)&&f.seatHeight>0&&f.seatHeight<=1.2?f.seatHeight:0):0;
@@ -1222,7 +1230,9 @@ export class HumanViews {
     const proneW = !lib.sleep && pr && v.dims && v.spine && v.legs.length >= 2 ? pr.w : 0;
     if (proneW > 0) yaw = lerpAngle(yaw, pr!.yaw, proneW);
     // rack structure: a climber faces the frame (the engine keeps the stance / link heading), a person on the bracing faces it
-    const fp = v.frame ? framePose(v.frame, [h.position.x, h.position.y, h.position.z], yaw, handList(lerpHands(a.hands, b.hands, alpha))) : null;
+    // #7453: on a line of holds each hand and foot goes on the hold the world's record names (hold-line-pose.ts)
+    const fp = v.frame ? framePose(v.frame, [h.position.x, h.position.y, h.position.z], yaw, handList(lerpHands(a.hands, b.hands, alpha)))
+      : v.holdLine && v.holdTime !== undefined ? holdLinePose(v.holdLine, v.holdTime, [h.position.x, h.position.y, h.position.z], yaw) : null;
     const fw = fp?.weight ?? 0;
     if (fp?.facing != null && fw > 0) yaw = lerpAngle(yaw, fp.facing, fw);
     h.rotation.y = -yaw;
@@ -3359,7 +3369,7 @@ function frameLegs(v: View, fp: FramePose, pz: Posture, w: number) {
     return l.foot.getWorldPosition(V()).lerp(new THREE.Vector3(f.p[0], f.p[1] + d.ankleH, f.p[2]), w);
   });
   const hipY = (v.legs[0].upper.getWorldPosition(_hip).y + v.legs[1].upper.getWorldPosition(_knee).y) / 2;
-  let target = hipY - pz.drop;
+  let target = hipY - pz.drop - (fp.crouch ?? 0);
   v.legs.forEach((l, i) => {
     l.upper.getWorldPosition(_hip);
     const dh = Math.hypot(goals[i].x - _hip.x, goals[i].z - _hip.z);

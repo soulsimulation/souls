@@ -7,6 +7,8 @@
 #   bash moved-install.sh render         # SRC with this host's launcher port and trusted proxies, to stdout; changes nothing
 #   sudo bash moved-install.sh install   # check, back up, write, validate, reload, check through the front door; undoes itself on a failure
 #   sudo bash moved-install.sh undo      # the file the last install replaced back, validated, reloaded
+#   bash moved-install.sh stopped        # "<slug> <world>" for each line of SRC whose world the move left stopped on purpose
+#   bash moved-install.sh unserved       # "<slug> <host:port>" for each other line of SRC whose gatewayd is not serving
 #
 # install, step by step; it stops with nothing changed at the first failed check:
 #   1. reads today's launcher port and trusted_proxies from the first original file (/etc/caddy/soul-game.caddy.before-moved,
@@ -16,6 +18,11 @@
 #      world's `canonical` (moved-world for a canonical world, moved-gateway for any other), that the gatewayd there
 #      opens /v2/ws (101), and for a moved-world line that the viewers' origin gives the bootstrap; and the pairing card
 #      file; when the file routes the chat-app connector (#6198), that it answers its card on loopback;
+#      a world the move left stopped on purpose (its gatewayd's gateway-<world>.env in SOULS_ETC, and worldd@<world>
+#      disabled, as release.sh `stopped` reads it) never blocks the install: its line is kept as it is, unchecked here
+#      and after the reload, with `warn: frontdoor.world-stopped: <slug>: …`; likewise a world whose gatewayd is not
+#      serving at all (nothing accepts a connection at its <host:port>, whatever its units say), with
+#      `warn: frontdoor.gateway-not-serving: <slug>: …`; a gatewayd that is serving but does not open /v2/ws refuses;
 #      and it loads each moved world's page config through the front door as it is now (window.__simConfig);
 #   3. keeps the file it replaces (for this run; it becomes /etc/caddy/soul-game.caddy.before-last-install, the undo
 #      point, only when the install succeeds), and the first original as
@@ -49,6 +56,7 @@ DIRECTORY="${DIRECTORY:-localhost:7310}"
 ORIGIN="${ORIGIN:-localhost:7320}"
 MCP="${MCP:-localhost:7360}"   # the chat-app connector (souls-mcp.service, #6198), when the file routes to it
 ROUTES="${ROUTES:-/var/lib/souls/routes/worlds.json}"
+SOULS_ETC="${SOULS_ETC:-/etc/souls}"   # gateway-<world>.env: which world's gatewayd listens where
 WEB="${WEB:-/srv/sim-worlds/production/apps/web/dist}"
 POSTER="${POSTER:-/srv/sim-worlds/production/tools/world-launcher/deploy/caddy}"   # poster.html, the page while nothing answers (#6848)
 # How this host reaches its own front door: https://soul.game through loopback, unless FRONT names another address.
@@ -85,6 +93,34 @@ page() { # the page config world <slug>'s page carries (what the browser opens i
       console.log("ok");
     });' "$1"
 }
+stopped_at() { # <host:port>: the world whose gatewayd listens there on this machine, when the move left it stopped on
+  # purpose (worldd@<world> disabled: release.sh `stopped`); nothing for a running world or one this machine does not run
+  local f w
+  for f in "$SOULS_ETC"/gateway-*.env; do
+    [ -f "$f" ] && grep -qE -- "--listen[[:space:]]+${1//./\\.}([[:space:]\"']|$)" "$f" || continue
+    w="${f##*/gateway-}"; w="${w%.env}"
+    [ "$(systemctl is-enabled "worldd@$w.service" 2>/dev/null)" = disabled ] && echo "$w"
+    return 0
+  done
+}
+serving() { # <host:port>: whether anything accepts a connection there (curl's exit 7 is "could not connect")
+  curl -s -o /dev/null --max-time 3 "http://$1/"; [ $? != 7 ]
+}
+lines_of() { sed -nE 's/^[[:space:]]*import moved-(world|gateway) ([a-z0-9][a-z0-9-]*) ([^[:space:]]+:[0-9]+)[[:space:]]*$/\1 \2 \3/p' "$SRC"; }
+stopped_lines() { # "<slug> <world>" for each line of SRC whose world the move left stopped on purpose
+  local kind w p id
+  while read -r kind w p; do [ -n "$p" ] && id="$(stopped_at "$p")" && [ -n "$id" ] && echo "$w $id"; done <<< "$(lines_of)"
+  return 0
+}
+unserved_lines() { # "<slug> <host:port>" for each line of SRC, not stopped on purpose, whose gatewayd is not serving
+  local kind w p stopped; stopped="$(stopped_lines)"
+  while read -r kind w p; do
+    [ -n "$p" ] || continue
+    awk -v w="$w" '$1 == w { f = 1 } END { exit !f }' <<< "$stopped" && continue
+    serving "$p" || echo "$w $p"
+  done <<< "$(lines_of)"
+  return 0
+}
 restore() { cp -a "$1" "$LIVE" && say "$1 is back at $LIVE"; }
 putback() { # after the write: KEEP back at LIVE, validated and reloaded; the last line says which, and exits 1
   if ! restore "$KEEP"; then say "FAILED: $1, and the file before could not be put back: Caddy may serve the new file on its next reload: sudo cp -a $KEEP $LIVE"; exit 1; fi
@@ -112,7 +148,7 @@ install)
   [ -f "$LIVE" ] || { say "no live $LIVE: nothing changed"; exit 1; }
   [ -f "$ROUTES" ] || { say "no $ROUTES: nothing changed"; exit 1; }
   host_values || exit 1
-  LINES="$(sed -nE 's/^[[:space:]]*import moved-(world|gateway) ([a-z0-9][a-z0-9-]*) ([^[:space:]]+:[0-9]+)[[:space:]]*$/\1 \2 \3/p' "$SRC")"
+  LINES="$(lines_of)"
   [ -n "$LINES" ] || { say "no 'import moved-world|moved-gateway <slug> <host:port>' line in $SRC: nothing changed"; exit 1; }
   say "launcher port $PORT, trusted proxies '$PROXIES', moved worlds: $(echo "$LINES" | cut -d' ' -f2 | tr '\n' ' ')"
   curl -fsS --max-time 10 -o /dev/null "http://$DIRECTORY/pair" || { say "the directory ($DIRECTORY) does not answer its pairing card: nothing changed"; exit 1; }
@@ -122,8 +158,15 @@ install)
       || { say "the chat-app connector ($MCP) does not answer its card (souls-mcp.service, moved by the release): nothing changed"; exit 1; }
     say "the chat-app connector ($MCP) answers its card"
   fi
+  STOPPED="$(stopped_lines)"   # "<slug> <world>" lines: never checked, never blocking
+  UNSERVED="$(unserved_lines)"  # "<slug> <host:port>" lines: nothing serves there; never checked, never blocking
   BEFORE=""
   while read -r kind w p; do
+    id="$(awk -v w="$w" '$1 == w { print $2 }' <<< "$STOPPED")"
+    if [ -n "$id" ]; then say "warn: frontdoor.world-stopped: $w: stopped on purpose (worldd@$id is disabled): its line is kept as it is and not checked"; continue; fi
+    if awk -v w="$w" '$1 == w { f = 1 } END { exit !f }' <<< "$UNSERVED"; then
+      say "warn: frontdoor.gateway-not-serving: $w: nothing accepts a connection at $p (its gatewayd is not running): its line is kept as it is and not checked"; continue
+    fi
     read -r g canonical <<< "$(route_of "$w")"
     [ "$g" = "http://$p" ] \
       || { say "$w: the line says gatewayd at $p, but $ROUTES says '${g:-no such world}': fix the line (\`bash moved-install.sh lines\`); nothing changed"; exit 1; }
@@ -149,6 +192,7 @@ install)
   sleep 1
   bad=0
   while read -r kind w p; do
+    awk -v w="$w" '$1 == w { f = 1 } END { exit !f }' <<< "$STOPPED$(printf '\n')$UNSERVED" && continue
     r="$(front_upgrade "/w/$w/v2/ws")"; say "front door /w/$w/v2/ws: $r"; [ "$r" = 101 ] || bad=1
     r="$(front "/w/$w/v1/bootstrap")"
     if [ "$kind" = world ]; then say "front door /w/$w/v1/bootstrap: $r"; [ "$r" = "200 v2" ] || bad=1
@@ -172,6 +216,14 @@ render)
   host_values || exit 1
   render
   ;;
+unserved)
+  [ -f "$SRC" ] || { say "no $SRC"; exit 1; }
+  unserved_lines
+  ;;
+stopped)
+  [ -f "$SRC" ] || { say "no $SRC"; exit 1; }
+  stopped_lines
+  ;;
 undo)
   [ -f "$PREVIOUS" ] || { say "no $PREVIOUS (no install has replaced a file): nothing to undo, nothing changed"; exit 1; }
   [ -f "$LIVE" ] || { say "no live $LIVE: nothing changed"; exit 1; }
@@ -192,5 +244,5 @@ lines)
     console.log(`  # ${w}: bootstrap ${c ? "moves (canonical)" : "stays on the launcher (not canonical)"}\n  import moved-${c ? "world" : "gateway"} ${w} ${host}`);
   }' "$ROUTES"
   ;;
-*) echo "usage: moved-install.sh install|undo|lines|render" >&2; exit 2 ;;
+*) echo "usage: moved-install.sh install|undo|lines|render|stopped|unserved" >&2; exit 2 ;;
 esac

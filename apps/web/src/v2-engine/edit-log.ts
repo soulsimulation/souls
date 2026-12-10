@@ -3,7 +3,7 @@
 // `souls:removed`; an undo `souls:undone`, a redo `souls:redone`), and the world's archiver thread writes each named
 // event's row into the public event index (V4, v2/docs/archive.md): `[at µs, kind number, node, actor]`, a creator's
 // actor `[2, principal]`. This reads that index from the world's history export, as the agent's `history` does
-// (v2/client/src/history/history.mjs), so nothing here asks the world and nothing runs on its clock thread. Only the
+// (soul's src/history/history.mjs), so nothing here asks the world and nothing runs on its clock thread. Only the
 // creator's God Mode asks for it; the rows are public, as every named event's are. What it reads grows with the edits,
 // not with the world's other events: the year's counts (a slot a day) name the days with an edit, and a day's counts
 // (a slot each ten minutes) the split hours with one; the archiver writes both with the open day's index.

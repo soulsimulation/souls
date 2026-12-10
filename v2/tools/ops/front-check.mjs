@@ -13,13 +13,19 @@
 //   client   each world's eden.mjs and /v1/config answer 200 from today's launcher (it serves a switched world's client)
 //   aliases  each old alias, at /w/<old>/ and /worlds/w/<old>/, is a same-origin 308 to /w/<slug>/ keeping the query, and
 //            lands on today's page
-//   domains  each older domain sends GET/HEAD (301 or 308) and POST (308) to the public name, path and query kept
+//   domains  each older domain sends GET/HEAD (301 or 308) and POST (308) to the public name, path and query kept; a
+//            domain that answers otherwise with no answer from this host's front door (proxy/souls-game.caddy marks each
+//            of its answers X-Souls-Redirect) does not reach this host's file yet: a WARNING `domains.not-ours`, not a
+//            PROBLEM, so a release whose front door has not installed it still ships its page; an answer from our front
+//            door that is wrong stays a PROBLEM. The warning goes in the step that closes #4972, once a release has
+//            installed souls-game.caddy (frontdoor-install.sh) and this point passes on soul.game
 //   sign-in  the public name is the sign-in home (#4972): the home page's list names it as `authenticationOrigin`, and
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
 //   robots   robots.txt names the sitemap; the sitemap is today's, lists --today and not --unlisted
-//   list     / (the home), /v1/worlds and /v1/auth/config are today's; /v1/account/* is whoever production's front-door file
-//            sends it to (proxy/front-paths.json, #6338: the directory)
+//   list     / (the home) and the page's world list /__sim/worlds.json are today's 200, /v1/auth/config today's; /v1/account/*
+//            is whoever production's front-door file sends it to (proxy/front-paths.json, #6338: the directory). The site
+//            has no public /v1/worlds: the directory's list is asked by the launcher on loopback (#7033)
 //   address  a forged X-Forwarded-For is never the address today's launcher keys a request on
 //   site     /changelog, /changelog.md, /v1/feed and /ops answer from today's launcher
 //   stream   <stream>pointer (--stream, else the `stream` of /w/<v2>/v1/bootstrap) answers 200 from the new system
@@ -118,12 +124,16 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
     },
     domains: async () => {
       for (const d of old) {
+        const wrong = []; let ours = false;
         for (const [method, path, status] of [['GET', `/w/${v2 ?? 'eden'}/?view=map&x=1`, [301, 308]], ['HEAD', '/', [301, 308]], ['POST', '/w/x/v1/front-check', [308]]]) {
-          let r; try { r = await done(await get(d + path, { method })); } catch (e) { bad('domains', `${method} ${d}${path}: ${e.message}`); continue; }
+          let r; try { r = await done(await get(d + path, { method })); } catch (e) { wrong.push(`${method} ${d}${path}: ${e.message}`); continue; }
           const loc = r.headers.get('location');
-          seen.push(`domains: ${method} ${d}${path} -> ${r.status} ${loc ?? ''}`);
-          if (!status.includes(r.status) || loc !== pub + path) bad('domains', `${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status.join(' or ')} ${pub + path}`);
+          if (r.headers.has('x-souls-redirect')) ours = true;
+          seen.push(`domains: ${method} ${d}${path} -> ${r.status} ${loc ?? ''}${r.headers.has('x-souls-redirect') ? ' (our front door)' : ''}`);
+          if (!status.includes(r.status) || loc !== pub + path) wrong.push(`${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status.join(' or ')} ${pub + path}`);
         }
+        if (wrong.length && !ours) warn('domains', `domains.not-ours: ${d} does not reach this host's front door yet (no answer carries X-Souls-Redirect; a release with front_door=install puts proxy/souls-game.caddy in place, #4972): ${wrong.join('; ')}`);
+        else for (const w of wrong) bad('domains', w);
       }
     },
     'sign-in': async () => {
@@ -139,7 +149,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
         if (!/^(deny|sameorigin)$/i.test(xfo) && !/frame-ancestors\s+('none'|'self')/.test(csp)) bad('headers', `${path} may be framed by another site`);
         if (/(default|connect|img)-src/.test(csp) && !csp.includes(COUNTER)) bad('headers', `${path}: its CSP blocks the visitor counter (${COUNTER})`);
       }
-      for (const path of ['/__sim/healthz', '/v1/worlds', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
+      for (const path of ['/__sim/healthz', '/__sim/worlds.json', ...[today, v2].filter(Boolean).map((slug) => `/w/${slug}/v1/config`)]) {
         const r = await done(await get(pub + path)), tag = r.headers.get('x-robots-tag') ?? '';
         seen.push(`headers: ${path} -> ${r.status} x-robots-tag ${tag || 'none'}`);
         if (!/noindex/.test(tag)) bad('headers', `${path} may be indexed (no X-Robots-Tag noindex)`);
@@ -159,10 +169,10 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       const home = await done(await page('/'));
       seen.push(`list: / -> ${home.status} ${system(home)}`);
       if (home.status !== 200 || system(home) !== 'today') bad('list', `/ answered ${home.status} from ${system(home)}, want today's home (200)`);
-      for (const path of ['/v1/worlds', '/v1/auth/config']) {
+      for (const [path, ok] of [['/__sim/worlds.json', (s) => s === 200], ['/v1/auth/config', (s) => s < 500]]) {
         const r = await done(await get(pub + path, { headers: { accept: 'application/json' } }));
         seen.push(`list: ${path} -> ${r.status} ${system(r)}`);
-        if (system(r) !== 'today' || r.status >= 500) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
+        if (system(r) !== 'today' || !ok(r.status)) bad('list', `${path} answered ${r.status} from ${system(r)}, want today's launcher`);
       }
       // accounts follow production's file: the paths it sends to the directory answer from the new system
       for (const path of (FRONT_PATHS.directory.site[PRODUCTION_FILE] ?? []).filter((p) => p.endsWith('*')).map(concrete)) {

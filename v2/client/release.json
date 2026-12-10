@@ -1,17 +1,22 @@
 {
-  "version": "0.5.0",
-  "sha256": "5a470d3ce1e85af62c7911c163c15a99b9f43490b6b3ae33aa47e6577cbb395e",
-  "bytes": 10792960,
+  "version": "0.6.3",
+  "sha256": "ca89d8a0d0d818d7ab531794a848dc77c5f4b77a7cfb086008e388e289e23753",
+  "bytes": 11663360,
   "kit": {
-    "version": "2.2",
+    "version": "2.8",
     "protocol": 2
   },
-  "minVersion": "0.4.3",
+  "minVersion": "0.6.0",
   "supported": [
     {
-      "version": "0.4.3",
-      "sha256": "5297cec3f4cbd06e1183852b15edf98af7b7f91b208217e7880f736892b746b9",
-      "bytes": 10741760
+      "version": "0.6.2",
+      "sha256": "6b9b04ba774e3df5a74b57f09615d535d26093ab3d30f90364922bdc0b5cd05c",
+      "bytes": 11642880
+    },
+    {
+      "version": "0.6.0",
+      "sha256": "971f840b8f2b59353da9598465b2af57b88719ceb425b51fba0e8c34e37e3f37",
+      "bytes": 11591680
     }
   ]
 }

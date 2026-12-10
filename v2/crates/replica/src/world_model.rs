@@ -511,6 +511,55 @@ fn names(v: Option<&Value>, what: &str) -> Result<BTreeSet<String>, Refusal> {
     }
 }
 
+/// A full kind name, `namespace:name@1220<64 hex>`, split at its `@`.
+fn full_pin(pin: &str) -> Option<(&str, &str)> {
+    let (base, hash) = pin.split_once('@')?;
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    (base.contains(':')
+        && !base.is_empty()
+        && hash.len() == 68
+        && hash.starts_with("1220")
+        && hash.bytes().all(hex))
+    .then_some((base, hash))
+}
+
+/// The kinds a world takes at its own revision (#7412): `# souls-kind-taken <world pin> <pin>` lines of a world's kinds
+/// text. A world serves its header's pin of a kind whose definition its build changed (an entry the release brought
+/// up) under the build's rules (worldd `serve::adopt`); the text's kind lines are the build's, so the world's pin,
+/// which every thing placed before holds, is not among them. Each line keys `<pin>`'s kind under the world's pin as
+/// well, so a creator's copy checks a place in such a thing as the world does. Both pins are full and of one plain
+/// name; a line naming no kind of the text, or a world pin the text defines already, changes nothing.
+pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("# souls-kind-taken"))
+    {
+        let fields: Vec<&str> = line
+            .strip_prefix("# souls-kind-taken ")
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        let [world, pin] = fields.as_slice() else {
+            return source(format!("malformed kind taken: {line}"));
+        };
+        match (full_pin(world), full_pin(pin)) {
+            (Some((a, _)), Some((b, _))) if a == b => {}
+            _ => {
+                return source(format!(
+                    "a kind taken names two full pins of one name: {line}"
+                ));
+            }
+        }
+        // One whose `<pin>` the text has no kind line of (an activity the engine makes) has nothing to key; a world pin
+        // the text defines already keeps its own line's kind.
+        if let Some(kind) = kinds.get(*pin).cloned() {
+            kinds.entry((*world).to_owned()).or_insert(kind);
+        }
+    }
+    Ok(())
+}
+
 /// Reads the kinds file: one kind per line, `{1: name, 2: owner, 6: {slot: [admits]}, 11: [admits]}`. Each line is
 /// also read by T3's kind reader, and the kinds are keyed by their full names, `namespace:name@hash`.
 pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {

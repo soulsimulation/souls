@@ -31,6 +31,7 @@ use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Vec3};
+use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::show;
@@ -223,6 +224,67 @@ pub fn read(
         planned,
         at,
     })
+}
+
+/// What a put that names a place sets down: the thing, the word and the anchor ([`of_form`]).
+pub type PutDown = (Id, Word, Option<Id>);
+
+/// A form's put that names a place, not a slot (#7246): `{"step": "put", "place": {"at": .., "anchor": ..}}`, as a
+/// body's `put thing=<id> at=<placement> [anchor=<id>]` is written (SA-F11, #2883). It is the set-down this module
+/// checks: the thing the step's `what` names (else the form's `reparent` effect's `what`, as the form runner reads a
+/// put with no `what`), the word its `at` gives (a word, or an argument holding one) and the thing its `anchor` names
+/// when the caller gave one. `None` for any other form (one with other steps, or effects besides its `reparent`);
+/// refused `arg-missing` for a thing the caller left out and `setdown.unknown-word` for a word not in the placements
+/// list. Facing stays as it was.
+pub fn of_form(
+    form: &Json,
+    things: &BTreeMap<String, Id>,
+    values: &skills::form_runner::Args,
+) -> Option<Result<PutDown, &'static str>> {
+    // Only a form that is that one put and nothing more: a form with other steps or other effects is the form
+    // runner's, which would lose them here.
+    let [step] = form.get("steps").and_then(Json::arr)? else {
+        return None;
+    };
+    if step.get("step").and_then(Json::str) != Some("put") || step.get("slot").is_some() {
+        return None;
+    }
+    let effects = form.get("effects").and_then(Json::arr).unwrap_or(&[]);
+    if effects.len() > 1
+        || effects
+            .iter()
+            .any(|e| e.get("change").and_then(Json::str) != Some("reparent"))
+    {
+        return None;
+    }
+    let place = step.get("place")?;
+    fn arg(v: Option<&Json>) -> Option<&str> {
+        v.and_then(|v| v.get("arg")).and_then(Json::str)
+    }
+    let what = step.get("what").or_else(|| {
+        form.get("effects")
+            .and_then(Json::arr)?
+            .iter()
+            .find(|e| e.get("change").and_then(Json::str) == Some("reparent"))?
+            .get("what")
+    });
+    Some((|| {
+        let key = arg(what).ok_or("arg-missing")?;
+        let thing = *things.get(key).ok_or("arg-missing")?;
+        let word = match (place.get("at").and_then(Json::str), arg(place.get("at"))) {
+            (Some(w), _) => Some(w),
+            (None, Some(a)) => match values.get(a) {
+                Some(skills::form_runner::Arg::Name(n)) => Some(n.as_str()),
+                None => return Err("arg-missing"),
+                Some(_) => None,
+            },
+            (None, None) => Some(Word::Here.name()),
+        }
+        .and_then(|w| Word::from_name(w.strip_prefix(NS).unwrap_or(w)))
+        .ok_or("setdown.unknown-word")?;
+        let anchor = arg(place.get("anchor")).and_then(|a| things.get(a).copied());
+        Ok((thing, word, anchor))
+    })())
 }
 
 /// The copy's tree with `body` stood at `pose`, where the controller has it.
@@ -563,6 +625,47 @@ pub fn verdict(v: &[replica::edit::Unsafe]) -> R<()> {
         )),
         None => Ok(()),
     }
+}
+
+/// A crew's checked refusal, retaining safety facts separately from its human-readable reason.
+#[derive(Clone, Debug)]
+pub struct PartRefusal {
+    pub reason: Refusal,
+    pub unsafe_bodies: Vec<replica::edit::Unsafe>,
+}
+
+impl From<Refusal> for PartRefusal {
+    fn from(reason: Refusal) -> Self {
+        Self {
+            reason,
+            unsafe_bodies: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for PartRefusal {
+    type Target = Refusal;
+    fn deref(&self) -> &Refusal {
+        &self.reason
+    }
+}
+
+impl std::fmt::Display for PartRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(debug_assertions)]
+        if !self.unsafe_bodies.is_empty() {
+            return write!(f, "{} {:?}", self.reason, self.unsafe_bodies);
+        }
+        self.reason.fmt(f)
+    }
+}
+
+/// The safety boundary shared by initial crew checks and the live commit guard.
+pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
+    verdict(v).map_err(|reason| PartRefusal {
+        reason,
+        unsafe_bodies: v.to_vec(),
+    })
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.

@@ -8,6 +8,9 @@
 //!   `souls:body-of`), `creator` the world's creator. Also the Soul that put the thing in (the hider), and the world's
 //!   creator always. A thing deeper inside (a ring in a bag in the stump) goes with the child of the container that
 //!   holds it.
+//! - **A body hidden inside** (#7375): a body in a place of a closed thing (a standing slot inside its bounds, entered
+//!   by the kind's own form) is its child, so it is kept from everyone else as a thing is. Its own Soul always sees
+//!   it and what it holds, and is sent its entries: the hand-off into the place is the world's entry, not the Soul's.
 //! - **Who put it in** is read from the log as the sync copy applies it: a Soul's entry that moves a node so that it
 //!   lands in a closed container. Only this process's run is known: after a restart the hider sees it again once it
 //!   takes it out, and until then it is withheld from the hider too (closed, never open, on a doubt).
@@ -235,7 +238,9 @@ impl Withhold {
             Some(Actor::Soul(s)) => s,
             None => return true,
         };
-        if self.put_by.get(&child) == Some(&soul) {
+        // The hider, and a body in the container's own place (a Soul hiding inside it, #7375) with what it holds: never
+        // withheld from that body's own Soul, whoever's entry handed it in.
+        if self.put_by.get(&child) == Some(&soul) || soul_of(tree, child) == soul {
             return false;
         }
         let Some(rule) = self.closed.rule(tree, container) else {
@@ -545,8 +550,8 @@ pub struct Inside {
     kinds: BTreeSet<String>,
     containers: BTreeSet<Id>,
     inside: BTreeSet<Id>,
-    /// Transfers into a closed container: their arrivals are kept to the same readers.
-    transfers: BTreeSet<Id>,
+    /// Transfers into a closed container, and the node each moves: their arrivals are kept to the same readers.
+    transfers: BTreeMap<Id, Id>,
 }
 
 impl Inside {
@@ -585,9 +590,17 @@ impl Inside {
     /// Follows one entry of the log: whether it puts a thing into a closed container or touches one in it, so that
     /// only its actor is sent it.
     pub fn apply(&mut self, e: &replica::effects::Effect) -> bool {
+        self.apply_about(e).is_some()
+    }
+
+    /// [`Inside::apply`], naming the nodes in a closed container the entry moves or touches (`None`: none). A body
+    /// among them is its own Soul's to be told of as well as the actor's (#7375): the world's hand-off of a Soul's body
+    /// into a closed thing's place is the world's entry, not the Soul's.
+    pub fn apply_about(&mut self, e: &replica::effects::Effect) -> Option<Vec<Id>> {
         if self.kinds.is_empty() {
-            return false;
+            return None;
         }
+        let mut about = Vec::new();
         let mut hit = false;
         match &e.body {
             Body::Changes(cs) => {
@@ -601,17 +614,27 @@ impl Inside {
                             }
                             if self.holds(pose.frame.node) {
                                 self.inside.insert(*node);
+                                about.push(*node);
                                 hit = true;
                             }
                         }
                         Change::Remove { node } => {
-                            hit |= self.inside.remove(node);
+                            if self.inside.remove(node) {
+                                about.push(*node);
+                                hit = true;
+                            }
                             self.containers.remove(node);
                         }
-                        Change::Reparent { node, .. } | Change::Set { node, .. } => {
-                            hit |= self.inside.contains(node);
+                        Change::Reparent { node, .. } | Change::Set { node, .. }
+                            if self.inside.contains(node) =>
+                        {
+                            about.push(*node);
+                            hit = true;
                         }
-                        Change::Motion(m) => hit |= self.inside.contains(&m.node),
+                        Change::Motion(m) if self.inside.contains(&m.node) => {
+                            about.push(m.node);
+                            hit = true;
+                        }
                         _ => {}
                     }
                 }
@@ -624,7 +647,8 @@ impl Inside {
             }) => {
                 if self.holds(pose.frame.node) {
                     self.inside.insert(*node);
-                    self.transfers.insert(*transfer);
+                    self.transfers.insert(*transfer, *node);
+                    about.push(*node);
                     hit = true;
                 } else {
                     // Taken out: from here on it is seen as usual.
@@ -635,9 +659,239 @@ impl Inside {
                 TransferRec::Arrive { transfer, .. }
                 | TransferRec::Settle { transfer }
                 | TransferRec::Return { transfer, .. },
-            ) => hit = self.transfers.remove(transfer),
+            ) => {
+                if let Some(node) = self.transfers.remove(transfer) {
+                    about.push(node);
+                    hit = true;
+                }
+            }
             _ => {}
         }
-        hit
+        hit.then_some(about)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::effects::{
+        Cause, ChangeRec, Effect, Envelope, FIXTURE_HEADER, FIXTURES, Header, Rest, fixture_bytes,
+    };
+    use replica::encode::Name;
+    use replica::ids::Scope;
+    use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
+    use replica::world_model::{Audience, End};
+
+    /// The fixture's generic container, made closed here: any enclosed place a body may stand in (a wardrobe, a tent).
+    const BOX: &str =
+        "souls:crate@122090fbc4c3f786f2765b16b6014480381b4618c4ff6a429d4873ef92cf68440426";
+    const BODY: &str =
+        "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
+    const THING: &str =
+        "souls:key@1220781d89e0ae5ff74f79e61f020201f2128268af10ffa77355868f6c8497442ae1";
+
+    fn header() -> Header {
+        Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap()
+    }
+
+    fn pose(frame: Id, slot: Option<u64>) -> Pose {
+        Pose {
+            frame: Frame { node: frame, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: match slot {
+                Some(_) => Support::Slot,
+                None => Support::Surface {
+                    surface: frame,
+                    height: 0,
+                },
+            },
+        }
+    }
+
+    fn entry(node: Id, body: Body) -> Effect {
+        Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        }
+    }
+
+    fn changes(node: Id, cs: Vec<Change>) -> Effect {
+        entry(
+            node,
+            Body::Changes(
+                cs.into_iter()
+                    .map(|change| ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    })
+                    .collect(),
+            ),
+        )
+    }
+
+    /// A part of `effects` numbered on from `first`.
+    fn part(h: &Header, first: u64, effects: Vec<Effect>) -> Part {
+        let mut effects = effects;
+        for (i, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = first + i as u64;
+        }
+        let v = Value::Map(
+            [
+                (1, Value::Bytes(h.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]
+            .into(),
+        );
+        Part::read(&encode(&v).unwrap()).unwrap()
+    }
+
+    #[test]
+    /// #7375: a body in a closed thing's place, handed in by the world (not by its Soul), is withheld from every other
+    /// Soul and the public, never from its own Soul; a thing in the same container stays withheld from that Soul. The
+    /// view tier's rule names the body, so its own Soul is told of the hand-off as well.
+    fn a_body_hidden_in_a_closed_place_is_withheld_from_all_but_its_own_soul() {
+        let h = header();
+        let root = h
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap()
+            .clone();
+        let mut tree = Tree::start(h.zone, root);
+        let base = Part::read(
+            &fixture_bytes(FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1).unwrap(),
+        )
+        .unwrap();
+        tree.apply(&h, &base).unwrap();
+        let id = |n: u64| Id::new(h.zone.scope(), 7_375_000 + n).unwrap();
+        let (place, body, thing, link) = (id(1), id(2), id(3), id(4));
+        let (hider, seeker) = (
+            Id::new(Scope([9; 16]), 1).unwrap(),
+            Id::new(Scope([9; 16]), 2).unwrap(),
+        );
+        let create = |node, kind: &str, pose| Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let zone = h.zone;
+        tree.apply(
+            &h,
+            &part(
+                &h,
+                tree.next(),
+                vec![changes(
+                    zone,
+                    vec![
+                        create(place, BOX, pose(zone, None)),
+                        create(body, BODY, pose(zone, None)),
+                        create(thing, THING, pose(place, Some(1))),
+                        Change::Link {
+                            link,
+                            ty: Name::new("souls:body-of").unwrap(),
+                            ends: [body, hider],
+                            owner: End::First,
+                            audience: Audience::Everyone,
+                        },
+                    ],
+                )],
+            ),
+        )
+        .unwrap();
+        let entry_json = replica::rules::json::parse(
+            r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+        )
+        .unwrap();
+        let closed = Closed::of(&[("souls:crate".to_owned(), entry_json)]);
+        let mut inside = Inside::new(&closed);
+        inside.seed(&tree);
+        let w = Withhold::new(closed.clone());
+        let soul = |s| Some(Actor::Soul(s));
+        assert!(
+            !w.withheld(&tree, soul(seeker), body),
+            "a body standing free is seen"
+        );
+        // The world's hand-off of the body into the box's place: a leave and an arrive, the world's entries.
+        let transfer = id(5);
+        let leave = entry(
+            body,
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node: body,
+                lineage: h.lineage,
+                zone,
+                pose: pose(place, Some(2)),
+            }),
+        );
+        let arrive = entry(
+            place,
+            Body::Transfer(TransferRec::Arrive {
+                transfer,
+                carried: Vec::new(),
+            }),
+        );
+        assert_eq!(inside.apply_about(&leave), Some(vec![body]));
+        assert_eq!(
+            inside.apply_about(&arrive),
+            Some(vec![body]),
+            "the arrive names the body its leave moved"
+        );
+        let first = tree.next();
+        tree.apply(&h, &part(&h, first, vec![leave, arrive]))
+            .unwrap();
+        let in_place = tree.node(tree.handle(body).unwrap()).unwrap().parent();
+        assert_eq!(
+            in_place,
+            Some(place),
+            "the body is the closed thing's child"
+        );
+        assert!(closed.hides(&tree, body), "kept from the public");
+        assert!(w.withheld(&tree, None, body), "kept from nobody's ask");
+        assert!(
+            w.withheld(&tree, soul(seeker), body),
+            "kept from another Soul"
+        );
+        assert!(
+            !w.withheld(&tree, soul(hider), body),
+            "never from its own Soul"
+        );
+        assert!(
+            w.withheld(&tree, soul(hider), thing),
+            "what else the box holds stays the box's audience's"
+        );
+        let motion = changes(
+            body,
+            vec![Change::Motion(HandOff {
+                node: body,
+                at: 0,
+                from: Owner::Mover,
+                to: Owner::Mover,
+                pose: pose(place, Some(2)),
+                linear: Vec3::ZERO,
+                angular: Vec3::ZERO,
+            })],
+        );
+        assert_eq!(inside.apply_about(&motion), Some(vec![body]));
+        let elsewhere = changes(zone, vec![Change::Unlink { link: id(99) }]);
+        assert_eq!(
+            inside.apply_about(&elsewhere),
+            None,
+            "nothing hidden touched"
+        );
     }
 }

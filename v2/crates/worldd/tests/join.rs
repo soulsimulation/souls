@@ -1388,9 +1388,15 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// with main merged in writes this one, so the rule is the whole difference. Which Souls end where was not compared.
 /// Re-pinned by #6723: the world writes where its host puts new Souls on its root at its first tick, one more set in
 /// a record of its own; no walk changes. Main at a580f45998 writes the previous pin (1fb606d7...) and this change on it
-/// writes this one, so the write is the whole difference.
+/// writes this one, so the write is the whole difference. Re-pinned by #7253: a bare sit out of its place's reach
+/// walks to the place's stand point first, then sits, where it was refused `out-of-reach` as it started (this history's
+/// sit on the chair from afar), watched as a gateway walk (its deadline entry and progress answer): 981 records, 1,701
+/// motion samples. Main at b52cb68619 writes the previous pin
+/// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference. Re-pinned by #6185: a
+/// walker on the same floor sees a seated body at its place's point, not at its slot frame's origin; with only that line
+/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "80d32fa3b631861d34bdc8a26a26f4dc65477483827240a95b8f974a7d90194e";
+    "dc9412cab431360602d31e4f1d0ccb50503dba6b3a2e9e7aa2a5ad886f948804";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

@@ -174,9 +174,9 @@ export function newEngineModules({ log = () => {} } = {}) {
         words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1)) : w)));
         let answer = await v2.cli(...words);
         note({ message, step: words, answer });
-        // a walk longer than one wait (60 s): sent again, as an agent resends one still running (the old client's script
+        // a walk longer than one wait (60 s), or one not arrived yet (the client since 0.6): sent again, as an agent resends one still running (the old client's script
         // waited on with `wait`), so the act's own end is what the step answers, up to RESEND_LONG times
-        for (let k = 0; k < RESEND_LONG && words[0] === 'act' && words.includes('--wait') && answer?.stillRunning && !answer.message && /^still running after/.test(answer.detail ?? ''); k++) {
+        for (let k = 0; k < RESEND_LONG && words[0] === 'act' && words.includes('--wait') && answer?.stillRunning && !answer.message && /^(still running after|not arrived yet)/.test(answer.detail ?? ''); k++) {
           answer = await v2.cli(...words);
           note({ message, step: words, answer, resent: k + 1 });
         }

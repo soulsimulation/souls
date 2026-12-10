@@ -1,7 +1,7 @@
 //! The code hatch in the world process (Engine v2 F8, #2823). The kit's chess table binds its move form's hatch through
 //! the form runner, and a chess-move check (`hatch/chess-move`, built by its `build.sh`) runs on 1,000 generated cases
 //! in `replica`'s interpreter. The cases and the world's answers are written for the daemon's and the page's runs of
-//! the same WASM build (`v2/client/src/hatch`, `v2/web/src/hatch`, both run by v2/tools/ci.sh), which must give the
+//! the same WASM build (soul's `src/hatch` in its CI, `v2/web/src/hatch` run by v2/tools/ci.sh), which must give the
 //! same verdicts at the same counted steps. Over its budget a hatch ends `hatch-over-budget`; a module with a float
 //! instruction or an import is refused at load; a fault is contained in its call. A hatch may answer several fields
 //! (#3713): an echo module's words come back as the chess table's own values, enums by name, and a word that does not
@@ -37,13 +37,28 @@ fn kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")
 }
 
-/// The kit's chess table, its hatch's stand-in module name replaced by the check's hash.
+/// The kit's chess table with the chess-move check as its moves' hatch, under the check's hash. The kit's own moves
+/// carry no hatch until the table lays out a board and the check writes the pieces (#7322, #7333): this is the hatch
+/// they had, and will have again.
 fn chess_table() -> Value {
     let text =
         fs::read_to_string(kit().join("games/chess_table.json")).expect("the kit's chess table");
-    let stand_in = format!("prov-1220{}", "0".repeat(64));
-    assert!(text.contains(&stand_in), "the kit names a stand-in module");
-    json::parse(&text.replace(&stand_in, &format!("prov-{}", hex(&named(CHESS))))).unwrap()
+    let steps = r#""steps": [{"step": "move", "move": "slide", "at": "board"}],"#;
+    assert_eq!(text.matches(steps).count(), 2, "the kit's two moves");
+    let hatch = format!(
+        r#"{steps} "hatch": {{ "module": "prov-{}", "reads": [{{"field": "pieces"}}, {{"field": "turn"}},
+        {{"field": "en_passant"}}, {{"field": "castling"}}, {{"arg": "from"}}, {{"arg": "to"}}, {{"arg": "promotion"}}],
+        "steps_most": 20000, "answers": "verdict", "why": "why_chess" }},"#,
+        hex(&named(CHESS))
+    );
+    let why =
+        r#""why_chess": "Whether a chess move is legal depends on every piece.", "howto_play":"#;
+    json::parse(
+        &text
+            .replace(steps, &hatch)
+            .replacen(r#""howto_play":"#, why, 1),
+    )
+    .unwrap()
 }
 
 struct Rng(u64);
@@ -315,7 +330,8 @@ fn a4_the_hatch_uses_in_the_kit_are_counted() {
         }
     }
     uses.sort();
-    assert!(!uses.is_empty() && kinds > 0);
+    // None until the chess table checks its moves again (#7322, #7333): counted, not required.
+    assert!(kinds > 0 && forms > 0);
     println!(
         "hatch uses in the kit: {} of {forms} forms in {kinds} kinds: {}",
         uses.len(),

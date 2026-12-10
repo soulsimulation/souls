@@ -14,9 +14,12 @@
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
-//!   reaches clear of every body; hemmed in, it steps back and looks again from there. A standing body never pushes it
-//!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
-//!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
+//!   reaches clear of every body. Boxed in between rows (#7456), it goes in two legs through an opening in the row
+//!   ahead (two bodies at least two spaces apart) or past its end: sideways to before it, then through, each leg
+//!   straight and clear. Hemmed in, it steps back (half as far when a whole step would end too near a body) and looks
+//!   again from there. A standing body never pushes it and never makes it yield. Held a step short of a link's near
+//!   end (within [`NEAR_LINK`]), it asks to cross from there; it never stops as near as a crowd allows within
+//!   [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
 //!   the world. While carried its body shows [`F_CROSSING`]; once that is gone, the next leg starts.
 //! - **Turns at a narrow place** (N8, T9b A3). The link reads [`F_TURNS`] when it is taken in turns, and
@@ -38,7 +41,8 @@
 //!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
 //! - **Giving way** (#6775). Held by a body standing ahead that came head-on (toward this one, since it was first
 //!   seen near), with no way round it (a passage narrower than two bodies' room) and no third body in reach, and
-//!   neither in a link's queue, the higher id gives way:
+//!   the other not waiting its turn at the link this walker's leg ends at (a walker on its way to a link taken in
+//!   turns takes part until it joins the queue, #7122), the higher id gives way:
 //!   it stands and names the other on its own body
 //!   ([`F_GIVES_WAY`]). The one named passes it one radius and slack off, as it passes a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
@@ -186,6 +190,9 @@ pub struct Route {
     blocked: u32,
     /// A way round a body at rest ahead (A2-2): the point it walks to first, the leg it was found on, ticks left.
     detour: Option<(Vec3, usize, u32)>,
+    /// A way out through an opening in a row ahead (#7456): the point past the opening, walked to once the detour's
+    /// point before it is reached.
+    exit: Option<Vec3>,
     /// The bodies near and how many ticks in a row each has been seen at rest.
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
@@ -239,6 +246,7 @@ impl Route {
             aside: None,
             blocked: 0,
             detour: None,
+            exit: None,
             resting: Vec::new(),
             retry: None,
             giving: None,
@@ -474,6 +482,12 @@ fn guard_by(
     [fit(v[0]), fit(v[1])]
 }
 
+/// Whether a straight walk from where the body stands reaches `s`: the world's `Ask::Toward` answers `s` itself.
+fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
+    let body = host.body();
+    matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
+}
+
 fn walk(host: &mut dyn Host, v: [i64; 2]) {
     host.control(ControllerInput {
         velocity: Vec3::new(v[0], 0, v[1]),
@@ -647,6 +661,11 @@ impl Skill for Route {
                 .iter()
                 .filter(|n| dist(n) < BEHIND)
                 .any(|n| mark_of(host, n.id).is_some_and(|(l, g)| Some(l) == leg.link && g < gap));
+            // In its queue it gives way to nobody: the turns are the link's. One that was giving way when it joined
+            // the queue stops, and its mark goes (#7122).
+            if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
+                self.name_way(host, body, None);
+            }
             if gap < KEEP && gap > 0 {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
@@ -741,7 +760,8 @@ impl Skill for Route {
         if !wait {
             self.mark(host, body, mark);
         }
-        // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached.
+        // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached. A way out
+        // through an opening (#7456) walks on to its second point once the first is reached.
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg && left > 0 && len([s.x - p.x, s.z - p.z]) > AT_DETOUR =>
@@ -749,8 +769,19 @@ impl Skill for Route {
                 self.detour = Some((s, l, left - 1));
                 Some(s)
             }
+            Some((s, l, _))
+                if l == self.leg
+                    && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
+                    && self.exit.is_some() =>
+            {
+                // The second leg is asked of the world from here, as the first was: it is kept only if a straight
+                // walk reaches it.
+                let e = self.exit.take().filter(|e| reaches(host, *e));
+                self.detour = e.map(|e| (e, l, DETOUR_TICKS));
+                e
+            }
             _ => {
-                self.detour = None;
+                (self.detour, self.exit) = (None, None);
                 None
             }
         };
@@ -996,22 +1027,28 @@ impl Skill for Route {
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
-            && let Some((s, false)) = self.way_round(host, (p, aim), b, &near, wait)
+            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &near, wait)
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
+            self.exit = exit;
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
         if self.detour.is_none() && self.giving.is_none() {
             let close = room + 2 * self.speed * self.tick / 1_000_000;
             let standing = |id: Id| self.resting.iter().any(|(i, k)| *i == id && *k >= STANDING);
+            // A body waiting its turn at the very link this walk's leg ends at: the queue this walker joins.
+            let link = leg.link;
+            let queued =
+                |host: &dyn Host, id: Id| mark_of(host, id).is_some_and(|(l, _)| link == Some(l));
             let blocker = near
                 .iter()
                 .filter(|n| {
                     standing(n.id)
                         && dist(n) <= close
-                        // One waiting in its turn is the queue: a walker waiting too stands behind it.
-                        && !(wait && mark_of(host, n.id).is_some())
+                        // One waiting its turn at the link this one waits for is the queue: it stands behind it.
+                        // One marked for another link is not its queue (#7122).
+                        && !(wait && queued(&*host, n.id))
                         && (n.position.x - p.x) * (aim.x - p.x)
                             + (n.position.z - p.z) * (aim.z - p.z)
                             > 0
@@ -1040,20 +1077,22 @@ impl Skill for Route {
                                         * i128::from(p.z - b.position.z)
                                     > 0
                         });
-                        let gives = !matches!(way, Some((_, false)))
+                        let gives = !matches!(way, Some((_, false, _)))
                             && b.id < body
                             && head_on
                             && near.iter().all(|n| n.id == b.id || dist(n) > 2 * room)
-                            // One waiting its turn at a link is the queue, not one coming through; nor does
-                            // one in the queue give way.
-                            && !wait
-                            && mark_of(host, b.id).is_none()
+                            // One waiting its turn at this walk's link is the queue ahead, not one coming
+                            // through. A walker on its way to wait its turn (its leg ends at a link taken in
+                            // turns) takes part as any walker does until it is in the queue, where it stands
+                            // ahead of this (#7122): the turns stay the link's.
+                            && !queued(&*host, b.id)
                             && self.giving.is_none()
                             && !self.vain.contains(&b.id);
                         if gives {
                             self.giving = Some((b.id, 0, 0));
-                        } else if let Some((s, back)) = way {
+                        } else if let Some((s, back, exit)) = way {
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
+                            self.exit = exit;
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(b.position);
@@ -1072,7 +1111,9 @@ impl Skill for Route {
 impl Route {
     /// A point beside `b` (a body at rest between the walker at `p` and its aim), clear of every body near and that a
     /// straight walk from `p` reaches (`Ask::Toward` answers it itself): first on the side away from `b`, then the
-    /// other, each one, two and three passes out (A2-2).
+    /// other, each one, two and three passes out (A2-2). Else sideways along a row, past its end; else, boxed in, in two
+    /// legs through an opening in the row ahead; else a step back. The second value says it is a step back, the third is
+    /// a way out's second point (#7456).
     fn way_round(
         &self,
         host: &mut dyn Host,
@@ -1080,7 +1121,7 @@ impl Route {
         b: Vec3,
         near: &[Near],
         wait: bool,
-    ) -> Option<(Vec3, bool)> {
+    ) -> Option<(Vec3, bool, Option<Vec3>)> {
         let body = host.body();
         let d = [aim.x - p.x, aim.z - p.z];
         let l = len(d);
@@ -1108,7 +1149,9 @@ impl Route {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
-                    Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => return Some((s, false)),
+                    Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => {
+                        return Some((s, false, None));
+                    }
                     _ => break,
                 }
             }
@@ -1139,16 +1182,65 @@ impl Route {
                 && self.clear_to(p, s, near)
                 && matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
             {
-                return Some((s, false));
+                return Some((s, false, None));
             }
         }
-        // Hemmed in, no way round from here: a step back the way it came, to look again from there.
-        let back = Vec3::new(p.x - d[0] * pass / l, p.y, p.z - d[1] * pass / l);
-        if !wait
-            && self.clear_to(p, back, near)
-            && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
-        {
-            return Some((back, true));
+        if wait {
+            return None;
+        }
+        // Boxed in between rows (#7456): an opening in the row ahead (two bodies standing ahead at least two spaces
+        // apart, centre to centre), or past the row's end, on the side away from `b` first; reached in two legs, each
+        // straight and clear of every body: sideways to a space before the opening, then through it.
+        let space = 2 * self.room + SLACK;
+        for side in [first, -first] {
+            let mut ahead: Vec<(i64, Vec3)> = near
+                .iter()
+                .filter(|n| {
+                    self.resting
+                        .iter()
+                        .any(|(i, k)| *i == n.id && *k >= STANDING)
+                })
+                .filter_map(|n| {
+                    let o = [n.position.x - p.x, n.position.z - p.z];
+                    let f = (o[0] * d[0] + o[1] * d[1]) / l;
+                    let across = side * (o[0] * r[0] + o[1] * r[1]) / l;
+                    (f > 0 && f < 2 * pass && across > -pass).then_some((across, n.position))
+                })
+                .collect();
+            ahead.sort_by_key(|(a, q)| (*a, q.x, q.z));
+            let mut through: Vec<Vec3> = ahead
+                .windows(2)
+                .filter(|w| {
+                    w[0].0 + w[1].0 >= 0
+                        && len([w[1].1.x - w[0].1.x, w[1].1.z - w[0].1.z]) >= 2 * space
+                })
+                .map(|w| Vec3::new((w[0].1.x + w[1].1.x) / 2, p.y, (w[0].1.z + w[1].1.z) / 2))
+                .collect();
+            if let Some((_, q)) = ahead.last() {
+                through.push(Vec3::new(
+                    q.x + side * r[0] * pass / l,
+                    p.y,
+                    q.z + side * r[1] * pass / l,
+                ));
+            }
+            for g in through {
+                let before = Vec3::new(g.x - d[0] * space / l, p.y, g.z - d[1] * space / l);
+                let past = Vec3::new(g.x + d[0] * space / l, p.y, g.z + d[1] * space / l);
+                if self.clear_to(p, before, near)
+                    && self.clear_to(before, past, near)
+                    && reaches(host, before)
+                {
+                    return Some((before, false, Some(past)));
+                }
+            }
+        }
+        // Hemmed in, no way round from here: a step back the way it came, to look again from there; half as far when
+        // a whole step back would end too near a body (#7456).
+        for k in [1, 2] {
+            let back = Vec3::new(p.x - d[0] * pass / k / l, p.y, p.z - d[1] * pass / k / l);
+            if self.clear_to(p, back, near) && reaches(host, back) {
+                return Some((back, true, None));
+            }
         }
         None
     }

@@ -57,7 +57,8 @@
 //!     puts again). On the track each carrier either stands or walks beside the part, keeping its place from it
 //!     ([`Walk`]: the world carries its body along a straight line on its ground at the track's own pace, as it
 //!     carries a body out of a seat, so it is where its hold is all the way). A set-in that moves the part less than
-//!     [`WALK_LEAST`] on the plan moves nobody. Beyond that a side carrier walks with the part when the straight way
+//!     [`WALK_LEAST`] on the plan moves nobody, but one a few centimetres out of reach where it ends, who steps toward
+//!     its hold ([`step_in`], #5528, #7233), else is refused by name. Beyond that a side carrier walks with the part when the straight way
 //!     beside it is ground it can stand on, else it stands; the front and the back stand when they reach their holds
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
@@ -139,7 +140,8 @@ pub const GRASP: i64 = 1_500_000;
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
-/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
+/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails), but one a
+/// few centimetres out of reach where it ends, who steps toward its hold ([`step_in`]).
 pub const WALK_LEAST: i64 = 50_000;
 /// How long before its set-in track ends a carrier walking beside the part is where it stands at the end, µs: two
 /// ticks, so the seating's commit finds every body at rest.
@@ -167,6 +169,15 @@ fn dist(a: Vec3, b: Vec3) -> i64 {
 /// Which step a part of entries is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// A generic carry lift, admitted through the same canonical and ground-map transaction.
+    GenericLift,
+    /// The final generic lower transfer; intermediate motion remains on its existing track.
+    GenericLanding,
+    /// A landing judged only, never written (#7353): the guard's verdict on a load set down at a place, asked before
+    /// it goes down, so it never rests where its landing would be refused.
+    Probe,
+    /// Several crews' lifts of one tick, prepared and written as one part with one map (#7128).
+    Together,
     Taken,
     Seated,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
@@ -178,45 +189,39 @@ pub enum Step {
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
 #[derive(Clone, Debug)]
 pub struct Ready {
-    pub intent: Id,
-    pub soul: Id,
+    pub by: Option<(Id, Id)>,
     pub activity: Id,
     pub step: Step,
     pub effects: Vec<Effect>,
+    /// The bodies holding the load of a lift or landing as it was prepared (#7128): its guard does not judge them,
+    /// who stand where they hold and step out once it is down. None for a take or seating.
+    pub holders: Vec<Id>,
 }
 
 impl Ready {
-    /// The seating as the walkers' ground sees it: the part's move and its joints, without the crew's node, which no
-    /// walkers' map holds (their tree takes only what changes geometry). A take is not written to their map at all, so
-    /// to them a part stays where it last rested until it is seated again.
+    /// The real request whose terminal answer follows this commit, if this is not autonomous recovery.
+    pub fn answer_intent(&self) -> Option<Id> {
+        self.by.map(|by| by.0)
+    }
+
+    /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
+    /// do not change geometry; remove them individually so a mixed effect keeps its transfers and other changes.
     pub fn town_part(&self) -> Vec<Effect> {
-        use replica::effects::{Body, Change, TransferRec};
-        let crew = self.activity;
-        let kept: std::collections::BTreeSet<Id> = self
-            .effects
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { transfer, node, .. }) if *node != crew => {
-                    Some(*transfer)
-                }
-                _ => None,
-            })
-            .collect();
+        use replica::effects::{Body, Change};
         self.effects
             .iter()
-            .filter(|e| e.envelope.node != crew)
-            .filter(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { node, .. }) => *node != crew,
-                Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
-                Body::Changes(cs) => cs.iter().all(|c| match &c.change {
-                    Change::Link { ends, .. } => !ends.contains(&crew),
-                    // An assembly's facts (#5374, E209) change nothing walkers go round.
-                    Change::Set { field, .. } => !is_fact(*field),
-                    _ => true,
-                }),
-                _ => true,
+            .filter_map(|effect| {
+                let mut effect = effect.clone();
+                if let Body::Changes(changes) = &mut effect.body {
+                    changes.retain(
+                        |c| !matches!(&c.change, Change::Set { field, .. } if is_fact(*field)),
+                    );
+                    if changes.is_empty() {
+                        return None;
+                    }
+                }
+                Some(effect)
             })
-            .cloned()
             .collect()
     }
 }
@@ -521,8 +526,25 @@ pub fn ways_turning(
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far <= i128::from(WALK_LEAST) {
-        out_of_reach(carriers, (to, turn))?;
-        return Ok(Vec::new());
+        // A set-in this short walks nobody beside the part; one a few centimetres out of reach where it ends steps toward
+        // its hold, as on a longer track (#5528, [`step_in`]): a set-down where its crew stands moves the part off its
+        // carriers by as much as that (#7233: a free set-down left a carrier 711 mm from its hold where it ended).
+        let mut walks = Vec::new();
+        for c in carriers {
+            let Err(r) = out_of_reach(&[*c], (to, turn)) else {
+                continue;
+            };
+            match step_in(c, (to, turn)).filter(|p| walkable(c.body, c.feet, *p)) {
+                Some(p) => walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: p,
+                    speed: 0,
+                }),
+                None => return Err(r),
+            }
+        }
+        return Ok(walks);
     }
     let mut walks = Vec::new();
     for c in carriers {
@@ -1989,11 +2011,11 @@ impl Assembly {
             })
             .collect();
         self.ready.push(Ready {
-            intent: by.0,
-            soul: by.1,
+            by: Some(by),
             activity,
             step,
             effects,
+            holders: Vec::new(),
         });
     }
 
@@ -3251,7 +3273,13 @@ impl Assembly {
                     self.stopped.push((activity, s));
                 }
             }
-            (Step::Taken, true) | (Step::Laid, _) | (Step::Retired, _) => {}
+            (Step::Taken, true)
+            | (Step::Laid, _)
+            | (Step::Retired, _)
+            | (Step::GenericLift, _)
+            | (Step::GenericLanding, _)
+            | (Step::Probe, _)
+            | (Step::Together, _) => {}
         }
     }
 
@@ -3855,6 +3883,17 @@ mod tests {
             ways(&crew, ends, from, Vec3::ZERO, turn, &open),
             Ok(Vec::new())
         );
+        // #7233: set down 18 mm off where it is held, away from its front, who stood 693 mm from its hold: 711 mm where
+        // the track ends. Too short a track to walk beside it, the front steps toward its hold, to 10 mm inside its
+        // reach; with no ground to step on it is refused by name, as before.
+        let short = [c(1, 0, 1_790_000, 0, 1_097_000), crew[1]];
+        let down = Vec3::new(0, 0, -18_000);
+        let w = ways(&short, ends, from, down, turn, &open).expect("admitted");
+        assert_eq!(who(&w), [id(1)]);
+        assert_eq!(w[0].to.z - (down.z + 1_097_000), GRIP_REACH - STEP_MARGIN);
+        let r = ways(&short, ends, from, down, turn, &walled).expect_err("out of reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.contains("would stand 711 mm"), "{}", r.detail);
         // 0.45 m east: the sides walk beside it, the ends stand, 0.57 m from their holds at its end.
         let east = Vec3::new(450_000, 0, 0);
         let w = ways(&crew, ends, from, east, turn, &open).expect("admitted");

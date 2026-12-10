@@ -130,14 +130,13 @@ use directoryd::accounts::principal_text;
 use directoryd::directory::Directory;
 use directoryd::directory::store::{Object, Store, When};
 use directoryd::worlds::list::creator_of as directory_creator_of;
-use replica::activity::{ActivityKind, Role, RoleLink};
+use replica::activity::ActivityKind;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource, Want};
+use replica::bodies::{Class, Family, Resource};
 use replica::edit::World as Editing;
 use replica::effects::{Effect, Header, Refusal, fixture_bytes};
 use replica::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use replica::ids::{Id, Scope, sha256};
-use replica::moves::Move;
 use replica::pose::{Frame, Vec3};
 use replica::rules::json::{self, Value as Json};
 use replica::stream;
@@ -145,13 +144,14 @@ use replica::time::{Mapping, TimeEffect};
 #[cfg(test)]
 use replica::views::Redactions;
 use replica::views::{Key, Level};
-use replica::world_model::{Audience, Kind, parse_kinds, plain};
+use replica::world_model::{Audience, parse_kinds, plain};
 use sim::links::Doors;
 use sim::log::{FileStore, Log};
 use sim::recorder;
 use sim::slots::PlaceAt;
 use sim::walk::town::Town;
 use supervisor::bucket::{Generation, Patient, Under, patiently};
+use worldd::activity_kinds::{activity_kinds, served_activities};
 use worldd::answers::{self, Config, Join};
 use worldd::bodies::{Bodies, Placed};
 use worldd::buildsafe::Creator;
@@ -548,230 +548,6 @@ fn give() -> R<ActivityKind> {
     ActivityKind::from_value(&v.value).map_err(refusal)
 }
 
-/// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
-/// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
-/// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
-/// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
-pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
-    let mut by_kind = BTreeMap::new();
-    for (kind, entry) in entries {
-        let Some(roles) = entry.get("roles").and_then(Json::obj) else {
-            continue;
-        };
-        let roles: Vec<_> = roles
-            .iter()
-            .filter(|(n, v)| n != "now" && v.obj().is_some())
-            .collect();
-        if roles.len() < 2 {
-            continue;
-        }
-        let ns = kind.split_once(':').map_or("world", |(n, _)| n);
-        let mut out = Vec::new();
-        // 0.134 T3: a role's link's `most` is how many take it (a dance's offer, to several); `on_beat` puts its move
-        // on the world's beat.
-        let (mut most, mut beat, mut follows) = (0, false, None);
-        for (role, v) in &roles {
-            most += match entry
-                .get("links")
-                .and_then(|l| l.get(role))
-                .and_then(|l| l.get("most"))
-            {
-                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's most")?,
-                _ => 1,
-            };
-            beat |= v.get("on_beat") == Some(&Json::Bool(true));
-            // 0.135 G2: the role that follows the other's member.
-            if v.get("follows") == Some(&Json::Bool(true)) {
-                follows = Some(Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?);
-            }
-            // A role in the activity's own slots (`this`) is placed in its first; one near it (`here`) is not.
-            let slot = v
-                .get("places")
-                .filter(|p| p.get("in").and_then(Json::str) == Some("this"))
-                .and_then(|p| p.get("slots"))
-                .and_then(Json::arr)
-                .and_then(|s| s.first())
-                .and_then(Json::str);
-            let place = slot.map_or("souls:here".to_owned(), |s| format!("{ns}:{s}"));
-            let mv = match v.get("move") {
-                None => None,
-                Some(m) => {
-                    let m = m.str().ok_or("a role's move is a name")?;
-                    Some(Name::new(&format!("souls:{m}")).ok_or("a role's move")?)
-                }
-            };
-            // 0.135 G3: where its members stand, from its slots in the activity's own frame (a slot's stand point,
-            // else the slot itself), mm to µm, in the order its places list them; and, for a role near the activity
-            // (`here`), how near its middle a member is walked to its stand (`within_mm`).
-            let mm = |v: Option<&Json>| match v {
-                Some(Json::Int(n)) => i64::try_from(*n).ok().map(|n| n * 1000),
-                _ => None,
-            };
-            let within = v.get("places").and_then(|p| mm(p.get("within_mm")));
-            let stands = match v.get("places") {
-                Some(p) => p
-                    .get("slots")
-                    .and_then(Json::arr)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(Json::str)
-                    .filter_map(|slot| {
-                        let s = entry.get("slots")?.get(slot)?;
-                        let at = s
-                            .get("stand")
-                            .and_then(Json::str)
-                            .and_then(|n| entry.get("points")?.get(n))
-                            .unwrap_or(s);
-                        let a = at.get("at_mm")?.arr()?;
-                        let yaw = match at.get("yaw_mdeg") {
-                            Some(Json::Int(n)) => i64::try_from(*n).ok()?,
-                            _ => 0,
-                        };
-                        Some((Vec3::new(mm(a.first())?, mm(a.get(1))?, mm(a.get(2))?), yaw))
-                    })
-                    .collect(),
-                None => Vec::new(),
-            };
-            // #6481: a shape sized by the count of its members (`places.shape`, `apart_mm`, `facing`), in place of
-            // slots; its facing is its shape's own when the entry gives none.
-            let shape = match v.get("places").and_then(|p| p.get("shape")) {
-                None => None,
-                Some(sh) => {
-                    use replica::arrange::{Arrange, Facing, Shape};
-                    const FACING: &str = "a role's facing is front, centre or partner (pairs)";
-                    let p = v.get("places").ok_or("a role's places")?;
-                    let shape = match sh.str() {
-                        Some("ring") => Shape::Ring,
-                        Some("rows") => Shape::Rows,
-                        Some("line") => Shape::Line,
-                        Some("pairs") => Shape::Pairs,
-                        _ => return Err("a role's shape is ring, rows, line or pairs".into()),
-                    };
-                    let facing = match p.get("facing").and_then(Json::str) {
-                        None if shape == Shape::Ring => Facing::Centre,
-                        None if shape == Shape::Pairs => Facing::Partner,
-                        None | Some("front") => Facing::Front,
-                        Some("centre") => Facing::Centre,
-                        Some("partner") if shape == Shape::Pairs => Facing::Partner,
-                        _ => return Err(FACING.into()),
-                    };
-                    Some(Arrange {
-                        shape,
-                        apart: mm(p.get("apart_mm")),
-                        row: mm(p.get("row_mm")),
-                        facing,
-                    })
-                }
-            };
-            // B10 (#4239): a role is one of the entry's links (SA-G1a); a member holds it on the entry's own thing
-            // while it is a member of an activity offered or proposed there.
-            let link = match entry
-                .get("links")
-                .and_then(|l| l.get(role))
-                .and_then(|l| l.get("from"))
-                .and_then(Json::str)
-            {
-                Some(from @ ("body" | "soul")) => Some(RoleLink {
-                    ty: Name::new(&replica::audience::link_type(kind, role))
-                        .ok_or("a role's link")?,
-                    soul: from == "soul",
-                    on: kind.clone(),
-                    most: match entry
-                        .get("links")
-                        .and_then(|l| l.get(role))
-                        .and_then(|l| l.get("most"))
-                    {
-                        Some(Json::Int(n)) => u64::try_from(*n).ok(),
-                        _ => None,
-                    },
-                }),
-                _ => None,
-            };
-            // #6373: how many it needs to start (`least`; else none when `optional`, one otherwise) and whether its
-            // members are turned to face the others (`turns: false` when hands hold a load).
-            let least = match v.get("least") {
-                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's least")?,
-                Some(_) => return Err("a role's least is a whole number".into()),
-                None => usize::from(v.get("need").and_then(Json::str) != Some("optional")),
-            };
-            let turns = v.get("turns") != Some(&Json::Bool(false));
-            out.push(Role {
-                name: Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?,
-                place: Name::new(&place).ok_or("a role's place")?,
-                claims: vec![Want::One(Class::Manipulator)],
-                mv,
-                stands,
-                shape,
-                within,
-                link,
-                least,
-                turns,
-            });
-        }
-        // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a
-        // kind whose roles name none keeps the pin of its roles alone.
-        let stands = if out.iter().any(|r| !r.stands.is_empty()) {
-            let role = |r: &Role| {
-                r.stands
-                    .iter()
-                    .map(|(p, yaw)| format!("{},{},{},{yaw}", p.x, p.y, p.z))
-                    .collect::<Vec<_>>()
-                    .join(";")
-            };
-            format!(
-                "/stands/{}",
-                out.iter().map(role).collect::<Vec<_>>().join("|")
-            )
-        } else {
-            String::new()
-        };
-        // #6481: so is each role's shape; a kind with none keeps its pin.
-        let shapes = if out.iter().any(|r| r.shape.is_some()) {
-            let role = |r: &Role| r.shape.map_or(String::new(), |a| format!("{a:?}"));
-            format!(
-                "/shapes/{}",
-                out.iter().map(role).collect::<Vec<_>>().join("|")
-            )
-        } else {
-            String::new()
-        };
-        let pin = to_hex(&sha256(
-            format!(
-                "souls/activity/{kind}/{}{stands}{shapes}",
-                Json::Obj(roles.into_iter().cloned().collect()).to_json()
-            )
-            .as_bytes(),
-        ));
-        let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
-        // #6481: how long a proposal lasts, as the kind says (`roles.lasts_s`, a member of its activity section as
-        // `now` is); else three minutes for a kind with a shape (an agent's turn often takes longer than a minute),
-        // one for the rest.
-        const LASTS: &str = "a kind's lasts_s is a whole number of seconds above zero";
-        let lasts_s: i64 = match entry.get("roles").and_then(|r| r.get("lasts_s")) {
-            Some(Json::Int(n)) => i64::try_from(*n).ok().filter(|n| *n > 0).ok_or(LASTS)?,
-            Some(_) => return Err(LASTS.into()),
-            None if out.iter().any(|r| r.shape.is_some()) => 180,
-            None => 60,
-        };
-        by_kind.insert(
-            kind.clone(),
-            ActivityKind {
-                name,
-                revision: 1,
-                roles: out,
-                proposal_lasts: lasts_s.saturating_mul(1_000_000),
-                leave_within: 400_000,
-                most,
-                beat,
-                follows,
-            },
-        );
-    }
-    Ok(by_kind.into_values().collect())
-}
-
 /// Seats a thing's entry declares that its own shape has none of (#4092): a thing that borrows another kind's entry (a
 /// Mars tier names `eden:bench`, a toilet `eden:toilet`) sits at its own slots of those numbers (field 13, its def's
 /// geometry), so an entry seat it has no slot for is not offered (`import_eden::body_slots`).
@@ -845,103 +621,6 @@ fn not_on_things(tree: &replica::tree::Tree, kinds: &[(String, Json)]) -> Vec<No
 /// The served activities' file in a world's folder, beside `world.kinds`: `gatewayd --entries` serves it with the
 /// entries (`v2/crates/gatewayd/src/entries.rs`).
 pub const ACTIVITIES_FILE: &str = "activities.json";
-
-/// The activities a start serves from its entries, as an agent decides from them (`souls-activities/1`): for each,
-/// its entry's `kind`, the `name` it is served by (the engine's pin, the header's after [`adopt`]), its `word` (its
-/// plain name with dashes), its `card` (the entry's card text), its `roles` and how many each takes, the role the
-/// offerer plays (the first one member plays) and how many it asks; `near_m`, how close (m) two members stand for its
-/// moves to reach, the shortest reach among its roles' moves (none: no distance is checked); and `at`, the kind of
-/// thing it is played at when its entry plays it through forms (`crate::engine::at_its_thing`), else none: anywhere.
-fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: &[Move]) -> Json {
-    let by_kind: BTreeMap<&str, &Json> = entries.iter().map(|(k, e)| (k.as_str(), e)).collect();
-    let entries_obj = Json::Obj(entries.to_vec());
-    let mut out = Vec::new();
-    for a in kinds {
-        let Some(kind) = plain(a.name.as_str()).strip_suffix("_activity") else {
-            continue;
-        };
-        let Some(entry) = by_kind.get(kind) else {
-            continue;
-        };
-        let most = |r: &str| match entry
-            .get("links")
-            .and_then(|l| l.get(r))
-            .and_then(|l| l.get("most"))
-        {
-            Some(Json::Int(n)) => *n,
-            _ => 1,
-        };
-        let roles: Vec<(String, i128)> = a
-            .roles
-            .iter()
-            .map(|r| {
-                let n = r.name.as_str();
-                (n.to_owned(), most(n.split_once(':').map_or(n, |(_, r)| r)))
-            })
-            .collect();
-        let card = entry
-            .get("card")
-            .and_then(|c| c.get("text"))
-            .and_then(Json::str)
-            .and_then(|t| entry.get("text")?.get(t)?.str())
-            .or_else(|| entry.get("text")?.get("card")?.str())
-            .unwrap_or("");
-        // A dance's moves are each at its own body (on the beat): the engine checks no distance at its accept.
-        let reach = a
-            .roles
-            .iter()
-            .filter(|_| !a.beat)
-            .filter_map(|r| r.mv.as_ref())
-            .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
-            .map(|m| m.reach)
-            .min();
-        // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
-        // the offerer takes it; any other is proposed at its thing, and has no offerer.
-        let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
-        let asks: i128 = roles
-            .iter()
-            .filter(|(n, _)| Some(n) != offerer.as_ref())
-            .map(|(_, m)| m)
-            .sum();
-        let mut o = vec![
-            ("kind".to_owned(), Json::s(kind)),
-            ("name".to_owned(), Json::s(a.name.as_str())),
-            (
-                "word".to_owned(),
-                Json::s(&kind.rsplit(':').next().unwrap_or(kind).replace('_', "-")),
-            ),
-            ("card".to_owned(), Json::s(card)),
-            (
-                "roles".to_owned(),
-                Json::Arr(
-                    roles
-                        .iter()
-                        .map(|(n, m)| Json::object([("role", Json::s(n)), ("most", Json::Int(*m))]))
-                        .collect(),
-                ),
-            ),
-            ("asks".to_owned(), Json::Int(asks)),
-        ];
-        if let Some(r) = offerer {
-            o.push(("offerer".to_owned(), Json::Str(r)));
-        }
-        if let Some(r) = reach {
-            // µm to m, to the centimetre.
-            o.push((
-                "near_m".to_owned(),
-                Json::Num(format!("{}.{:02}", r / 1_000_000, (r % 1_000_000) / 10_000)),
-            ));
-        }
-        if let Some(at) = worldd::engine::at_its_thing(&entries_obj, &a.name) {
-            o.push(("at".to_owned(), Json::s(at)));
-        }
-        out.push(Json::Obj(o));
-    }
-    Json::object([
-        ("format", Json::s("souls-activities/1")),
-        ("activities", Json::Arr(out)),
-    ])
-}
 
 /// Where `worldd serve` keeps [`courses`]' answer for its facts and entries (S5): `<world>/facts.courses`.
 static COURSES_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -1024,23 +703,6 @@ fn courses_cached(
         eprintln!("worldd: the facts' courses are not kept: {}", refusal(e));
     }
     Ok((out, false))
-}
-
-/// The slots of activity `name`'s entry that admit a thing, numbered as the entry numbers its slots (1, 2, ... in its
-/// order): a carry's load rides its first (0.135 C4, `sim::activity::carry::SLOT`).
-fn thing_slots(
-    entries: &[(String, Json)],
-    name: &str,
-) -> BTreeMap<u64, std::collections::BTreeSet<String>> {
-    let entry = entries
-        .iter()
-        .find(|(k, _)| format!("{k}_activity") == plain(name));
-    let slots = entry.and_then(|(_, e)| e.get("slots")).and_then(Json::obj);
-    (1..)
-        .zip(slots.unwrap_or(&[]))
-        .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("thing"))
-        .map(|(n, _)| (n, ["thing".to_owned()].into()))
-        .collect()
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
@@ -1136,18 +798,6 @@ fn build_from(
     let mut activities = vec![conversation()?, give()?];
     activities.extend(activity_kinds(entries)?);
     stamp("activities");
-    for a in &activities {
-        im.rules.kinds.insert(
-            a.name.as_str().to_owned(),
-            Kind {
-                owner: "activity".into(),
-                children: Default::default(),
-                slots: thing_slots(entries, a.name.as_str()),
-                hands: None,
-                fields: Default::default(),
-            },
-        );
-    }
     // R1's replica starts a zone's root as the header's `souls:place` kind (as stream-check's Eden): one here,
     // admitting what the loader's world admits, so the log replays onto an empty replica.
     let root_kind = format!(
@@ -1167,21 +817,17 @@ fn build_from(
         if plain(name) == import_eden::GROUND {
             kind.children.insert("body".into());
             boot_body.push(name.clone());
-            for a in &activities {
-                kind.children.insert(plain(a.name.as_str()).to_owned());
-            }
-        }
-        // B10: an entry's own thing takes its activity too, so one offered or proposed at the thing is that thing's
-        // (its roles' links are written on it).
-        for a in &activities {
-            if a.roles
-                .iter()
-                .any(|r| r.link.as_ref().is_some_and(|l| l.on == plain(name)))
-            {
-                kind.children.insert(plain(a.name.as_str()).to_owned());
-            }
         }
     }
+    // Each activity a kind of its own, taken by the ground and by its entry's own thing (B10), as a creator's later
+    // definition's is (#7309).
+    worldd::activity_kinds::admit(
+        &mut im.rules.kinds,
+        None,
+        entries,
+        &activities,
+        import_eden::GROUND,
+    );
     let mut kinds_text = String::new();
     for line in im
         .kind_lines
@@ -1430,6 +1076,21 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
             }
         })
         .collect();
+    // #7412: a thing's kind taken at the world's revision is listed by both pins, so a creator's copy, which keys the
+    // text's kind lines by this build's pins, checks a place in a thing that holds the world's pin as the world does
+    // (`replica::world_model::take_revisions`). Activities have their boot lines above.
+    for (ours, theirs) in renames {
+        if built
+            .rules
+            .kinds
+            .get(theirs)
+            .is_some_and(|k| k.owner != "activity")
+        {
+            built
+                .kinds_text
+                .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
+        }
+    }
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1532,6 +1193,26 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
+/// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
+/// canonical starting replica, the log mark and the checkpoint selection stay as they are.
+fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
+    let engine = worldd::engine::Engine::new(
+        built.header.clone(),
+        built.rules.clone(),
+        Vec::new(),
+        built.root.scope(),
+    )
+    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    for (offset, effect) in geometry.iter_mut().enumerate() {
+        effect.envelope.sequence = live.version() + offset as u64;
+    }
+    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+        .map_err(refusal)?;
+    live.apply(&projected).map_err(refusal)
+}
+
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
@@ -1540,6 +1221,7 @@ fn recovered_towns(
     initial: &Replica,
     records: &[Vec<u8>],
     classes: &[replica::kinds::sizes::Size],
+    entries: &[(String, Json)],
 ) -> R<(Town, Town)> {
     let mut live = initial.frozen();
     for bytes in records {
@@ -1549,6 +1231,7 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
+    project_resting(built, &mut live, entries)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -4506,6 +4189,7 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
+        project_resting(&built, &mut live, &kinds)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
@@ -4550,7 +4234,7 @@ fn serve(args: &[String]) -> R<()> {
                 let mut at =
                     Replica::restored(initial.header().clone(), r.tree, r.root.version.sequence);
                 at.tree_for_seal().set_carried_kinds(built.carried.clone());
-                let towns = recovered_towns(&built, &at, found.after(record), &classes)?;
+                let towns = recovered_towns(&built, &at, found.after(record), &classes, &kinds)?;
                 (initial, Some((at, record)), None, None, towns)
             }
             None if found.first > 0 => {
@@ -4560,7 +4244,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
             }
             None => {
-                let towns = recovered_towns(&built, &initial, &found.records, &classes)?;
+                let towns = recovered_towns(&built, &initial, &found.records, &classes, &kinds)?;
                 (initial, None, None, None, towns)
             }
         }
@@ -4571,7 +4255,45 @@ fn serve(args: &[String]) -> R<()> {
     // history at the first tick; before the activities are served and the rules handed to the engine. The town and the
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
-    let define = added_kinds(&mut built, &town.tree, &kinds);
+    let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
+    // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
+    // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
+    // newest is the one served.
+    let defined = worldd::activity_kinds::definitions(&town.tree);
+    let made =
+        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    let older: Vec<Name> = {
+        let newest = worldd::activity_kinds::of_definitions(&defined);
+        made.iter()
+            .filter(|a| !newest.iter().any(|n| n.name == a.name))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    worldd::activity_kinds::admit(
+        &mut built.rules.kinds,
+        Some(&town.tree),
+        &defined,
+        &made,
+        import_eden::GROUND,
+    );
+    for a in &made {
+        if !built.header.kinds.contains(&a.name)
+            && !replica::kinds::defined::defines(&town.tree, &a.name)
+        {
+            define.push(a.name.clone());
+        }
+    }
+    if !made.is_empty() {
+        println!(
+            "activities defined in the world: {}",
+            made.iter()
+                .map(|a| plain(a.name.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    built.activities.extend(made);
     town.doors.rules.clone_from(&built.rules);
     planner.doors.rules.clone_from(&built.rules);
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
@@ -4633,6 +4355,7 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
     // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
@@ -4699,9 +4422,16 @@ fn serve(args: &[String]) -> R<()> {
         things
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
+    let served_from = kinds.clone();
+    let served_kinds: Vec<_> = built
+        .activities
+        .iter()
+        .filter(|a| !older.contains(&a.name))
+        .cloned()
+        .collect();
     let served = served_activities(
-        &kinds,
-        &built.activities,
+        &[kinds.as_slice(), defined.as_slice()].concat(),
+        &served_kinds,
         &worldd::moves::library().map_err(refusal)?,
     );
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
@@ -4835,10 +4565,11 @@ fn serve(args: &[String]) -> R<()> {
     drop(found);
     cfg.served = Some(feed.clone());
     worldd::views::served::listen(feed, &socket.with_extension("views")).map_err(refusal)?;
-    // O20's shipper for the world's own stores (its words, uploads and removal list), keyed by its lineage as O12's
-    // restore reads them back (O20b, #3523); with no bucket set it says so once and ships nothing.
+    // O20's shipper for the world's own stores (its words, uploads and removal list, its tokens, the gateway's uploads
+    // and its store generation label: #6752), keyed by its lineage as O12's restore reads them back (O20b, #3523);
+    // with no bucket set it says so once and ships nothing.
     let lineage = to_hex(&built.header.lineage.0);
-    let stores = directoryd::backup::owned_by("worldd", &[&lineage]).map_err(refusal)?;
+    let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
@@ -4877,6 +4608,7 @@ fn serve(args: &[String]) -> R<()> {
     let tmp = served_path.with_extension("json.tmp");
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
+    cfg.served_activities = Some((served_path, served_from));
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -4910,6 +4642,10 @@ fn serve(args: &[String]) -> R<()> {
             }
             for (thing, course) in &given {
                 b.slots.give_course(*thing, course.clone());
+            }
+            // Each place a line of holds leads to is climbed to (#7373).
+            for (thing, slot, line) in &holds {
+                b.slots.set_holds(*thing, *slot, line.clone());
             }
             b
         });
@@ -5504,6 +5240,7 @@ fn test_clock_listen(
     });
     Ok(())
 }
+
 #[cfg(test)]
 fn stream_writer(
     views: &Path,
@@ -5699,7 +5436,7 @@ mod tests {
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
-    /// the other, and the client offers each by the name the world pins (`v2/client/src/together/together.mjs`).
+    /// the other, and the world serves each by its name (`activities.json`), so a client offers it with no pin of its own.
     #[test]
     fn t1_together_entries_are_the_activity_kinds_the_client_offers() {
         let read = |t: &str| json::parse(t).unwrap();
@@ -5739,7 +5476,6 @@ mod tests {
                 )),
             ),
         ];
-        let client = include_str!("../../../client/src/together/together.mjs");
         let kinds = activity_kinds(&entries).unwrap();
         for (k, mv) in kinds
             .iter()
@@ -5808,7 +5544,6 @@ mod tests {
         assert_eq!(list.len(), kinds.len());
         for (a, k) in list.iter().zip(&kinds) {
             assert_eq!(a.get("name").and_then(Json::str), Some(k.name.as_str()));
-            assert!(!client.contains(k.name.as_str()), "no pin in the client");
         }
         let one = |kind: &str| {
             list.iter()
@@ -6144,8 +5879,14 @@ mod tests {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (before, _) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (before, _) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         assert!(before.surfaces.contains_key(&floor));
         let mut live = initial.frozen();
         live.apply(&replica::effects::Part::read(&built.part).unwrap())
@@ -6172,7 +5913,8 @@ mod tests {
         )
         .unwrap();
         let records = vec![built.part.clone(), edited.stored().to_vec()];
-        let (mut town, mut planner) = recovered_towns(&built, &initial, &records, &[]).unwrap();
+        let (mut town, mut planner) =
+            recovered_towns(&built, &initial, &records, &[], &[]).unwrap();
         for one in [&mut town, &mut planner] {
             one.prepare_classes([Size::Large]).unwrap();
             assert_eq!(one.tree.to_state(), live.tree().to_state());
@@ -6185,7 +5927,7 @@ mod tests {
         }
         let mut invalid = records;
         invalid.push(vec![0xff]);
-        assert!(recovered_towns(&built, &initial, &invalid, &[]).is_err());
+        assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
     }
 
     #[test]
@@ -7760,8 +7502,14 @@ mod tests {
         let facts = testworld::generate(1, 0).unwrap();
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, mut planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, mut planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let mut copy = town.copy().unwrap();
         for t in [&mut town, &mut planner, &mut copy] {
             t.prepare_classes([replica::kinds::sizes::Size::Large])
@@ -7959,7 +7707,7 @@ mod tests {
                 assert_eq!(exported[target].owner, "place");
                 exported.insert(
                     activity.to_owned(),
-                    Kind {
+                    replica::world_model::Kind {
                         owner: "activity".into(),
                         children: Default::default(),
                         slots: Default::default(),
@@ -8248,6 +7996,47 @@ mod header_tests {
         let (mut b, _, _) = with_two_halls(built());
         adopt(&mut b, world, &BTreeMap::new());
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
+    /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
+    #[test]
+    fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
+        let mut b = built();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| b.rules.kinds.get(k).is_some_and(|r| r.owner == "thing"))
+            .expect("a thing kind");
+        let theirs = pin(plain(&ours), 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
+        adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
+        let line = format!("# souls-kind-taken {theirs} {ours}");
+        assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
+        // The cause: the text's kind lines alone give the copy no kind of the world's pin.
+        let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
+        replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+        assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
     #[test]
@@ -8684,8 +8473,14 @@ mod s10c_lockstep {
             let n = log.append(built.part.clone()).unwrap();
             log.wait_durable(n + 1).unwrap();
             let store = log.close();
-            let (mut town, planner) =
-                recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+            let (mut town, planner) = recovered_towns(
+                &built,
+                &initial,
+                std::slice::from_ref(&built.part),
+                &[],
+                &kinds,
+            )
+            .unwrap();
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
@@ -9090,8 +8885,14 @@ mod s10c_lockstep {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let (places, ..) = worldd::places::register(&mut town, &[]);
         let (link, door) = town
             .buildings

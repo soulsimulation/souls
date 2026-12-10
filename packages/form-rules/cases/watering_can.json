@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:watering_can: a Soul takes the can into a free hand, to water a planter or a potted plant with it. Refused with both hands full, naming put as the fix.",
+ "about": "eden:watering_can: a Soul takes the can into a free hand; held, it is filled from a rain barrel up to its five litres and poured on a planter or a potted plant, up to the plant's room. Refused with both hands full (put), not held (take), full (no fill) or empty (fill).",
  "cases": [
   {
    "name": "watering_can_take_every_need_met",
@@ -69,6 +69,394 @@
     "detail": {},
     "fix": {
      "step": "put"
+    }
+   }
+  },
+  {
+   "name": "watering_can_fill_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "fill",
+    "args": {
+     "from": "r1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 1000
+      }
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "watering_can_fill_not_held",
+   "act": {
+    "this": "c1",
+    "form": "fill",
+    "args": {
+     "from": "r1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 1000
+      }
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 0,
+    "detail": {},
+    "fix": {
+     "step": "take",
+     "thing": "c1"
+    }
+   }
+  },
+  {
+   "name": "watering_can_fill_already_full",
+   "act": {
+    "this": "c1",
+    "form": "fill",
+    "args": {
+     "from": "r1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 5000
+      }
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "water",
+     "found": 5000,
+     "wanted": {
+      "at_most": 4999
+     }
+    },
+    "fix": {
+     "form": "water"
+    }
+   }
+  },
+  {
+   "name": "watering_can_water_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "water",
+    "args": {
+     "plant": "p1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "watering_can_water_not_held",
+   "act": {
+    "this": "c1",
+    "form": "water",
+    "args": {
+     "plant": "p1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 0,
+    "detail": {},
+    "fix": {
+     "step": "take",
+     "thing": "c1"
+    }
+   }
+  },
+  {
+   "name": "watering_can_water_empty",
+   "act": {
+    "this": "c1",
+    "form": "water",
+    "args": {
+     "plant": "p1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 0
+      }
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "water",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": {
+     "form": "fill"
     }
    }
   }

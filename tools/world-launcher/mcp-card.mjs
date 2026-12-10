@@ -1,4 +1,4 @@
-// The site's docs index. (Its retired MCP card's 410 went with #6198: the chat-app connector, v2/client/src/mcp, answers
+// The site's docs index. (Its retired MCP card's 410 went with #6198: the chat-app connector, soul's src/mcp, answers
 // /.well-known/mcp/server.json and /w/<slug>/mcp behind the front door.)
 
 /** The root llms.txt (the build's docs index) with a Worlds section: each listed world's reader. */

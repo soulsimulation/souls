@@ -84,7 +84,7 @@ let peopleKit:typeof import('./people-kit.ts')|null=null,peopleKitLoad:Promise<t
 const loadPeopleKit=()=>peopleKitLoad??=import('./people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from './WorldLocations.ts';
-import {namedLocations,namedSignature,withNamed,type NamedNode} from './named-locations.ts';
+import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from './named-locations.ts';
 import {InitialWorldReadiness,successfulInitialLookup,type InitialWorldProgress} from './InitialWorldReadiness.ts';
 import { FloaterView, KinScenery } from '../../../mars/viewer/app/engine-view/floaters.ts';
 import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
@@ -641,8 +641,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       },
       refreshLocations:()=>void contextViews.refresh(),
       locationPage:()=>{if(expansion||!entityLayer.active||past.current)return null;const page=contextViews.page();if(!page)return page;
-        // K18: the count says the named places too (an imported one a creator renamed stands for its listed row)
-        const more=namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query).filter(l=>!l.origin).length;return more?{...page,total:page.total+more}:page;},
+        // K18: the count says the named places too, less the listed rows they stand for (#7415: a renamed imported place
+        // found by its new name stands for none, and the count said "1 of 0")
+        const more=namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);return more?{...page,total:page.total+more}:page;},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),

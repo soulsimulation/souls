@@ -156,6 +156,19 @@ impl Parts {
         out
     }
 
+    /// Takes the parts of `more` too (#7309: an activity a creator defined after the start): each in place of the
+    /// part its link had on things of the same kind, so a kind's newer revision is the one its things run.
+    pub fn extend(&mut self, more: Parts) {
+        for (link, roles) in more.by_link {
+            let have = self.by_link.entry(link).or_default();
+            for r in roles {
+                have.retain(|h| h.kind != r.kind);
+                have.push(r);
+            }
+        }
+        self.souls |= more.souls;
+    }
+
     /// Whether no entry declares a part: the clock then does nothing for parts.
     pub fn is_empty(&self) -> bool {
         self.by_link.is_empty()
@@ -238,22 +251,35 @@ fn read(ty: &str, v: &Cbor) -> Option<Json> {
     }
 }
 
-/// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place.
+/// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place (the place the
+/// thing stands in, or the one what it stands on stands in).
 fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {
     let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
     match place {
         Place::Any => true,
         Place::This => node(body).and_then(|n| n.parent()) == Some(thing),
         Place::Here(within) => {
-            let Some(t) = node(thing) else { return false };
-            // The body, or the thing it sits in, in the thing's own place.
-            let mut at = Some(body);
-            while let Some(n) = at.and_then(node)
-                && n.parent() != t.parent()
-            {
-                at = n.parent();
-            }
-            let Some(n) = at.and_then(node) else {
+            // A node and what it stands in, up to the zone's root, each with its parent.
+            let up = |from: Id| {
+                let mut out = Vec::new();
+                let mut at = Some(from);
+                while let Some(n) = at.and_then(node)
+                    && out.len() < 64
+                {
+                    at = n.parent();
+                    out.push((n.id(), at));
+                }
+                out
+            };
+            // The body (or the thing it sits in) and the thing (or the thing it stands on, #7241: a thing on a table)
+            // walked up to their one place: the nearest pair under the same parent.
+            let things = up(thing);
+            let Some((n, t)) = up(body).into_iter().find_map(|(n, parent)| {
+                let (t, _) = things
+                    .iter()
+                    .find(|(_, p)| parent.is_some() && *p == parent)?;
+                Some((node(n)?, node(*t)?))
+            }) else {
                 return false;
             };
             let (Some(a), Some(b)) = (n.place(), t.place()) else {
@@ -380,6 +406,27 @@ mod tests {
         assert!(
             !waits(1_000_000, 3_000_000, false, tick),
             "cut after a while"
+        );
+    }
+
+    /// #7309: a creator's later definition of a kind takes its parts in place of the ones its kind had; another
+    /// kind's under the same link are kept.
+    #[test]
+    fn a_later_definitions_parts_replace_its_kinds() {
+        let mut p = parts();
+        let later = r#"{"test:ring": {
+          "links": {"watcher": {"n": 1, "from": "body"}},
+          "roles": {"watcher": {"need": "optional", "part": {"act": "wave"}, "places": {"in": "here"}}}
+        }}"#;
+        p.extend(Parts::read(&parse(later).unwrap()));
+        let acts: Vec<(&str, &str)> = p.by_link["test:watcher"]
+            .iter()
+            .map(|r| (r.kind.as_str(), r.act.as_str()))
+            .collect();
+        assert_eq!(acts, [("test:ring", "wave")]);
+        assert_eq!(
+            p.by_link["test:member"][0].act, "sway",
+            "another link's part is kept"
         );
     }
 

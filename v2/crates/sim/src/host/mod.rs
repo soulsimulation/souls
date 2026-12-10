@@ -66,7 +66,7 @@ use replica::host::{
     F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
-use replica::pose::{ControllerInput, Vec3};
+use replica::pose::{ControllerInput, Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
@@ -1111,6 +1111,7 @@ impl Geometry for Here<'_> {
                 self.carried,
                 body,
                 *radius,
+                &self.town.across(),
             ))),
         }
     }
@@ -1162,12 +1163,26 @@ impl Geometry for Here<'_> {
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
 /// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
-fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> Vec<Near> {
+fn near(
+    controller: &Controller,
+    carried: &[Carried],
+    body: Id,
+    radius: i64,
+    across: &Across,
+) -> Vec<Near> {
     let Some(me) = controller.body(body) else {
         return Vec::new();
     };
     let (node, p) = crate::index::place_of(me);
     let mut out = near_bodies(controller, body, node, p, radius);
+    // #6719: and the bodies on the other walked surfaces within `radius` (a room and the ground outside its door,
+    // two floors' frames), brought into this body's frame, so neither walks into the other unseen across the edge
+    let mut others = across.bodies(controller, body, node, me.pose.position, radius);
+    others.extend(across.crossing(controller, body, node, me.pose.position, radius));
+    if !others.is_empty() {
+        out.extend(others);
+        out.sort_by_key(|n| n.id);
+    }
     let r = i128::from(radius).pow(2);
     for c in carried {
         if c.node != node || c.carriers.contains(&body) {
@@ -1186,8 +1201,163 @@ fn near(controller: &Controller, carried: &[Carried], body: Id, radius: i64) -> 
     out
 }
 
+/// What [`near`] reads to see the bodies on other nodes (#6719): the tree, whose places carry a point between two
+/// nodes' frames, and the walked surfaces (the open ground and each floor), the only nodes looked across.
+pub struct Across<'a> {
+    pub tree: &'a Tree,
+    pub surfaces: &'a BTreeMap<Id, crate::mover::Surface>,
+}
+
+impl Across<'_> {
+    /// The bodies being carried across a link within `radius` (x and z) of `at` on `node`, each with its position and
+    /// velocity brought from the frame it crosses in to `node`'s, in id order (#6719): two crossing one link from its
+    /// two ends, or one crossing and one at an end, see each other though each is in its own end's frame. None when
+    /// `node` is not a walked surface.
+    fn crossing(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
+        if !self.surfaces.contains_key(&node) {
+            return Vec::new();
+        }
+        let mut here = None;
+        let r = i128::from(radius).pow(2);
+        let mut out = Vec::new();
+        for b in controller.crossers().filter(|b| b.id != body) {
+            let on = b.pose.frame.node;
+            let (position, velocity) = if on == node {
+                (b.pose.position, b.linear)
+            } else {
+                // a node with no frame (under one moving) sees no crosser from another node, and still its own
+                let Some((o, q)) = *here.get_or_insert_with(|| self.frame(node)) else {
+                    continue;
+                };
+                let Some((oo, qq)) = self.frame(on) else {
+                    continue;
+                };
+                let position = qq
+                    .rotate(b.pose.position)
+                    .ok()
+                    .and_then(|v| oo.plus(v).ok())
+                    .and_then(|t| t.minus(o).ok())
+                    .and_then(|d| q.unrotate(d).ok());
+                let velocity = qq.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
+                let (Some(p), Some(v)) = (position, velocity) else {
+                    continue;
+                };
+                (p, v)
+            };
+            if i128::from(position.x - at.x).pow(2) + i128::from(position.z - at.z).pow(2) <= r {
+                out.push(Near {
+                    id: b.id,
+                    position,
+                    velocity,
+                });
+            }
+        }
+        out
+    }
+
+    /// Node `node`'s frame in the tree's topmost frame: where its origin is, and the turn from its axes.
+    fn frame(&self, node: Id) -> Option<(Vec3, Quat)> {
+        let (mut on, mut origin, mut turn) = (node, Vec3::ZERO, Quat::IDENTITY);
+        for _ in 0..64 {
+            let n = self.tree.node(self.tree.handle(on)?)?;
+            let Some(parent) = n.parent() else {
+                return Some((origin, turn));
+            };
+            // a node under a parent with no place (one moving) has no frame to carry a point by
+            let place = n.place()?;
+            origin = place
+                .position
+                .plus(place.orientation.rotate(origin).ok()?)
+                .ok()?;
+            turn = place.orientation.then(turn).ok()?;
+            on = parent;
+        }
+        None
+    }
+
+    /// The bodies on the walked surfaces other than `node` within `radius` (x and z) of `at` on `node`, each with its
+    /// position and velocity in `node`'s frame (its velocity turned only: the surfaces are taken as still), in id
+    /// order of their nodes, then of bodies. None when `node` is not a walked surface (a seat, a bed, a body being
+    /// carried): only a walker on a surface looks across.
+    fn bodies(
+        &self,
+        controller: &Controller,
+        body: Id,
+        node: Id,
+        at: Vec3,
+        radius: i64,
+    ) -> Vec<Near> {
+        let index = controller.near();
+        if !self.surfaces.contains_key(&node) || index.peopled().all(|n| n == node) {
+            return Vec::new();
+        }
+        let Some((o, q)) = self.frame(node) else {
+            return Vec::new();
+        };
+        let Some(top) = q.rotate(at).ok().and_then(|r| o.plus(r).ok()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for n in index.peopled() {
+            if n == node || !self.surfaces.contains_key(&n) {
+                continue;
+            }
+            let Some((on, qn)) = self.frame(n) else {
+                continue;
+            };
+            let Some(here) = top.minus(on).ok().and_then(|d| qn.unrotate(d).ok()) else {
+                continue;
+            };
+            for (id, _) in index.bodies_within(n, [here.x, here.z], radius) {
+                let Some(b) = controller.body(id).filter(|_| id != body) else {
+                    continue;
+                };
+                // its point and velocity carried up from its node's frame and down into this one
+                let position = qn
+                    .rotate(near_point(controller, b))
+                    .ok()
+                    .and_then(|r| on.plus(r).ok())
+                    .and_then(|t| t.minus(o).ok())
+                    .and_then(|d| q.unrotate(d).ok());
+                let velocity = qn.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
+                if let (Some(position), Some(velocity)) = (position, velocity) {
+                    out.push(Near {
+                        id,
+                        position,
+                        velocity,
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Where body `b` is among the near, in the frame of the node the index holds it on: where it stands, or, held in a
+/// slot (seated), its place's point on the floor the index holds it at (#6995), at its own height. A seated body's
+/// position is in its slot's frame; read in the floor's it would put it at that frame's origin (#6185, #7406).
+fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
+    match (b.pose.support, controller.near().body(b.id)) {
+        (replica::pose::Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
+        _ => b.pose.position,
+    }
+}
+
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(
+    controller: &Controller,
+    body: Id,
+    node: Id,
+    p: [i64; 2],
+    radius: i64,
+) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
@@ -1196,9 +1366,11 @@ fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius:
             continue;
         }
         if let Some(b) = controller.body(id) {
+            // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
+            // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
             out.push(Near {
                 id: b.id,
-                position: b.pose.position,
+                position: near_point(controller, b),
                 velocity: b.linear,
             });
         }
@@ -1603,10 +1775,16 @@ impl Runner {
         out
     }
 
-    /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
-    /// they stood at the end of the last tick.
-    pub fn near(&self, body: Id, radius: i64) -> Vec<Near> {
-        near(&self.controller, &self.carried, body, radius)
+    /// The other bodies not carried across a link within `radius` of `body` (x and z), on its node and on the walked
+    /// surfaces beside it (#6719, in its frame), in id order, as they stood at the end of the last tick.
+    pub fn near(&self, body: Id, radius: i64, town: &Town) -> Vec<Near> {
+        near(
+            &self.controller,
+            &self.carried,
+            body,
+            radius,
+            &town.across(),
+        )
     }
 
     /// The loads being carried now, as the world sampled them at the end of the last tick ([`Carried`]): what the

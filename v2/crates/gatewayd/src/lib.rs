@@ -204,7 +204,7 @@ pub const FREE: &str = "free=1";
 
 /// How long a grant with no socket signed in is kept for a resume, µs: 10 min, twice the longest a client waits
 /// before it signs in again by itself (a dropped socket within 5 s; a replaced one asks every 5 min whether the Soul
-/// is free, `REPLACED_RETRY_MS` in `v2/client/src/daemon`). Counted from its last socket or frame, and only once the
+/// is free, `REPLACED_RETRY_MS` in soul's `src/daemon`). Counted from its last socket or frame, and only once the
 /// link holds none of its intents: an act still going keeps its grant. A client back later is told
 /// `stream.cannot-resume` and compares by hash, as after a gateway restart.
 pub const RESUME_WINDOW: u64 = 600_000_000;

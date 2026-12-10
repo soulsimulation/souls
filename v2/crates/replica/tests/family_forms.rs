@@ -1,6 +1,6 @@
 //! A body's forms come from its family (E21, #2791): a served Soul's body kind (`souls:body`) has no entry, and gets
 //! the world's family entry (`content/kinds/body/humanoid.json`), so a wave or a bow on its own body runs. The client's
-//! `kindsIn` applies the same rule; `v2/client/src/check/state.test.mjs` checks it on the same entries.
+//! `kindsIn` applies the same rule; soul's `src/check/state.test.mjs` checks it on the same entries.
 
 use replica::kinds::entry::family_forms;
 use replica::rules::json::{Value, parse};

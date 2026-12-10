@@ -245,20 +245,20 @@ mod tests {
             "172.16.0.1",
             "172.31.255.1",
             "192.168.1.2",
-            "100.64.0.1",      // scrub-guard: allow: address under test
-            "100.127.255.254", // scrub-guard: allow: address under test
+            "100.64.0.1",      // scrub-guard: allow (address-range fixture)
+            "100.127.255.254", // scrub-guard: allow (address-range fixture)
             "127.0.0.2",
         ] {
             assert!(private_network(&a.parse().unwrap()), "{a}");
         }
         for a in [
-            "8.8.8.8",        // scrub-guard: allow: address under test
-            "172.32.0.1",     // scrub-guard: allow: address under test
-            "100.128.0.1",    // scrub-guard: allow: address under test
-            "100.63.255.255", // scrub-guard: allow: address under test
-            "192.169.0.1",    // scrub-guard: allow: address under test
-            "0.0.0.0",        // scrub-guard: allow: address under test
-            "1.1.1.1",        // scrub-guard: allow: address under test
+            "8.8.8.8",
+            "172.32.0.1",     // scrub-guard: allow (address-range fixture)
+            "100.128.0.1",    // scrub-guard: allow (address-range fixture)
+            "100.63.255.255", // scrub-guard: allow (address-range fixture)
+            "192.169.0.1",    // scrub-guard: allow (address-range fixture)
+            "0.0.0.0",
+            "1.1.1.1",
         ] {
             assert!(!private_network(&a.parse().unwrap()), "{a}");
         }

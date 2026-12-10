@@ -21,12 +21,28 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = 'a'.repeat(40);
 const exe = (path, body) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
 const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
-/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a one-file served set at
- *  the pinned version, so a bundle needs no network and no installed packages. */
+/** The stand-in client's connector, as its `soul.mjs version` unpacks it (#7361). */
+const STAND_IN_SERVER = "// the pinned client's connector\nexport function mcpService() {}\n";
+/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a served set at the pinned
+ *  version, so a bundle needs no network and no installed packages: its `soul.mjs version` unpacks the client into
+ *  $SOULS_HOME/bin/client/<version>-<digest>/ as the real one does, here only the connector's server. */
 const standInClient = (client) => {
   mkdirSync(client, { recursive: true });
   writeFileSync(join(client, 'release.json'), '{"version": "1.0.0"}\n');
-  writeFileSync(join(client, 'pin.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\nwriteFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');\n");
+  const soul = [
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "const at = process.env.SOULS_HOME + '/bin/client/1.0.0-0123456789abcdef/src/mcp';",
+    "mkdirSync(at, { recursive: true, mode: 0o700 });",   // private, as the real client unpacks a person's home
+    `writeFileSync(at + '/server.mjs', ${JSON.stringify(STAND_IN_SERVER)});`,
+  ].join('\n');
+  writeFileSync(join(client, 'pin.mjs'), [
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "const out = process.argv[process.argv.indexOf('--out') + 1];",
+    "mkdirSync(out, { recursive: true });",
+    "writeFileSync(out + '/eden.mjs', '// client');",
+    `writeFileSync(out + '/soul.mjs', ${JSON.stringify(soul + '\n')});`,
+    "writeFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');",
+  ].join('\n') + '\n');
 };
 
 test('checks: the merge queue\'s green ci run at the head counts for ci-ok and the v2 legs', () => {
@@ -133,7 +149,7 @@ test('move: the directory and the origin go on the release once, after the world
   for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar', 'mcp\\.tar', 'proxy\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
   // #6558: the front door's files, as frontdoor-install.sh needs them beside it
   const proxyTar = spawnSync('tar', ['-tf', join(out, 'artifacts/proxy.tar')], { encoding: 'utf8' }).stdout.split('\n').map((f) => f.replace(/^\.\//, '')).filter((f) => f && f !== '.');
-  assert.deepEqual(proxyTar.sort(), ['front-paths.json', 'frontdoor-install.sh', 'moved-install.sh', 'soul-game-moved.caddy']);
+  assert.deepEqual(proxyTar.sort(), ['front-paths.json', 'frontdoor-install.sh', 'moved-install.sh', 'soul-game-moved.caddy', 'souls-game.caddy']);
   const unitsDir = join(here, '../units');
   const read = (f) => readFileSync(f, 'utf8');
 
@@ -219,14 +235,16 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
-  // #6198: the chat-app connector, installed by its first release: its unit, its copy of the client's modules (which
-  // load where they are), the daemon's library and the release's version; enabled once it answered its card
+  // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
+  // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
   assert.match(moved.stdout, /souls-mcp\.service answers 200/);
   assert.equal(read(join(ok.units, 'souls-mcp.service')), read(join(unitsDir, 'souls-mcp.service')));
-  assert.equal(read(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs')), read(join(here, '../../../client/src/mcp/server.mjs')));
+  assert.equal(read(join(ok.lib, 'mcp/app/src/mcp/server.mjs')), STAND_IN_SERVER, 'the pinned client\'s own connector (#7361)');
+  // root unpacks mcp.tar and souls-mcp.service runs as souls (0.159): the client's private folders are readable by others
+  for (const d of ['mcp/app', 'mcp/app/src', 'mcp/app/src/mcp']) assert.equal(statSync(join(ok.lib, d)).mode & 0o055, 0o055, d);
   assert.equal(read(join(ok.lib, 'mcp/pkg/replica.js')), read(join(pkg, 'replica.js')));
   assert.equal(read(join(ok.lib, 'mcp/version.env')), 'MCP_VERSION=0.135.1\n');
-  const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
+  const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
   assert.equal(mcpLoads.stdout.trim(), 'function', mcpLoads.stderr);
   const routes = join(t, 'routes.json'), mcpWorlds = join(t, 'mcp-worlds.json');
   writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7330' }, gone: { gateway: 'http://127.0.0.1:7501', archived: true } } }));
@@ -923,7 +941,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   const t = join(dir, 'front-door'), data = join(t, 'data'), caddy = join(t, 'caddy'), lib = join(t, 'lib'), tarDir = join(t, 'proxy');
   const proxy = join(here, '../proxy');
   for (const d of [join(caddy, 'sites'), join(data, 'routes'), lib, tarDir]) mkdirSync(d, { recursive: true });
-  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) writeFileSync(join(tarDir, f), readFileSync(join(proxy, f)));
+  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json', 'souls-game.caddy']) writeFileSync(join(tarDir, f), readFileSync(join(proxy, f)));
   const tar = join(t, 'proxy.tar');
   assert.equal(spawnSync('tar', ['-C', tarDir, '-cf', tar, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
   const bytes = readFileSync(tar), h = `1220${createHash('sha256').update(bytes).digest('hex')}`;
@@ -937,9 +955,19 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   const live = 'https://soul.game {\n  handle_path /s/* {\n    header X-Souls-System v2\n    reverse_proxy localhost:7320\n  }\n  handle {\n    reverse_proxy 127.0.0.1:4987 {\n      trusted_proxies 10.9.8.0/24 192.0.2.0/24\n    }\n  }\n}\n';
   const livePath = join(caddy, 'sites/soul-game.caddy'), routes = join(data, 'routes/worlds.json');
   writeFileSync(livePath, live);
+  // #4972: the older name's site, already the release's (its own lines are below)
+  const oldPath = join(caddy, 'sites/souls-game.caddy');
+  writeFileSync(oldPath, readFileSync(join(proxy, 'souls-game.caddy')));
   const table = (worlds) => writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds }));
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true } });
-  const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_CADDY_ETC: caddy, ROUTES: '/nowhere', SRC: '/nowhere' };
+  // #7336: the install's own checks, which the plan runs read only, on stand-ins: a connector that answers its card (curl)
+  // and a Caddy whose adapted config is the file FAKE_ADAPT (every server trusting the CDN, unless a test says not)
+  const fake = join(t, 'bin'), adapt = join(t, 'adapted.json');
+  exe(join(fake, 'curl'), 'exit 0');
+  exe(join(fake, 'caddy'), '[ "$1" = adapt ] && cat "$FAKE_ADAPT"');
+  const adapted = (trusted) => writeFileSync(adapt, JSON.stringify({ apps: { http: { servers: { srv0: { listen: [':443'], ...(trusted ? { trusted_proxies: { source: 'static', ranges: ['198.51.100.0/24'] } } : {}) } } } } }));
+  adapted(true);
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_CADDY_ETC: caddy, ROUTES: '/nowhere', SRC: '/nowhere', PATH: `${fake}:${process.env.PATH}`, FAKE_ADAPT: adapt };
   const rendered = join(t, 'rendered.caddy');
   const render = spawnSync('bash', [join(proxy, 'frontdoor-install.sh'), 'render', rendered], { encoding: 'utf8', env: { ...process.env, ETC: caddy, ROUTES: routes } });
   assert.equal(render.status, 0, render.stdout + render.stderr);
@@ -957,6 +985,19 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);
+  // #7336: Caddy's global options without the CDN's trust: the plan warns with the line the install itself refuses
+  // with (run here as its root, on the same files), between the verdict and the command; it still exits 0
+  adapted(false);
+  const untrusted = run(['front-door', 'plan', sha], env);
+  assert.equal(untrusted.status, 0, untrusted.stdout + untrusted.stderr);
+  const install = spawnSync('bash', [join(proxy, 'frontdoor-install.sh')], { encoding: 'utf8', env: { ...process.env, ...env, ETC: caddy, ROUTES: routes, SRC: join(proxy, 'soul-game-moved.caddy'), ROOT_UID: String(process.getuid()) } });
+  assert.equal(install.status, 1, install.stdout + install.stderr);
+  const refusal = install.stdout.trim().split('\n').at(-1);
+  assert.match(refusal, /^frontdoor-install: FAILED: Caddy's global options do not trust the CDN .*; nothing was changed$/);
+  assert.deepEqual(untrusted.stdout.trim().split('\n'), [verdict, `warn: release.front-door: the install would refuse: ${refusal}`, command]);
+  assert.equal(readFileSync(livePath, 'utf8'), live, 'neither wrote the live file');
+  printsNoLine(untrusted.stdout);
+  adapted(true);
   // #7079: a live file that serves /mars-assets from a folder by hand says so, with a count and never the folder; the
   // same rule in another Caddy file is named by that file, since installing the front door leaves it
   const hand = '/srv/hand-mars-folder';
@@ -978,6 +1019,20 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   // the release's file live: the same; a world added to the table since: only its line differs
   writeFileSync(livePath, readFileSync(rendered));
   assert.equal(run(['front-door', 'plan', sha], env).stdout, 'front-door: same\n');
+  // #4972: the older name's site missing, then not the release's: a difference with the one root command; a site for
+  // the name in another file Caddy imports is the line the install would refuse with, naming that file
+  rmSync(oldPath);
+  assert.equal(run(['front-door', 'plan', sha], env).stdout, `front-door: differs: sites/souls-game.caddy is not installed\n${command}\n`);
+  writeFileSync(oldPath, '# a hand-made site\nhttps://souls.game {\n  redir https://soul.game{uri} 308\n}\n');
+  assert.equal(run(['front-door', 'plan', sha], env).stdout, `front-door: differs: sites/souls-game.caddy is not this release's\n${command}\n`);
+  rmSync(oldPath);
+  writeFileSync(join(caddy, 'sites/hand.caddy'), 'souls.game, www.souls.game {\n  reverse_proxy 127.0.0.1:4987\n}\n');
+  const taken = run(['front-door', 'plan', sha], env);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  assert.match(taken.stdout, /^front-door: differs: sites\/souls-game\.caddy is not installed\nwarn: release\.front-door: the install would refuse: frontdoor-install: FAILED: souls\.game already has a site in sites\/hand\.caddy .*nothing changed for it; soul\.game: .*\nfront-door: to install it/);
+  printsNoLine(taken.stdout);
+  rmSync(join(caddy, 'sites/hand.caddy'));
+  writeFileSync(oldPath, readFileSync(join(proxy, 'souls-game.caddy')));
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true }, hamlet: { gateway: 'http://127.0.0.1:7432' } });
   const added = run(['front-door', 'plan', sha], env);
   assert.match(added.stdout, /^front-door: differs: the live file lacks no path family; 1 world line differs\nfront-door: to install it/);

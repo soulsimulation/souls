@@ -2105,6 +2105,9 @@ struct Tie {
     on: Id,
     slot: u64,
     links: Vec<String>,
+    /// #7417: the body's Soul (the body itself without joins): a form's link `from` the Soul ends at it, not at the
+    /// body, and is the tie's as much as one from the body.
+    soul: Id,
     seated: bool,
     /// #5774: held standing in a standing slot a `reparent` of the actor handed it into (no `sit` or `lie` step).
     stand: bool,
@@ -2159,11 +2162,39 @@ impl Tie {
     }
 }
 
+/// #7417: `body`'s Soul by its `souls:body-of` link; a body with none (a world without joins) is its own.
+fn soul_of_body(tree: &Tree, body: Id) -> Id {
+    tree.links_at(body)
+        .iter()
+        .find(|e| plain(tree.ty(e)) == "souls:body-of")
+        .map_or(body, |e| e.other)
+}
+
+/// #7417: the links at `body` and, when it has one of its own, at its Soul `soul`: each end a tie's links may have.
+fn ends_at<'t>(
+    tree: &'t Tree,
+    body: Id,
+    soul: Id,
+) -> impl Iterator<Item = &'t replica::tree::Entry> + 't {
+    let souls = if soul == body {
+        &[][..]
+    } else {
+        tree.links_at(soul)
+    };
+    tree.links_at(body).iter().chain(souls.iter())
+}
+
 /// The tie form `form` of `entry` makes when it starts with arguments `all`: a slot of another thing the actor is
 /// seated in (a `sit` or `lie` step's slot, or a `reparent` of the actor into it), the links it makes from the actor,
 /// and those the thing's own leave for them takes down from the actor too. `None` when it makes no such link or takes
 /// no such seat.
-fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -> Option<Tie> {
+fn tie_of(
+    entry: &Json,
+    form: &str,
+    all: &skills::form_runner::Args,
+    node: Id,
+    soul: Id,
+) -> Option<Tie> {
     let f = entry.get("forms")?.get(form)?;
     fn arg(v: Option<&Json>) -> Option<&str> {
         v.and_then(|v| v.get("arg")).and_then(Json::str)
@@ -2203,9 +2234,10 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         (_, Some(at)) => at,
         (Some(seat_key), None) => match all.get(seat_key)? {
             &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
-            // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
-            // its number is its place among the entry's slots, as the pick numbers them.
-            skills::form_runner::Arg::Name(n) if stand => {
+            // #5774: a slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots): its
+            // number is its place among the entry's slots, as the pick numbers them. #7417: a seat as much as a standing
+            // place (a table's own seat a `sit` takes): before, a sit there made no tie, and its links outlived it.
+            skills::form_runner::Arg::Name(n) => {
                 let names = entry.get("slots").and_then(Json::obj)?;
                 let i = names.iter().position(|(m, _)| m == n)?;
                 (node, u64::try_from(i).ok()? + 1)
@@ -2258,6 +2290,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         on,
         slot,
         links,
+        soul,
         seated: false,
         stand,
         own: false,
@@ -2912,6 +2945,50 @@ impl Acts {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
     }
 
+    /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
+    /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    pub(crate) fn offering(
+        &self,
+        tree: &Tree,
+        form: &str,
+        from: Vec3,
+        may: &dyn Fn(Id) -> bool,
+    ) -> Vec<(i128, Id, String)> {
+        let root = tree.root();
+        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            let Some(n) = tree.node(h) else { continue };
+            let key = (entry_of(&n).to_owned(), n.kind().as_str().to_owned());
+            let offered = match offers.get(&key) {
+                Some(o) => *o,
+                None => {
+                    let o = entry_in(&self.kinds, tree, &n)
+                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    offers.insert(key, o);
+                    o
+                }
+            };
+            if !offered || !may(n.id()) {
+                continue;
+            }
+            let Some(at) = xform_to(tree, h, root)
+                .ok()
+                .and_then(|x| x.point(Vec3::new(0, 0, 0)).ok())
+            else {
+                continue;
+            };
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            let gap = d(at.x, from.x) + d(at.y, from.y) + d(at.z, from.z);
+            out.push((gap, n.id(), plain(n.kind()).to_owned()));
+        }
+        out.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        out
+    }
+
     /// A bare fixture sit or lie uses its actual entry's approach (a lie in a bed walks to it first, as its sleep does);
     /// explicit arguments and selectors keep their path.
     pub(crate) fn fixture_sit(&self, tree: &Tree, intent: &WireIntent) -> bool {
@@ -2930,6 +3007,21 @@ impl Acts {
             .and_then(|h| tree.node(h))
             .and_then(|n| entry_in(&self.kinds, tree, &n))
             .is_some_and(|entry| fixture_seat(&entry, form).is_some())
+    }
+
+    /// The set-down form `form` of `node` asks when its put names a place, not a slot (#7246,
+    /// [`crate::setdown::of_form`]): the thing, the word and the anchor, read from `args`. `None` for any other form.
+    pub(crate) fn set_down_of(
+        &self,
+        tree: &Tree,
+        node: Id,
+        form: &str,
+        args: &Args,
+    ) -> Option<Result<crate::setdown::PutDown, &'static str>> {
+        let n = tree.node(tree.handle(node)?)?;
+        let entry = entry_in(&self.kinds, tree, &n)?;
+        let f = entry.get("forms").and_then(|f| f.get(form))?;
+        crate::setdown::of_form(f, &args.things, &args.values)
     }
 }
 
@@ -3000,7 +3092,8 @@ impl Acts {
             let Some(slot) = b.slots.held_place(body).map(|p| p.place.slot) else {
                 continue;
             };
-            for l in tree.links_at(body) {
+            let soul = soul_of_body(tree, body);
+            for l in ends_at(tree, body, soul) {
                 let Some((ty, ..)) = tree.link(l.link) else {
                     continue;
                 };
@@ -3020,7 +3113,7 @@ impl Acts {
                     .iter()
                     .filter_map(|(form, _)| {
                         let all = seat_args(&entry, form, on, slot);
-                        tie_of(&entry, form, &all, node)
+                        tie_of(&entry, form, &all, node, soul)
                             .filter(|t| t.links.iter().any(|x| x == ty.as_str()))
                     })
                     .collect();
@@ -3035,6 +3128,7 @@ impl Acts {
                     on,
                     slot,
                     links: Vec::new(),
+                    soul,
                     seated: true,
                     stand,
                     own: false,
@@ -3072,7 +3166,7 @@ impl Acts {
         let away = &mut self.away_stood;
         let mut end = |body: Id, t: &Tie| {
             let mut ended = false;
-            for l in tree.links_at(body) {
+            for l in ends_at(tree, body, t.soul) {
                 if l.other == t.node
                     && let Some((ty, ..)) = tree.link(l.link)
                     && t.links.iter().any(|n| n == ty.as_str())
@@ -3126,7 +3220,7 @@ impl Acts {
             return false;
         };
         b.slots.holders_in(t.on, t.slot).contains(&body)
-            && tree.links_at(body).iter().any(|l| {
+            && ends_at(tree, body, t.soul).any(|l| {
                 l.other == t.node
                     && tree
                         .link(l.link)
@@ -3413,7 +3507,7 @@ impl Acts {
                 // #7273: and their marks, and the walker's own.
                 if self.held.is_none() {
                     for body in context.keys() {
-                        let n = b.runner.near(*body, skills::route::RANGE);
+                        let n = b.runner.near(*body, skills::route::RANGE, &b.town);
                         for id in n.iter().map(|n| n.id).chain([*body]) {
                             marks.entry(id).or_insert_with(|| b.runner.marks_of(id));
                         }
@@ -3641,6 +3735,11 @@ impl Acts {
     ) -> R<Asked> {
         let mut bodies = bodies;
         let mut first = None;
+        // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
+        let soul = match intent.actor {
+            Actor::Soul(s) => s,
+            _ => body,
+        };
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
@@ -4129,7 +4228,7 @@ impl Acts {
                         };
                     }
                     if let Asked::Started(_) = a
-                        && let Some(t) = tie_of(&entry, form, &all, *node)
+                        && let Some(t) = tie_of(&entry, form, &all, *node, soul)
                     {
                         // A tie of another thing whose seat the body still holds ends when it leaves that seat.
                         if let Some(old) = self.ties.insert(body, t)

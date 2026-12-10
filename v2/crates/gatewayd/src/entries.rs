@@ -16,7 +16,7 @@
 //!
 //! **The world's kinds text** (#1960, 0.133): `GET /v2/kinds`, signed in the same way, serves `world.kinds` beside
 //! the entries folder (`<world>/world.kinds`, which `worldd serve` writes at each start): the pinned kinds and boot
-//! lines a creator's client checks its edits against (`<home>/kinds/<world>.kinds`, `v2/client/src/pair/pair.mjs`
+//! lines a creator's client checks its edits against (`<home>/kinds/<world>.kinds`, soul's `src/pair/pair.mjs`
 //! `refreshKindsText`). Gzip-encoded with its SHA-256 as a strong `ETag` (304 while unchanged), read at each request;
 //! `kinds-not-served` (404) without `--entries` or while the world has not written it.
 

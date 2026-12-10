@@ -2497,8 +2497,13 @@ fn wear(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, preset: &str) {
 /// the standard body, then with the same three wearing a medium, a large and a giant body (the S17 reproduction:
 /// each edit took 9.7 to 10.2 s, and of two sent at once one was lost); then two edits sent at the same moment, each
 /// answered. `cargo test -p worldd --release --test edit_served eden_6285 -- --ignored --nocapture`.
+/// A measure, not a check (#7124): its bar is a wall-clock ratio of two edits of about a tenth of a second each, the
+/// three classes' kept guards against the standard's alone, so it depends on the machine. Release build, 9 Dec, a
+/// workstation: 150 ms against 201 ms (1.34x) in both of two runs; a hosted runner went over twice. The defect it was
+/// written for (#6285: each class's map cut whole, about 4.5 s a class on Eden) is many times over that bar on any
+/// machine, and each class's kept guard is checked against the whole rebuild by `sim`'s `edit_classes`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7124, every class's edits over twice the standard's time on a hosted runner (Eden's facts)"]
+#[ignore = "a measure: needs the exported Eden facts file; a wall-clock ratio, release build, quiet machine (#7124)"]
 async fn eden_6285_edits_with_every_body_class_present_answer_fast() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -3116,8 +3121,9 @@ async fn a6877_a_soul_sits_on_a_creators_own_chair() {
 
 /// #4143 (review of #4902): a Soul seated by the gateway's `eden:sit` stretches and slumps from its seat (moves made
 /// from a seat, `content/moves/stretch.json`'s `seated`), and is still refused a jump `resource-held` by the seat's
-/// hold on its legs: a gateway sit writes no `posture`, so the jump's posture need alone would let it play through the
-/// seat. The body stays seated throughout.
+/// hold on its legs. The world states a seated body's posture (`sit`, #7274), which the jump's posture need (`stand`)
+/// does not meet: that refusal is the hold's, naming the seat and the rise that frees it, not `field_differs`. The
+/// body stays seated throughout.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refused() {
     let (text, chair) = seat_world();
@@ -3199,6 +3205,13 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
         (jumped.kind, jumped.reason.as_str()),
         (2, "resource-held"),
         "a jump never plays through the seat"
+    );
+    let seat = replica::world_model::show(chair);
+    assert!(
+        jumped.detail.contains(&format!("held sitting by {seat}"))
+            && jumped.detail.contains("a rise ends it"),
+        "the refusal names the seat and the rise: {}",
+        jumped.detail
     );
     assert_eq!(stretched.kind, 1, "a seated stretch is made: {stretched:?}");
     assert_eq!(slumped.kind, 1, "a seated slump is made: {slumped:?}");
@@ -3287,7 +3300,7 @@ fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
 /// (replayed whole) the hedge holds its solids and the committed ground has no room for a body inside it. Placed where a Soul
 /// stands it is refused `edit.would-bury`, as g1e's boot wall is (both need BUILDSAFE's served bury check).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "fails: #7121, the form's effect leaves the bell's field unset (EDEN_FACTS)"]
+#[ignore = "needs Eden's facts file (EDEN_FACTS)"]
 async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     use replica::kinds::defined;
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
@@ -3493,11 +3506,12 @@ async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
     assert_eq!(rang.kind, 1, "the form runs to its receipt: {rang:?}");
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
+    // The bell's own field, its `n` (28: since #4090 a creator's field may not take the import's numbers, 1 to 27).
     let rung = t
         .node(t.handle(bell_id).unwrap())
         .unwrap()
         .fields()
-        .get(&1)
+        .get(&28)
         .cloned();
     println!("the bell's field rung on the served log: {rung:?}");
     assert!(
@@ -3690,7 +3704,7 @@ fn yard_world(d: &Path) -> (String, BTreeMap<String, u64>) {
 }
 
 /// [`yard_world`] on ground raised `raise_mm` everywhere: the open ground's terrain is flat tiles at that height
-/// (as import-eden reads Eden's), and every thing at the world's root stands on it.
+/// (as import-eden reads Eden's; at 0, the yard's own), and every thing at the world's root stands on it.
 fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -3810,7 +3824,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         }
     }
     if raise_mm != 0 {
-        let num = |v: i64| json::Value::Int(i128::from(v));
         for (k, v) in top.iter_mut() {
             if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
                 for t in a.iter_mut() {
@@ -3829,6 +3842,12 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
                 }
             }
         }
+    }
+    // #7128: the yard always has its terrain, flat at 0 unless raised. A world with no terrain has open ground only over
+    // the squares its things' boxes span: a crew taking frame A at that edge took the ground from under the yard, now
+    // that its take and its lift are written with the walkers' maps.
+    {
+        let num = |v: i64| json::Value::Int(i128::from(v));
         // Tiles 64 m a side, one cell each, flat at `raise_mm`: heights are four little-endian i32 mm, classes a byte.
         let mut bytes = Vec::new();
         for _ in 0..4 {
@@ -5417,13 +5436,6 @@ fn body_at(w: &Seeded, body: Id) -> Vec3 {
     last_row_in(&logged_all(w), body).expect("a body row").0
 }
 
-/// The old reader of [`body_at`], kept to show what it missed (#5620): `body`'s last row among the log's entries with
-/// effects only ([`logged`]), with its tick. A walk's last rows can sit in entries with none, so it can be short of
-/// where the body rests.
-fn body_at_last_effect(w: &Seeded, body: Id) -> (Vec3, u64) {
-    last_row_in(&logged(w), body).expect("a body row")
-}
-
 /// `body`'s last body row in `parts`: its place and the tick of the part that holds it.
 fn last_row_in(parts: &[replica::effects::Part], body: Id) -> Option<(Vec3, u64)> {
     let mut at = None;
@@ -6791,8 +6803,61 @@ struct StandCrew {
     slots: BTreeMap<String, u64>,
 }
 
-fn stand_crew(tag: &str) -> StandCrew {
-    stand_crew_in(tag, 2, None)
+/// A post 20 mm square and 1 m high, a kind of this test's own (not a rack's): what holds a crew's back up (#7128).
+const POST: &str = r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+  "geometry": {"bounds_mm": [20, 1000, 20], "solids_mm": [[0, 0, 10, 10, 0, 0, 1000]]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// #7128: [`stand_crew_in`] with a post ([`POST`]) in the back's way east: just west of frame A's west column, so the
+/// frame never comes to it, and 0.12 m to the frame's outer side, clear of the frame as it is lifted. North of the
+/// back's line is frame B's column. A take is on the walkers' map now, so frame A's old place no longer holds the back
+/// up (before, its stale box did, named as the stand); the post does. The crew and the post.
+fn stand_crew_held(tag: &str, souls: u64, bay_at: Option<(i64, i64)>) -> (StandCrew, Id) {
+    let mut post = None;
+    let c = stand_crew_by(
+        tag,
+        souls,
+        bay_at,
+        &|d| std::fs::write(d.join("yard_post.json"), POST).unwrap(),
+        &mut |edit, y| {
+            post = Some(
+                edit(vec![on_ground(
+                    y.w,
+                    y.rules,
+                    "yard:post",
+                    (47_380_000, -24_270_000),
+                )])[&1],
+            );
+            None
+        },
+    );
+    (c, post.unwrap())
+}
+
+/// A creator's place of a thing of the kind `kind` on the ground at (x, z) µm.
+fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
 }
 
 /// [`stand_crew`] with `souls` Souls (the crew is the first two), and a rack bay placed at `bay_at` (x, z m) if given.
@@ -6827,10 +6892,36 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
-    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+    stand_crew_env(tag, souls, bay_at, entries, build, &[], false)
 }
 
-/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+/// The one preset of the Small class a world offers when its crew is small ([`stand_crew_env`]): a body of a Small
+/// class's radius and a standard height, so it reaches a frame's grips as a standard body does.
+const SMALL: &str = "small";
+
+/// The Soul of `hand`, standing, puts on the world's Small body ([`SMALL`]), asked again while its last change is stale.
+fn wear_small(hand: &mut Hand) {
+    let words = BTreeMap::from([(
+        worldd::words::WORDS,
+        Value::Bytes(SMALL.as_bytes().to_vec()),
+    )]);
+    let worn = (0..10)
+        .map(|_| {
+            hand.send_to(
+                skills::wear::VERB,
+                None,
+                BTreeMap::from([(1, Value::Map(words.clone()))]),
+            );
+            socket_end(&mut hand.s)
+        })
+        .find(|got| got.reason != "body-change-stale")
+        .unwrap();
+    assert_eq!(worn.kind, 1, "SETUP: in a small body: {worn:?}");
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). With `small`, the crew's two put
+/// on a body of the Small class ([`SMALL`]) at the frame's edges, before the crew is made (#7221): a walker stops at
+/// its own class's cut, inside the standard body's cut a put judges, so such a crew can take a part short.
 fn stand_crew_env(
     tag: &str,
     souls: u64,
@@ -6838,11 +6929,23 @@ fn stand_crew_env(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
     envs: &[(&str, &str)],
+    small: bool,
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
+    if small {
+        // A catalogue of the one preset (the world prepares its class's ground at its start).
+        std::fs::write(
+            w.dir.join("bodies.json"),
+            format!(
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
+                "53".repeat(32)
+            ),
+        )
+        .unwrap();
+    }
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
@@ -6952,6 +7055,9 @@ fn stand_crew_env(
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
     assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
+    for hand in hands.iter_mut().take(2).filter(|_| small) {
+        wear_small(hand);
+    }
     let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
     let got = hands[0].act(
         "activity:offer",
@@ -7020,8 +7126,10 @@ impl StandCrew {
         (socket_end(&mut self.hands[0].s), mark)
     }
 
-    /// The crew's `souls:carry-set-down` words: each one's fields.
+    /// The crew's `souls:carry-set-down` words, each one's fields, a second of world time on: a break-off's load goes
+    /// down once its landing is judged (#7408), a few ticks after the walk it stopped is answered.
     fn set_downs(&self) -> Vec<BTreeMap<u64, Value>> {
+        pass(&self.w, Duration::from_secs(1));
         logged(&self.w)
             .iter()
             .flat_map(|p| p.effects.iter())
@@ -7037,15 +7145,18 @@ impl StandCrew {
 
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
 /// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
-/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place runs through the
-/// stand (1.42 m long, 0.3 m high), so it is held against the stand's west face. Half a metre off its place the walk
-/// stops, refused `souls:crew-held-up` naming the back and the stand, and the crew keeps holding the frame (before,
+/// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place is shut by a post
+/// and frame B's column in the stand, so it is held. Half a metre off its place the walk stops, refused
+/// `souls:crew-held-up` naming the back and the stand or the post, and the crew keeps holding the frame (before,
 /// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
 /// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
 /// back within 0.3 m of its span from the end of the step aside on.
 #[test]
-fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
-    let mut c = stand_crew("e311st");
+fn a_crew_held_up_by_a_post_and_a_column_keeps_holding_and_goes_on_from_a_step_aside() {
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand: a take
+    // is on the walkers' map now, so that place no longer holds anyone up. The post and frame B's column in the stand
+    // hold it together, so the refusal may name either.
+    let (mut c, post) = stand_crew_held("e311st", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // The front's crew walk, 3 m straight east along the frame's line, the load's heading east.
@@ -7070,10 +7181,15 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     // Held up within a second of world time: 20 ticks of 50 ms, each with a row for the front.
     assert!(ticks.len() <= 40, "held up at once: {} rows", ticks.len());
     let who = replica::world_model::show(c.bb);
-    let stand = replica::world_model::show(c.stand);
+    let (stand, post) = (
+        replica::world_model::show(c.stand),
+        replica::world_model::show(post),
+    );
     assert!(
-        end.detail.starts_with(&who) && end.detail.contains(&format!("in its way: {stand}")),
-        "the refusal names the back ({who}) and the stand: {}",
+        end.detail.starts_with(&who)
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {post}"))),
+        "the refusal names the back ({who}) and the stand or the post: {}",
         end.detail
     );
     let most = ticks
@@ -7116,14 +7232,17 @@ fn a_crew_held_up_by_its_stand_stops_holding_and_goes_on_from_a_step_aside() {
     );
 }
 
-/// #5441: the same crew held up by the stand, its front's walk sent again and again into it: each walk is held up
+/// #5441: the same crew held up by the post and frame B's column, its front's walk sent again and again: each walk is held up
 /// [`worldd::engine::HELD_SLACK`] further off than the last began, so a few walks on the back is 1 m off its span and
 /// the carry breaks off `souls:carriers-apart` (the backstop), the frame set down. The refusal names the back, how far
-/// off its place, the stand in its way, where the frame was set down and the next step; the `souls:carry-set-down`
-/// says the back (field 4), how far (5) and the stand (6).
+/// off its place, the stand or the post in its way, where the frame was set down and the next step; the
+/// `souls:carry-set-down` says the back (field 4), how far (5) and the stand or the post (6).
 #[test]
-fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
-    let mut c = stand_crew("e311ap");
+fn a_crew_pushed_on_past_a_hold_up_breaks_off_naming_the_back_and_the_stand_or_the_post() {
+    // #7128: held up by a post in the back's way ([`stand_crew_held`]), not by frame A's old place in the stand, which a
+    // take now clears from the walkers' map. The refusal and the set-down (field 6) name the stand or the post, which
+    // hold it together.
+    let (mut c, post) = stand_crew_held("e311ap", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let mut ends = Vec::new();
@@ -7148,20 +7267,22 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
             .all(|e| e.reason == "souls:crew-held-up"),
         "held up till then: {ends:?}"
     );
-    let (who, stand) = (
+    let (who, stand, by) = (
         replica::world_model::show(c.bb),
         replica::world_model::show(c.stand),
+        replica::world_model::show(post),
     );
     assert!(
         end.detail.starts_with(&who)
-            && end.detail.contains(&format!("in its way: {stand}"))
+            && (end.detail.contains(&format!("in its way: {stand}"))
+                || end.detail.contains(&format!("in its way: {by}")))
             && end.detail.contains("set down at ")
             && end.detail.contains(&format!(
                 "next: part take {} {}",
                 replica::world_model::show(c.crew),
                 replica::world_model::show(c.fa)
             )),
-        "the refusal names the back, the stand, the set-down and the next step: {}",
+        "the refusal names the back, the stand or the post, the set-down and the next step: {}",
         end.detail
     );
     let downs = c.set_downs();
@@ -7171,13 +7292,19 @@ fn a_crew_pushed_on_past_a_hold_up_breaks_off_and_says_who_and_what() {
         other => panic!("field 5: {other:?}"),
     };
     assert_eq!(
-        (downs[0].get(&3), downs[0].get(&4), downs[0].get(&6)),
+        (downs[0].get(&3), downs[0].get(&4)),
         (
             Some(&Value::Text(Name::new("souls:carriers-apart").unwrap())),
             Some(&c.bb.to_value()),
-            Some(&c.stand.to_value())
         ),
         "{:?}",
+        downs[0]
+    );
+    assert!(
+        [c.stand.to_value(), post.to_value()]
+            .iter()
+            .any(|v| downs[0].get(&6) == Some(v)),
+        "field 6 names the stand or the post: {:?}",
         downs[0]
     );
     assert!(over > 1_000_000, "over 1 m off its span: {over} µm");
@@ -7470,41 +7597,47 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     );
 }
 
-/// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A
-/// raises a rack frame into the bay's `upright_a`; 4 s later crew B, in the same square of the ground 7 m west, raises
-/// a 12 ft frame on the open ground: B's lifter is on its walking track (9 s at the raise's pace), then on its stance
-/// walk, all through A's end, so the walkers' maps A's seating was prepared with go stale every time it is tried. A waits and is seated in its slot, held,
-/// and no word of crew A says it was turned back (`souls:raise-refused`).
+/// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot waits out another crew's, and neither is turned back.
+/// Crew A raises a rack frame into the bay's `upright_a`; 4 s into it (the world's word), crew B, in the same square of
+/// the ground 7 m west, asks to raise a 12 ft frame on the open ground. B's take is written through the walkers' maps,
+/// so it waits while A's part moves and is written once A's part is at rest: A is seated in its slot, held, then B's
+/// raise begins, and no word of crew A says it was turned back (`souls:raise-refused`).
 #[test]
 fn a_raise_into_a_slot_waits_out_another_crews_walk_and_is_never_turned_back() {
     raise_beside_a_walking_crew(false);
 }
 
-/// FOR-FABLE 15, past the world's seat wait (shortened to 3 s here, `WORLDD_SEAT_WAIT_S`): crew B's lifter walks on
-/// through A's end for longer than A's seating may wait, so A stops held where it stands, its crew holding it
-/// (`souls:raise-held`, why `souls:map-busy`), never turned back; once B's crew stands still, A's lifter asks again and
-/// it is seated in `upright_a`.
+/// FOR-FABLE 15 with the world's seat wait shortened to 3 s (`WORLDD_SEAT_WAIT_S`): B's raise waits for A's, so no
+/// body walks through A's seating and A is seated on its way, never stopped held (`souls:raise-held`). The seat wait's
+/// own end (`souls:map-busy`) is not reached by two crews on a set clock (#7436).
 #[test]
-fn a_raise_into_a_slot_past_the_seat_wait_stops_held_and_is_seated_when_asked_again() {
+fn a_raise_with_a_short_seat_wait_is_seated_before_another_crews_raise_begins() {
     raise_beside_a_walking_crew(true);
 }
 
-/// The two crews of the FOR-FABLE 15 cases; `busy`: the seat wait shortened to 3 s, so A's end outlasts it.
-fn raise_beside_a_walking_crew(busy: bool) {
+/// The two crews of the FOR-FABLE 15 cases, on the test clock; `short_wait`: the seat wait shortened to 3 s.
+fn raise_beside_a_walking_crew(short_wait: bool) {
     use sim::activity::carry::grips::{GRIPS, HELD, Holds};
     use sim::activity::carry::raise::{SIDE, Spec};
-    let d = scratch(if busy { "raisebusy" } else { "raisestale" });
+    let d = scratch(if short_wait {
+        "raisebusy"
+    } else {
+        "raisestale"
+    });
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 4, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xab);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let envs: &[(&str, &str)] = if busy {
+    let envs: &[(&str, &str)] = if short_wait {
         &[("WORLDD_SEAT_WAIT_S", "3")]
     } else {
         &[]
     };
-    let s = serve_env(&w, &socket, None, envs);
+    // #7436: on the test clock, so B's raise is taken at the tick after the one it is sent at and every wait below is
+    // on a fact the world publishes; on the wall clock which of A's seating and B's take landed first varied by run.
+    let s = serve_clocked_env(&w, &socket, envs);
+    let clock = clock_of(&w.dir);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -7519,6 +7652,7 @@ fn raise_beside_a_walking_crew(busy: bool) {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
@@ -7632,24 +7766,16 @@ fn raise_beside_a_walking_crew(busy: bool) {
     );
     println!("frame A raised into upright_a: {got:?}");
     assert_eq!(got.kind, 1, "the raise begins: {got:?}");
-    // The long frame 4 s later, on the open ground: its lifter walks beside it for 9 s, past A's end.
-    std::thread::sleep(Duration::from_secs(4));
-    let got = hands[2].act(
-        "part:raise",
-        crew_b,
-        BTreeMap::from([(1, frame_b.to_value())]),
-    );
-    println!("the 12 ft frame raised: {got:?}");
-    assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let words = |crew: Id| -> Vec<String> {
         logged(&w)
             .iter()
             .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| ev.fields.get(&1) == Some(&crew.to_value()))
-            .map(|ev| {
+            .flat_map(|e| e.events.iter().flatten().map(move |ev| (e.envelope.at, ev)))
+            .filter(|(_, ev)| ev.fields.get(&1) == Some(&crew.to_value()))
+            .map(|(at, ev)| {
+                // Each word with its world time, µs, last: the order the test waits on is the world's.
                 format!(
-                    "{} {:?} {:?}",
+                    "{} {:?} {:?} @{at}",
                     ev.name.as_str(),
                     ev.fields.get(&3),
                     ev.fields.get(&6)
@@ -7657,6 +7783,45 @@ fn raise_beside_a_walking_crew(busy: bool) {
             })
             .collect()
     };
+    // The long frame once the log says 4 s of A's raise have passed (its track, `souls:carry-track` `souls:raise`):
+    // A's lifter is walking beside its part then, and A's part moving.
+    let raise_began = |said: &[String]| {
+        said.iter()
+            .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raise\""))
+            .and_then(|s| s.rsplit_once(" @"))
+            .map(|(_, at)| at.parse::<i64>().unwrap())
+    };
+    let world_now = || {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(0)
+    };
+    // The world runs only when the test runs it on, a step at a time: the bound is world time.
+    let step = Duration::from_millis(50);
+    let mut ran = Duration::ZERO;
+    while raise_began(&words(crew)).is_none_or(|at| world_now() < at + 4_000_000) {
+        assert!(
+            ran < Duration::from_secs(60),
+            "A's raise never began: {:?}",
+            words(crew)
+        );
+        pass(&w, step);
+        ran += step;
+    }
+    // B's raise waits out A's crew: its take is committed through the walkers' maps, prepared again while A's part
+    // moves (`Engine::retry`), and written once A's part is at rest in its slot. `act` runs the world on until B's
+    // raise is answered; an answer that never comes fails by name after ten minutes of world time
+    // (`TestClock::until_answered`), and a refusal fails here.
+    let got = hands[2].act(
+        "part:raise",
+        crew_b,
+        BTreeMap::from([(1, frame_b.to_value())]),
+    );
+    println!("the 12 ft frame raised: {got:?}");
+    assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let grips_of = |crew: Id| {
         logged(&w)
             .iter()
@@ -7666,105 +7831,28 @@ fn raise_beside_a_walking_crew(busy: bool) {
             .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
             .next_back()
     };
-    let t0 = std::time::Instant::now();
-    loop {
-        let said = words(crew);
-        if busy && said.iter().any(|s| s.contains("souls:map-busy")) {
-            break;
-        }
-        if !busy && grips_of(crew).is_some_and(|h| h.phase == HELD) {
-            break;
-        }
-        if t0.elapsed() > Duration::from_secs(60)
-            || said.iter().any(|s| s.contains("raise-refused"))
-        {
-            while let Ok(l) = s.lines.try_recv() {
-                if l.contains("worldd:") {
-                    println!("served: {l}");
-                }
-            }
-            panic!(
-                "frame A neither held in its slot nor stopped held: {:?}; crew A's words {said:?}; crew B's {:?}",
-                where_is(&w, frame),
-                words(crew_b)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    if busy {
-        // Stopped held where it stands, beside its slot, not in it; its crew holding it; never turned back.
-        let said = words(crew);
-        println!(
-            "frame A stopped held after {:?}: {:?}; crew A's words {said:?}",
-            t0.elapsed(),
-            where_is(&w, frame)
-        );
-        assert!(
-            said.last().is_some_and(|s| s.contains("souls:held")),
-            "its crew holds it: {said:?}"
-        );
-        assert!(
-            said.iter().any(|s| s.contains("souls:raise-held")),
-            "said stopped held: {said:?}"
-        );
-        assert!(
-            !said
-                .iter()
-                .any(|s| s.contains("raise-refused") || s.contains("souls:lower")),
-            "never turned back: {said:?}"
-        );
-        assert_ne!(where_is(&w, frame).0, Some(bay), "not seated yet");
-        // Once crew B is still (its raise and its holders' stance walk over), A's lifter asks again.
-        let bodies = [body_of(&w, w.souls[2]), body_of(&w, w.souls[3])];
-        let t1 = std::time::Instant::now();
-        let mut last = bodies.map(|b| body_at(&w, b));
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-            let now = bodies.map(|b| body_at(&w, b));
-            let still = now == last && grips_of(crew_b).is_some_and(|h| h.phase == HELD);
-            last = now;
-            if still {
-                break;
-            }
-            assert!(
-                t1.elapsed() < Duration::from_secs(60),
-                "crew B never stood still: {:?}",
-                words(crew_b)
-            );
-        }
-        // Another slot named is refused by name, and it stays held where it stands.
-        let other = hands[0].act(
-            "part:raise",
-            crew,
-            BTreeMap::from([
-                (1, frame.to_value()),
-                (4, bay.to_value()),
-                (5, Value::Uint(slots["upright_b"])),
-            ]),
-        );
-        assert_eq!(
-            (other.kind, other.reason.as_str()),
-            (2, "raise.not-at-slot"),
-            "{other:?}"
-        );
-        let got = hands[0].act(
-            "part:raise",
-            crew,
-            BTreeMap::from([
-                (1, frame.to_value()),
-                (4, bay.to_value()),
-                (5, Value::Uint(slots["upright_a"])),
-            ]),
-        );
-        println!("frame A raised again: {got:?}");
-        assert_eq!(got.kind, 1, "seated when asked again: {got:?}");
-    }
+    // The facts, in the world's order: A seated in its slot (its track's end, `souls:raised`), then B's raise begun.
+    let (said, said_b) = (words(crew), words(crew_b));
+    let seated_at = said
+        .iter()
+        .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raised\""))
+        .and_then(|s| s.rsplit_once(" @"))
+        .map(|(_, at)| at.parse::<i64>().unwrap());
     let (parent, slot, pos) = where_is(&w, frame);
     println!(
-        "frame A seated: {parent:?} slot {slot:?} at {pos:?} after {:?}; crew A's words {:?}; crew B's {:?}",
-        t0.elapsed(),
-        words(crew),
-        words(crew_b)
+        "frame A seated: {parent:?} slot {slot:?} at {pos:?}; crew A's words {said:?}; crew B's {said_b:?}"
+    );
+    assert!(
+        seated_at.is_some_and(|a| raise_began(&said_b).is_some_and(|b| a <= b)),
+        "A seated before B's raise began: {seated_at:?} {:?}",
+        raise_began(&said_b)
+    );
+    // Seated on its way, the seat wait never reached (3 s in the short case): no body walked through its seating.
+    assert!(
+        !said
+            .iter()
+            .any(|s| s.contains("souls:map-busy") || s.contains("souls:raise-held")),
+        "seated without stopping held: {said:?}"
     );
     assert_eq!(
         (parent, slot),
@@ -10906,10 +10994,10 @@ fn an_old_humanoid_brought_up_to_the_release_takes_dance_for_60() {
     );
 }
 
-/// A change the world's state may no longer fit is refused by name, and nothing of that world changes: the release's
-/// humanoid without its `posture` state, which every body holds; so is a world that keeps no header, and a fork keeps
-/// its own. Staged and swapped in on two copies of one world, the upgrade gives the same bytes, and each copy starts at
-/// the same state.
+/// A change the world's state may no longer fit is kept out by name, and that entry of the world stays as it is: the
+/// release's humanoid without its `posture` state, which every body holds (#7412: held, not a refusal of the world); a
+/// world that keeps no header is refused, and a fork keeps its own. Staged and swapped in on two copies of one world,
+/// the upgrade gives the same bytes, and each copy starts at the same state.
 #[test]
 fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let d = scratch("entries-no");
@@ -10930,24 +11018,22 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let file = w.dir.join("entries/eden.humanoid.json");
     let seeded = std::fs::read(&file).unwrap();
     let (status, out) = entries_cmd("stage", &w.dir, &gone);
-    println!("refused: {out}");
-    assert_eq!(status, 3, "{out}");
+    println!("kept: {out}");
+    assert_eq!(status, 0, "{out}");
     let name = w.dir.file_name().unwrap().to_str().unwrap();
     assert!(
         out.contains(&format!(
-            "refused: entries.state-removed: {name}: eden:humanoid: state field posture is gone"
-        )) && out.contains("refused, nothing changed"),
+            "kept: entries.state-removed: {name}: eden:humanoid: state field posture is gone"
+        )) && out.contains("1 kept as they are")
+            && out.contains("nothing to stage"),
         "{out}"
     );
     assert_eq!(
         std::fs::read(&file).unwrap(),
         seeded,
-        "refused: nothing changed"
+        "kept: nothing changed"
     );
-    assert!(
-        !w.dir.join("entries.next").exists(),
-        "refused: nothing staged"
-    );
+    assert!(!w.dir.join("entries.next").exists(), "kept: nothing staged");
     // A world that keeps no header, and a fork, each by name.
     let cp = |to: &Path| {
         assert!(
@@ -11012,6 +11098,70 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     }
     assert_eq!(bytes[0], bytes[1], "the same entry on both");
     assert_eq!(starts[0], starts[1], "both start at the same state");
+}
+
+/// #7412: a library kind added after a world's boot reaches it with the release even when another of the release's
+/// changes does not fit the world's state. Production Eden on 0.159 held a dance floor whose release entry drops its
+/// spots, and that one refusal kept every new library kind (`eden:dance_hall`, `eden:band`, ...) out of it. Here: a
+/// world seeded with the humanoid alone; the release's humanoid drops `posture` (held, by name, the world's entry
+/// kept byte for byte) and the release adds `eden:part`, a kind the world never had. The stage adds it, the deploy's
+/// swap takes it, and the next start lists it to define at its first tick (the definition itself is
+/// `a_gesture_added_by_the_upgrade_starts`'s to check).
+#[test]
+fn a_library_kind_added_after_boot_reaches_a_world_whose_other_change_is_held() {
+    let d = scratch("entries-add");
+    let (old, release) = (d.join("entries"), d.join("release"));
+    for f in [&old, &release] {
+        std::fs::create_dir_all(f).unwrap();
+    }
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        old.join("humanoid.json"),
+    )
+    .unwrap();
+    let mut h =
+        json::parse(&std::fs::read_to_string(content.join("body/humanoid.json")).unwrap()).unwrap();
+    if let json::Value::Obj(o) = &mut h {
+        o.retain(|(k, _)| k != "state");
+    }
+    std::fs::write(release.join("humanoid.json"), h.to_json()).unwrap();
+    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+    let w = seeded_with(&d, &old);
+    let file = w.dir.join("entries/eden.humanoid.json");
+    let seeded = std::fs::read(&file).unwrap();
+    let name = w.dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let (status, out) = entries_cmd("plan", &w.dir, &release);
+    println!("plan: {out}");
+    assert_eq!(status, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "kept: entries.state-removed: {name}: eden:humanoid: "
+        )) && out.contains(&format!("entries: {name}: add eden:part "))
+            && out.contains("0 would change, 1 would be added, 0 unchanged"),
+        "{out}"
+    );
+    let (status, out) = entries_cmd("stage", &w.dir, &release);
+    println!("stage: {out}");
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("0 changed and 1 added staged"), "{out}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        seeded,
+        "the held kind's entry is the world's, byte for byte"
+    );
+    assert!(
+        w.dir.join("entries/eden.part.json").is_file(),
+        "the added kind is among the world's entries"
+    );
+    let s = serve_with(&w, &d.join("s1"), None);
+    let line = s.line("kinds added since the world's header: ", 60);
+    println!("start: {line}");
+    assert!(
+        line.contains("1 to define at the first tick [eden:part@"),
+        "the start defines the added kind: {line}"
+    );
 }
 
 /// The group gesture the upgrade tests add (#4954): one of those Eden lacked on 0.138.

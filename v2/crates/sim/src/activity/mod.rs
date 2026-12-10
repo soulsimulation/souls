@@ -294,6 +294,8 @@ pub const ENDED: &str = "souls:activity-ended";
 pub const THING_GONE: &str = "souls:thing-gone";
 /// Why: it did not start before it expired, and no offer or pair waits on it (or its offer did not survive a restart).
 pub const EXPIRED: &str = "souls:activity-expired";
+/// Why (#7320): its kind was withdrawn: a creator undid the definition that made it.
+pub const KIND_WITHDRAWN: &str = "souls:kind-withdrawn";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
@@ -369,9 +371,103 @@ pub struct Activities {
     /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
     /// once by [`Activities::take_unrestored`].
     unrestored: Vec<(Id, Name, Refusal)>,
+    /// Kinds withdrawn since the start (#7320: a creator undid the definition that made them): none is proposed,
+    /// offered or joined again, as a kind the world does not know; each live one ends ([`Activities::withdrawing`]).
+    /// Kept in `kinds` while a live activity of it is let go.
+    withdrawn: BTreeSet<Name>,
 }
 
 impl Activities {
+    /// Takes `kind` too (#7309: an activity a creator defined after the start), as `new` takes its kinds; a kind
+    /// withdrawn before is known again (#7320: its definition's undo was redone).
+    pub fn add_kind(&mut self, kind: ActivityKind) {
+        self.withdrawn.remove(&kind.name);
+        self.kinds.insert(kind.name.clone(), kind);
+    }
+
+    /// Whether an activity of `kind` can be written: known, and not withdrawn.
+    pub fn has_kind(&self, kind: &Name) -> bool {
+        self.kinds.contains_key(kind) && !self.withdrawn.contains(kind)
+    }
+
+    /// #7320: `kind` is withdrawn (the definition that made it is undone): no activity of it is proposed, offered or
+    /// joined again, refused `activity-kind-unknown` as after a restart; each live one is let go
+    /// ([`Activities::withdrawing`], [`Activities::end_withdrawn`]).
+    pub fn withdraw_kind(&mut self, kind: &Name) {
+        if self.kinds.contains_key(kind) {
+            self.withdrawn.insert(kind.clone());
+        }
+    }
+
+    /// #7320: the live activities of a withdrawn kind, by id, with their members.
+    pub fn withdrawing(&self) -> Vec<(Id, Vec<Member>)> {
+        self.live
+            .iter()
+            .filter(|(_, l)| self.withdrawn.contains(&l.kind))
+            .map(|(a, l)| (*a, l.node.members.clone()))
+            .collect()
+    }
+
+    /// #7320: `activity` of a withdrawn kind, once it has no member (its members left it as a leave does, or it never
+    /// had one: a proposal): what is left of it (its node and any role link) goes, with `souls:activity-ended` why
+    /// [`KIND_WITHDRAWN`] at its node. And each of `told` (bodies that have just left it) is told the same at its body,
+    /// by the world; a body gone from the tree is not told.
+    pub fn end_withdrawn(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        activity: Id,
+        told: &[Id],
+        at: Micros,
+    ) {
+        let by = (at, Actor::World, Cause::World);
+        let why =
+            |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(KIND_WITHDRAWN)))]);
+        if let Some(l) = self
+            .live
+            .get(&activity)
+            .filter(|l| l.node.members.is_empty())
+        {
+            for (b, d) in l.drivers.clone() {
+                let _ = c.release(b, d);
+            }
+            let audience = l.audience;
+            let mut changes: Vec<Change> = l
+                .node
+                .members
+                .iter()
+                .map(|m| Change::Unlink { link: m.link })
+                .collect();
+            changes.push(Change::Remove { node: activity });
+            let bound = self.role_unlinks(tree, activity);
+            match self.emit_with(
+                tree,
+                activity,
+                audience,
+                by,
+                ENDED,
+                why(activity),
+                changes,
+                bound,
+            ) {
+                Ok(()) => self.forgotten(activity),
+                Err(r) => eprintln!("a withdrawn activity {} did not end: {r}", show(activity)),
+            }
+        }
+        for &body in told {
+            let Some(audience) = tree
+                .handle(body)
+                .and_then(|h| tree.node(h))
+                .map(|n| n.audience())
+            else {
+                continue;
+            };
+            if let Err(r) = self.emit(tree, body, audience, by, ENDED, why(activity), Vec::new()) {
+                eprintln!("an activity's end was not told to {}: {r}", show(body));
+            }
+        }
+    }
+
     /// A writer for activities of `kinds`, writing from sequence `next` under `header`, checked by `rules`.
     pub fn new(header: Header, rules: Rules, next: u64, kinds: Vec<ActivityKind>) -> Activities {
         Activities {
@@ -401,6 +497,7 @@ impl Activities {
             to_face: Vec::new(),
             unplaced: Vec::new(),
             unrestored: Vec::new(),
+            withdrawn: BTreeSet::new(),
         }
     }
 
@@ -823,7 +920,11 @@ impl Activities {
         kind: &Name,
         place: Id,
     ) -> R<Id> {
-        let Some(k) = self.kinds.get(kind) else {
+        let Some(k) = self
+            .kinds
+            .get(kind)
+            .filter(|_| !self.withdrawn.contains(kind))
+        else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
         let audience = tree
@@ -890,6 +991,10 @@ impl Activities {
         };
         if let Some(m) = l.node.members.iter().find(|m| m.intent == ask.intent) {
             return Ok(m.link);
+        }
+        // #7320: its kind was withdrawn; it ends at the next tick.
+        if self.withdrawn.contains(&l.kind) {
+            return refuse("activity-kind-unknown", l.kind.as_str());
         }
         // #5372: open while it has a free place, proposed and not past its expiry, or started.
         if l.node.state == State::Proposed && ask.at >= l.node.expires {
@@ -1721,15 +1826,36 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
-    /// The world's word that member `leaver`'s leave of `activity` waits (#7250): the carry it would break off would
-    /// set `load` down where the bodies `in_way` stand, none of them holding it. `souls:leave-waiting`, `{1: activity,
-    /// 2: load, 3: edit.would-bury, 4: leaver, 5: [in_way]}`, said at the crew's node to its audience.
-    pub fn leave_waiting(
+    /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
+    /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
+    /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
+    /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
+    /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_waiting(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         load: Id,
-        leaver: Id,
+        why: &'static str,
+        what: (Option<Id>, Option<[i64; 2]>),
+        in_way: &BTreeSet<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let rule = replica::edit::BURIES;
+        self.set_down_waiting_for(tree, activity, load, (rule, why), what, in_way, by)
+    }
+
+    /// [`Activities::set_down_waiting`] for the safety rule `rule` (field 3), the one its landing was refused by
+    /// (#7353: `edit.would-cut-off`, the bodies `in_way` those it would cut off).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_waiting_for(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        (rule, why): (&'static str, &'static str),
+        (leaver, aside): (Option<Id>, Option<[i64; 2]>),
         in_way: &BTreeSet<Id>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -1737,16 +1863,25 @@ impl Activities {
             .live
             .get(&activity)
             .map_or(Audience::Everyone, |l| l.audience);
-        let fields = BTreeMap::from([
+        let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
-            (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
-            (4, leaver.to_value()),
+            (3, Value::Bytes(rule.as_bytes().to_vec())),
+            (4, Value::Text(name(why))),
             (
                 5,
                 Value::Array(in_way.iter().map(|b| b.to_value()).collect()),
             ),
         ]);
+        if let Some(leaver) = leaver {
+            fields.insert(6, leaver.to_value());
+        }
+        if let Some(xz) = aside {
+            let int = |v: i64| {
+                u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+            };
+            fields.insert(7, Value::Array(xz.map(int).to_vec()));
+        }
         let node = if tree.handle(activity).is_some() {
             activity
         } else {
@@ -1757,7 +1892,7 @@ impl Activities {
             node,
             audience,
             by,
-            "souls:leave-waiting",
+            "souls:set-down-waiting",
             fields,
             Vec::new(),
         )
