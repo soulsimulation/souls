@@ -2373,7 +2373,8 @@ impl Carry {
     /// its last sample. On a lift's track (#5067) the sample written is the lift's toward that frame, no corner of the
     /// load below the track's floor ([`Hoist::floor`]); the way is checked all the same. The check and the write are
     /// [`Carry::stage`] and [`Carry::write_staged`], apart where its carriers' own steps wait on the check (#6300). A
-    /// write refused leaves the carry as it was before the step, as when they were one.
+    /// write refused leaves the carry as when they were one: its track and lift's track as before the step, and what
+    /// it began in as the check left it (read at its first step, kept from there; [`Carry::began_in`]).
     pub fn step(
         &mut self,
         tree: &mut Tree,
@@ -2383,11 +2384,15 @@ impl Carry {
         fixed: &Fixed,
     ) -> R<()> {
         let was = (self.began_in.clone(), self.began_deep.clone(), self.hoist);
-        self.stage(at, front, back, fixed)?;
+        let began = self.stage_from(at, front, back, fixed)?;
         let written = self.write_staged(tree, at);
         if written.is_err() {
             self.track.pop();
-            (self.began_in, self.began_deep, self.hoist) = was;
+            self.hoist = was.2;
+            (self.began_in, self.began_deep) = match began {
+                Some((boxes, deep)) => (Some(boxes), deep),
+                None => (was.0, was.1),
+            };
         }
         written
     }
@@ -2398,6 +2403,18 @@ impl Carry {
     /// after it, and its sample waits to be written ([`Carry::write_staged`], [`Carry::staged`]). Refused, nothing is
     /// taken, and it rests on what it was carried over when set down from there ([`Carry::raise`]).
     pub fn stage(&mut self, at: Micros, front: Vec3, back: Vec3, fixed: &Fixed) -> R<()> {
+        self.stage_from(at, front, back, fixed).map(|_| ())
+    }
+
+    /// [`Carry::stage`], and what it began in and how deep when this step is the first to read them (`None` when an
+    /// earlier step did): a write refused after it keeps those, as [`Carry::step`] always has.
+    fn stage_from(
+        &mut self,
+        at: Micros,
+        front: Vec3,
+        back: Vec3,
+        fixed: &Fixed,
+    ) -> R<Option<(Vec<Quad>, Vec<i64>)>> {
         if self.lowering() {
             return refuse("carry-setting-down", "the load is on its way down");
         }
@@ -2414,12 +2431,14 @@ impl Carry {
         };
         // #5733: where the node is now, its last sample (a lift's track's, else its carriers').
         let was = lift.map(|h| h.at).or_else(|| self.last()).unwrap_or((p, o));
+        let mut first = None;
         if self.began_in.is_none() {
             let boxes = fixed.hits(&outline(from.0, from.1, &plan));
             let mut deep = Vec::with_capacity(boxes.len());
             for f in &boxes {
                 deep.push(depth_in(fixed, &self.load, was, f)?);
             }
+            first = Some((boxes.clone(), deep.clone()));
             (self.began_in, self.began_deep) = (Some(boxes), deep);
         }
         let boxes = self.began_in.clone().unwrap_or_default();
@@ -2457,7 +2476,7 @@ impl Carry {
             sample: (p, o),
             lift: begun,
         });
-        Ok(())
+        Ok(first)
     }
 
     /// Writes the sample of its staged step ([`Carry::stage`]) at `at`, the node where that step has it, and counts
