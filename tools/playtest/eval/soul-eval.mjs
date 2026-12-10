@@ -6,7 +6,6 @@
 //        on the new engine, the scripted seat or a live one (tools/playtest/arena/new-engine/battery.mjs; `--engine v2`
 //        is accepted and changes nothing since #7780)
 //   node tools/playtest/eval/soul-eval.mjs report <out> [--against <other out>]
-//   node tools/playtest/eval/soul-eval.mjs load --souls 12,24 ...         (tools/playtest/eval/load.mjs)
 //
 // A live seat (claude-headless) needs --max-usd: the run stops before an episode once its spend reaches the cap. Each
 // local episode runs on its own fresh fake-mind world, which keeps its own model budget (default $0.50 a day).
@@ -106,7 +105,6 @@ async function main() {
     process.stdout.write(renderReport(a, b));
     return;
   }
-  if (cmd === 'load') { const { runLoad } = await import('./load.mjs'); await runLoad(o); process.exit(0); }
-  process.stderr.write('usage: soul-eval.mjs run|report|load (see the header)\n'); process.exitCode = 2;
+  process.stderr.write('usage: soul-eval.mjs run|report (see the header)\n'); process.exitCode = 2;
 }
 if (isMain(import.meta.url) || process.argv[1]?.endsWith('soul-eval.mjs')) main().catch((e) => { log(e.stack ?? e.message); process.exitCode = 1; });
