@@ -8909,6 +8909,13 @@ fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
     let close = hider.act("eden:close", Some(wardrobe), BTreeMap::new());
     println!("close while hidden: {close:?}");
     assert!(close.is_err(), "the doors are already shut");
+    // #7494: the seeker, in no place of the wardrobe, asks its step_out: refused by name, and the doors stay shut.
+    let seek_out = seeker.act("eden:step_out", Some(wardrobe), BTreeMap::new());
+    println!("the seeker's step_out: {seek_out:?}");
+    let refused = seek_out.expect_err("the seeker has nothing to leave");
+    assert!(refused.contains("not-in-place"), "{refused}");
+    let still = hider.act("eden:close", Some(wardrobe), BTreeMap::new());
+    assert!(still.is_err(), "the doors are still shut: {still:?}");
     let out = hider.act("eden:step_out", Some(wardrobe), BTreeMap::new());
     println!("step_out: {out:?}");
     out.expect("the Soul steps out on its own");

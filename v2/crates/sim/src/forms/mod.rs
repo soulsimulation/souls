@@ -1951,10 +1951,35 @@ impl Forms {
                 )
             })
         {
+            // The Soul's own run on this thing (#7494): one still on its way into a place of it (a sit to come, the
+            // body in none yet) is stopped, as a cancel stops it, and the leave is accepted with nothing more to do.
+            let own = self
+                .by_body
+                .get(&body)
+                .and_then(|r| Some((*r, self.runs.get(r)?)))
+                .filter(|(_, fr)| fr.node == node && fr.intent.actor == intent.actor);
+            if let Some((_, fr)) = own
+                && fr
+                    .runner
+                    .ahead()
+                    .iter()
+                    .any(|s| matches!(s, Step::Sit { on: None, .. }))
+            {
+                self.leave(w, body, None, now)?;
+                return Ok(Asked::Applied(Receipt {
+                    intent: intent.id,
+                    entries: Vec::new(),
+                }));
+            }
+            let next = if own.is_some() {
+                "cancel the act under way on it"
+            } else {
+                "go into one of its places first"
+            };
             return Err(Refusal {
                 name: NOT_IN_PLACE,
                 detail: format!(
-                    "{} holds no place of {}; next: go into one of its places first",
+                    "{} holds no place of {}; next: {next}",
                     show(body),
                     show(node)
                 ),

@@ -4944,3 +4944,102 @@ fn i7485_a_leave_by_a_soul_not_in_the_place_is_refused_by_name() {
         );
     }
 }
+
+/// #7494: leave is always accepted. A Soul whose own run is on its way into a place of a thing (here a bench's
+/// standing place; a wardrobe's `hide_in` walks in the same way) asks that thing's leave before it arrives. Its run is
+/// stopped, as a cancel stops it, and the leave is accepted with nothing written: it is in no place, and the field the
+/// leave would set on its way (the doors) is as it was. A leave by a Soul with no run toward the thing stays refused
+/// `not-in-place`.
+#[test]
+fn i7494_a_leave_while_walking_into_a_place_stops_the_walk_and_is_accepted() {
+    use skills::form_runner::Step;
+    let (mut b, bench, [s1, _, _], [_, bea, cy, _]) = three_spots();
+    let stand = Step::Sit {
+        slot: s1,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    let at = b
+        .slots
+        .as_ref()
+        .and_then(|s| s.place_in(bench, s1))
+        .and_then(|p| p.stand().ok())
+        .expect("a stand point");
+    let walk = Step::WalkTo {
+        point: Name::new("stand").expect("a name"),
+        at,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    b.snap.things.insert(bench, (Vec3::ZERO, BTreeMap::new()));
+    let toward = b.steps(
+        bea,
+        bench,
+        vec![walk, stand],
+        intent(bea, 0),
+        Limits::default(),
+    );
+    assert!(matches!(toward, Ok(Asked::Started(_))), "{toward:?}");
+    b.tick();
+    assert_eq!(
+        b.forms.seat_holders(bench, s1),
+        vec![bea],
+        "Bea is on her way"
+    );
+    let left = leave_and_set(&mut b, bea, bench, 1);
+    println!("#7494: Bea asks to leave on her way in: {left:?}");
+    assert!(
+        matches!(&left, Ok(Asked::Applied(r)) if r.entries.is_empty()),
+        "accepted, nothing written: {left:?}"
+    );
+    let mut written = Vec::new();
+    while !b.forms.is_empty() && b.now < 10_000_000 {
+        b.tick();
+        written.append(&mut b.forms.out);
+    }
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .map(|e| (e.body, e.how.as_str().to_owned()))
+        .collect();
+    println!("#7494: ended {hows:?}");
+    assert_eq!(hows, vec![(bea, "left".to_owned())], "her run is stopped");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.held_by(bea), None, "she is in no place");
+    assert_eq!(slots.holder_in(bench, s1), None);
+    assert!(
+        !written.iter().any(|e| matches!(&e.body, Body::Changes(cs)
+            if cs.iter().any(|c| matches!(c.change, Change::Set { node, field: 1, .. } if node == bench)))),
+        "the leave's field is as it was"
+    );
+    b.clean();
+    // Cy, with no run toward the bench, is refused by name, as before
+    let outside = leave_and_set(&mut b, cy, bench, 2);
+    let Err(r) = outside else {
+        panic!("refused: {outside:?}")
+    };
+    assert_eq!(r.name, super::NOT_IN_PLACE);
+    assert!(
+        r.detail.contains("go into one of its places first"),
+        "{r:?}"
+    );
+    // with a run of its own on the bench that goes into no place (a walk to it), the words say to cancel that
+    let walk_only = Step::WalkTo {
+        point: Name::new("stand").expect("a name"),
+        at,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    b.steps(cy, bench, vec![walk_only], intent(cy, 3), Limits::default())
+        .expect("started");
+    b.tick();
+    let Err(r) = leave_and_set(&mut b, cy, bench, 4) else {
+        panic!("refused")
+    };
+    assert_eq!(r.name, super::NOT_IN_PLACE);
+    assert!(r.detail.contains("cancel"), "{r:?}");
+}
