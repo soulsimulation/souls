@@ -39,7 +39,9 @@ pub(super) fn n(s: &str) -> Name {
 fn without_roles(json: &str) -> String {
     let mut e = replica::rules::json::parse(json).expect("an entry");
     if let replica::rules::json::Value::Obj(o) = &mut e {
-        o.retain(|(k, _)| k != "roles");
+        // The structure reads what an entry stands on, not what it lets a body do there: an entry's forms (a
+        // ladder's climb) are read elsewhere.
+        o.retain(|(k, _)| k != "roles" && k != "forms");
     }
     e.to_json()
 }

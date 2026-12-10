@@ -107,6 +107,14 @@ pub trait Reach {
     fn side(&self, _body: Id, _target: Id, _point: &Name) -> Option<Side> {
         None
     }
+
+    /// Where the point `point` of `target` lies from `body`'s feet, on the level (x and z of the frame the body moves
+    /// in), µm, and how far the body's edge is from its feet (its class's radius, from which a hand reaches, as
+    /// [`Reach::distance`] measures): what a move that goes round its contact goes round (`Move::round`, #7374), its
+    /// reach measured to that point alone. None: not known, and the round is not taken. The N lane answers it.
+    fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<([i64; 2], i64)> {
+        None
+    }
 }
 
 /// The effector a move reaches with: the hand's, or the named tip of a tool held in it.
@@ -418,6 +426,21 @@ impl Moves {
             let hand = side.hand();
             let has = claims.family().resources.iter().any(|r| r.name == hand);
             if has
+                && claims.holder(&hand).is_none()
+                && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+            {
+                *w = Want::Named(hand);
+            }
+        }
+        // #7374: a move that goes round its contact holds it with the hand on the round's side, when that hand is free.
+        if let Some(round) = &mv.round
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+        {
+            let hand = match round.side {
+                replica::moves::RoundSide::Left => Side::Left.hand(),
+                replica::moves::RoundSide::Right => Side::Right.hand(),
+            };
+            if claims.family().resources.iter().any(|r| r.name == hand)
                 && claims.holder(&hand).is_none()
                 && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
             {

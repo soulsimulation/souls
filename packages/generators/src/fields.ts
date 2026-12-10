@@ -39,7 +39,8 @@ export const fieldSchema = z.discriminatedUnion('type', [
 ]);
 export type Field = z.infer<typeof fieldSchema>;
 export type FieldInput = z.input<typeof fieldSchema>;
-export const fieldsSchema = z.record(z.string().regex(ID), fieldSchema).refine((r) => Object.keys(r).length <= 48, 'at most 48 fields');
+/** At most 64 fields: the humanoid look (apps/web/src/humanoid/look.ts LOOK_KEYS_MOST) is the largest def. */
+export const fieldsSchema = z.record(z.string().regex(ID), fieldSchema).refine((r) => Object.keys(r).length <= 64, 'at most 64 fields');
 
 export const slotKind = z.enum(['seat', 'bed', 'surface', 'stand', 'door', 'hang', 'carry', 'socket', 'room', 'floor', 'roof', 'wall', 'post', 'perch', 'shelf']);
 export type SlotKind = z.infer<typeof slotKind>;

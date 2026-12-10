@@ -258,9 +258,12 @@ fn a_slot_admits_by_category_read_from_the_childs_own_kind() {
     let r = check(&draft(&body_in_hand)).unwrap_err();
     println!("category: a body in a hand that admits `thing`: {r}");
     assert_eq!(r.name(), "child-not-admitted");
+    // #7581: the refusal names the parent it judged, by its kind and id, and the child.
+    let said = r.to_string();
+    assert!(said.contains(": souls:body ("), "{said}");
     assert!(
-        r.to_string()
-            .contains("souls:body slot 1 does not admit souls:body")
+        said.contains(") slot 1 does not admit souls:body ("),
+        "{said}"
     );
 }
 

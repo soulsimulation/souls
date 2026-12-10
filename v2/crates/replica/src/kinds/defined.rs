@@ -604,6 +604,19 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
                     ("geometry", Json::Obj(g)) => {
                         Json::Obj(g.iter().filter(|(k, _)| k != "parts").cloned().collect())
                     }
+                    // A timed field or a schedule is not an amount the loader holds: left out, as a boot entry's are
+                    // (`worldd::acts::loaded`), so a creator's kind may have one (#6780). The record keeps it.
+                    ("state", Json::Obj(st)) => Json::Obj(
+                        st.iter()
+                            .filter(|(_, f)| {
+                                !matches!(
+                                    f.get("type").and_then(Json::str),
+                                    Some("timed" | "schedule")
+                                )
+                            })
+                            .cloned()
+                            .collect(),
+                    ),
                     _ => v.clone(),
                 };
                 (k.clone(), v)
@@ -1459,6 +1472,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap();
                 if !text.starts_with("{\n  \"from\": ") {
                     continue;
@@ -1625,6 +1641,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 if entry.get("roles").is_some() || entry.get("howtos").is_some() {
                     activity_checked(&entry)

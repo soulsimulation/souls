@@ -1062,6 +1062,7 @@ fn set_to(entry: &Value, field: &str, to: &Value, args: &Args) -> Result<encode:
         }
     };
     match to {
+        Value::Arr(items) if ty == Some("list") => list_literal(entry, field, def, items),
         Value::Bool(b) => Ok(encode::Value::Uint(u64::from(*b))),
         Value::Int(n) => int(*n),
         Value::Str(v) => named(v),
@@ -1088,6 +1089,69 @@ fn set_to(entry: &Value, field: &str, to: &Value, args: &Args) -> Result<encode:
             ),
         },
     }
+}
+
+/// A list field's whole value from a literal list in a `set` (#7333: a board set out, a rack's shelves cleared): each
+/// record's fields keyed 1, 2, ... in its `of` order, as a hatch's answered list is (`field_value`), an `enum`'s value a
+/// name in the kind's namespace. More records than its `most`, a record without one of its fields or with another, or a
+/// value its field does not take is `effect-malformed`.
+fn list_literal(
+    entry: &Value,
+    field: &str,
+    def: Option<&Value>,
+    items: &[Value],
+) -> Result<encode::Value, Refusal> {
+    let bad = |why: String| refuse("effect-malformed", format!("set.to: {field}: {why}"));
+    let of = def
+        .and_then(|d| d.get("of"))
+        .and_then(Value::obj)
+        .unwrap_or(&[]);
+    let most = match def.and_then(|d| d.get("most")) {
+        Some(Value::Int(m)) => usize::try_from(*m).unwrap_or(0),
+        _ => 0,
+    };
+    if items.len() > most {
+        return bad(format!("{} records; at most {most}", items.len()));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for r in items {
+        let Some(given) = r.obj() else {
+            return bad("a record is an object".into());
+        };
+        if let Some((k, _)) = given.iter().find(|(k, _)| !of.iter().any(|(o, _)| o == k)) {
+            return bad(format!("{k} is not a field of its records"));
+        }
+        let mut record = BTreeMap::new();
+        for (k, (name, d)) in (1u64..).zip(of) {
+            let v = match (d.get("type").and_then(Value::str), r.get(name)) {
+                (Some("bool"), Some(Value::Bool(b))) => encode::Value::Uint(u64::from(*b)),
+                (Some("int" | "duration"), Some(Value::Int(n))) => {
+                    match (u64::try_from(*n), i64::try_from(*n)) {
+                        (Ok(u), _) => encode::Value::Uint(u),
+                        (_, Ok(i)) if d.get("type").and_then(Value::str) == Some("int") => {
+                            encode::Value::Nint(i.unsigned_abs() - 1)
+                        }
+                        _ => return bad(format!("{name}: {n} is out of range")),
+                    }
+                }
+                (Some("enum"), Some(Value::Str(v)))
+                    if enum_values(Some(d))
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|x| x.str() == Some(v.as_str())) =>
+                {
+                    match Name::new(&format!("{}:{v}", namespace(entry))) {
+                        Some(n) => encode::Value::Text(n),
+                        None => return bad(format!("{name}: {v}")),
+                    }
+                }
+                _ => return bad(format!("{name}: missing, or not a value of its type")),
+            };
+            record.insert(k, v);
+        }
+        out.push(encode::Value::Map(record));
+    }
+    Ok(encode::Value::Array(out))
 }
 
 /// A slot of the kind by name: its number, 1, 2, ... in the entry's order (as `replica::kinds::entry` numbers it).
@@ -2182,6 +2246,11 @@ pub struct Runner {
 }
 
 impl Runner {
+    /// The deadlines its steps are given.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
     pub fn new(steps: Vec<Step>, node: Id, limits: Limits) -> Runner {
         // The last step's contact: a hand step with a step after it (a wait, the next of repeated moves, a rise)
         // would land the effect before the run is done, so a Soul that leaves then would keep it (E7). A seat taken
