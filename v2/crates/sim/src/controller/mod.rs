@@ -2005,7 +2005,8 @@ impl Controller {
                 stands(q) || (s.along.is_some() && lands(q, landings))
             };
             // #7708: a spot it moves its landing to is clear of every body's room there (both radii, as
-            // `Size::room_mm` keeps them), not only of LANDING_ROOM: it never lands beside a body inside its room.
+            // `Size::room_mm` keeps them), not only of LANDING_ROOM: it never lands beside a body inside its room. A
+            // seated body is near too (`mark_held`): its size is read where it rests.
             let mine = s.build.size;
             let roomy = |q: Vec3| {
                 let far = mine.room_mm(Size::Giant) * 1000;
@@ -2015,9 +2016,8 @@ impl Controller {
                     .iter()
                     .any(|&(o, d)| {
                         o != *id
-                            && d < mine.room_mm(
-                                self.bodies.get(&o).map_or(Size::Standard, |b| b.build.size),
-                            ) * 1000
+                            && d < mine.room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
+                                * 1000
                     })
             };
             if left <= reach && taken(at, &landings) {
