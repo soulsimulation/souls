@@ -533,6 +533,7 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
                 let line = crate::slots::holds::contacts(
                     fixture(1),
                     holds,
+                    &[],
                     place,
                     body,
                     end,
@@ -556,6 +557,7 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
             let line = crate::slots::holds::contacts(
                 fixture(1),
                 holds,
+                &[],
                 place,
                 mid,
                 floor,
@@ -572,6 +574,7 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
                 let line = crate::slots::holds::holding(
                     fixture(1),
                     holds,
+                    &[],
                     place,
                     floor,
                     k,
@@ -598,6 +601,329 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
     assert_eq!(band(1_750, 0), (600_000, 1_400_000));
     assert_eq!(band(1_000, 0), (342_857, 800_000));
     assert_eq!(band(1_000, 300), (600_000, 1_400_000));
+    // the entry check's band for a grip's reach is the standard body's (#7525)
+    assert_eq!(
+        replica::kinds::defined::GRIP_BAND_MM,
+        (
+            crate::slots::holds::HAND_OVER_FEET / 1000,
+            crate::slots::holds::ARM_OVER_FEET / 1000
+        )
+    );
+}
+
+/// Each hand's hold at times before `before` µs, from `line`'s contacts: what each hand holds then, in order.
+fn hand_holds_before(
+    line: &replica::moves::HoldLine,
+    before: replica::time::Micros,
+) -> Vec<(&str, Option<u32>)> {
+    line.contacts
+        .iter()
+        .filter(|c| c.at < before && c.limb.as_str().starts_with("souls:hand"))
+        .map(|c| (c.limb.as_str(), c.hold))
+        .collect()
+}
+
+/// #7525: a line may name grips, points only the hands hold. With a grip above the place, both hands hold it at the
+/// top of a standing climb, and coming down hold it until the feet leave the top; legs never take it. With none, the
+/// contacts are #7510's, pinned as the page's rig test has them. A 7-rung ladder and the stepladder fixture.
+#[test]
+fn a_grip_above_the_place_takes_both_hands_at_the_top_and_until_the_feet_leave_it() {
+    let n = 7;
+    let ladder: Vec<Vec3> = (1..=n)
+        .map(|k| Vec3::new(80_000 * k, 300_000 * k, 0))
+        .collect();
+    let ladder_top = Vec3::new(80_000 * n + 300_000, 300_000 * (n + 1), 0);
+    let steps: Vec<Vec3> = STEPS
+        .iter()
+        .map(|h| Vec3::new(h[0], TOP + h[1], h[2]))
+        .collect();
+    let step_top = Vec3::new(0, TOP, 0);
+    let floor = Vec3::new(-100_000, 0, 0);
+    let names = |a: [&str; 2]| -> Vec<Name> { a.map(|n| Name::new(n).expect("a name")).to_vec() };
+    let legs = names(["souls:leg-left", "souls:leg-right"]);
+    let hands = names(["souls:hand-left", "souls:hand-right"]);
+    let at = |d: i64| d;
+    let standard = HandReach::of(Build::STANDARD);
+    // with none, #7510's contacts (mars/viewer/app/engine-view/humans-hold-line.test.ts prints the same)
+    let plain = crate::slots::holds::contacts(
+        fixture(1),
+        &ladder,
+        &[],
+        ladder_top,
+        floor,
+        ladder_top,
+        true,
+        true,
+        standard,
+        &legs,
+        &hands,
+        0,
+        &at,
+    );
+    let seq: Vec<(&str, Option<u32>)> = plain
+        .contacts
+        .iter()
+        .map(|c| (c.limb.as_str(), c.hold))
+        .collect();
+    let (hl, hr, ll, lr) = (
+        "souls:hand-left",
+        "souls:hand-right",
+        "souls:leg-left",
+        "souls:leg-right",
+    );
+    assert_eq!(
+        seq,
+        vec![
+            (hl, Some(3)),
+            (hr, Some(2)),
+            (ll, Some(0)),
+            (hr, Some(4)),
+            (lr, Some(1)),
+            (hl, Some(5)),
+            (ll, Some(2)),
+            (hr, Some(6)),
+            (lr, Some(3)),
+            (ll, Some(4)),
+            (hl, None),
+            (lr, Some(5)),
+            (hr, None),
+            (ll, Some(6)),
+            (ll, Some(7)),
+            (lr, Some(7)),
+        ],
+        "no grips: as #7510 left it"
+    );
+    // a grip 0.9 m over each place, ahead of the body (the ladder's rails, the stepladder's top cap)
+    for (holds, place, grip) in [
+        (&ladder, ladder_top, Vec3::new(100_000, 900_000, 0)),
+        (&steps, step_top, Vec3::new(0, 900_000, -250_000)),
+    ] {
+        let grips = [Vec3::new(
+            place.x + grip.x,
+            place.y + grip.y,
+            place.z + grip.z,
+        )];
+        let g = u32::try_from(holds.len()).expect("small");
+        for (size, height_mm) in [(Size::Standard, 1_750), (Size::Medium, 1_950)] {
+            let reach = HandReach::of(Build {
+                size,
+                height_mm,
+                hover_mm: 0,
+            });
+            let what = format!("{size:?} on {} holds", holds.len());
+            let up = crate::slots::holds::contacts(
+                fixture(1),
+                holds,
+                &grips,
+                place,
+                floor,
+                place,
+                true,
+                true,
+                reach,
+                &legs,
+                &hands,
+                0,
+                &at,
+            );
+            assert_eq!(up.line.len(), holds.len() + 2, "{what}: holds, grip, place");
+            assert_eq!(
+                up.line[g as usize], grips[0],
+                "{what}: the grip after the holds"
+            );
+            assert_eq!(
+                *up.line.last().expect("a place"),
+                place,
+                "{what}: the place last"
+            );
+            hands_in_reach(&up, floor.y, reach, &format!("{what} up"));
+            for h in [hl, hr] {
+                assert_eq!(
+                    taken(&up, h).last(),
+                    Some(&Some(g)),
+                    "{what}: {h} on the grip at the top"
+                );
+            }
+            for l in [ll, lr] {
+                assert!(
+                    !taken(&up, l).contains(&Some(g)),
+                    "{what}: {l} never takes the grip"
+                );
+                assert_eq!(
+                    taken(&up, l).last(),
+                    Some(&Some(g + 1)),
+                    "{what}: {l} on the place"
+                );
+            }
+            let down = crate::slots::holds::contacts(
+                fixture(1),
+                holds,
+                &grips,
+                place,
+                place,
+                floor,
+                false,
+                true,
+                reach,
+                &legs,
+                &hands,
+                0,
+                &at,
+            );
+            hands_in_reach(&down, place.y, reach, &format!("{what} down"));
+            // the feet leave the top at the first leg's contact after the start
+            let leave = down
+                .contacts
+                .iter()
+                .filter(|c| c.at > 0 && c.limb.as_str().starts_with("souls:leg"))
+                .map(|c| c.at)
+                .min()
+                .expect("the feet go down");
+            let before = hand_holds_before(&down, leave);
+            assert_eq!(
+                before,
+                vec![(hl, Some(g)), (hr, Some(g))],
+                "{what}: both hands on the grip until the feet leave the top"
+            );
+            for l in [ll, lr] {
+                assert!(
+                    !taken(&down, l).contains(&Some(g)),
+                    "{what}: {l} never takes the grip"
+                );
+            }
+        }
+    }
+}
+
+/// #7525, an assembly that is not a ladder: a bunk's upper berth, climbed by its ladder, with a guard rail along the
+/// berth's edge as its line's grip. Climbing in, a hand takes the guard as it comes in reach, the legs never do, and
+/// both hands let go to lie; the record's line is the rungs, the guard, then the berth.
+#[test]
+fn a_berths_guard_rail_is_held_climbing_in_and_never_stood_on() {
+    let berth = 1_430_000;
+    let rungs: Vec<[i64; 3]> = [300_000, 700_000, 1_100_000]
+        .iter()
+        .map(|y| [0, y - berth, 400_000])
+        .collect();
+    let mut w = line_world(berth, &rungs);
+    let guard = Vec3::new(0, 300_000, 150_000);
+    w.slots.set_grips(w.chair, 1, vec![guard]);
+    let b = w.bodies[0];
+    let lie = mv("souls:lie");
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &lie,
+        stance: Stance::Lie,
+    };
+    let n = w
+        .slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1
+        .expect("into the berth");
+    let rec = w.moves.record(n).expect("in progress").clone();
+    let contact = rec.contact_at();
+    let line = rec.holds.expect("its line of holds");
+    let at = w.slots.place(w.chair).expect("the bunk").clone();
+    let (pts, top) = line_of(&w);
+    let on_floor = super::super::holds::points(&at, &[guard]).expect("the guard's point")[0];
+    let mut want = pts.clone();
+    want.push(on_floor);
+    want.push(top);
+    assert_eq!(line.line, want, "the rungs, the guard, then the berth");
+    for h in ["souls:hand-left", "souls:hand-right"] {
+        assert_eq!(taken(&line, h).last(), Some(&None), "{h} lets go to lie");
+    }
+    assert!(
+        taken(&line, "souls:hand-left")
+            .iter()
+            .chain(&taken(&line, "souls:hand-right"))
+            .any(|h| *h == Some(3)),
+        "a hand takes the guard on the way in: {:?}",
+        line.contacts
+    );
+    for l in ["souls:leg-left", "souls:leg-right"] {
+        assert!(
+            !taken(&line, l).contains(&Some(3)),
+            "{l} never stands on the guard"
+        );
+        assert_eq!(taken(&line, l).last(), Some(&Some(4)), "{l} on the berth");
+    }
+    hands_in_reach(&line, 0, HandReach::of(Build::STANDARD), "into the berth");
+    run_near_until(&mut w, contact + 1);
+    assert_eq!(w.slots.holder(w.chair), Some(b));
+}
+
+/// #7525, the review's loft line: a back rail 1 m over a loft's place and 500 mm behind it, which the entry accepts
+/// because it is in reach from the place. From the top rung it is in the hand band by height but 1000 mm across, so no
+/// hand takes it until the feet are on the place; there both do. A standard and a tall body.
+#[test]
+fn a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach() {
+    let holds: Vec<Vec3> = [400_000, 800_000, 1_200_000]
+        .iter()
+        .map(|&y| Vec3::new(0, y, 600_000))
+        .collect();
+    let place = Vec3::new(0, 1_500_000, 100_000);
+    let grips = [Vec3::new(0, 2_500_000, -400_000)];
+    let floor = Vec3::new(0, 0, 900_000);
+    let names = |a: [&str; 2]| -> Vec<Name> { a.map(|n| Name::new(n).expect("a name")).to_vec() };
+    let legs = names(["souls:leg-left", "souls:leg-right"]);
+    let hands = names(["souls:hand-left", "souls:hand-right"]);
+    let g = 3u32;
+    for (size, height_mm) in [(Size::Standard, 1_750), (Size::Medium, 1_950)] {
+        let reach = HandReach::of(Build {
+            size,
+            height_mm,
+            hover_mm: 0,
+        });
+        let up = crate::slots::holds::contacts(
+            fixture(1),
+            &holds,
+            &grips,
+            place,
+            floor,
+            place,
+            true,
+            true,
+            reach,
+            &legs,
+            &hands,
+            0,
+            &|d| d,
+        );
+        let on_place = up
+            .contacts
+            .iter()
+            .filter(|c| c.limb.as_str().starts_with("souls:leg") && c.hold == Some(g + 1))
+            .map(|c| c.at)
+            .min()
+            .expect("the feet reach the place");
+        assert!(
+            up.contacts
+                .iter()
+                .all(|c| c.hold != Some(g) || c.at >= on_place),
+            "{size:?}: a hand on the grip before the feet are on the place: {:?}",
+            up.contacts
+        );
+        for h in ["souls:hand-left", "souls:hand-right"] {
+            assert_eq!(
+                taken(&up, h).last(),
+                Some(&Some(g)),
+                "{size:?}: {h} on the grip at the top"
+            );
+        }
+    }
 }
 
 /// #7472: a form's leave first asks, without moving anything, whether a body standing in its place has a way out

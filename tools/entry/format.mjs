@@ -144,6 +144,18 @@ export function parseEntry(text) {
 }
 
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
+/** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
+export const GRIP_CLEAR_MM = 150;
+/** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
+export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
+
+/** The distance from point `q` to the segment `a` to `b`, mm. */
+function segmentDistance(q, a, b) {
+  const u = [0, 1, 2].map(i => b[i] - a[i]), v = [0, 1, 2].map(i => q[i] - a[i]);
+  const uu = u.reduce((t, x) => t + x * x, 0), t = uu === 0 ? 0 : Math.max(0, Math.min(1, u.reduce((s, x, i) => s + x * v[i], 0) / uu));
+  return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -208,7 +220,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -231,6 +243,21 @@ export function validateEntry(entry) {
       const ys = ok ? [0, ...s.holds_mm.map(h => h[1]), Array.isArray(s.at_mm) ? s.at_mm[1] : NaN] : [];
       const rises = ys.every((y, i) => i === 0 || (y - ys[i - 1] <= 600 && (i === ys.length - 1 ? y >= ys[i - 1] : y > ys[i - 1])));
       if (!ok || !rises) err(`${p}.holds_mm`, "a body's slot only: its line of holds, foot to top, each [x, y, z] in whole millimetres, rising from the floor to the slot's point at most 600 mm a step");
+    }
+    // #7525: a line's grips, points only the hands hold, each at least 150 mm from the line the feet take (the stand
+    // point, each hold, the place) (replica::kinds::defined, `kind.grip-in-path`)
+    if (s.grips_mm !== undefined) {
+      const isPt = (h) => Array.isArray(h) && h.length === 3 && h.every(isInt);
+      const ok = Array.isArray(s.holds_mm) && Array.isArray(s.grips_mm) && s.grips_mm.every(isPt);
+      const feet = [points[s.stand]?.at_mm, ...(Array.isArray(s.holds_mm) ? s.holds_mm : []), s.at_mm].filter(isPt);
+      // on the thing (inside geometry.bounds_mm, as Rust's `kind.grip-in-path` asks) and clear of the feet's line
+      const b = entry.geometry?.bounds_mm;
+      const inside = (q) => Array.isArray(b) && b.length === 3 && 2 * Math.abs(q[0]) <= b[0] && q[1] >= 0 && q[1] <= b[1] && 2 * Math.abs(q[2]) <= b[2];
+      const clear = (q) => inside(q) && feet.every((a, i) => i === 0 || segmentDistance(q, feet[i - 1], a) >= GRIP_CLEAR_MM);
+      if (!ok || !s.grips_mm.every(clear)) err(`${p}.grips_mm`, `a line of holds' grips only: points the hands hold, each [x, y, z] in whole millimetres, inside geometry.bounds_mm and at least ${GRIP_CLEAR_MM} mm from the line the feet take (the stand point, each hold, the slot's point)`);
+      // and reached: some point the feet take is 600 to 1400 mm below it and within 500 mm across (`kind.grip-out-of-reach`)
+      const reached = (q) => feet.some(f => q[1] - f[1] >= GRIP_BAND_MM[0] && q[1] - f[1] <= GRIP_BAND_MM[1] && Math.hypot(q[0] - f[0], q[2] - f[2]) <= GRIP_REACH_MM);
+      if (ok && s.grips_mm.every(clear) && !s.grips_mm.every(reached)) err(`${p}.grips_mm`, `out of reach: each grip ${GRIP_BAND_MM[0]} to ${GRIP_BAND_MM[1]} mm above a point the feet take (the stand point, each hold, the slot's point) and within ${GRIP_REACH_MM} mm across of it`);
     }
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }

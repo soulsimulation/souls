@@ -15,14 +15,14 @@ use sim::slots::{PlaceAt, Slots};
 
 /// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
 /// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does), and each of its places' line of holds (#7373).
+/// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
 type Delta = (
     Ref,
     Vec<(PlaceAt, Ref)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
-    Vec<(u64, Vec<Vec3>)>,
+    Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
 );
 
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
@@ -161,7 +161,7 @@ impl Projection {
                         if own.is_empty() {
                             own = crate::places::footprint(preview.tree(), thing, floor);
                         }
-                        holds.push((slot.slot, slot.holds.clone()));
+                        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
                         places.push((
                             PlaceAt {
                                 turns: slot.turns,
@@ -291,8 +291,9 @@ impl Projection {
                 }
             }
             slots.replace(thing, places)?;
-            for (slot, line) in holds {
+            for (slot, line, grips) in holds {
                 slots.set_holds(thing, slot, line);
+                slots.set_grips(thing, slot, grips);
             }
             if !trips.is_empty() {
                 slots.trip_ends(thing, trips);

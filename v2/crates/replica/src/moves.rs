@@ -678,10 +678,10 @@ pub struct Landing {
     pub position: crate::pose::Vec3,
 }
 
-/// A line of holds a body climbs (#7373): the points of the holds, foot to top, in one node's frame, and when each of
-/// the body's limbs takes or lets go of one. What the world publishes so a page puts each hand and foot where the world
-/// says it touches. `on` the node whose frame `line` (µm) is in; its last point is the place the line leads to (the
-/// slot's point), or, climbing down, the point it stands on at the foot.
+/// A line of holds a body climbs (#7373): the points of the holds, foot to top, then of the line's grips (#7525: points
+/// only hands hold, never a leg), in one node's frame, and when each of the body's limbs takes or lets go of one. What
+/// the world publishes so a page puts each hand and foot where the world says it touches. `on` the node whose frame
+/// `line` (µm) is in; its last point is the place the line leads to (the slot's point).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoldLine {
     pub on: Id,
