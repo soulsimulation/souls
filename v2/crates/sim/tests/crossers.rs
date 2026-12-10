@@ -226,3 +226,73 @@ fn i7406_a_seated_or_risen_body_across_a_frame_is_seen_where_it_is() {
         "seen where it stands: {stood:?}, not {want:?}"
     );
 }
+
+/// #7664: two walk through one doorway from its two sides and reach its two ends in the same tick (each started the
+/// same way from its end, and a few millimetres either side of that), on N2's test world. The one not let in stands on
+/// its end, a gap of 0: it steps back out of the mouth as one short of it does, so the other lands at least two radii
+/// from it. On main the one waiting stood its ground on the end, and the other landed about 26 mm from it.
+#[test]
+fn i7664_two_reaching_a_doorways_two_ends_in_one_tick_land_two_radii_apart() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let k = legs
+        .iter()
+        .position(|l| l.link.is_some())
+        .expect("a doorway");
+    let (link, outer) = (legs[k].link, legs[k].to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs
+        .iter()
+        .find(|l| l.link == link)
+        .expect("out through the same doorway")
+        .to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| {
+        toward(
+            outer,
+            Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z),
+            m,
+        )
+    };
+    let into = |m: i64| toward(inner, inside, m);
+    let mut nearest = Vec::new();
+    for lead in [-20_000, -10_000, 0, 10_000, 20_000] {
+        let (mut t, _) = common::town(b"souls/crossers-test/1");
+        let mut c = Runner::new(TICK);
+        let a = stand(&t, id(1), ground, out(2_000_000));
+        let b = stand(&t, id(2), floor, into(2_000_000 + lead));
+        walk(&mut c, &mut t, a, SPEED, floor, into(3_000_000)).expect("the walk in");
+        walk(&mut c, &mut t, b, SPEED, ground, out(3_000_000)).expect("the walk out");
+        let at = |c: &Runner, t: &Town, who: Id| {
+            let m = c.controller.body(who).expect("a walker");
+            up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
+        };
+        // The nearest the two come while neither is carried, and the tick.
+        let mut near = (i64::MAX, 0);
+        for tick in 0..600 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            if crossing(&c, id(1)) || crossing(&c, id(2)) {
+                continue;
+            }
+            let (p, q) = (at(&c, &t, id(1)), at(&c, &t, id(2)));
+            let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
+            if d < near.0 {
+                near = (d, tick);
+            }
+        }
+        println!("#7664 doorway, lead {lead} µm: nearest {near:?} (µm, tick)");
+        nearest.push((lead, near));
+    }
+    assert!(
+        nearest
+            .iter()
+            .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
+        "two reaching a doorway's two ends at once came within two radii: {nearest:?}"
+    );
+}
