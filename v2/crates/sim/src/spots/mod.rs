@@ -115,6 +115,8 @@ const LEVEL: i64 = 1_000_000;
 /// order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a walk
 /// granted again from outside a crowd is given a place at its edge, never one across it.
 pub const LANE: i64 = 6_000_000;
+/// How often a walk round a body ([`way_in_shut`]) is looked at along its legs for ground to stand on, µm.
+const ROUND_STEP: i64 = 250_000;
 /// Kept on top of both radii along a way out of a place, µm: the walk's own slack (`skills::route::SLACK`) and a margin.
 pub const WAY_SLACK: i64 = 20_000;
 /// The room a crew's member holding a claim keeps where it stands from the places of walkers in no crew, µm (#6940):
@@ -248,10 +250,19 @@ fn way_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: Vec3
 /// way in ([`way_shut`]) is open, or shut by one body at rest alone and a walk round that body is open: from `from`
 /// straight to a point of the ring round it, along the ring's sides one way, and from a point of it straight to `to`,
 /// each leg keeping both radii and [`WAY_SLACK`] from every body at rest as [`way_shut`] judges it. The ring has a
-/// point at each of [`WAYS`], far enough out that each side between two keeps the room too. A body beside a place
+/// point at each of [`WAYS`], far enough out that each side between two keeps the room too. The walk round keeps to
+/// ground: every point of the ring it uses, and a point every [`ROUND_STEP`] along each of its legs, `stands` (the
+/// asker's class may stand there), so a walk round through a wall or furniture is not open. A body beside a place
 /// keeps it from no one who can walk round it, from any side; a place deep in a crowd, whose straight way in crosses
 /// more than one body, still goes only to those whose straight way in is clear.
-fn way_in_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: Vec3) -> bool {
+fn way_in_shut(
+    rest: &[(Id, Vec3, Size)],
+    who: Id,
+    size: Size,
+    from: Vec3,
+    to: Vec3,
+    stands: &dyn Fn(Vec3) -> bool,
+) -> bool {
     if !way_shut(rest, who, size, from, to) {
         return false;
     }
@@ -269,10 +280,20 @@ fn way_in_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: V
         .iter()
         .map(|&(c, n)| Vec3::new(o.x + r * c / 1000, to.y, o.z + r * n / 1000))
         .collect();
-    let open = |a: Vec3, b: Vec3| !way_shut(rest, who, size, a, b);
+    let on_ground = |a: Vec3, b: Vec3| {
+        let n = flat(a, b) / ROUND_STEP;
+        (1..=n).all(|i| {
+            let f = |u: i64, v: i64| {
+                u + ((i128::from(v - u) * i128::from(i)) / i128::from(n + 1)) as i64
+            };
+            stands(Vec3::new(f(a.x, b.x), to.y, f(a.z, b.z)))
+        })
+    };
+    let ok: Vec<bool> = ring.iter().map(|&p| stands(p)).collect();
+    let open = |a: Vec3, b: Vec3| !way_shut(rest, who, size, a, b) && on_ground(a, b);
     let k = ring.len();
-    let out: Vec<bool> = ring.iter().map(|&p| open(p, to)).collect();
-    (0..k).filter(|&i| open(from, ring[i])).all(|i| {
+    let out: Vec<bool> = (0..k).map(|i| ok[i] && open(ring[i], to)).collect();
+    (0..k).filter(|&i| ok[i] && open(from, ring[i])).all(|i| {
         [1, k - 1].iter().all(|&turn| {
             let mut at = i;
             for _ in 0..k {
@@ -280,7 +301,7 @@ fn way_in_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: V
                     return false;
                 }
                 let next = (at + turn) % k;
-                if !open(ring[at], ring[next]) {
+                if !ok[next] || !open(ring[at], ring[next]) {
                     return true;
                 }
                 at = next;
@@ -1863,9 +1884,10 @@ impl Spots {
                         };
                         // #7491: a walker just let go for its way in held shut is granted again from where it
                         // stands by the straight way alone, as before: it is not sent round a body again.
+                        let stands = |x: Vec3| g.stand(t.node, x).is_some();
                         let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match shut.contains(&a.who) {
                             true => way_shut(rest, a.who, *size, w, q),
-                            false => way_in_shut(rest, a.who, *size, w, q),
+                            false => way_in_shut(rest, a.who, *size, w, q, &stands),
                         };
                         match way_from {
                             Some(w) if flat(w, q) <= LANE => way_in(&rest_here, w),
