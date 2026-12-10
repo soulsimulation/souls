@@ -52,6 +52,7 @@
 .god-modal .gm-connect h3 { margin: 0 0 10px; font: 650 15.5px/1.25 system-ui, sans-serif; letter-spacing: -.01em; color: var(--fg); text-transform: none; }
 .gm-connect h3 { display: flex; align-items: center; gap: 8px; }
 .gm-connect-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gm-off); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gm-off) 20%, transparent); flex: none; }
+[data-connect="checking"] .gm-connect-dot { background: var(--gm-prog); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gm-prog) 20%, transparent); }
 .gm-connect-line { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 13px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--fg) 30%, transparent); background: color-mix(in srgb, var(--bg) 62%, transparent); }
 .gm-connect-line p { flex: 1; min-width: 0; margin: 0; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); overflow-wrap: anywhere; }
 .gm-connect-line a { color: var(--fg); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 40%, transparent); text-underline-offset: 3px; }
