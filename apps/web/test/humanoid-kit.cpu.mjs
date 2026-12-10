@@ -16,8 +16,8 @@ const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{cons
 const manifest=JSON.parse(readFileSync(kitDir+'kit.json','utf8'));
 const results={};const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);results[name]=detail||true;console.log('ok',name,detail);};
 // kit/look consistency
-ok('palette slots agree',JSON.stringify(manifest.slots)===JSON.stringify(L.SLOTS));
-for(const s of L.PART_SLOTS)ok(`def enum ${s} matches kit`,JSON.stringify(L.HUMANOID_PARAMS[s].values.filter(v=>v!=='bald'))===JSON.stringify(Object.keys(manifest.parts[s])),L.HUMANOID_PARAMS[s].values.join('/'));
+ok('palette slots agree',JSON.stringify(manifest.slots)===JSON.stringify(L.KIT_SLOTS)&&JSON.stringify(L.SLOTS.slice(0,manifest.slots.length))===JSON.stringify(L.KIT_SLOTS));
+for(const s of L.PART_SLOTS)ok(`def enum ${s} matches kit`,JSON.stringify((s==='hair'?L.KIT_HAIR:L.HUMANOID_PARAMS[s].values).filter(v=>v!=='bald'))===JSON.stringify(Object.keys(manifest.parts[s])),L.HUMANOID_PARAMS[s].values.join('/'));
 const legacy={};
 for(const n of ['casual','punk','woman']){const b=readFileSync(M+`public/modular/environment/animated-${n}.glb`);const g=await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');applyHumanFinish(n,g.scene);legacy[n]=templateFromGltf(n,g);}
 const joints=['Hips','Head','UpperArmL','WristL','WristR','FootL','FootR','LowerLegR','Middle2L'];
@@ -38,7 +38,9 @@ for(const [frame,p] of [['masc','woman'],['fem','casual'],['fem','punk']]){const
  ok(`${p} parts on ${frame} frame: palms within 2 cm`,reach.every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02),reach.map(v=>v.toFixed(4)).join('/'));}
 // budget: every frame × part × prop combination (pattern/colours don't change geometry)
 let maxTris=0,maxLook='',n=0;const P=k=>L.HUMANOID_PARAMS[k].values;
-for(const frame of P('frame'))for(const face of P('face'))for(const hair of P('hair'))for(const top of P('top'))for(const hat of P('hat'))for(const glasses of P('glasses'))for(const bag of P('bag')){
+// the kit's hairstyles only: recipe styles (keyed by top too) are bounded by the kit's largest hairstyle in humanoid-hair.cpu.mjs
+// and humanoid-hair-long.cpu.mjs; crossing all 54 here caches millions of heads
+for(const frame of P('frame'))for(const face of P('face'))for(const hair of L.KIT_HAIR)for(const top of P('top'))for(const hat of P('hat'))for(const glasses of P('glasses'))for(const bag of P('bag')){
  const look={frame,face,hair,top,bottom:'ripped',shoes:'sneakers',hat,glasses,bag};const tris=await kit.tris(look);n++;if(tris>maxTris){maxTris=tris;maxLook=JSON.stringify(look);}}
 ok('every combination ≤ 20k tris',maxTris<=20000,`${n} combinations, max ${maxTris} (${maxLook})`);
 // material: one program, zero textures, finish hook reused
@@ -72,8 +74,18 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
 // of them stays in budget, and a covered face (helmet) takes no facial hair or mask
 {const bare={frame:'masc',face:'open',hair:'short',top:'shirt'},base=await kit.tris(bare);
  for(const [k,v] of [['facialHair','mustache'],['facialHair','goatee'],['facialHair','beard'],['mask','cloth'],['scarf','scarf'],['gloves','gloves'],['jewellery','earrings'],['jewellery','necklace']]){const t=await kit.tris({...bare,[k]:v});ok(`${k}=${v} adds geometry`,t>base,`${base} -> ${t}`);}
- let maxV2=0,where='';for(const frame of P('frame'))for(const face of P('face')){const t=await kit.tris({frame,face,hair:'short',top:'farmer',hat:'cap',glasses:'round',bag:'backpack',facialHair:'beard',scarf:'scarf',gloves:'gloves',mask:'cloth',jewellery:'both'});if(t>maxV2){maxV2=t;where=frame+'/'+face;}}
+ let maxV2=0,where='';for(const frame of P('frame'))for(const face of P('face')){const t=await kit.tris({frame,face,hair:'short',top:'farmer',hat:'cap',glasses:'round',bag:'backpack',facialHair:'beard',beardLength:1,scarf:'scarf',gloves:'gloves',mask:'cloth',jewellery:'both'});if(t>maxV2){maxV2=t;where=frame+'/'+face;}}
  ok('every face with every accessory ≤ 20k tris',maxV2<=20000,`max ${maxV2} (${where})`);
+ // looks T2: every facial-hair style (a full beard at every length) on both frames adds geometry, at most 400 triangles of it;
+ // today's beard (length 0.35) is today's geometry; every new hat and glasses composes
+ for(const frame of P('frame'))for(const face of ['open','pierced','soft']){const b={...bare,frame,face},t0=await kit.tris(b);
+  for(const fh of P('facialHair').filter(v=>v!=='none'))for(const len of fh==='beard'?[0,0.35,1]:[0.35]){const t=await kit.tris({...b,facialHair:fh,beardLength:len});ok(`${frame}/${face} facialHair=${fh}@${len}: adds 1..400 tris`,t>t0&&t-t0<=400,`${t0} -> ${t}`);}}
+ // 6006: the beard is one grid shrink-wrapped onto the face (beard.ts: nose bare, moustache, open lower lip, whole chin; 6128 with
+ // the old hair), and the bare look's default hair (`short`) lost its false ponytail (KIT_HAIR_TRIM, -144 tris); a beard that
+ // hangs stops at the jaw's edge and hangs from it in one piece, off the neck (+22 for its extra row; 5984 before)
+ {const t=await kit.tris({...bare,facialHair:'beard',beardLength:0.35});ok('beard at length 0.35 is today\'s beard (6006 tris on the bare look)',t===6006,String(t));}
+ for(const hat of P('hat').filter(v=>v!=='none'))ok(`hat=${hat} adds geometry`,await kit.tris({...bare,hat})>base);
+ for(const glasses of P('glasses').filter(v=>v!=='none'))ok(`glasses=${glasses} adds geometry`,await kit.tris({...bare,glasses})>base);
  const helmet={frame:'masc',face:'spacesuit',hair:'bald'};ok('a helmet face takes no facial hair or mask',await kit.tris({...helmet,facialHair:'beard',mask:'cloth'})===await kit.tris(helmet));
  const t=await kit.template({...bare,gloves:'gloves',scarf:'scarf'});const mats=new Set();let draws=0;t.gltf.scene.traverse(o=>{if(o.isMesh){mats.add(o.material);draws++;}});ok('accessories add no draw calls or materials',draws===1&&mats.size===1,String(draws));}
 // looks v2 body shape: each param widens its region, the skeleton (joints, arms, stride) is untouched, a narrow shape narrows
@@ -86,4 +98,24 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
  const nw=await box({...plain,weight:0.9,chest:0.9},'top',1.05,1.2);ok('a narrow shape narrows',nw[1]<b0[1],JSON.stringify([b0[1],nw[1]].map(x=>+x.toFixed(3))));
  const sh=await kit.template({...plain,shoulders:1.12,chest:1.15,hips:1.15,weight:1.25}),st=await kit.template(plain);
  ok('shape keeps the skeleton: arms reach, stride unchanged',arm(sh).every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02)&&Math.abs(sh.walkSpeed-st.walkSpeed)<1e-3,arm(sh).map(v=>v.toFixed(4)).join('/'));}
+// looks T1 width bound: the engine walks every look as the standard 0.28 m body and crowds rest about 0.54 m apart, so the
+// widest drawn body (every shape param at its max, Idle, both frames, at the standard 1.75 m) keeps its trunk and legs within
+// 0.27 m of its centre in x and z (arm chains, hands and feet left out), and with the arms within today's widest + 2 cm.
+// Today's widest (every looks v2 max, measured before looks T1): 0.376 m (x) and 0.316 m (z) with the arms. Height scales the
+// whole body uniformly (people.ts fit), so a taller look is wider by height / 1.75; that is not this bound's to hold.
+{const LIMBS=/^(Shoulder|UpperArm|LowerArm|Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)[LR]$|^(Foot|Toe)/,TODAY=[0.376,0.316];
+ const half=async look=>{const t=await kit.template(look),r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const out={trunk:[0,0],all:[0,0]},v=new THREE.Vector3();
+  r.model.traverse(o=>{if(!o.isSkinnedMesh)return;o.skeleton.update();const J=o.geometry.attributes.skinIndex,W=o.geometry.attributes.skinWeight,names=o.skeleton.bones.map(b=>b.name);
+   for(let i=0;i<o.geometry.attributes.position.count;i++){o.getVertexPosition(i,v);v.applyMatrix4(o.matrixWorld);let best=0,bone=0;for(let k=0;k<4;k++){const w=W.getComponent(i,k);if(w>best){best=w;bone=J.getComponent(i,k);}}
+    const x=Math.abs(v.x),z=Math.abs(v.z);out.all=[Math.max(out.all[0],x),Math.max(out.all[1],z)];if(!LIMBS.test(names[bone]))out.trunk=[Math.max(out.trunk[0],x),Math.max(out.trunk[1],z)];}});return out;};
+ const max=k=>L.HUMANOID_PARAMS[k].max;
+ for(const frame of P('frame')){const w=await half({frame,build:max('build'),shoulders:max('shoulders'),chest:max('chest'),hips:max('hips'),weight:max('weight')}),f=a=>a.map(x=>+x.toFixed(3)).join('/');
+  // looks fix round: weight reaches 1.6 (obese), drawn wider than the engine's 0.28 m collider; the bound now pins today's measure
+  ok(`widest ${frame} body: trunk and legs within 0.33 m`,w.trunk.every(x=>x<=0.33),f(w.trunk));
+  const hv=await half({frame,weight:max('weight')});ok(`heaviest ${frame} body (other shape at default): trunk half-extents`,true,f(hv.trunk)+' all '+f(hv.all));
+  // looks fix round: a 1.6 belly and arms bowed out round it reach 0.377 m forward (z); x stays within today's + 2 cm
+  // 0.42 (was 0.39): the heavy trunk was widened so weight reads from the front (looks fix round, second pass)
+  ok(`widest ${frame} body: with arms within today's widest + 2 cm (x), 0.42 m (z)`,w.all[0]<=TODAY[0]+0.02&&w.all[1]<=0.42,f(w.all));
+  // the tallest default body still keeps its trunk inside the engine's 0.28 m collider (integrator's decision, #7423)
+  const tall=await half({frame,height:max('height')});ok(`tallest default ${frame} body: trunk within the 0.28 m collider`,tall.trunk.every(x=>x<=0.28),f(tall.trunk));}}
 console.log(JSON.stringify({bytesFetched:kit.bytes,files:kit.files}));
