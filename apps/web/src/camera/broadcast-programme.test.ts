@@ -214,3 +214,19 @@ test('stuck for 5 s rejects the choice', () => {
   assert.ok(isBeat(p.next(0, choice('soul:a', 'a'), null, 0, 4.9)));
   assert.deepEqual(p.next(1, choice('soul:a', 'a'), null, 0, 5), { why: 'stuck' });
 });
+
+test('the same Souls chosen under another name while their scene is on screen: its timetable goes on, the scene is not opened again (#6883)', () => {
+  // a conversation of three becomes their dance: before, the dance opened on the scene the member beat had just left
+  const p = new Programme(1), g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']);
+  const talk = film(p, choice('conversation:t', 'a', ['a', 'b', 'c']), g, 0, 20);
+  assert.deepEqual(talk.map((b) => b.kind), ['scene', 'member']);
+  const on = talk.at(-1)!, dance = choice('pair:dance:a:b', 'a', ['a', 'b', 'c']);
+  const b = p.next(20, dance, { ...g, age: 25 }, on.t, 0);
+  assert.ok(isBeat(b) && b.kind === 'member' && b.lead === on.lead, `${isBeat(b) ? `${b.kind} ${b.lead}` : b.why}: the member beat goes on`);
+  // under a new group id too (a group that formed again), and its next beat is the next member, not the scene
+  const later = film(p, dance, group('group:2', 5, ['a', 'b', 'c'], ['b', 'a', 'c']), 20.25, 15, on.t);
+  assert.ok(later.every((x) => x.kind === 'member'), later.map((x) => `${x.kind}:${x.lead}`).join());
+  // other Souls are another scene, opened as before
+  const other = p.next(40, choice('conversation:u', 'd', ['d', 'e']), group('group:3', 5, ['d', 'e']), 0, 0);
+  assert.ok(isBeat(other) && other.kind === 'scene' && other.lead === 'group:3');
+});
