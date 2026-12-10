@@ -1935,13 +1935,17 @@ pub fn turned_into_slots(
     }
 }
 
-/// The changes that set assembly `bay`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
+/// The changes that set `assembly`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
 /// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]), its
 /// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]) and what keeps each filled place filled
 /// ([`sim::structure::F_KEEPS`], [`Structure::keeps`], #5453), those the fields do not hold already; empty when all
-/// hold them, None when `bay` is no assembly.
-pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::effects::Change>> {
-    let (sets, held) = waits_change(tree, s, bay)?;
+/// hold them, None when `assembly` is not one.
+pub fn waits_set(
+    tree: &Tree,
+    s: &Structure,
+    assembly: Id,
+) -> Option<Vec<replica::effects::Change>> {
+    let (sets, held) = waits_change(tree, s, assembly)?;
     Some(
         sets.into_iter()
             .zip(held)
@@ -1951,17 +1955,17 @@ pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::eff
     )
 }
 
-/// The changes that set assembly `bay`'s [`sim::structure::F_WAITS`], [`sim::structure::F_BRACED`] and
+/// The changes that set `assembly`'s [`sim::structure::F_WAITS`], [`sim::structure::F_BRACED`] and
 /// [`sim::structure::F_KEEPS`] as `tree` has it, in that order, and whether each field holds it already; None when
-/// `bay` is no assembly.
+/// `assembly` is not one.
 fn waits_change(
     tree: &Tree,
     s: &Structure,
-    bay: Id,
+    assembly: Id,
 ) -> Option<(Vec<replica::effects::Change>, [bool; 3])> {
-    let th = tree.handle(bay)?;
+    let th = tree.handle(assembly)?;
     let braced = replica::encode::Value::Array(
-        s.braced(tree, bay)?
+        s.braced(tree, assembly)?
             .into_iter()
             .map(replica::encode::Value::Uint)
             .collect(),
@@ -1969,12 +1973,12 @@ fn waits_change(
     let to = [
         (
             sim::structure::F_WAITS,
-            Structure::waits_value(&s.waits(tree, bay)?),
+            Structure::waits_value(&s.waits(tree, assembly)?),
         ),
         (sim::structure::F_BRACED, braced),
         (
             sim::structure::F_KEEPS,
-            Structure::keeps_value(&s.keeps(tree, bay)?),
+            Structure::keeps_value(&s.keeps(tree, assembly)?),
         ),
     ];
     let fields = tree.node(th)?.fields();
@@ -1982,7 +1986,7 @@ fn waits_change(
     let sets = to
         .into_iter()
         .map(|(field, to)| replica::effects::Change::Set {
-            node: bay,
+            node: assembly,
             field,
             to,
             by: None,

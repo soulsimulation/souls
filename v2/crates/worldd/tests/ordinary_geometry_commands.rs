@@ -40,9 +40,11 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-// #5453 (#7792) moves every trace again: the lift or take from rest writes the load's origin (`F_ORIGIN`) in its part,
-// one field on the load; the physical checks are unchanged and pass. Before it: a9253aad (rack_upright), e1fb5271 (12ft), 1e8467e5 (6m),
-// 960a2957 (timber_bent), baa6b7a2 (take/put).
+// #5453 (#7792) moves every trace again; the physical checks are unchanged and pass. The four lifecycle traces move for
+// one field alone: the lift from rest writes the load's origin (`F_ORIGIN`) in its part. The take/put trace moves for
+// two: the take writes the origin, and the put into the site writes its `F_KEEPS` with its other facts. Each was checked
+// by turning each write off in turn: with neither, every trace is main's again. Before it: a9253aad (rack_upright),
+// e1fb5271 (12ft), 1e8467e5 (6m), 960a2957 (timber_bent), baa6b7a2 (take/put).
 const MAIN_TRACE_SHA: &str = "0c7c93184458fb16d0b82596df71278b8017f52cb4c59a8da99631ff02cf71a3";
 
 struct Entry {

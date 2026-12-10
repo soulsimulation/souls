@@ -229,8 +229,9 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 }
 
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
-/// unset (`replica::edit::claims::neutral`, and on the world's root `replica::sky::unset_on_world`), so such a field
-/// and its absence are the same state, and an assembly's facts (E209), which the world writes after each change.
+/// unset (`replica::edit::claims::neutral`, a part's origin laid back, and on the world's root
+/// `replica::sky::unset_on_world`), so such a field and its absence are the same state, and an assembly's facts (E209),
+/// which the world writes after each change.
 fn settled(tree: &Tree, id: Id) -> Option<Hash> {
     // The world's root is the node with no parent, as `inverse` takes it.
     let root = tree
@@ -243,8 +244,13 @@ fn settled(tree: &Tree, id: Id) -> Option<Hash> {
             || k == crate::structure::F_BRACED
             || k == crate::structure::F_KEEPS
     };
+    // A part's origin laid back (#5453: `[]`) reads as none: a part put back exactly where it lay is unchanged.
+    let no_origin = |k, v: &replica::encode::Value| {
+        k == crate::activity::carry::F_ORIGIN && *v == replica::encode::Value::Array(Vec::new())
+    };
     node_hash_without(tree, id, |k, v| {
         fact(k)
+            || no_origin(k, v)
             || replica::edit::claims::neutral(k).as_ref() == Some(v)
             || (root && replica::sky::unset_on_world(k).as_ref() == Some(v))
     })
