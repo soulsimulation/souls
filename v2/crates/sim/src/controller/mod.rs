@@ -2011,14 +2011,18 @@ impl Controller {
             }
         }
         self.bounded.extend(bound);
+        // Where it lands now: its own landing point when it has one (#7549: a crossing onto another floor), else the
+        // line's last point.
         for (id, q) in respot {
-            if let Some(e) = self
-                .bodies
-                .get_mut(&id)
-                .and_then(|s| s.track.as_mut())
-                .and_then(|t| t.line.last_mut())
-            {
-                *e = q;
+            if let Some(t) = self.bodies.get_mut(&id).and_then(|s| s.track.as_mut()) {
+                match t.arrive.as_mut() {
+                    Some(e) => *e = q,
+                    None => {
+                        if let Some(e) = t.line.last_mut() {
+                            *e = q;
+                        }
+                    }
+                }
             }
         }
         for (id, s) in self.bodies.iter_mut() {

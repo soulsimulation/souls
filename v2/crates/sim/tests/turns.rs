@@ -1380,3 +1380,141 @@ fn c7549_six_sent_up_one_ordinary_stair_at_once_all_arrive() {
         );
     }
 }
+
+/// #7549, review: the free-spot path. With no turns, a first walker comes in from the ground through the town's widest
+/// doorway (the hall's, wide as those of `a2_4`'s) and rests where the crossing landed it; a second, sent to the same
+/// point, asks to cross while the first is carried. A body stands where its crossing lands, and the doorway's end has
+/// room beside it, so it lands on a free spot along the end at once: `LANDING_ROOM` or more from the first, never held,
+/// never carried back. Its landing is a point of its own on the hall's floor (`Track::arrive`): on main no spot along
+/// such an end was offered, so it was held `LANDING_WAIT`, set down on the first and stepped out.
+#[test]
+fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
+    use sim::links::turns::narrow;
+    let (t0, _) = town();
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.door.is_some() && !narrow(l) && l.ends.iter().all(Option::is_some))
+        .max_by_key(|l| l.width)
+        .expect("a wide doorway")
+        .clone();
+    let ground = t0.ground;
+    let (out, inn) = {
+        let e: Vec<_> = l.ends.iter().flatten().collect();
+        if e[0].floor == ground {
+            (*e[0], *e[1])
+        } else {
+            (*e[1], *e[0])
+        }
+    };
+    let f0 = inn.floor;
+    let (first, second) = (id(1), id(2));
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let quiet = || {
+        let (mut t, _) = town();
+        t.turns = None;
+        t
+    };
+    // `by` µm square to an end's segment from its middle, to one side (`s`) or the other, in its floor's frame.
+    let off = |e: &sim::links::End, s: i64, by: i64| {
+        let (m, dx, dz) = (e.middle(), e.b.x - e.a.x, e.b.z - e.a.z);
+        let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+        Vec3::new(m.x - s * dz * by / len, m.y, m.z + s * dx * by / len)
+    };
+    // A point 1.5 m out from the doorway on the ground and one 2 m in; where the doorway takes the first walker from, and
+    // where it lands it, with nobody in the way.
+    let (a, foot, landing) = [(1i64, 1i64), (1, -1), (-1, 1), (-1, -1)]
+        .into_iter()
+        .find_map(|(so, si)| {
+            let mut t = quiet();
+            let mut c = Runner::new(TICK);
+            let place = |t: &Town, n: Id, p: Vec3| {
+                t.surfaces[&n]
+                    .place(
+                        first,
+                        Frame {
+                            node: n,
+                            slot: None,
+                        },
+                        p,
+                        Quat::IDENTITY,
+                    )
+                    .ok()
+            };
+            let w = place(&t, ground, off(&out, so, 1_500_000))?;
+            let goal = place(&t, f0, off(&inn, si, 2_000_000))?.pose.position;
+            let a = w.pose.position;
+            walk(&mut c, &mut t, w, SPEED, f0, goal).ok()?;
+            (0..2_000).find_map(|_| {
+                let at = c.controller.body(first).expect("the walker").pose.position;
+                c.tick(&mut t).ok()?;
+                (c.controller.carrying(first) == Some(l.id))
+                    .then(|| c.controller.lands_at(first).map(|p| (a, at, p)))
+                    .flatten()
+            })
+        })
+        .expect("the walker crosses the doorway");
+    let mut t = quiet();
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    let w = stand(&t, first, ground, a);
+    let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
+    ladder.add(first, first, SPEED, f0, landing.1, legs);
+    let room = sim::host::LANDING_ROOM;
+    let apart = |c: &Runner| {
+        let (p, q) = (
+            c.controller.body(first).expect("the first"),
+            c.controller.body(second).expect("the second"),
+        );
+        (sim::walk::node_of(p) == sim::walk::node_of(q))
+            .then(|| flat(p.pose.position, q.pose.position))
+    };
+    let (mut carried, mut asked, mut landed) = (0, None, None);
+    let (mut held, mut again, mut moved) = (false, false, 0i64);
+    for k in 0..4_000u32 {
+        if asked.is_none() && c.controller.carrying(first).is_some() {
+            carried += 1;
+            if carried == 10 {
+                let w = stand(&t, second, ground, foot);
+                let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
+                ladder.add(second, second, SPEED, f0, landing.1, legs);
+                asked = Some(k);
+            }
+        }
+        let was = asked.and(c.controller.carrying(second));
+        let before = landed
+            .and_then(|_| c.controller.body(second))
+            .map(|b| b.pose.position);
+        ladder
+            .step(&mut c, &mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        held |= asked.is_some() && c.controller.held(second);
+        let now = asked.and(c.controller.carrying(second));
+        if landed.is_some() && now.is_some() {
+            again = true;
+        }
+        if let (Some(p), Some(b)) = (before, c.controller.body(second)) {
+            moved = moved.max(flat(p, b.pose.position));
+        }
+        if was.is_some() && now.is_none() && landed.is_none() {
+            landed = Some((k, apart(&c)));
+        }
+        if landed.is_some_and(|(at, _)| k >= at + 60) {
+            break;
+        }
+    }
+    println!(
+        "#7549 wide doorway: the second asked at tick {asked:?}; landed at {:?} mm from the body at rest; held {held}; \
+         carried again {again}; its longest move a tick in the 3 s after landing {} mm",
+        landed.map(|(k, d)| (k, d.map(|d| d / 1000))),
+        moved / 1000
+    );
+    assert!(landed.is_some(), "the second crosses");
+    assert!(
+        landed.is_some_and(|(_, d)| d.is_some_and(|d| d >= room)),
+        "it lands {room} µm or more from the body at rest"
+    );
+    assert!(!held, "never held");
+    assert!(!again, "never carried back");
+}

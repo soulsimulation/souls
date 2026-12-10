@@ -152,6 +152,11 @@ pub trait Links {
     fn end_room(&self, _body: Id, _link: Id) -> Option<i64> {
         None
     }
+    /// `link`'s end on `node`, as its segment's two ends in that node's frame, if the world knows it (#7549: the spots
+    /// along the end a crossing that lands at a point of its own, `Track::arrive`, may land on instead).
+    fn end_on(&self, _link: Id, _node: Id) -> Option<(Vec3, Vec3)> {
+        None
+    }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
     fn stands(&self, _body: Id, _node: Id, _at: Vec3) -> bool {
         false
@@ -646,8 +651,13 @@ pub fn carry_past(
                         .find(|&q| landing_free(controller, landed, body, t.to, q))
                     {
                         Some(q) => {
-                            if let Some(e) = t.line.last_mut() {
-                                *e = q;
+                            match t.arrive.as_mut() {
+                                Some(e) => *e = q,
+                                None => {
+                                    if let Some(e) = t.line.last_mut() {
+                                        *e = q;
+                                    }
+                                }
                             }
                             true
                         }
@@ -731,12 +741,19 @@ fn landing_free(
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
 fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
-    let (Some(half), None, [.., from, last]) =
-        (links.end_room(body.id, link), track.arrive, &track.line[..])
-    else {
+    let Some(half) = links.end_room(body.id, link) else {
         return Vec::new();
     };
-    let (dx, dz) = (last.x - from.x, last.z - from.z);
+    // Where it lands, and the way along the end there: square to the track's last stretch, or, for a crossing that lands
+    // at a point of its own on another floor (#7549), along that floor's end of the link, in that floor's frame.
+    let (last, dx, dz) = match (track.arrive, &track.line[..]) {
+        (None, [.., from, last]) => (*last, -(last.z - from.z), last.x - from.x),
+        (Some(at), _) => match links.end_on(link, track.to) {
+            Some((a, b)) => (at, b.x - a.x, b.z - a.z),
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
     if len == 0 {
         return Vec::new();
@@ -745,7 +762,7 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<V
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
-        .map(|off| Vec3::new(last.x - dz * off / len, last.y, last.z + dx * off / len))
+        .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
         .filter(|&q| links.stands(body.id, track.to, q))
         .collect()
 }
