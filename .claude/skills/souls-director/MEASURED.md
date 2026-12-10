@@ -29,7 +29,8 @@ Paths (all overridable): checkout `SIM_CHECKOUT` (default: this repo), state `SI
 checkout loads that project, and is refused; harness output in `console.log`), load limit `SIM_LOAD_MAX`.
 
 ## Hard rules
-1. **Dev world first.** Casts default to a fresh local dev world built from a genesis template with fake natives.
+1. **Dev world first.** Casts default to a fresh local new-engine world (`tools/god-skill/dev-world.mjs`, which starts
+   `v2/tools/dev/run.sh`) built from a genesis template, with fake minds.
    Pass `--world <url>` (a real or forked world) **only when the user says so in this conversation**. Production worlds
    use the real owner approval flow, and seats onboard with the dev text (see Known limits).
 2. **One cast or playtest at a time per machine.** The scripts refuse while one of ours is live or any
@@ -46,8 +47,9 @@ checkout loads that project, and is refused; harness output in `console.log`), l
 
 ## Before starting: server root
 - **Server root** (`--server-root`, default: the checkout) must be a built Souls checkout containing
-  `tools/god-skill/dev-world.mjs`, `apps/web/dist/index.html` and `tools/world-launcher/soul/eden.mjs`; the scripts
-  refuse otherwise. Build with `pnpm install --frozen-lockfile && pnpm build`. Say which root you used.
+  `tools/god-skill/dev-world.mjs` (it starts the new engine through `v2/tools/dev/run.sh`), `apps/web/dist/index.html`
+  and `tools/world-launcher/soul/eden.mjs`; the scripts refuse otherwise. Build with
+  `pnpm install --frozen-lockfile && pnpm build`. Say which root you used.
 - **On the new engine** (0.135 P2): `node tools/playtest/playtest.mjs direct <cast> --engine v2 [--headless]` plays a
   cast of scripted-owner seats on a world of the cast's template served by `v2/tools/dev/run.sh`: each seat is paired,
   named and joined through the new client, reads its owner's messages with `pending` and closes them with `ack`, and the
@@ -161,4 +163,4 @@ Validate with `run.sh --dry-run <scenario>`; run with `run.sh <scenario> --serve
 - `quietSec` can cut a slow speaker short; raise it for long talks. Console lines you forward carry no hold guard,
   so a seat told something directly may act on it at once.
 - `--kill` skips the close: seat CLIs and the dev world may keep running (`end.sh --kill` lists processes naming the
-  run folder and the dev-world port) and no verdict is written until `verify.mjs <run>`.
+  run folder and the dev world's first port; run.sh takes four from it) and no verdict is written until `verify.mjs <run>`.

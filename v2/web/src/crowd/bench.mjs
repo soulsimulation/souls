@@ -60,6 +60,23 @@ async function vite(port) {
   throw new Error('vite did not start');
 }
 
+/** A CPU profile's heaviest functions, self and inclusive, in ms and share (from the old page-souls bench, #7806). */
+function topCosts(profile, n = 12) {
+  const nodes = new Map(profile.nodes.map((x) => [x.id, x])), parent = new Map();
+  for (const x of profile.nodes) for (const c of x.children ?? []) parent.set(c, x.id);
+  const key = (x) => { const f = x.callFrame, file = (f.url || '').replace(/^[a-z]+:\/\/[^/]+/i, '').split('/').pop().replace(/[?#].*$/, ''); return `${f.functionName || '(anonymous)'}${file ? ` ${file}:${f.lineNumber + 1}:${f.columnNumber + 1}` : ''}`; };
+  const self = new Map(), incl = new Map(); let total = 0;
+  profile.samples.forEach((id, i) => {
+    const dt = (profile.timeDeltas[i] ?? 0) / 1000; total += dt;
+    const leaf = nodes.get(id); if (!leaf) return;
+    self.set(key(leaf), (self.get(key(leaf)) ?? 0) + dt);
+    const seen = new Set(); for (let at = id; at != null; at = parent.get(at)) { const k = key(nodes.get(at)); if (k === '(root)' || seen.has(k)) continue; seen.add(k); incl.set(k, (incl.get(k) ?? 0) + dt); }
+  });
+  const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([fn, ms]) => ({ fn, ms: Math.round(ms), share: total ? +(ms / total).toFixed(3) : null }));
+  const idle = (self.get('(idle)') ?? 0);
+  return { totalMs: Math.round(total), busyShare: total ? +(1 - idle / total).toFixed(3) : null, self: top(self), inclusive: top(incl) };
+}
+
 async function arm({ browser, url, tier, VIEWPORTS, o, profileTo, topCosts }) {
   const ctx = await browser.newContext({ ...VIEWPORTS[tier] });
   try {
@@ -145,7 +162,6 @@ async function main() {
   }
   const { resolvePlaywright, browsersPath, launchArgs } = await imp('tools/playtest/lib/platform.mjs');
   const { VIEWPORTS } = await imp('tools/proof/clip-presets.mjs');
-  const { topCosts } = await imp('tools/test-harness/page-souls.mjs');
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('Playwright not found (PLAYTEST_PLAYWRIGHT_PKG names a package.json that depends on it)');

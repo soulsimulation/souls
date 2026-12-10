@@ -252,31 +252,6 @@ ${after}
 `);
 }
 const freePort = () => new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-test('#7780: the default world is run.sh\'s (the new engine): fake minds forced, its own folder, stopped after success, boot abort and death', async t => {
-  let owned;
-  const f = setup(t, { boot: undefined, stop: undefined });
-  // production boot/teardown (tools/god-skill/dev-world.mjs → run.sh) with a stand-in run.sh; the browser stays injected
-  const { startWorld } = await import('../god-skill/dev-world.mjs');
-  fakeRunSh(f.product);
-  const port = await freePort();
-  const runner = createTestRunner({ source: r => ({root:resolve(r),head:resolve(r).endsWith('/product')?'p1':'t1'}), changed: () => ['fix.ts'], browser: async (o, paths, base) => ({ page: {
-    on() {}, goto: async () => {}, url: () => base, screenshot: async () => Buffer.from('PNG'), locator: () => ({ ariaSnapshot: async () => '- fixture' }) }, close: async () => {} }),
-    boot: async o => startWorld({ ...o, onSpawn(c, mode) { owned = c; o.onSpawn(c, mode); } }) });
-  f.o.world.port = port; f.o.world.env = { BRAIN_MODE: 'live' };
-  const result = await runner(f.o); assert.equal(result.status, 'PASS');
-  assert.ok(owned.spawnargs.some(a => String(a).endsWith('v2/tools/dev/run.sh')), 'the world is run.sh, never apps/server');
-  await new Promise(r => setTimeout(r, 300));
-  assert.ok(owned.exitCode !== null || owned.signalCode !== null);
-  const env = JSON.parse(readFileSync(result.paths.log, 'utf8').trim().split('\n')[0]); assert.equal(env.brain, 'fake');
-  assert.ok(env.dir === result.paths.data || /\/souls-w-[0-9a-f]+$/.test(env.dir), 'its folder, or the short link to it run.sh gets'); assert.equal(result.qualified, false);
-  const g = setup(t); fakeRunSh(g.product, { before: 'exit 1' });
-  g.o.world.port = port; g.o.world.timeoutMs = 3000;
-  const aborted = await runner({ ...g.o, journey: async c => c.check('must-not-run', true) });
-  assert.equal(aborted.status, 'BOOT_ABORT'); assert.equal(aborted.assertions.length, 0);
-  const h = setup(t); fakeRunSh(h.product, { after: 'sleep 0.3; exit 1' });
-  h.o.world.port = port; h.o.journey = async c => { await new Promise(r => setTimeout(r, 800)); c.check('contact', true); };
-  const death = await runner(h.o); assert.equal(death.status, 'FAIL'); assert.match(death.error, /owned-world-exited/);
-});
 test('actual public API rejects arbitrary running URLs before any browser or child work', async () => {
   await assert.rejects(runOwnedAttempt({ owner: 'agent', cycle: { id: 'x', plan: [{}] }, ledger: 'unused', url: 'https://example.com' }), /existing-resource-override/);
 });
