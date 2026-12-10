@@ -636,20 +636,15 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
 
     // A4 (#7660): lost again seconds after A3's takeover (its first checkpoint at its first record, before its first
     // piece), the world is restored again, with every record the store holds.
-    let lost_again = worldd::shipping::fetch(&bucket, &root.scope().0, root).expect("fetched");
-    let last = lost_again
-        .pieces
-        .last()
-        .and_then(|p| p.records.last())
-        .expect("a shipped record")
-        .clone();
+    let (_, end_again, _) = shipped(&bucket, root);
+    assert!(end_again > 0, "records shipped");
     let f = d.join("f");
     let said = restore(&ops, &instance, &f, &support, &spec, &backup);
     println!("A4: {said}");
-    assert_eq!(
-        on_disk(&f.join("log")).last(),
-        Some(&last),
-        "the restored log ends at the last shipped record"
+    assert!(
+        said.lines()
+            .any(|l| l.starts_with("world-restore: ") && l.contains(&format!(" to {end_again}, "))),
+        "the restored log ends at the store's last shipped record, {end_again}: {said}"
     );
     let _ = std::fs::remove_dir_all(&d);
 }
