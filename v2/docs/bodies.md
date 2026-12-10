@@ -100,8 +100,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    bodies the world is carrying land: it stands with the room a walk answered done keeps
    (#5711). The entry is a `souls:step-aside` with the walker as both field 1 and field 3. Field 48 is the queue spot the world assigns
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
-   its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
-   (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
+   anyone waits for it or is inside it: a walker near it that sees three bodies within 1.5 m of its end marks itself
+   waiting (field 41), a body carried across it holds it too (#6719: its line is one track whatever its width), and
+   the link shows field 42 until none waits and none is inside. Grants are fair, at any link
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
    Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
    is within two rooms of them: the

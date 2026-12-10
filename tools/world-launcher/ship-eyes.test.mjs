@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTEXT, description, judge, latestFor, parseDescription, safeDetail, sameRun, waitFor } from './deploy/ship/handover.mjs';
+import { failDetail, measuredWords, verdictLine } from './deploy/ship/measured.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EYES = join(HERE, 'deploy/ship/eyes.mjs'), HANDOVER = join(HERE, 'deploy/ship/handover.mjs');
@@ -85,8 +86,8 @@ function fakeGh(statuses, runInfo, after = null, { delayReads = 0 } = {}) {
   if (after) writeFileSync(join(t, 'after.json'), JSON.stringify([after, ...statuses]));
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\ncase "$*" in *"-X POST"*) echo "$*" >> ${t}/posts.log;; *"/statuses?"*) if [ -e ${t}/after.json ] && grep -q ' ready ' ${t}/posts.log 2>/dev/null && [ "$(echo x >> ${t}/reads; wc -l < ${t}/reads)" -gt ${delayReads} ]; then cat ${t}/after.json; else cat ${t}/statuses.json; fi;; *"/actions/runs/"*) cat ${t}/run.json;; *) exit 1;; esac\n`);
   chmodSync(join(bin, 'gh'), 0o755);
-  const run = (args, env = {}) => spawnSync(process.execPath, [EYES, ...args, '--cli', join(t, 'god'), '--out', join(t, 'out'), '--repo', 'o/r', '--poll-s', '0.1'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env }, encoding: 'utf8', timeout: 60_000 });
-  return { t, run, posts: () => (existsSync(join(t, 'posts.log')) ? readFileSync(join(t, 'posts.log'), 'utf8') : '') };
+  const run = (args, env = {}) => spawnSync(process.execPath, [EYES, ...args, '--cli', join(t, 'god'), '--out', join(t, 'out'), '--repo', 'o/r', '--poll-s', '0.1'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EYES_HEALTHZ: JSON.stringify({ build: `we-${SHA.slice(0, 12)}` }), GITHUB_STEP_SUMMARY: join(t, 'summary.md'), ...env }, encoding: 'utf8', timeout: 60_000 });
+  return { t, run, summary: () => (existsSync(join(t, 'summary.md')) ? readFileSync(join(t, 'summary.md'), 'utf8') : ''), posts: () => (existsSync(join(t, 'posts.log')) ? readFileSync(join(t, 'posts.log'), 'utf8') : '') };
 }
 
 test('eyes refuses a short sha, a missing god folder, and a run that ships another sha; it posts nothing then', () => {
@@ -132,6 +133,7 @@ process.exit(Number(process.env.FAKE_PROBE_RC || 0));`);
   writeFileSync(join(d, 'ship', 'poster-count.py'), '');
   return { EYES_DEPLOY_DIR: d, tools: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') };
 }
+const LIVE = 'we-0123456789ab', CANDIDATE = `we-${SHA.slice(0, 12)}`;
 const WAITING = st(CONTEXT.ship, 'pending', 'run=77.1 mode=ship waiting-for-eyes'), RUN = { head_sha: SHA, path: '.github/workflows/release.yml', status: 'in_progress', run_attempt: 1 };
 const posted = (f) => f.posts().split('\n').filter(Boolean).map((l) => l.match(/state=(\w+) -f context=(\S+) -f description=(.*?) --silent/).slice(1).join(' '));
 
@@ -229,7 +231,7 @@ test('eyes --checks-only: the walks, poster and stall with their verdicts; no ru
   let r = spawnSync(process.execPath, [EYES, '--checks-only', '--gpu', 'software'], { encoding: 'utf8' });
   assert.equal(r.status, 2); assert.match(r.stderr, /--gpu takes hardware/);
   const f = fakeGh([], {}), d = fakeDeploy(f.t);
-  const go = (out, env = {}) => spawnSync(process.execPath, [EYES, '--checks-only', '--out', join(f.t, out)], { env: { ...process.env, PATH: `${join(f.t, 'bin')}:${process.env.PATH}`, EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, ...env }, encoding: 'utf8', timeout: 60_000 });
+  const go = (out, env = {}) => spawnSync(process.execPath, [EYES, '--checks-only', '--out', join(f.t, out)], { env: { ...process.env, PATH: `${join(f.t, 'bin')}:${process.env.PATH}`, EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, EYES_HEALTHZ: JSON.stringify({ build: LIVE }), GITHUB_STEP_SUMMARY: join(f.t, 'summary.md'), ...env }, encoding: 'utf8', timeout: 60_000 });
   r = go('out');
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /PASS: walks, poster and stall/);
   assert.deepEqual(d.tools().trim().split('\n'), ['walk.mjs', 'walk.mjs', 'checks walks', 'poster.mjs', 'checks poster', 'stall.mjs', 'checks stall']);
@@ -237,4 +239,34 @@ test('eyes --checks-only: the walks, poster and stall with their verdicts; no ru
   assert.equal(JSON.parse(readFileSync(join(f.t, 'out/eyes-result.json'), 'utf8')).status, 'pass');
   r = go('out2', { FAKE_FAIL_CHECK: 'poster' });
   assert.equal(r.status, 1); assert.match(r.stdout, /FAIL: poster-verdict/); assert.equal(f.posts(), '');
+});
+
+test('#7655: a verdict names the build it measured: the candidate, or the live one and not the candidate, or an unread one', () => {
+  assert.equal(measuredWords(CANDIDATE, CANDIDATE), `the candidate ${CANDIDATE}`);
+  assert.equal(measuredWords(LIVE, CANDIDATE), `live ${LIVE}, not the candidate ${CANDIDATE}`);
+  assert.equal(measuredWords(null, CANDIDATE), `an unread build (the candidate is ${CANDIDATE})`);
+  assert.equal(measuredWords('not a build', CANDIDATE), `an unread build (the candidate is ${CANDIDATE})`);
+  assert.equal(measuredWords(LIVE), `live ${LIVE}`, 'checks only: no candidate');
+  assert.equal(measuredWords(null), 'an unread live build');
+  assert.equal(verdictLine('stall-verdict', 1, LIVE, CANDIDATE), `stall-verdict: FAILED (exit 1) on live ${LIVE}, not the candidate ${CANDIDATE}`);
+  assert.equal(verdictLine('walks-verdict', 0, CANDIDATE, CANDIDATE), `walks-verdict: ok on the candidate ${CANDIDATE}`);
+  // the public detail: the build first when it is not the candidate, so the cut at 100 characters keeps it
+  assert.equal(failDetail(['stall-verdict'], CANDIDATE, CANDIDATE), 'stall-verdict');
+  const d = description('77.1', 'fail', { detail: failDetail(['probe(lost=1)', 'walks-verdict', 'poster-verdict', 'stall-verdict'], LIVE, CANDIDATE) });
+  assert.match(d, new RegExp(`^run=77\\.1 fail: live ${LIVE}, not the candidate ${CANDIDATE}: probe`));
+});
+
+test('#7655: a dry run (no-switch) measures the live build: its failing check, posted detail and summary say live, not the candidate', () => {
+  const dry = st(CONTEXT.ship, 'pending', 'run=77.1 mode=no-switch waiting-for-eyes');
+  const f = fakeGh([dry], RUN, st(CONTEXT.ship, 'success', 'run=77.1 released')), d = fakeDeploy(f.t);
+  const r = f.run(['--sha', SHA], { EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, EYES_HEALTHZ: JSON.stringify({ build: LIVE }), FAKE_FAIL_CHECK: 'stall' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(d.tools().split('\n')[0], `probe ${LIVE}`, 'the probe expects the live build');
+  assert.match(r.stdout, new RegExp(`stall-verdict: FAILED \\(exit 1\\) on live ${LIVE}, not the candidate ${CANDIDATE}`));
+  assert.match(r.stdout, new RegExp(`walks-verdict: ok on live ${LIVE}, not the candidate`));
+  assert.equal(posted(f)[1], `failure release/eyes run=77.1 fail: live ${LIVE}, not the candidate ${CANDIDATE}: stall-verdict`);
+  const result = JSON.parse(readFileSync(join(f.t, 'out/eyes-result.json'), 'utf8'));
+  assert.deepEqual([result.served, result.candidate, result.status], [LIVE, CANDIDATE, 'fail']);
+  assert.match(f.summary(), new RegExp(`^Eyes: FAIL on live ${LIVE}, not the candidate ${CANDIDATE} \\(dry run: nothing was activated\\)`));
+  assert.match(f.summary(), new RegExp(`- stall-verdict: FAILED \\(exit 1\\) on live ${LIVE}, not the candidate`));
 });

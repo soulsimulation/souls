@@ -267,6 +267,8 @@ test('affected paths: a page-only change runs the client and rust legs; the page
   assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client']);
   assert.deepEqual(names(['v2/web/src/hatch/hatch.browser.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
   assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-client']);
+  // #7672: the entries runner builds and its tests run on the rust leg; the kinds leg runs the rest of tools/entry.
+  for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.rust.test(f) && names([f]).includes('v2-rust') && names([f]).includes('kinds'), f);
 });
 test('affected paths: a Rust, workspace or v2 tools change runs every v2 leg and nothing else', () => {
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/Cargo.lock', 'v2/Cargo.toml', 'v2/clippy.toml', 'v2/rust-toolchain.toml', 'v2/tools/ci.sh', 'v2/tools/ops/stores.json', 'v2/newdir/x.rs'])

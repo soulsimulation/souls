@@ -15,7 +15,7 @@ async function setup(t:any){const dir=mkdtempSync(join(tmpdir(),'body-look-')),p
 const put=(w:any,s:any,look:unknown)=>accept(w.f.host,w.req(s,'body',{look},'PUT')) as Promise<Response>;
 test('LOOK: edit over today\'s look, seeded random, preset, refusals, schema, other owner untouched, replay',async t=>{
  const w=await setup(t),[a,b]=w.ss,ent=(s:any)=>w.f.host.engine.world.entities[s.row.entity_id];
- const g=await (await w.req(a,'body')).json();if(g.lookDef===undefined){t.skip('needs the L10 routes/engine patches (tools/humanoid/patches)');return;}assert.equal(g.look,null);assert.equal(g.lookDef,'core/humanoid@2');assert.deepEqual(g.lookChoices.hat,['none','cap','beanie','sunhat']);
+ const g=await (await w.req(a,'body')).json();if(g.lookDef===undefined){t.skip('needs the L10 routes/engine patches (tools/humanoid/patches)');return;}assert.equal(g.look,null);assert.equal(g.lookDef,'core/humanoid@2');assert.deepEqual(g.lookChoices.hat,['none','cap','beanie','sunhat','bucket','bandana','headband','helmet','brim','headwrap']);
  // an edit starts from today's look (the legacy preset of this id) and keeps the other parts
  const r1=await put(w,a,{hat:'cap',top1:'#356477'});assert.equal(r1.status,200,await r1.clone().text());const b1=(await r1.json()).body;
  const today=resolveLook({preset:legacyPreset(a.row.entity_id)});

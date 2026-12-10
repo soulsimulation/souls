@@ -122,10 +122,14 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
 tests_worldd_nightly() {
-  local names
+  local attrs names
+  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
+  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
+  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
   names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
     sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ -n $names ]] || { echo "v2: no nightly tests found in edit_served" >&2; return 1; }
+  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
+    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
   step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
 }
@@ -258,6 +262,12 @@ tests_facts() {
 }
 
 small_node() {
+# The entries runner (tools/entry/v2, its own workspace over v2's crates; #7672): it builds, and its tests run with none
+# skipped. A crate change that breaks it fails here; the kinds leg, which has no Rust, only skips them.
+step entry-v2 bash -c 'set -o pipefail
+  cargo build --release --manifest-path ../tools/entry/v2/Cargo.toml --target-dir target --locked --quiet &&
+  node --test --test-reporter=tap ../tools/entry/v2-runner.test.mjs | tee target/entry-v2.tap &&
+  if grep -E "^# skipped [1-9]" target/entry-v2.tap; then echo "v2: an entry-v2 runner test skipped" >&2; exit 1; fi'
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
