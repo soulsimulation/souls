@@ -526,7 +526,8 @@ jobs:
     if: needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
     # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.
