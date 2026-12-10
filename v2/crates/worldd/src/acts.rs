@@ -4607,6 +4607,15 @@ impl Acts {
             .collect()
     }
 
+    /// Runs that began to wait on a way out of a standing place since the last call (#7472), each with its intent and
+    /// the reason, `way-out-blocked` and its words.
+    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, String)> {
+        std::mem::take(&mut self.forms.waits)
+            .into_iter()
+            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.detail)))
+            .collect()
+    }
+
     /// Runs that ended since the last call: each one's intent, its ending's name and, for [`BLOCKED`], what blocked
     /// its walk, or for a step the world refused, the refusal's words (a move out of reach: how far, what reach).
     pub fn ended(&mut self) -> Vec<(Id, String, Option<String>)> {
