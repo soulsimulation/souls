@@ -38,7 +38,9 @@ for(const [frame,p] of [['masc','woman'],['fem','casual'],['fem','punk']]){const
  ok(`${p} parts on ${frame} frame: palms within 2 cm`,reach.every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02),reach.map(v=>v.toFixed(4)).join('/'));}
 // budget: every frame × part × prop combination (pattern/colours don't change geometry)
 let maxTris=0,maxLook='',n=0;const P=k=>L.HUMANOID_PARAMS[k].values;
-for(const frame of P('frame'))for(const face of P('face'))for(const hair of P('hair'))for(const top of P('top'))for(const hat of P('hat'))for(const glasses of P('glasses'))for(const bag of P('bag')){
+// the kit's hairstyles only: recipe styles (keyed by top too) are bounded by the kit's largest hairstyle in humanoid-hair.cpu.mjs
+// and humanoid-hair-long.cpu.mjs; crossing all 54 here caches millions of heads
+for(const frame of P('frame'))for(const face of P('face'))for(const hair of L.KIT_HAIR)for(const top of P('top'))for(const hat of P('hat'))for(const glasses of P('glasses'))for(const bag of P('bag')){
  const look={frame,face,hair,top,bottom:'ripped',shoes:'sneakers',hat,glasses,bag};const tris=await kit.tris(look);n++;if(tris>maxTris){maxTris=tris;maxLook=JSON.stringify(look);}}
 ok('every combination ≤ 20k tris',maxTris<=20000,`${n} combinations, max ${maxTris} (${maxLook})`);
 // material: one program, zero textures, finish hook reused
