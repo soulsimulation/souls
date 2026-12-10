@@ -763,8 +763,8 @@ pub struct Runner {
     pub granted: BTreeMap<Id, Vec3>,
     /// The walks granted an overflow point round a crowded target, until they end (A2-5).
     pub overflow: BTreeSet<Id>,
-    /// The actual planner's route metrics, bound to the body and its current order (C29).
-    route_metrics: BTreeMap<Id, (Id, crate::walk::town::RouteMetrics)>,
+    /// The actual planner's route metrics and legs, bound to the body and its current order (C29; the legs: #7352).
+    route_metrics: BTreeMap<Id, (Id, crate::walk::town::RouteMetrics, Vec<Leg>)>,
     /// The last tick's refusals, each of one body (the tick went on for the others), in the order they came; each
     /// refused body's run ended by the first one's name.
     pub refused: Vec<(Id, Refusal)>,
@@ -1492,11 +1492,21 @@ impl Runner {
     /// Metrics from the existing plan for this exact active order. A late plan or a previous run never supplies a
     /// new act's deadline; no route or geometry search is performed by this accessor.
     pub fn route_metrics(&self, body: Id, order: Id) -> Option<crate::walk::town::RouteMetrics> {
-        let (current, metrics) = self.route_metrics.get(&body)?;
+        self.plan_of(body, order).map(|(metrics, _)| metrics)
+    }
+
+    /// #7352: the legs of that same plan, as the planner gave them (each in the frame of the node the body stands on
+    /// when it walks it): the way a walk's expected time is measured along. Bound as [`Runner::route_metrics`] is.
+    pub fn route_legs(&self, body: Id, order: Id) -> Option<&[Leg]> {
+        self.plan_of(body, order).map(|(_, legs)| legs)
+    }
+
+    fn plan_of(&self, body: Id, order: Id) -> Option<(crate::walk::town::RouteMetrics, &[Leg])> {
+        let (current, metrics, legs) = self.route_metrics.get(&body)?;
         (*current == order
             && self.asks.get(&body).is_some_and(|(_, o)| *o == order)
             && self.running(body))
-        .then_some(*metrics)
+        .then_some((*metrics, legs.as_slice()))
     }
 
     /// Whether `body` stands on the standing spot it was granted: its walk there arrived, and it still holds it.
@@ -2012,7 +2022,8 @@ impl Runner {
                 // The planner's answer to the last tick's ask, for this order; else asked again.
                 match planned.places.get(&who) {
                     Some((o, Ok((p, legs, metrics)))) if *o == order => {
-                        self.route_metrics.insert(who, (order, *metrics));
+                        self.route_metrics
+                            .insert(who, (order, *metrics, legs.to_vec()));
                         self.granted.insert(who, p.at);
                         if p.overflow {
                             self.overflow.insert(who);
@@ -2040,7 +2051,8 @@ impl Runner {
             match town.spot(who, &target) {
                 Some(Ok(p)) => match town.plan_with_metrics(&body, p.node, p.at) {
                     Ok((legs, metrics)) => {
-                        self.route_metrics.insert(who, (order, metrics));
+                        self.route_metrics
+                            .insert(who, (order, metrics, legs.clone()));
                         self.granted.insert(who, p.at);
                         if p.overflow {
                             self.overflow.insert(who);

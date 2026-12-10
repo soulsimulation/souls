@@ -1007,6 +1007,7 @@ fn a_gateway_walk_is_watched_against_its_legs_end_not_its_granted_place() {
         id,
         Id::new(Scope([0xc9; 16]), 2).unwrap(),
         crate::bodies::WALK,
+        None,
     );
     let mut corners = BTreeSet::new();
     for t in 0..2_000i64 {
@@ -1019,7 +1020,7 @@ fn a_gateway_walk_is_watched_against_its_legs_end_not_its_granted_place() {
         }
         let c = b.town.view().corner(&me, leg_end).unwrap();
         corners.insert(c);
-        let (_, stalled) = walk.step(&mut b, t * 50_000);
+        let (_, stalled) = walk.step(&mut b, t * 50_000, &Pace::default());
         assert!(!stalled, "found stalled at tick {t}, at {p:?}");
         // On 70 mm toward its corner.
         let d =

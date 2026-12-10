@@ -1501,6 +1501,8 @@ struct Clock {
     moving: Vec<(Id, Asked)>,
     /// Gateway walks with route deadlines and the shared C21 stall watch (C29).
     walks: BTreeMap<Id, acts::Walk>,
+    /// #7352: the crowd's pace, measured from the walks' own moves: a walk's expected time counts it.
+    pace: acts::Pace,
     /// Each follow activity running (0.135 G2): its follower and the `souls:follow` order kept for it, by intent.
     follows: BTreeMap<Id, (Id, Id)>,
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
@@ -5688,8 +5690,10 @@ impl Clock {
         let wind = std::mem::take(&mut b.wind_log);
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
+        let mut steps = Vec::new();
         for (id, walk) in &mut self.walks {
-            let (planned, blocked) = walk.step(b, now);
+            let (planned, blocked) = walk.step(b, now, &self.pace);
+            steps.extend(walk.measure(b, now));
             if let Some(p) = planned {
                 deadlines.push((*id, p.due, Some(p.expected)));
             }
@@ -5733,6 +5737,7 @@ impl Clock {
                 .collect();
             self.write_own(made, "a still body stepped aside");
         }
+        self.pace.add(steps, now);
         for (id, due, expected) in deadlines {
             self.run_started(id, due, expected, now);
         }
@@ -9027,6 +9032,7 @@ pub fn start<S: Storage + 'static>(
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
+        pace: acts::Pace::default(),
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
         follow_walks: crate::follow_walks::Walks::default(),
