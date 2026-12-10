@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul crossing a stair or ramp waits at its foot while another Soul is being carried to the same landing, instead of being set down on top of it.
+A Soul crossing a stair, ramp or doorway onto a spot where another Soul stands is no longer set down on top of it: it lands beside it, or steps off within seconds.
