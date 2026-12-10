@@ -596,6 +596,11 @@ impl Pairing {
                 retire_asked: false,
             });
         }
+        // #7620: an imported Soul with no look of its own shows the one it was brought over with
+        let looks = store.imported_looks(account).map_err(|_| "store")?;
+        for row in rows.iter_mut().filter(|row| row.look.is_none()) {
+            row.look = looks.get(&row.soul).cloned();
+        }
         rows.sort_by(|a, b| a.soul.cmp(&b.soul));
         Ok(rows)
     }

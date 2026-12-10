@@ -3690,6 +3690,108 @@ fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
     assert_eq!(keep("Ada").0, 400, "a retired Soul keeps none");
 }
 
+#[test]
+fn t7620_an_imported_soul_is_listed_with_the_look_it_was_brought_over_with() {
+    // The owner's Souls came over from today's engine; their looks are kept by the import, not by any world until
+    // their agent joins, so My Souls showed their initials
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let look = json!({"hair": "mohawk", "hair1": "#2f6fd0"});
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT); CREATE TABLE legacy_looks_v1(soul TEXT PRIMARY KEY, reason TEXT NOT NULL, body TEXT NOT NULL);").unwrap();
+        for (n, body) in [
+            (
+                "d1",
+                Some(
+                    json!({"family": "humanoid", "model": "humanoid2-0123456789abcdef", "params": look}),
+                ),
+            ),
+            (
+                "d2",
+                Some(json!({"family": "floater", "model": "verdelis"})),
+            ),
+            ("d3", None),
+        ] {
+            let soul = format!("{}:0", n.repeat(16));
+            db.execute(
+                "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+                params![soul],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+                params![soul, ada],
+            )
+            .unwrap();
+            if let Some(body) = body {
+                db.execute(
+                    "INSERT INTO legacy_looks_v1 VALUES(?1,'custom-humanoid',?2)",
+                    params![soul, body.to_string()],
+                )
+                .unwrap();
+            }
+        }
+    }
+    let app = App {
+        store: crate::accounts::store::Store::open(&accounts).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let (status, _, text, _) = route::route(
+        &app,
+        "POST",
+        "/v1/account/souls",
+        None,
+        json!({"test_person": "Ada"}).to_string().as_bytes(),
+        None,
+    )
+    .expect("a pairing path");
+    assert_eq!(status, 200);
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let look_of = |n: &str| {
+        listed["souls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["soul"] == json!(format!("soul-{}-0", n.repeat(16))))
+            .expect("listed")["look"]
+            .clone()
+    };
+    assert_eq!(look_of("d1"), look, "a humanoid look, its params");
+    assert_eq!(look_of("d2"), Value::Null, "not a humanoid look: none");
+    assert_eq!(
+        look_of("d3"),
+        Value::Null,
+        "brought over with no body: none"
+    );
+    // once paired, the look it was brought over with still shows
+    let grant = format!("soul-{}-0", "d1".repeat(16));
+    let p = app.pairing.as_ref().unwrap();
+    p.register(&grant, &ada).unwrap();
+    let row = p.mine_with_imports(&app.store, &ada).unwrap();
+    let row = row.iter().find(|m| m.soul == grant).unwrap();
+    assert_eq!(
+        row.look
+            .as_deref()
+            .map(|t| serde_json::from_str::<Value>(t).unwrap()),
+        Some(look)
+    );
+}
+
 /// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
 /// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
 /// files, and the stand-in.
