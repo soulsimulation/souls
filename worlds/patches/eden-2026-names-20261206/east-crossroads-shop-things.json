@@ -1,0 +1,15 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the petrol station shop's counter and display table by what a customer would call them. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 2,
+  "with_uses": 2,
+  "bytes": 78
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6275","kind":"eden:workbench","at":[274,2.15,-10.878],"node":"shop-counter","title":"counter","aliases":["till","checkout","shop-counter"],"uses":["pay for fuel","buy snacks"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6278","kind":"eden:round_table","at":[272.605,2.15,-9.95],"node":"shop-display","title":"display table","aliases":["display","shop-display"],"uses":["look at the goods"],"merge":true}
+ ]
+}

@@ -31,7 +31,8 @@ import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 import type { GroupActivity, GroupIn } from './planner/subject-group.ts';
-import { Carried, OwnSpace, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject, type Own } from './rides.ts';
+import { ShownClock } from './shown-clock.ts';
+import { Carried, OwnSpace, RidePlaces, rideSight, rideSpeed, rideSubject, type Own } from './rides.ts';
 import { ViewRoses } from './space-map/rose.ts';
 import { rotate } from './space-map/inputs.ts';
 import type { Box, Pose as Placed } from './world-facts.ts';
@@ -208,8 +209,8 @@ export class NewFollow {
   /** What of the ride a look at the subject may pass through in the drawn scene: all of it, or at rest the rider's place. */
   private through: Own[] = [];
   private rideOf = ''; private readonly rideOff: Vec3 = [0, 0, 0];
-  private readonly carried = new Carried(); private readonly clock = new RideClock();
-  /** This frame's step on the world's clock (rides.ts RideClock). */
+  private readonly carried = new Carried(); private readonly clock = new ShownClock();
+  /** This frame's step on the world's clock as the page plays it (`ShownClock`). */
   private played = 0;
   private id = '';
   /** The scene's sun (the light that casts shadows), looked for once a second: toward it, a unit vector. */
@@ -333,7 +334,7 @@ export class NewFollow {
     };
   }
 
-  /** The ride clock's step for this frame: once a frame, before `subject` (rides.ts RideClock). */
+  /** The camera's step for this frame, on the shown world's clock: once a frame, before `subject`. */
   advance(f: PlanFrame): void { this.played = this.clock.step(f.tick * f.dt, f.step); }
 
   /** C21 fix round: a cut Broadcast showed `ago` seconds before this frame (its one cut clock): the planner's own cuts
@@ -346,8 +347,8 @@ export class NewFollow {
   /** The planner's answer for this frame from the camera at `eye`, looking at `look`; nothing is set on the page. */
   plan(f: PlanFrame, input: SubjectIn, eye: Vec3, look: Vec3): Pose {
     this.roots = f.roots;
-    // on a ride the camera's time is the world's as the page plays it: it moves, and stands, as the ride is drawn to
-    const step = input.kind === 'ride' ? this.played : f.step;
+    // the camera's time is the world's as the page plays it: it moves, and stands, as the subject is drawn to (#7588)
+    const step = this.played;
     this.t += step; this.live = true;
     this.id = f.id;
     const t0 = performance.now();

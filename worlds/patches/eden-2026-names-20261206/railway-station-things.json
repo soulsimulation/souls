@@ -1,0 +1,18 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the Railway Station train: its steam engine and its four carriages, told apart by their place in the train. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 5,
+  "with_uses": 0,
+  "bytes": 124
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9100","kind":"eden:locomotive","at":[160,0,-49],"node":"railway-locomotive","title":"steam engine","aliases":["engine","train","railway-locomotive"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9101","kind":"eden:rail_wagon","at":[151.5,0,-49],"node":"railway-carriage-1","title":"front carriage","aliases":["coach","railway-carriage-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9102","kind":"eden:rail_wagon","at":[146.9,0,-49],"node":"railway-carriage-2","title":"front middle carriage","aliases":["coach","railway-carriage-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9103","kind":"eden:rail_wagon","at":[142.3,0,-49],"node":"railway-carriage-3","title":"rear middle carriage","aliases":["coach","railway-carriage-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9104","kind":"eden:rail_wagon","at":[137.7,0,-49],"node":"railway-carriage-4","title":"rear carriage","aliases":["coach","last carriage","railway-carriage-4"],"merge":true}
+ ]
+}
