@@ -6892,18 +6892,20 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
-    stand_crew_env(tag, souls, bay_at, entries, build, &[], false)
+    stand_crew_env(tag, souls, bay_at, entries, build, &[], [None; 2])
 }
 
-/// The one preset of the Small class a world offers when its crew is small ([`stand_crew_env`]): a body of a Small
-/// class's radius and a standard height, so it reaches a frame's grips as a standard body does.
+/// The presets a world offers when its crew wears one ([`stand_crew_env`]): a body of the Small class's radius, and one
+/// of the Large class's, each of a standard height, so it reaches a frame's grips as a standard body does.
 const SMALL: &str = "small";
+const LARGE: &str = "large";
 
-/// The Soul of `hand`, standing, puts on the world's Small body ([`SMALL`]), asked again while its last change is stale.
-fn wear_small(hand: &mut Hand) {
+/// The Soul of `hand`, standing, puts on the world's body `preset` ([`SMALL`], [`LARGE`]), asked again while its last
+/// change is stale.
+fn wear_preset(hand: &mut Hand, preset: &str) {
     let words = BTreeMap::from([(
         worldd::words::WORDS,
-        Value::Bytes(SMALL.as_bytes().to_vec()),
+        Value::Bytes(preset.as_bytes().to_vec()),
     )]);
     let worn = (0..10)
         .map(|_| {
@@ -6916,12 +6918,12 @@ fn wear_small(hand: &mut Hand) {
         })
         .find(|got| got.reason != "body-change-stale")
         .unwrap();
-    assert_eq!(worn.kind, 1, "SETUP: in a small body: {worn:?}");
+    assert_eq!(worn.kind, 1, "SETUP: in a {preset} body: {worn:?}");
 }
 
-/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). With `small`, the crew's two put
-/// on a body of the Small class ([`SMALL`]) at the frame's edges, before the crew is made (#7221): a walker stops at
-/// its own class's cut, inside the standard body's cut a put judges, so such a crew can take a part short.
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). Each of the crew's two named in
+/// `worn` puts on that preset ([`SMALL`], [`LARGE`]) at the frame's edges, before the crew is made (#7221, #7566): a
+/// walker stops at its own class's cut, and a put judges each carrier by its own class's cut too.
 fn stand_crew_env(
     tag: &str,
     souls: u64,
@@ -6929,19 +6931,20 @@ fn stand_crew_env(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
     envs: &[(&str, &str)],
-    small: bool,
+    worn: [Option<&str>; 2],
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
-    if small {
-        // A catalogue of the one preset (the world prepares its class's ground at its start).
+    if worn.iter().any(Option::is_some) {
+        // A catalogue of the presets (the world prepares each class's ground at its start).
         std::fs::write(
             w.dir.join("bodies.json"),
             format!(
-                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
-                "53".repeat(32)
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}},{{"preset":"{LARGE}","hash":"{}","size":"large","height":1750,"hover":0}}]}}"#,
+                "53".repeat(32),
+                "54".repeat(32)
             ),
         )
         .unwrap();
@@ -7047,6 +7050,12 @@ fn stand_crew_env(
     );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    // A large body is put on where it was made, on open ground: beside the stand it would not fit.
+    for (hand, preset) in hands.iter_mut().zip(worn) {
+        if preset == Some(LARGE) {
+            wear_preset(hand, LARGE);
+        }
+    }
     let (fa, (front, back)) = match other {
         Some((load, f, b)) => (load, (f, b)),
         None => (fa, frame_ends(where_is(&w, fa).2)),
@@ -7055,8 +7064,10 @@ fn stand_crew_env(
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
     assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
-    for hand in hands.iter_mut().take(2).filter(|_| small) {
-        wear_small(hand);
+    for (hand, preset) in hands.iter_mut().zip(worn) {
+        if let Some(preset) = preset.filter(|p| *p != LARGE) {
+            wear_preset(hand, preset);
+        }
     }
     let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
     let got = hands[0].act(

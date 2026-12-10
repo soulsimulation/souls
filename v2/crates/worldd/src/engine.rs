@@ -2616,11 +2616,11 @@ impl Engine {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
                             Some((lies, bodies.build(b)?))
                         },
-                        clear: &|t, a, b| {
+                        clear: &|t, a, b, r| {
                             seated
                                 .get_or_init(|| fixed_seated(t, loads, ground).ok())
                                 .as_ref()
-                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
+                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b, r))
                         },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
@@ -4531,7 +4531,13 @@ impl Engine {
             && s.setting_in()
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            s.due(tr, &self.activities, &mut self.mint, now);
+            // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
+            let radius = |b: Id| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+                    .radius_mm()
+            };
+            s.due(tr, &self.activities, &mut self.mint, now, &radius);
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
