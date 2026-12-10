@@ -4,16 +4,17 @@
 // point behind the mouth (azimuth `phi` around the head, elevation `e`), hitting the face's skin and standing off it by the
 // hair's thickness. Its rows follow the face's own landmarks, found on the face part by rays: the nose's tip, the mouth line
 // (a third of the way from the nose to the chin) and the chin. A column's hair runs from the style's top edge (the moustache
-// under the nose; on a full beard the cheek line rising from the mouth corner to the sideburn) down to its bottom (the upper
-// neck under the chin for a beard); the lower lip's row is left open, so the mouth reads. A longer beard hangs below the chin:
-// the rows under the chin drop, forward and a little outward, keeping a broad rounded bottom. One piece, kit format, rigid to
-// the head bone, palette slot `beard`.
+// under the nose; on a full beard the cheek line rising from the mouth corner to the sideburn) down to its bottom, never lower
+// than the jaw line (hair down the front of the neck read as a neckbeard); the lower lip's row is left open, so the mouth
+// reads. A short beard wraps under the jaw. A longer one stops at the jaw's edge and hangs from it in one piece: its outline
+// carries on from the jaw's corners to a rounded bottom, standing forward of the neck, and closes back to the throat (seen
+// from the side a wedge, not a sleeve round the neck). One piece, kit format, rigid to the head bone, palette slot `beard`.
 import * as THREE from 'three';
 import {SLOTS} from './look.ts';
 import {farthestHit, hairGeometry} from './hair.ts';
 import type {HeadFit} from './props.ts';
 
-const BEARD_SLOT = SLOTS.indexOf('beard'), HAIR_ROLE = 6, ROUGH = 0.8, NECK_E = -1.15, JAW_PHI = 0.9;
+const BEARD_SLOT = SLOTS.indexOf('beard'), HAIR_ROLE = 6, ROUGH = 0.8, NECK_E = -1.15, JAW_PHI = 0.9, FLOOR_UNDER = 0.012;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 
@@ -73,36 +74,69 @@ export function faceMarks(face: THREE.BufferGeometry, fit: HeadFit): FaceMarks {
 export type GridStyle = {
   phiMax: number; phiMin?: number; cols: number;
   top: (a: number) => number; bottom: (a: number) => number | 'neck';
-  hole?: number; thick: number; taper?: number; drop?: number; dropFade?: number; under?: number;
+  hole?: number; thick: number; taper?: number; drop?: number; under?: number;
 };
 /** The rows: knots top, mouth top, mouth bottom, chin, neck, with this many rows between each pair. */
-const SEGMENTS = [3, 1, 3, 3];
+const SEGMENTS = [3, 1, 3, 3], HANG_FRONT = 3, HANG_BACK = 1, HANG_MIN = 0.015;
+
+/** The lowest a column's hair goes on the skin (looks fix: hair down the front of the neck read as a neckbeard): just under
+ *  the chin in the middle, rising along the jaw line to its corners and on towards the ear. A long beard still hangs below it. */
+function jawFloor(m: FaceMarks, a: number, phiMax: number): number {
+  const mid = m.chinY - FLOOR_UNDER, corner = m.jaw.y - FLOOR_UNDER;
+  return a <= JAW_PHI ? lerp(mid, corner, smooth(a / JAW_PHI)) : lerp(corner, corner + 0.02, smooth((a - JAW_PHI) / Math.max(0.05, phiMax - JAW_PHI)));
+}
+
+/** A hanging beard's row `j` under the chin, in one column: the front runs from the column's point on the jaw line (`from`)
+ *  down to the bottom edge, fuller at the top and drawn in below, standing forward of the neck; the back runs from that edge
+ *  up to the throat (`throat`), so seen from the side the beard is a wedge off the neck, not a sleeve round it, and seen from
+ *  the front its outline carries on from the jaw's corners to a rounded bottom instead of stepping in under the chin. */
+/** The height of the jaw's edge in a column: the chin's bottom in the middle, rising to the jaw's corners, then the floor. */
+function jawEdgeY(m: FaceMarks, a: number, phiMax: number): number {
+  const c = Math.min(1, a / JAW_PHI), u = Math.sin(c * Math.PI / 2);
+  return lerp(lerp(m.chinY, m.jaw.y, u * u) + 0.004, jawFloor(m, a, phiMax), smooth((a - JAW_PHI) / Math.max(0.05, phiMax - JAW_PHI)));
+}
+
+function hangPoint(m: FaceMarks, s: GridStyle, a: number, from: THREE.Vector3, throat: THREE.Vector3, j: number, len: number): THREE.Vector3 {
+  if (j === 0) return from;
+  const c = Math.min(1, a / JAW_PHI), past = smooth((a - JAW_PHI) / Math.max(0.05, s.phiMax - JAW_PHI));
+  // how far this column hangs: all of it at the chin, a little over half at the jaw's corners, none by the ears
+  const g = (a <= JAW_PHI ? 1 - 0.42 * smooth(c) : 0.58) * (1 - past);
+  const pinch = lerp(1, 0.78, Math.min(1, len / 0.06));
+  // the bottom edge: below, drawn in a little, and forward of where it hangs from (the middle most), so it stands off the neck
+  const bottom = new THREE.Vector3(from.x * lerp(1, pinch, g), from.y - len * g, from.z + 0.3 * len * g * (1 - 0.4 * c));
+  if (j <= HANG_FRONT) {
+    const t = j / HANG_FRONT, p = new THREE.Vector3(lerp(from.x, bottom.x, t * t), lerp(from.y, bottom.y, t), lerp(from.z, bottom.z, t));
+    p.z += 0.12 * len * g * Math.sin(Math.PI * t); // a slight belly down the front
+    return p;
+  }
+  const t = (j - HANG_FRONT) / HANG_BACK;
+  return new THREE.Vector3(lerp(bottom.x, throat.x, t), lerp(bottom.y, throat.y, t * (2 - t)), lerp(bottom.z, throat.z, t));
+}
 
 export function gridHair(m: FaceMarks, s: GridStyle, headBone: number): THREE.BufferGeometry | null {
   const hole = s.hole ?? 0, start = s.phiMin ?? 0, side: number[] = start === 0 && hole > 0 ? [0, hole / 2, hole] : [start];
   const from = side[side.length - 1]; for (let i = 1; i <= s.cols; i++) side.push(from + (s.phiMax - from) * i / s.cols);
   const cols = [...side.slice(side[0] === 0 ? 1 : 0).map(p => -p).reverse(), ...side];
   const mouthTop = m.mouthY + 0.0015, mouthBot = m.mouthY - 0.009;
-  const rows = SEGMENTS.reduce((n, k) => n + k, 0) + 1, len = s.drop ?? 0, fade = s.dropFade ?? s.phiMax;
+  // a beard that hangs gets more rows under the chin: three down its front to the bottom edge, one back up to the throat
+  // under HANG_MIN of hang a beard is boxed: it wraps under the jaw instead (a hang that short reads as a ragged hem)
+  const len = (s.drop ?? 0) >= HANG_MIN ? s.drop! : 0, segs = len > 0 ? [...SEGMENTS.slice(0, 3), HANG_FRONT + HANG_BACK] : SEGMENTS;
+  const rows = segs.reduce((n, k) => n + k, 0) + 1;
   const pos: number[] = [], seg: number[] = [];
   for (const phi of cols) {
-    const a = Math.abs(phi), eTop = m.elevationAt(phi, s.top(a)), b = s.bottom(a), eChin = m.elevationAt(phi, m.chinY), eNeck = lerp(eChin, NECK_E, s.under ?? 1);
+    const a = Math.abs(phi), eTop = m.elevationAt(phi, s.top(a)), b = s.bottom(a), eChin = m.elevationAt(phi, m.chinY);
+    const eNeck = Math.max(lerp(eChin, NECK_E, s.under ?? 1), m.elevationAt(phi, jawFloor(m, a, s.phiMax)));
     const eBot = b === 'neck' ? eNeck : m.elevationAt(phi, b);
-    const knots = [eTop, m.elevationAt(phi, mouthTop), m.elevationAt(phi, mouthBot), eChin, eNeck].map(e => Math.min(eTop, Math.max(eBot, e)));
+    // a hanging beard's face rows stop at the jaw's edge (the hang carries on from there); otherwise they wrap under the chin
+    const eEdge = len > 0 ? Math.max(eNeck, m.elevationAt(phi, jawEdgeY(m, a, s.phiMax))) : eChin;
+    const knots = [eTop, m.elevationAt(phi, mouthTop), m.elevationAt(phi, mouthBot), eEdge, eNeck].map(e => Math.min(eTop, Math.max(eBot, e)));
     for (let k = 1; k < knots.length; k++) knots[k] = Math.min(knots[k], knots[k - 1]);
-    const w = len * (1 - 0.9 * smooth((a - fade * 0.4) / (fade * 0.6))), grow = Math.min(1, w / 0.03) * (1 - smooth((a - JAW_PHI) / Math.max(0.05, s.phiMax - JAW_PHI)));
-    // where a long beard hangs from: the jaw line from the chin out to the jaw's corners (broad), not the narrow ring under the chin
-    const u = Math.sin(Math.min(1, a / JAW_PHI) * Math.PI / 2), hang = new THREE.Vector3(Math.sign(phi) * u * (m.jaw.x + s.thick), lerp(m.chinY, m.jaw.y, u * u), lerp(m.chinZ, m.jaw.z, u * u));
-    for (let k = 0; k < SEGMENTS.length; k++) for (let j = k ? 1 : 0; j <= SEGMENTS[k]; j++) {
-      const e = lerp(knots[k], knots[k + 1], j / SEGMENTS[k]), {p, d} = m.hit(phi, e);
-      let t = s.thick * (e >= eTop - 1e-6 ? s.taper ?? 0.45 : e <= eBot + 1e-6 ? 0.6 : 1);
-      const hj = k === 3 ? j : k === 2 && j === SEGMENTS[2] ? 0 : -1; // the chin row and the rows under it
-      if (hj >= 0 && w > 0) { // under the chin the hair hangs: down, forward and outward, most in the middle, least at the ears
-        const h = [0.15, 0.75, 1, 0.3][hj], fwd = [0.2, 0.3, 0.18, 0][hj], wide = [1.06, 1.1, 0.88, 1][hj], g = Math.min(1, w / 0.08);
-        if (hj < 3) p.lerp(hang, grow);
-        p.y -= w * h; p.z += w * fwd; p.x *= 1 + (wide - 1) * g; t *= 1 + 0.5 * Math.min(1, w / 0.05);
-      }
-      p.addScaledVector(d, t); pos.push(p.x, p.y, p.z); seg.push(k);
+    const standOff = (e: number) => { const {p, d} = m.hit(phi, e); return p.addScaledVector(d, s.thick * (e >= eTop - 1e-6 ? s.taper ?? 0.45 : e <= eBot + 1e-6 ? 0.6 : 1)); };
+    for (let k = 0; k < segs.length; k++) for (let j = k ? 1 : 0; j <= segs[k]; j++) {
+      let p: THREE.Vector3;
+      if (k === 3 && len > 0) p = hangPoint(m, s, a, standOff(knots[3]), standOff(knots[4]), j, len);
+      else p = standOff(lerp(knots[k], knots[k + 1], j / segs[k]));
+      pos.push(p.x, p.y, p.z); seg.push(k);
     }
   }
   const idx: number[] = [], P = (i: number) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
@@ -131,7 +165,7 @@ export function facialHairGrid(kind: string, face: THREE.BufferGeometry, fit: He
     case 'beard': case 'stubble': { const corner = X(0.026), l = Math.max(0, Math.min(1, length));
       const thick = kind === 'stubble' ? 0.0026 : l <= 0.35 ? lerp(0.0055, 0.008, l / 0.35) : 0.008 + (l - 0.35) / 0.65 * 0.006;
       s = {phiMax: BEARD, cols: 7, hole: X(0.02), top: a => cheek(a, corner, BEARD), bottom: () => 'neck', thick, taper: kind === 'stubble' ? 1 : 0.45,
-        drop: kind === 'stubble' ? 0 : 0.006 + 0.17 * Math.pow(l, 1.5), under: kind === 'stubble' ? 0.6 : 1}; break; }
+        drop: kind === 'stubble' ? 0 : 0.006 + 0.15 * Math.pow(l, 1.5), under: kind === 'stubble' ? 0.6 : 1}; break; }
     case 'mustache': { const c = X(0.022), e = X(0.034);
       s = {phiMax: e, cols: 3, hole: X(0.02), top: a => droop(a, c, e, mT, mouth + 0.006), bottom: a => droop(a, c, e, mouth + 0.0015, mouth - 0.012), thick: 0.006, taper: 0.7}; break; }
     case 'handlebar': { const e = X(0.03);

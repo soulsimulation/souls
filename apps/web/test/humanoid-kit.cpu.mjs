@@ -80,9 +80,10 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
  // today's beard (length 0.35) is today's geometry; every new hat and glasses composes
  for(const frame of P('frame'))for(const face of ['open','pierced','soft']){const b={...bare,frame,face},t0=await kit.tris(b);
   for(const fh of P('facialHair').filter(v=>v!=='none'))for(const len of fh==='beard'?[0,0.35,1]:[0.35]){const t=await kit.tris({...b,facialHair:fh,beardLength:len});ok(`${frame}/${face} facialHair=${fh}@${len}: adds 1..400 tris`,t>t0&&t-t0<=400,`${t0} -> ${t}`);}}
- // 5984: the beard is one grid shrink-wrapped onto the face (beard.ts: nose bare, moustache, open lower lip, whole chin; 6128 with
- // the old hair), and the bare look's default hair (`short`) lost its false ponytail (KIT_HAIR_TRIM, -144 tris)
- {const t=await kit.tris({...bare,facialHair:'beard',beardLength:0.35});ok('beard at length 0.35 is today\'s beard (5984 tris on the bare look)',t===5984,String(t));}
+ // 6006: the beard is one grid shrink-wrapped onto the face (beard.ts: nose bare, moustache, open lower lip, whole chin; 6128 with
+ // the old hair), and the bare look's default hair (`short`) lost its false ponytail (KIT_HAIR_TRIM, -144 tris); a beard that
+ // hangs stops at the jaw's edge and hangs from it in one piece, off the neck (+22 for its extra row; 5984 before)
+ {const t=await kit.tris({...bare,facialHair:'beard',beardLength:0.35});ok('beard at length 0.35 is today\'s beard (6006 tris on the bare look)',t===6006,String(t));}
  for(const hat of P('hat').filter(v=>v!=='none'))ok(`hat=${hat} adds geometry`,await kit.tris({...bare,hat})>base);
  for(const glasses of P('glasses').filter(v=>v!=='none'))ok(`glasses=${glasses} adds geometry`,await kit.tris({...bare,glasses})>base);
  const helmet={frame:'masc',face:'spacesuit',hair:'bald'};ok('a helmet face takes no facial hair or mask',await kit.tris({...helmet,facialHair:'beard',mask:'cloth'})===await kit.tris(helmet));
