@@ -126,6 +126,10 @@ pub trait Geometry {
     fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
         None
     }
+    /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
+    fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
+        None
+    }
 }
 
 /// The world's side of a crossing: the track a body is carried along across `link` at `speed`, or `None` while it
@@ -379,6 +383,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
+    }
+
+    fn apart(&self, other: Id) -> Option<i64> {
+        self.count();
+        self.geometry.apart(self.body, other)
     }
 
     fn set_timer(&mut self, after: Micros, name: Name) -> Id {
@@ -1116,6 +1125,11 @@ impl Geometry for Here<'_> {
         }
     }
 
+    fn apart(&self, body: Id, other: Id) -> Option<i64> {
+        let (a, b) = (self.controller.build(body)?, self.controller.build(other)?);
+        Some(a.size.apart_mm(b.size) * 1000)
+    }
+
     fn read(&self, node: Id) -> Option<Seen> {
         let Some((b, carrying)) = self.controller.seen(node) else {
             return self.town.read_link(node);
@@ -1351,7 +1365,13 @@ fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(
+    controller: &Controller,
+    body: Id,
+    node: Id,
+    p: [i64; 2],
+    radius: i64,
+) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
@@ -1360,9 +1380,11 @@ fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius:
             continue;
         }
         if let Some(b) = controller.body(id) {
+            // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
+            // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
             out.push(Near {
                 id: b.id,
-                position: b.pose.position,
+                position: near_point(controller, b),
                 velocity: b.linear,
             });
         }

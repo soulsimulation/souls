@@ -332,7 +332,7 @@ impl Engine {
             up,
             r: if up { spec.height } else { 0 },
             by: (a.id, a.soul),
-            reach: slots.shared_reach(&[lifter, footer]),
+            reach: slots.reach_of(lifter).min(slots.reach_of(footer)),
             carry: None,
             walking: false,
             settling: false,

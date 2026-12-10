@@ -597,6 +597,7 @@ impl Pairing {
             "pair_request_worlds_v1",
             "pair_request_formers_v1",
             "pair_request_names_v1",
+            "pair_request_looks_v1",
             "pair_answered_v1",
         ] {
             db.execute(
@@ -1052,6 +1053,10 @@ impl Pairing {
         // The asked-for name is best-effort: the approval is committed, and its daemon posts the name again.
         if let Err(e) = self.note_name(&code, &grant) {
             eprintln!("directoryd: degraded: pair-name {e}");
+        }
+        // #7561: so is the asked-for look; the Soul is born with its seeded look without it.
+        if let Err(e) = self.note_look(&code, &grant) {
+            eprintln!("directoryd: degraded: pair-look {e}");
         }
         Ok(grant)
     }

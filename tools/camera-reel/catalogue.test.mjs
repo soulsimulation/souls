@@ -1,5 +1,5 @@
 // The camera reel's catalogue (camera tranche, C01) checked against itself, the world templates and the command forms
-// of the Soul client (v2/client/src/cli/souls.mjs, listed in FORMS): node --test tools/camera-reel/catalogue.test.mjs.
+// of the Soul client (soul's src/cli/souls.mjs, listed in FORMS): node --test tools/camera-reel/catalogue.test.mjs.
 // It starts no world.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

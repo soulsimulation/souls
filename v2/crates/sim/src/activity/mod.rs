@@ -1838,6 +1838,23 @@ impl Activities {
         activity: Id,
         load: Id,
         why: &'static str,
+        what: (Option<Id>, Option<[i64; 2]>),
+        in_way: &BTreeSet<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let rule = replica::edit::BURIES;
+        self.set_down_waiting_for(tree, activity, load, (rule, why), what, in_way, by)
+    }
+
+    /// [`Activities::set_down_waiting`] for the safety rule `rule` (field 3), the one its landing was refused by
+    /// (#7353: `edit.would-cut-off`, the bodies `in_way` those it would cut off).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_waiting_for(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        load: Id,
+        (rule, why): (&'static str, &'static str),
         (leaver, aside): (Option<Id>, Option<[i64; 2]>),
         in_way: &BTreeSet<Id>,
         by: (Micros, Actor, Cause),
@@ -1849,7 +1866,7 @@ impl Activities {
         let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
-            (3, Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
+            (3, Value::Bytes(rule.as_bytes().to_vec())),
             (4, Value::Text(name(why))),
             (
                 5,

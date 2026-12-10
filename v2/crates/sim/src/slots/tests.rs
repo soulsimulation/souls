@@ -89,6 +89,8 @@ struct World {
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
     sealed: Vec<[i64; 4]>,
+    /// The floor serves every body class, not the standard one alone (#7469: a large body rising).
+    every_class: bool,
 }
 
 const FLOOR: i64 = 5_000_000;
@@ -165,6 +167,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         served: false,
         water: Vec::new(),
         sealed: Vec::new(),
+        every_class: false,
     }
 }
 
@@ -881,6 +884,16 @@ fn rises_from_clearance_chair(footprint: bool) {
         footprint,
         "steps off along a way out, else stands at once"
     );
+    if !footprint {
+        // #6185: stood at once, it takes no step, and is among the near where it stands, not where #6995 marked it
+        // held: a rise beside it keeps its landing room from it there (Eden's cafe: 145 mm from a body so stood).
+        let p = w.c.body(b).unwrap().pose;
+        assert_eq!(
+            w.c.near().body(b),
+            Some((p.frame.node, [p.position.x, p.position.z])),
+            "a body stood at once is among the near where it stands"
+        );
+    }
     let p = stepped_off(&mut w, b, contact);
     assert!(
         matches!(p.support, Support::Surface { .. }),
@@ -994,79 +1007,6 @@ fn a_seat_above_the_bodys_own_standing_reach_is_refused_and_nothing_changes() {
     }
 }
 
-/// #7427: a look's height is admitted as the body's build, so its standing reach follows it. A 1.50 m look is refused a
-/// place 1.80 m up that the standard body takes; a 2.00 m look reaches 2.30 m.
-#[test]
-fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
-    let sit = mv("souls:sit");
-    let short = skills::wear::look_build(br#"{"hair":"bob","height":1.5}"#);
-    let tall = skills::wear::look_build(br#"{"height":2.0}"#);
-    assert_eq!((short.height_mm, tall.height_mm), (1_500, 2_000));
-    let sit_at = |height: i64, build: Option<replica::kinds::sizes::Build>| {
-        let mut w = world(Place { height, ..chair() });
-        let b = w.bodies[0];
-        if let Some(build) = build {
-            w.slots.admit(b, build);
-        }
-        w.flat = true;
-        w.sit(&[0], &sit).remove(0).1
-    };
-    assert!(sit_at(1_800_000, None).is_ok(), "the standard body");
-    let e = sit_at(1_800_000, Some(short)).expect_err("out of the short look's reach");
-    assert_eq!(e.name, "place-out-of-reach");
-    assert!(
-        e.detail
-            .contains(&format!("standing reach {} µm", standing_reach(short))),
-        "{e}"
-    );
-    assert!(standing_reach(tall) >= 2_300_000);
-    assert!(
-        sit_at(2_300_000, Some(tall)).is_ok(),
-        "the tall look at 2.30 m"
-    );
-    assert_eq!(
-        sit_at(2_300_000, None)
-            .expect_err("above the standard reach")
-            .name,
-        "place-out-of-reach"
-    );
-}
-
-/// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
-/// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
-/// crew shares is the least of its members', and a retired body's build is forgotten.
-#[test]
-fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
-    let sit = mv("souls:sit");
-    let short = replica::kinds::sizes::Build {
-        size: replica::kinds::sizes::Size::Small,
-        height_mm: 600,
-        hover_mm: 0,
-    };
-    let reach = standing_reach(short);
-    assert_eq!(reach, STANDARD_REACH * 600 / 1_750);
-    for (height, seated) in [(reach, true), (reach + 1, false), (1_000_000, false)] {
-        let mut w = world(Place { height, ..chair() });
-        let b = w.bodies[0];
-        w.slots.admit(b, short);
-        w.flat = true;
-        let r = w.sit(&[0], &sit).remove(0).1;
-        match seated {
-            true => assert!(r.is_ok(), "at its reach: {r:?}"),
-            false => assert_eq!(r.expect_err("refused").name, "place-out-of-reach"),
-        }
-    }
-    let mut w = world(chair());
-    let (a, b) = (w.bodies[0], w.bodies[1]);
-    w.slots.admit(b, short);
-    assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
-    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
-    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
-    assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
-    w.slots.forget_build(b);
-    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
-}
-
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
 /// seated body (a boat moored the other way round, the floor cut back under a seat).
 fn floor_only(x0: i32, z0: i32, x1: i32, z1: i32) -> Surface {
@@ -1090,6 +1030,7 @@ struct Wet<'a> {
     floors: &'a BTreeMap<Id, Surface>,
     water: &'a [[i64; 4]],
     sealed: &'a [[i64; 4]],
+    every_class: bool,
 }
 
 fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
@@ -1100,6 +1041,9 @@ fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
 
 impl crate::mover::Floors for Wet<'_> {
     fn for_build(&self, b: replica::kinds::sizes::Build) -> Option<&BTreeMap<Id, Surface>> {
+        if self.every_class {
+            return Some(self.floors);
+        }
         self.floors.for_build(b)
     }
 
@@ -1127,6 +1071,7 @@ fn run_near(w: &mut World, until: i64) -> Handed {
                     floors: &w.floors,
                     water: &w.water,
                     sealed: &w.sealed,
+                    every_class: w.every_class,
                 },
                 &t,
             )
@@ -1595,6 +1540,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &water,
         sealed: &[],
+        every_class: false,
     };
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
@@ -1619,6 +1565,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &[],
         sealed: &[],
+        every_class: false,
     };
     let r = w
         .slots
@@ -2198,6 +2145,86 @@ fn a_rise_keeps_the_classes_distance_from_a_body_standing_near_the_stand_point()
     );
 }
 
+/// #7469: a large body seated, a crowd standing round the chair, every point of the floor within reach of it nearer
+/// some body than the classes' distance apart ([`Size::apart_mm`], and than two standard bodies' 560 mm), none within
+/// [`crate::controller::LANDING_ROOM`] of the stand point: the rise is not refused `off-surface` (the Soul kept seated
+/// for good, as a large one was in the crowd gate's indoors scene), it lands on the floor clear of every body by
+/// LANDING_ROOM, the slot is let go, and its legs are free for a walk.
+#[test]
+fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
+    let chair = chair();
+    let point = Vec3::new(0, chair.height, 0);
+    // The world's first body stands 2 m out, clear of the crowd; the large one takes the chair.
+    let mut w = world_with(chair, point, -5_000, 2_000_000);
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let large = replica::kinds::sizes::Build {
+        size: Size::Large,
+        height_mm: 1_750,
+        hover_mm: 0,
+    };
+    let b = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(b, frame, Vec3::new(-100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add_built(family(), placed, large).expect("added");
+    w.slots.admit(b, large);
+    w.bodies.push(b);
+    w.every_class = true;
+    assert!(w.sit(&[2], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
+    // A grid 600 mm apart, its squares centred on the stand point (0, 300 mm): no point lies more than 424 mm from a
+    // body, and the stand point is past LANDING_ROOM from each.
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
+    let mut crowd: Vec<Id> = w.bodies[..2].to_vec();
+    let fixed: Vec<Vec3> = crowd
+        .iter()
+        .map(|o| w.c.body(*o).unwrap().pose.position)
+        .collect();
+    for i in -7..=6i64 {
+        for j in -6..=7i64 {
+            let at = Vec3::new(300_000 + 600_000 * i, stand.y, 600_000 * j);
+            if fixed.iter().any(|q| {
+                let (dx, dz) = (at.x - q.x, at.z - q.z);
+                dx * dx + dz * dz < 300_000 * 300_000
+            }) {
+                continue;
+            }
+            let other = w.mint.mint().expect("id");
+            let placed = w.floors[&fixture(1)]
+                .place(other, frame, at, Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+            crowd.push(other);
+        }
+    }
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
+    let p = landing(&mut w, b);
+    run_near(&mut w, i64::MAX);
+    let me = w.c.body(b).unwrap();
+    assert_ne!(
+        me.pose.support,
+        Support::Slot,
+        "out of its slot, on the floor"
+    );
+    assert_eq!(w.slots.holder(w.chair), None, "let go");
+    assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
+    for o in crowd {
+        let q = w.c.body(o).unwrap().pose.position;
+        let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
+        assert!(
+            d >= crate::controller::LANDING_ROOM,
+            "lands {d} µm from {}",
+            show(o)
+        );
+    }
+}
+
 /// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
 /// keeps it: the rise lands at least two standard bodies apart from where that one is going. Before: on the stand
 /// point, where the other came to rest a moment later (two bodies at rest 50 mm apart in the crowd gate).
@@ -2389,6 +2416,43 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
     assert!(w.slots.climbs().is_empty(), "rose at its stand point");
+}
+
+/// #6185: a walker near a seated body sees it where it sits, its place's point on the floor, not at the origin of
+/// the walker's frame (the seated body's position is in its slot's frame). Before, walkers in Eden's rooms were held
+/// at two radii from every seated body there, all read at the room's origin.
+#[test]
+fn a_seated_body_is_near_where_it_sits() {
+    let sit = mv("souls:sit");
+    let place = chair();
+    let point = Vec3::new(0, place.height, 2_000_000);
+    let mut w = world_with(place, point, -5_000, 2_300_000);
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let floor = w.slots.place(w.chair).unwrap().floor;
+    let held = w.slots.place(w.chair).unwrap().point;
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let at = Vec3::new(held.x + 1_000_000, 0, held.z);
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed)
+        .expect("added standing beside the chair");
+    let seen = crate::host::near_bodies(&w.c, other, floor, [at.x, at.z], 1_200_000);
+    let it = seen
+        .iter()
+        .find(|n| n.id == b)
+        .expect("the seated body is near");
+    assert_eq!(
+        (it.position.x, it.position.z),
+        (held.x, held.z),
+        "seen where it sits"
+    );
 }
 
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
@@ -4242,3 +4306,6 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
     assert!(e.detail.contains(&show(b)), "names b: {e}");
     assert_eq!(w.slots.holder_in(w.chair, 3), Some(c), "c stays seated");
 }
+
+/// #7373: places reached by a line of holds.
+mod holds;

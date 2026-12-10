@@ -1785,6 +1785,34 @@ impl Reach for Sight<'_> {
             .is_some_and(|(f, _)| f == floor)
     }
 
+    /// #7374: where the point `point` of `target` lies from `body`'s feet on its floor (x and z), the point carried onto
+    /// that floor as [`Sight::to_thing`] carries it, and the body's edge (its build's radius, as `to_thing` measures
+    /// from): what a move that goes round its contact goes round. None for a body in a slot, or a point its thing's
+    /// entry does not declare.
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let (floor, a) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let at = sim::reach::um(
+            entry
+                .get("points")
+                .and_then(|ps| ps.get(point.as_str()))
+                .and_then(|p| p.get("at_mm")),
+        )?;
+        let p = self
+            .with_view(body, |view| {
+                self.carry(view, target, at, &|f| self.same_frame(f, floor))
+            })
+            .flatten()?
+            .1;
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        Some(([p.x - a.x, p.z - a.z], edge))
+    }
+
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
     /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
     /// its seat faces), `d` runs from the body to the target,
@@ -2095,6 +2123,9 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
+    /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
+    no_reach: Arc<crate::no_reach::NoReach>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -2105,6 +2136,9 @@ struct Tie {
     on: Id,
     slot: u64,
     links: Vec<String>,
+    /// #7417: the body's Soul (the body itself without joins): a form's link `from` the Soul ends at it, not at the
+    /// body, and is the tie's as much as one from the body.
+    soul: Id,
     seated: bool,
     /// #5774: held standing in a standing slot a `reparent` of the actor handed it into (no `sit` or `lie` step).
     stand: bool,
@@ -2159,11 +2193,39 @@ impl Tie {
     }
 }
 
+/// #7417: `body`'s Soul by its `souls:body-of` link; a body with none (a world without joins) is its own.
+fn soul_of_body(tree: &Tree, body: Id) -> Id {
+    tree.links_at(body)
+        .iter()
+        .find(|e| plain(tree.ty(e)) == "souls:body-of")
+        .map_or(body, |e| e.other)
+}
+
+/// #7417: the links at `body` and, when it has one of its own, at its Soul `soul`: each end a tie's links may have.
+fn ends_at<'t>(
+    tree: &'t Tree,
+    body: Id,
+    soul: Id,
+) -> impl Iterator<Item = &'t replica::tree::Entry> + 't {
+    let souls = if soul == body {
+        &[][..]
+    } else {
+        tree.links_at(soul)
+    };
+    tree.links_at(body).iter().chain(souls.iter())
+}
+
 /// The tie form `form` of `entry` makes when it starts with arguments `all`: a slot of another thing the actor is
 /// seated in (a `sit` or `lie` step's slot, or a `reparent` of the actor into it), the links it makes from the actor,
 /// and those the thing's own leave for them takes down from the actor too. `None` when it makes no such link or takes
 /// no such seat.
-fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -> Option<Tie> {
+fn tie_of(
+    entry: &Json,
+    form: &str,
+    all: &skills::form_runner::Args,
+    node: Id,
+    soul: Id,
+) -> Option<Tie> {
     let f = entry.get("forms")?.get(form)?;
     fn arg(v: Option<&Json>) -> Option<&str> {
         v.and_then(|v| v.get("arg")).and_then(Json::str)
@@ -2203,9 +2265,10 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         (_, Some(at)) => at,
         (Some(seat_key), None) => match all.get(seat_key)? {
             &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
-            // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
-            // its number is its place among the entry's slots, as the pick numbers them.
-            skills::form_runner::Arg::Name(n) if stand => {
+            // #5774: a slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots): its
+            // number is its place among the entry's slots, as the pick numbers them. #7417: a seat as much as a standing
+            // place (a table's own seat a `sit` takes): before, a sit there made no tie, and its links outlived it.
+            skills::form_runner::Arg::Name(n) => {
                 let names = entry.get("slots").and_then(Json::obj)?;
                 let i = names.iter().position(|(m, _)| m == n)?;
                 (node, u64::try_from(i).ok()? + 1)
@@ -2258,6 +2321,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         on,
         slot,
         links,
+        soul,
         seated: false,
         stand,
         own: false,
@@ -3045,6 +3109,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            no_reach: Arc::default(),
         }
     }
 
@@ -3059,7 +3124,8 @@ impl Acts {
             let Some(slot) = b.slots.held_place(body).map(|p| p.place.slot) else {
                 continue;
             };
-            for l in tree.links_at(body) {
+            let soul = soul_of_body(tree, body);
+            for l in ends_at(tree, body, soul) {
                 let Some((ty, ..)) = tree.link(l.link) else {
                     continue;
                 };
@@ -3079,7 +3145,7 @@ impl Acts {
                     .iter()
                     .filter_map(|(form, _)| {
                         let all = seat_args(&entry, form, on, slot);
-                        tie_of(&entry, form, &all, node)
+                        tie_of(&entry, form, &all, node, soul)
                             .filter(|t| t.links.iter().any(|x| x == ty.as_str()))
                     })
                     .collect();
@@ -3094,6 +3160,7 @@ impl Acts {
                     on,
                     slot,
                     links: Vec::new(),
+                    soul,
                     seated: true,
                     stand,
                     own: false,
@@ -3131,7 +3198,7 @@ impl Acts {
         let away = &mut self.away_stood;
         let mut end = |body: Id, t: &Tie| {
             let mut ended = false;
-            for l in tree.links_at(body) {
+            for l in ends_at(tree, body, t.soul) {
                 if l.other == t.node
                     && let Some((ty, ..)) = tree.link(l.link)
                     && t.links.iter().any(|n| n == ty.as_str())
@@ -3185,7 +3252,7 @@ impl Acts {
             return false;
         };
         b.slots.holders_in(t.on, t.slot).contains(&body)
-            && tree.links_at(body).iter().any(|l| {
+            && ends_at(tree, body, t.soul).any(|l| {
                 l.other == t.node
                     && tree
                         .link(l.link)
@@ -3388,6 +3455,12 @@ impl Acts {
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
+    }
+
+    /// The forms whose walk point no body reaches, as the world's start worked them out (#7365): the same fact the
+    /// gateway serves its clients (`no-reach.json`).
+    pub fn no_reach(&mut self, no_reach: Arc<crate::no_reach::NoReach>) {
+        self.no_reach = no_reach;
     }
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
@@ -3700,6 +3773,11 @@ impl Acts {
     ) -> R<Asked> {
         let mut bodies = bodies;
         let mut first = None;
+        // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
+        let soul = match intent.actor {
+            Actor::Soul(s) => s,
+            _ => body,
+        };
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
@@ -4108,6 +4186,21 @@ impl Acts {
                     continue;
                 }
             }
+            // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
+            // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
+            // it was judged.
+            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            let standard = bodies
+                .as_deref()
+                .and_then(|b| b.runner.controller.build(body))
+                .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
+            if standard
+                && !self.forms.known(intent.id)
+                && let Some(e) = self.no_reach.refusal(tree, *node, form)
+            {
+                first.get_or_insert(e);
+                continue;
+            }
             // A form's code hatch (F8, #3713) checks the act before any walk, and its answered fields are written
             // with the form's effects, in place of the form's own sets of those fields.
             let hatched = match self.hatch_sets(tree, *node, &entry, form, &all) {
@@ -4188,7 +4281,7 @@ impl Acts {
                         };
                     }
                     if let Asked::Started(_) = a
-                        && let Some(t) = tie_of(&entry, form, &all, *node)
+                        && let Some(t) = tie_of(&entry, form, &all, *node, soul)
                     {
                         // A tie of another thing whose seat the body still holds ends when it leaves that seat.
                         if let Some(old) = self.ties.insert(body, t)
@@ -4564,6 +4657,15 @@ impl Acts {
         std::mem::take(&mut self.forms.late)
             .into_iter()
             .filter_map(|run| Some((*self.runs.get(&run)?, run)))
+            .collect()
+    }
+
+    /// Runs that began to wait on a way out of a standing place since the last call (#7472), each with its intent and
+    /// the reason, `way-out-blocked` and its words.
+    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, String)> {
+        std::mem::take(&mut self.forms.waits)
+            .into_iter()
+            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.detail)))
             .collect()
     }
 

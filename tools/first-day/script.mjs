@@ -9,7 +9,7 @@ export const PLAYBOOK = [
   { id: 'S3b', title: 'New Soul, signed in', expect: 'Signed in, New Soul shows a prompt to copy, in plain words, with a Copy button.', limitSec: 10, severity: 'blocker' },
   { id: 'S4', title: 'Agent gets to approval', expect: 'Given only the prompt (and plain answers), the agent reaches "approve your Soul" with a link and a code, without the person running any command.', limitSec: 600, severity: 'blocker' },
   { id: 'S5', title: 'Approval card on the page', expect: 'An approval card appears on the Eden page that is already open, showing the same code the agent printed.', limitSec: 10, severity: 'major' },
-  { id: 'S6', title: 'Approve: the Soul arrives', expect: 'After approval the Soul stands in the world, the camera goes to it, it has a name, it is under your Souls in the navbar, and its card shows it connected.', limitSec: 30, severity: 'blocker' },
+  { id: 'S6', title: 'Approve: the Soul arrives', expect: 'After approval the Soul stands in the world, the camera goes to it, it has a name, it is under your Souls in the navbar, and its card shows it connected. Once its agent has set its look, it looks as the person described it: tall, short red hair, a full red beard, round glasses, a green shirt and dark blue jeans.', limitSec: 30, severity: 'blocker' },
   { id: 'S6b', title: 'Soul link in a new tab', expect: 'Opening the Soul\'s #soul/<id> link in a new tab puts the camera on that Soul with its card open.', limitSec: 15, severity: 'major' },
   { id: 'S7a', title: 'Walk to the fountain', ask: 'Walk to the fountain.', expect: 'The Soul walks over to the stone fountain and stands beside it.', near: [-12, -97], checks: ['moved', 'near'], limitSec: 15, severity: 'major' },
   { id: 'S7b', title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
@@ -38,6 +38,9 @@ export const EXPLORE = [
 
 /** The name a newcomer gives their Soul when the agent asks. */
 export const SOUL_NAME = 'Juniper';
+/** #7547: what the newcomer says their Soul looks like when the agent asks (New Soul's line has the agent ask); S6 is
+ *  judged against it. Every part is a look setting today: height, hair colour and length, beard, glasses, top, bottom. */
+export const SOUL_LOOK = 'Tall, with short red hair, a full red beard and round glasses; a green shirt and dark blue jeans.';
 /** The local test person (a dev sign-in name): never Eden's creator, Ada; the World path's create stack is made for
  *  them, so the world they make there is theirs (old-page.mjs --maker). */
 export const TEST_PERSON = 'Newcomer';

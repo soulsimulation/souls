@@ -867,15 +867,21 @@ fn meets(
         let passage = op(&[q0], &clip, OverlayRule::Difference);
         let strip = door.rect(-door.half - 1, door.half + 1, -1, 1);
         let middle = shapes_op(&passage, &[strip], OverlayRule::Intersect);
-        // The narrowest cross-section, at the doorway's middle: its widest piece is the portal.
-        let (mut a0, mut a1) = (0, 0);
+        // The narrowest cross-section, at the doorway's middle: each of its pieces is a portal (a post in the
+        // opening halves it, #7543), and the widest is the doorway's width left.
+        let mut portals: Vec<(i64, i64)> = Vec::new();
         for sh in &middle {
             let a: Vec<i64> = sh[0].iter().map(|p| door.coords(*p).0).collect();
             let (lo, hi) = (*a.iter().min().unwrap_or(&0), *a.iter().max().unwrap_or(&0));
-            if hi - lo > a1 - a0 {
-                (a0, a1) = (lo, hi);
+            if hi > lo {
+                portals.push((lo, hi));
             }
         }
+        // Along the doorway, so a side's segments come in one order whatever frame the doorway is cut in.
+        portals.sort();
+        let (a0, a1) = portals
+            .iter()
+            .fold((0, 0), |w, &p| if p.1 - p.0 > w.1 - w.0 { p } else { w });
         let width_left = a1 - a0;
         let mut sides = [false, false];
         // Each part of the passage on a piece: the piece, its ring in the doorway's own axes (along, across), its
@@ -888,12 +894,24 @@ fn meets(
                 let mid = cs.iter().map(|c| c.1).sum::<i64>() / cs.len().max(1) as i64;
                 let side: i8 = if mid >= 0 { 1 } else { -1 };
                 // The segment is the part of the narrowest width that reaches this piece: where a box beyond the
-                // wall leaves the piece only one side of the doorway, the middle of the whole width lies off it.
-                let lo = cs.iter().map(|c| c.0).min().unwrap_or(a0).max(a0);
-                let hi = cs.iter().map(|c| c.0).max().unwrap_or(a1).min(a1);
-                let (s0, s1) = if lo <= hi { (lo, hi) } else { (a0, a1) };
+                // wall leaves the piece only one side of the doorway, the middle of the whole width lies off it. A
+                // piece reached through more than one portal has a segment for each (#7543): every half of a split
+                // opening is kept, on the floor and on the ground alike, and a link's ends pair those that face.
+                let (plo, phi) = (cs.iter().map(|c| c.0).min(), cs.iter().map(|c| c.0).max());
+                let mut reached = portals.iter().filter_map(|&(p0, p1)| {
+                    let lo = plo.unwrap_or(p0).max(p0);
+                    let hi = phi.unwrap_or(p1).min(p1);
+                    (lo <= hi).then_some((lo, hi))
+                });
+                let first_reached = reached.next();
                 sides[usize::from(side > 0)] = true;
-                parts.push((first + k as u32, cs, side, s0, s1));
+                for (s0, s1) in first_reached
+                    .into_iter()
+                    .chain(reached)
+                    .chain(first_reached.is_none().then_some((a0, a1)))
+                {
+                    parts.push((first + k as u32, cs.clone(), side, s0, s1));
+                }
             }
         }
         // A side's segments lie on the grown wall's face, where ground cut by that wall ends. A floor whose own

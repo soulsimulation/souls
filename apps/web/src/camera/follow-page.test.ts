@@ -11,7 +11,9 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
 g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
 g.window ??= globalThis;
-const { NewFollow, groupsIn, plannerFilms } = await import('./follow-page.ts');
+const { NewFollow, groupsIn, plannerFilms, handTakes } = await import('./follow-page.ts');
+const { steerFollow } = await import('./stream-tap.ts');
+const plannerModule = await import('./planner/planner.ts');
 type Entity = import('./follow-page.ts').Entity;
 type ChunkLike = import('./follow-page.ts').ChunkLike;
 
@@ -22,6 +24,27 @@ test('A1: a Follow of a Soul is the planner\'s in the past as live (main\'s swit
   for (const k of ['flight', 'shot', 'eyes'] as const) assert.equal(plannerFilms({ ...follow, [k]: true }), false, k);
   for (const k of ['following', 'focus', 'soul'] as const) assert.equal(plannerFilms({ ...follow, [k]: false }), false, k);
   assert.equal(plannerFilms({ ...follow, viewing: 'broadcast' }), false);
+});
+
+test('#5389 A3: with ?steer=1 the planner keeps the camera after a drag; without it the old Follow takes it, as before', () => {
+  const g = globalThis as { location?: unknown }, was = g.location, at = (search: string) => { g.location = { search, pathname: '/w/x/' }; };
+  try {
+    at(''); assert.equal(steerFollow(), false, 'off by default');
+    assert.equal(handTakes({ steer: steerFollow(), plannerFilms: true }), 'old', 'off: a drag hands the camera to the old Follow');
+    at('?steer=1'); assert.equal(steerFollow(), true);
+    assert.equal(handTakes({ steer: steerFollow(), plannerFilms: true }), 'planner', 'on: the planner films on, steered');
+    assert.equal(handTakes({ steer: true, plannerFilms: false }), 'old', 'a Follow the planner does not film is the old one\'s either way');
+    at('?steer=0'); assert.equal(steerFollow(), false);
+  } finally { g.location = was; }
+  // and the planner, steered, films on: the frame after the drag is the planner's, at the hand's bearing
+  const space = { sight: () => 0, clearance: () => 9, groundAt: () => 0, roomAt: () => 0 };
+  const { FollowPlanner } = plannerModule;
+  const planner = new FollowPlanner(space), input = { kind: 'soul' as const, members: [{ id: 'a', p: [0, 0, 0] as [number, number, number], future: [], facing: 0 }] };
+  let view = { eye: [-6, 3, 6] as [number, number, number], look: [0, 1, 0] as [number, number, number], fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 300; i++) { const p = planner.update(i / 60, 1 / 60, input, view); view = { ...view, eye: p.eye, look: p.look }; }
+  assert.equal(planner.steer(Math.PI / 3, 1), true);
+  const p = planner.update(5, 1 / 60, input, view);
+  assert.equal(p.reason, 'hand');
 });
 
 const Q = 2 ** 30;
@@ -97,4 +120,20 @@ test('A3: after a jump of the tick the page releases the planner, and its next p
   run(5100);
   assert.equal(nf.pose!.cut, true, 'the first pose after the jump is a cut');
   assert.ok(camera.position.distanceTo(new THREE.Vector3(5100 * 0.05 * 1.4, 0, 0)) < 30, 'set down by the Soul where it is now');
+});
+
+test('#5389: a gesture asks a turn and a change of ground distance; a tilt asks no change of distance', async () => {
+  const { handOf } = await import('./follow-page.ts');
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  // a tilt: the camera swings up round the look point at the same range (5 m out, 2 m up, to 3 m out, 4 m up, about)
+  const r = Math.hypot(5, 2), up = { x: Math.sqrt(r * r - 16), y: 4, z: 0 };
+  const tilt = handOf({ x: 5, y: 2, z: 0 }, up);
+  assert.ok(near(tilt.daz, 0) && Math.abs(tilt.ddist) < 1e-9, `tilt asked ${tilt.ddist.toFixed(3)} m`);
+  // a zoom out by half again: the ground distance 5 m grows by 2.5 m
+  const zoom = handOf({ x: 5, y: 2, z: 0 }, { x: 7.5, y: 3, z: 0 });
+  assert.ok(near(zoom.ddist, 2.5) && near(zoom.daz, 0));
+  // a turn of 30 degrees at the same range, across the half-turn line too
+  const at = (deg: number) => ({ x: 5 * Math.cos(deg * Math.PI / 180), y: 2, z: 5 * Math.sin(deg * Math.PI / 180) });
+  assert.ok(near(handOf(at(0), at(30)).daz, Math.PI / 6) && near(handOf(at(170), at(-160)).daz, Math.PI / 6));
+  assert.ok(Math.abs(handOf(at(0), at(30)).ddist) < 1e-9);
 });

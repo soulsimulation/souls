@@ -1732,6 +1732,34 @@ impl Carry {
         }
     }
 
+    /// A copy of the carry with an empty log of its own, at its log's next sequence: a set-down planned on it, on a copy
+    /// of the tree, writes nothing of the carry's (#7353: its landing judged before the load goes down).
+    pub fn planning_copy(&self) -> Carry {
+        Carry {
+            activity: self.activity,
+            board: self.board,
+            ground: self.ground,
+            audience: self.audience,
+            log: Log::new(
+                self.log.header.clone(),
+                self.log.rules.clone(),
+                self.log.next,
+            ),
+            track: self.track.clone(),
+            span: self.span,
+            load: self.load,
+            sides: self.sides.clone(),
+            began_in: self.began_in.clone(),
+            began_deep: self.began_deep.clone(),
+            raise: self.raise,
+            way: self.way.clone(),
+            hoist: self.hoist,
+            back: self.back,
+            held: self.held,
+            aside: self.aside,
+        }
+    }
+
     /// The lowest corner of the held load with the node at `(p, q)`, y µm (#5067): its middle is [`Load::above`] the
     /// node's origin.
     pub fn low(&self, (p, q): (Vec3, Quat)) -> R<i64> {
@@ -2436,6 +2464,10 @@ impl Carry {
     /// C7; a box lower than that is one it then comes down onto, as any release does): searched outward from there in
     /// rings 100 mm apart, sixteen ways round each, out to the load's own length, the offset on the plan, µm. None
     /// when no such place is that near, or the landing has no outline.
+    ///
+    /// Not judged here: whether its landing would cut a body off (`edit.would-cut-off`), which only the landing's own
+    /// guard judges, off the clock (#7353): the caller asks it of each place in turn ([`Carry::clear_asides`]) before
+    /// the load goes down, and the load is held meanwhile.
     pub fn clear_aside(
         &self,
         here: Option<((Vec3, Quat), Option<i64>)>,
@@ -2443,11 +2475,27 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
     ) -> R<Option<Xz>> {
+        Ok(self
+            .clear_asides(here, fixed, bodies, rests, 1)?
+            .first()
+            .copied())
+    }
+
+    /// The first `most` places beside of [`Carry::clear_aside`], nearest first (#7353: each judged in turn by its
+    /// landing's own guard, off the clock, before the load goes down).
+    pub fn clear_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
             self.release_landing(here.map(|h| h.0))?,
             self.release_under(here),
         ) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
@@ -2477,13 +2525,14 @@ impl Carry {
             [923_880, -382_683],
         ];
         const RING: i64 = 100_000;
-        let most = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = self.load.as_held()?;
         let first = bodies(&landing);
         let free = |q: &Quad| fixed.hit_but(q, band, &[]).is_none() && bodies(q).is_subset(&first);
         let mut r = RING;
-        while r <= most {
+        while r <= far {
             for [cx, sz] in ROUND {
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
@@ -2491,12 +2540,15 @@ impl Carry {
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
                 if way && rests(&shifted(d), resting(d)?) {
-                    return Ok(Some(d));
+                    found.push(d);
+                    if found.len() >= most {
+                        return Ok(found);
+                    }
                 }
             }
             r += RING;
         }
-        Ok(None)
+        Ok(found)
     }
 
     /// The outline on the plan of the load resting under its node held at `(c, q)` ([`Carry::landing`]).

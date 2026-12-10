@@ -243,7 +243,7 @@ async fn world_rooms(
         cfg,
     )
     .unwrap();
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gw-i2-{tag}.sock"));
+    let path = std::env::temp_dir().join(format!("gw-i2-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();

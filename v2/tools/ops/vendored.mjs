@@ -1,6 +1,6 @@
 // A package a tool imports by name, as files to carry beside it (install.sh `appearance_files`, #6798): its
 // package.json and the files its ESM entry imports. Moved here from v2/client/served/build.mjs when the served set
-// stopped building from v2/client/src (#7362). Imported by install.sh by environment.
+// stopped building from the old client copy here (#7362). Imported by install.sh by environment.
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';

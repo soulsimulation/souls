@@ -1,8 +1,10 @@
 //! Pairing over HTTP (W2). Bodies are JSON both ways; the card is the one HTML page.
 //!
-//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?}`, or
+//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?,
+//!   look?}`, or
 //!   a creator's `{secret_hash, device, label, creator | soul, world, scope: "creator", force?}` (G7) →
-//!   `{code, link, interval, replaced}`. No sign-in: the daemon asks. With `replaces: <old secret>` (#6304 A3), that
+//!   `{code, link, interval, replaced}`, with `look: "kept"` or `look_refused: <name>` when it carried a look (#7561:
+//!   a new Soul's look params, one JSON object as text or as an object; a refused look never refuses the request). No sign-in: the daemon asks. With `replaces: <old secret>` (#6304 A3), that
 //!   same home's earlier request, if still pending, is refused `superseded` and its code is `replaced` (else null). A Soul of today's client (R18) is asked for as
 //!   `{…, former: "s_…", world, scope: "soul"}` in place of `soul` or `new`: the owner's approval pairs the Soul X11
 //!   brought over for that former id at that world (`imported_souls_v1`), only for the account that owns it, and
@@ -198,12 +200,19 @@ pub fn route(
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
-                        json(
-                            200,
-                            json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
-                               "interval": a.interval, "replaced": replaced}),
-                            "asked",
-                        )
+                        let mut answer = json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
+                               "interval": a.interval, "replaced": replaced});
+                        // #7561: a new Soul's look, kept for its birth; one refused is named here, and the request
+                        // stands (the Soul is born with its seeded look)
+                        match b.get("look") {
+                            Some(look) if new => match p.ask_look(&a.code, look) {
+                                Ok(()) => answer["look"] = json!("kept"),
+                                Err(e) => answer["look_refused"] = json!(e),
+                            },
+                            Some(_) => answer["look_refused"] = json!("look-new-souls-only"),
+                            None => {}
+                        }
+                        json(200, answer, "asked")
                     }
                 },
                 Err(e) => refuse(400, e),

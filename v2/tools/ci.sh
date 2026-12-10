@@ -400,7 +400,7 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
 client_steps() {
 # #6739: every client this leg drives is the one people are served, the `soul` release v2/client/release.json pins,
 # fetched by hash through pin.mjs and unpacked as it unpacks for a person (client/test/compat/pinned/source.mjs); never
-# the older copy under client/src, whose own tests are soul's and run in its CI.
+# an older copy (the one this repository carried is gone, #7364; its tests are soul's and run in its CI).
 # The pinned client walks this checkout's world (#6399): the pinned release (and each one it lists as supported), from
 # its served set in an empty folder, pairs, looks, finds, acts and answers its owner, in the shape its served skill.md
 # gives, and gets words kept for it while it was stopped (#6535).
@@ -416,6 +416,9 @@ step client-pinned-walk bash -c 'npm install --no-save --no-package-lock --no-au
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
 # gateway and its own origin, behind one front origin and one relay.
 step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
+# A gateway reaches the directory from another machine (#6539): the directory at its machine's listed address answers
+# a world on another machine (an owner's message, a creator's sign-in) and refuses an address the list does not name.
+step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
@@ -500,7 +503,7 @@ step facts-history bash -c 'cargo run -p facts --release --locked --quiet -- rec
 hatch() {
 # The code hatch (F8, #2823): the world's 1,000 chess-move cases (crates/sim/tests/hatch.rs, in the tests step) through
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
-step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
+step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/src/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
 # the nightly tests (tests_worldd_nightly) and the speed bars.

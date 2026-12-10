@@ -1,6 +1,6 @@
 //! The Mars camp's loading yard (`worlds/templates/mars-camp.json`, its `loading` batch, PR #4995): every load the
 //! loading spot's bays take is reachable at each of its grips. A carrier sent to its place at a grip (the client's
-//! `carry grip <load> front|back|side <n>`, `v2/client/src/carry/carry.mjs` `gripSpot`) is granted a place the lift
+//! `carry grip <load> front|back|side <n>`, soul's `src/carry/carry.mjs` `gripSpot`) is granted a place the lift
 //! takes: within [`GRIP_REACH`] of its grip (`Load::check_lift`), or of its grip's edge for a side carrier
 //! (`Load::check_sides`), from anywhere on the open ground round the yard.
 //!

@@ -12,7 +12,7 @@
 //! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library), sits, rises after 20
 //!   to 40 s, and goes again.
 //!
-//! At the end every body is sent 5 m away. The measures and their bars are [`BARS`]; a bar changes only with one line
+//! At the end every body is sent 5 m away, to a point a short walk reaches (#7351). The measures and their bars are [`BARS`]; a bar changes only with one line
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
 //! report under `.local/crowd-gate/`. Run by `v2/tools/bench/crowd-gate/run.sh` (`--fast`: one seed a scene).
 //!
@@ -480,7 +480,8 @@ struct Served {
     lineage: Scope,
     at: Vec<Vec3>,
     places: Places,
-    check: Town,
+    /// The town as the scene reads it (a copy of the served one): ground, and the ways a walk would take.
+    check: std::cell::RefCell<Town>,
 }
 
 fn towns(e: &Eden, tree: replica::tree::Tree, next: u64) -> (Town, Town) {
@@ -586,7 +587,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
         lineage: e.header.lineage,
         at,
         places,
-        check,
+        check: std::cell::RefCell::new(check),
     }
 }
 
@@ -991,29 +992,76 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
         }
     }
 
-    // The walk away: every body to a point 5 m from where it stands, on its class's open ground.
+    // The walk away: every body to a point 5 to 10 m from where it stands that a walk of at most AWAY_WAY reaches, by
+    // the town's own route search: on the open ground if it can, else on the floor it stands on (#7351). A point a
+    // straight line puts 5 m off but only a long way round reaches asks the Soul for more than "5 m away". Each point
+    // keeps the two classes' distance apart ([`Size::apart_mm`]) from the points the bodies before it were sent to,
+    // where one does (#7469: bodies standing in a column 0.7 m apart, each sent 5 m the same way, were sent to points
+    // nearer than a large body and its neighbour keep apart; the large one's walk ended short of its point).
     let here = here_all(&s);
+    let mut sent_to: Vec<(Id, Vec3, Size)> = Vec::new();
+    let stands = here_rows(&s);
     let t_away = SCENE_TICKS + SETTLE_TICKS + 1;
     let mut away_from = Vec::new();
     let mut away_orders = Vec::new();
     for k in 0..n {
-        let here = here[k];
-        away_from.push(here);
+        away_from.push(here[k]);
         let size = class_of(k);
-        let to = (0..12)
-            .flat_map(|b| [5_000_000i64, 7_000_000, 10_000_000].map(move |r| (b, r)))
-            .map(|(b, r)| {
-                let (c, sn) = dir12(b);
-                Vec3::new(here.x + r * c / 1000, 0, here.z + r * sn / 1000)
-            })
-            .find(|p| on_ground(&s.check, s.ground, size, *p));
+        let (node, local) = stands[k].unwrap_or((s.ground, here[k]));
+        let rings = |at: Vec3| {
+            (0..12)
+                .flat_map(|b| [5_000_000i64, 7_000_000, 10_000_000].map(move |r| (b, r)))
+                .map(move |(b, r)| {
+                    let (c, sn) = dir12(b);
+                    Vec3::new(at.x + r * c / 1000, at.y, at.z + r * sn / 1000)
+                })
+        };
+        let mut check = s.check.borrow_mut();
+        let ground_here = Vec3::new(here[k].x, 0, here[k].z);
+        let on_floor = (node != s.ground)
+            .then(|| rings(local).map(move |p| (node, p)))
+            .into_iter()
+            .flatten();
+        let candidates: Vec<(Id, Vec3)> = rings(ground_here)
+            .map(|p| (s.ground, p))
+            .chain(on_floor)
+            .collect();
+        let apart = |&(on, p): &(Id, Vec3)| {
+            sent_to
+                .iter()
+                .all(|&(o, q, z)| o != on || dist(p, q) >= size.apart_mm(z) * 1000)
+        };
+        let reaches = |check: &mut Town, &(on, p): &(Id, Vec3)| {
+            way_len(check, &s.tree, s.ground, size, (node, local), on, p)
+                .is_some_and(|w| w <= AWAY_WAY)
+        };
+        let to = candidates
+            .iter()
+            .filter(|c| apart(c))
+            .find(|c| reaches(&mut check, c))
+            .or_else(|| candidates.iter().find(|c| reaches(&mut check, c)))
+            .copied()
+            // None a short walk reaches (or no route search from where it stands): the first point on the open
+            // ground, as before, apart from those sent before it where one is, and the bar says how that walk ended.
+            .or_else(|| {
+                let ground = |p: &Vec3| on_ground(&check, s.ground, size, *p);
+                rings(ground_here)
+                    .filter(|p| apart(&(s.ground, *p)))
+                    .find(ground)
+                    .or_else(|| rings(ground_here).find(ground))
+                    .map(|p| (s.ground, p))
+            });
+        drop(check);
+        if let Some((on, p)) = to {
+            sent_to.push((on, p, size));
+        }
         match to {
-            Some(p) => away_orders.push(Some(tx.send(
+            Some((on, p)) => away_orders.push(Some(tx.send(
                 t_away,
                 k,
                 Verb::Away,
                 "5 m away".into(),
-                Some(s.ground),
+                Some(on),
                 point(p),
                 None,
             ))),
@@ -1078,6 +1126,58 @@ fn on_ground(town: &Town, ground: Id, size: Size, p: Vec3) -> bool {
             s.place_built(body_id(9_998), frame, p, Quat::IDENTITY, build_of(size))
                 .is_ok()
         })
+}
+
+/// The longest way, µm, the scene's walk away may take to its point 5 to 10 m off (#7351): a few steps round what
+/// stands between, never a long way round.
+const AWAY_WAY: i64 = 15_000_000;
+
+/// Each body's last node and point there (the frame it stands in), from the log; None for one not in it yet.
+fn here_rows(s: &Served) -> Vec<Option<(Id, Vec3)>> {
+    tracks(s)
+        .iter()
+        .map(|t| t.last().map(|r| (r.frame, r.local)))
+        .collect()
+}
+
+/// The length, µm, of the way a body of `size` standing at `from` (node, point in its frame) walks to `to` (µm,
+/// node `on`'s frame), by the town's own route search ([`sim::walk::town::View::plan`]): each leg's point in the
+/// ground's frame, a leg before the first link in `from`'s node, after it in `on`'s. None when no way reaches it, or
+/// when the body cannot stand at `from` or at `to`.
+fn way_len(
+    town: &mut Town,
+    tree: &replica::tree::Tree,
+    ground: Id,
+    size: Size,
+    from: (Id, Vec3),
+    on: Id,
+    to: Vec3,
+) -> Option<i64> {
+    let stand = |town: &Town, node: Id, p: Vec3| {
+        town.surfaces_for(size)?
+            .get(&node)?
+            .place_built(
+                body_id(9_997),
+                Frame { node, slot: None },
+                p,
+                Quat::IDENTITY,
+                build_of(size),
+            )
+            .ok()
+    };
+    stand(town, on, to)?;
+    let body = stand(town, from.0, from.1)?;
+    let legs = town.view_for_size(size).ok()?.plan(&body, on, to).ok()?;
+    let (mut node, mut at, mut len) = (from.0, to_ground(tree, ground, from.0, from.1), 0i64);
+    for leg in legs {
+        let next = to_ground(tree, ground, node, leg.to);
+        len += dist(at, next);
+        at = next;
+        if leg.link.is_some() {
+            node = on;
+        }
+    }
+    Some(len + dist(at, to_ground(tree, ground, on, to)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1370,7 +1470,8 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     // crosses one in a few seconds; the harness has no reader of passages, so a shorter stretch is reported only.
     for (k, rows) in tr.iter().enumerate() {
         let size = class_of(k);
-        let surfaces = s.check.surfaces_for(size);
+        let check = s.check.borrow();
+        let surfaces = check.surfaces_for(size);
         let mut off_since: Option<(i64, Vec3)> = None;
         let close = |since: Option<(i64, Vec3)>, t: i64, m: &mut Measured| {
             if let Some((t0, at)) = since {
@@ -1406,6 +1507,52 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             }
         }
         close(off_since, end, &mut m);
+        // #7512: `CROWD_GATE_TRACE=<seed>:<body>` prints that body's orders and its rows round its first stretch off its
+        // class's ground (a probe; nothing measured reads it).
+        if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some(&format!("{seed}:{k}")) {
+            for o in orders.iter().filter(|o| o.body == k) {
+                println!(
+                    "trace {seed}:{k} order {:?} to {} sent {} answered {:?}",
+                    o.verb, o.place, o.sent, o.answered
+                );
+            }
+            let first = m.off_first.filter(|f| f.0 == k).map(|f| f.1);
+            // The frames it stood in while off its class's ground: each one's kind and parent's kind.
+            let frames: BTreeSet<Id> = rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 && r.tick <= t0 + 160))
+                .map(|r| r.frame)
+                .collect();
+            for f in frames {
+                let tree = &check.tree;
+                let node = tree.handle(f).and_then(|h| tree.node(h));
+                let parent = node
+                    .as_ref()
+                    .and_then(|n| n.parent())
+                    .and_then(|p| tree.handle(p))
+                    .and_then(|h| tree.node(h));
+                println!(
+                    "trace {seed}:{k} frame {:?}: kind {:?}, parent kind {:?}",
+                    f,
+                    node.as_ref().map(|n| n.kind().as_str().to_owned()),
+                    parent.map(|n| n.kind().as_str().to_owned())
+                );
+            }
+            for r in rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 - 200 && r.tick <= t0 + 160))
+            {
+                println!(
+                    "trace {seed}:{k} tick {} frame {:?} local ({}, {}, {}) seated {}",
+                    r.tick,
+                    r.frame,
+                    r.local.x / 1000,
+                    r.local.y / 1000,
+                    r.local.z / 1000,
+                    r.seated
+                );
+            }
+        }
     }
     m
 }

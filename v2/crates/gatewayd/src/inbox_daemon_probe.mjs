@@ -5,8 +5,13 @@ import { once } from 'node:events';
 import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
+// `checkout` is the frozen helper tree the native gateway was built from; the consumer is the client the worlds serve
+// (#7364: the pinned release, v2/client/release.json). The caller clears the environment, so fetch it
+// first (node v2/client/pin.mjs fetch) or keep GH_TOKEN where gh finds it.
 const [checkout, pkg, home] = process.argv.slice(2).map(p => resolve(p));
+let src;
 const check = (ok, code) => { if (!ok) throw Object.assign(new Error(code), { proofCode: code }); };
 let child = null, stopping = null, rt, request;
 const generation = 'native-inbox-fixture', turnId = 'native-inbox-review';
@@ -34,7 +39,7 @@ function stop() {
 process.once('SIGTERM', () => { stop().finally(() => process.exit(143)); });
 async function launch() {
   const fd = openSync(join(home, 'daemon-proof.log'), 'a', 0o600);
-  child = spawn(process.execPath, [join(checkout, 'v2/client/src/daemon/daemon.mjs'), '--home', home,
+  child = spawn(process.execPath, [join(src, 'daemon/daemon.mjs'), '--home', home,
     '--soul', input.soul, '--pkg', pkg, '--ready-fd', '3'], {
     detached: false, cwd: home, env: { PATH: process.env.PATH ?? '', BRAIN_MODE: 'fake' },
     stdio: ['ignore', fd, fd, 'pipe'],
@@ -58,10 +63,11 @@ const readInput = async () => { let raw = ''; for await (const b of process.stdi
 let input;
 try {
   input = await readInput();
+  ({ src } = await pinnedClient());
   for (const file of ['daemon/daemon.mjs', 'daemon/client.mjs', 'daemon/inbox.mjs', 'home/home.mjs', 'away/state.mjs'])
-    check(existsSync(join(checkout, 'v2/client/src', file)), 'inbox-prerequisite-combined-client');
-  ({ request } = await import(pathToFileURL(join(checkout, 'v2/client/src/daemon/client.mjs')).href));
-  const { runtimeOf } = await import(pathToFileURL(join(checkout, 'v2/client/src/home/home.mjs')).href);
+    check(existsSync(join(src, file)), 'inbox-prerequisite-combined-client');
+  ({ request } = await import(pathToFileURL(join(src, 'daemon/client.mjs')).href));
+  const { runtimeOf } = await import(pathToFileURL(join(src, 'home/home.mjs')).href);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { fixture: { gateway: input.gateway } } }), { mode: 0o600 });
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [input.soul]: { fixture: { token: input.token } } } }), { mode: 0o600 });

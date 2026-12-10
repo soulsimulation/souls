@@ -6,6 +6,12 @@ import { accessSync, constants, closeSync, existsSync, mkdirSync, openSync, read
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lastJson, pairArgs, seatEnv } from '../arena/new-engine/seat.mjs';
+import { pinnedClient } from '../../lib/pinned-client.mjs';
+
+/** The client the served payload must equal, file for file (#7364): `recipe.clientSrc` where a run names one, else the
+ *  release the worlds serve (v2/client/release.json), fetched by hash and unpacked once. A payload unpacks as
+ *  bin/client/<version>-<digest>/src/, the client repository's own layout. */
+const referenceSrc = async (recipe) => recipe.clientSrc ?? (await pinnedClient()).src;
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const privateJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2), { flag: 'wx', mode: 0o600 });
@@ -94,7 +100,7 @@ export async function startConferenceResident({ recipe, clientRoot, seat, signal
   const fd = openSync(log, 'wx', 0o600);
   let child;
   try {
-    child = spawn(process.execPath, [join(clientRoot, 'v2/client/src/daemon/daemon.mjs'), '--home', seat.home,
+    child = spawn(process.execPath, [join(clientRoot, 'src/daemon/daemon.mjs'), '--home', seat.home,
       '--soul', seat.soul, '--pkg', recipe.pkg, '--ready-fd', '3'], {
       cwd: seat.folder, env: seat.env, detached: true, signal, stdio: ['ignore', fd, fd, 'pipe'],
     });
@@ -124,10 +130,10 @@ async function conferenceServedSource({ recipe, paths, bundle, seat, signal }) {
   assert.equal(versions.length, 1, 'conference-proof fresh home has one served payload');
   const clientRoot = join(unpacked, versions[0]);
   // The served payload, not another checkout's client, supplies all three ordinary modules.
+  const reference = await referenceSrc(recipe);
   for (const file of ['pair/pair.mjs', 'daemon/daemon.mjs', 'cli/souls.mjs']) {
-    const source = join('v2/client/src', file);
-    assert.equal(hash(readFileSync(join(clientRoot, source))), hash(readFileSync(join(recipe.checkout, source))),
-      `conference-proof served source mismatch: ${source}`);
+    assert.equal(hash(readFileSync(join(clientRoot, 'src', file))), hash(readFileSync(join(reference, file))),
+      `conference-proof served source mismatch: src/${file}`);
   }
   return { command, clientRoot };
 }
@@ -152,7 +158,7 @@ export async function pairConferenceSeat({ recipe, paths, bundle, label, name, s
   const { command, clientRoot } = await conferenceServedSource({ recipe, paths, bundle, seat, signal });
   let resolveApproval;
   const approval = new Promise(ok => { resolveApproval = ok; });
-  const pairing = command([join(clientRoot, 'v2/client/src/pair/pair.mjs'), ...pairArgs(recipe.world, label), '--name', name], {
+  const pairing = command([join(clientRoot, 'src/pair/pair.mjs'), ...pairArgs(recipe.world, label), '--name', name], {
     timeoutMs: 20000, onLine: line => { const answer = lastJson(line); if (answer?.step === 'approve') resolveApproval(answer); },
   });
   // Observe early failure immediately, while the normal approval code arrives.
@@ -207,13 +213,13 @@ const allowNet = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--al
 export function conferenceCreatorArgs({ clientRoot, home, soul }, words) {
   assert(typeof soul === 'string' && /^c_[A-Za-z0-9_-]+$/.test(soul), 'conference creator grant required');
   return ['--permission', ...allowNet, `--allow-fs-read=${clientRoot}`, `--allow-fs-read=${resolve(home, '..')}`, `--allow-fs-write=${home}`,
-    join(clientRoot, 'v2/client/src/creator/souls-god.mjs'), ...words, '--creator', soul];
+    join(clientRoot, 'src/creator/souls-god.mjs'), ...words, '--creator', soul];
 }
 
 /** Probe the actual Node executable on the real unchanged auto-start path before starting a creator resident. */
 export async function verifyConferenceCreatorPermission({ recipe, paths, clientRoot, signal }) {
   const home = join(paths.data, 'creator-child-probe'); mkdirSync(home, { recursive: true });
-  const module = pathToFileURL(join(clientRoot, 'v2/client/src/daemon/client.mjs')).href;
+  const module = pathToFileURL(join(clientRoot, 'src/daemon/client.mjs')).href;
   const script = `import { call } from ${JSON.stringify(module)};
     try { await call(${JSON.stringify(home)}, 'c_public', {op:'describe'}, {within:500}); process.exitCode=2; }
     catch(error) { console.log(JSON.stringify({node:process.version,code:error.code,permission:error.permission,canSpawn:process.permission.has('child')})); }`;
@@ -240,13 +246,12 @@ export async function pairConferenceCreator({ recipe, paths, bundle, signal }) {
   mkdirSync(folder, { recursive: true });
   const seat = { label, folder, home, env: seatEnv(home, recipe.pkg), soul: null };
   const { command, clientRoot } = await conferenceServedSource({ recipe, paths, bundle, seat, signal });
-  const creatorModule = 'v2/client/src/creator/souls-god.mjs';
-  assert.equal(hash(readFileSync(join(clientRoot, creatorModule))), hash(readFileSync(join(recipe.checkout, creatorModule))),
+  assert.equal(hash(readFileSync(join(clientRoot, 'src/creator/souls-god.mjs'))), hash(readFileSync(join(await referenceSrc(recipe), 'creator/souls-god.mjs'))),
     'conference-proof served creator source mismatch');
   await verifyConferenceCreatorPermission({ recipe, paths, clientRoot, signal });
   let resolveApproval;
   const approval = new Promise(ok => { resolveApproval = ok; });
-  const pairing = command([join(clientRoot, 'v2/client/src/pair/pair.mjs'), ...pairArgs(recipe.world, label), '--creator', `creator-${principal}`], {
+  const pairing = command([join(clientRoot, 'src/pair/pair.mjs'), ...pairArgs(recipe.world, label), '--creator', `creator-${principal}`], {
     timeoutMs: 20000, onLine: line => { const answer = lastJson(line); if (answer?.step === 'approve') resolveApproval(answer); },
   });
   const settled = pairing.then(answer => ({ answer }), error => ({ error }));

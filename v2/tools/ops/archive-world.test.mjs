@@ -61,6 +61,17 @@ test('W17 exact current-owner identity stops both units, retains aliases and rep
   }finally{await rm(f.dir,{recursive:true,force:true});}
 });
 
+test('#7507 a fenced world that is already down archives: a unit that failed and has no process counts as stopped',async()=>{
+  const f=await fixture();try{
+    await writeFile(join(f.config.placement,'archived',f.id),JSON.stringify({format:'souls/archive-fence/1',instance:f.id,request:f.phase.request,generation:1}));
+    // Both units gave up starting (their fence refused them) and `stop` leaves a failed unit failed.
+    f.units.clear();const run=f.options.run,shown=[];
+    const options={...f.options,run:async(program,args)=>args[0]==='show'?(shown.push(args[1]),'ActiveState=failed\nMainPID=0\n'):run(program,args)};
+    assert.equal(await archiveRequest(f.config,f.phase.request,options),true);assert.equal(f.phase.state,'archived');
+    assert.deepEqual(shown,[`souls-gateway@${f.id}`,`worldd@${f.id}`]);assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,true);await unchanged(f);
+  }finally{await rm(f.dir,{recursive:true,force:true});}
+});
+
 test('W17 failed restore re-fences and stops both; repeated operator restores exact identity from validated backup',async()=>{
   const f=await fixture();try{
     await archiveRequest(f.config,f.phase.request,f.options);

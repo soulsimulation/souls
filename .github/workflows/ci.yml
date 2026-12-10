@@ -127,6 +127,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
       - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
+        # The conference seat tests read the pinned client (v2/client/pin.mjs, `gh release download`): without a token
+        # gh meets the anonymous per-address rate limit and the tests fail. Read only, as the matrix legs' token.
+        env:
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: >-
           node --test --test-concurrency=1
           tools/assets/manifest.test.mjs
@@ -139,6 +143,7 @@ jobs:
           .github/scripts/server-test-files.test.mjs
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
+          .github/scripts/client-copy-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
           tools/test-harness/web-checks.test.mjs
           .github/scripts/merge-train.test.mjs
@@ -319,7 +324,9 @@ jobs:
           # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient); #7360: so
           # does worldd-nightly's step-out, which runs the pinned release's carry code.
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
+          # `history`) read the pinned client too.
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in

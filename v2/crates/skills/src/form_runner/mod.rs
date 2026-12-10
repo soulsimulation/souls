@@ -2182,6 +2182,11 @@ pub struct Runner {
 }
 
 impl Runner {
+    /// The deadlines its steps are given.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
     pub fn new(steps: Vec<Step>, node: Id, limits: Limits) -> Runner {
         // The last step's contact: a hand step with a step after it (a wait, the next of repeated moves, a rise)
         // would land the effect before the run is done, so a Soul that leaves then would keep it (E7). A seat taken

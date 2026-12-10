@@ -171,7 +171,8 @@ impl Case {
             .into_iter()
             .collect();
         let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
-        let socket = d.join("s");
+        // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
+        let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let process = serve_with(&w, &socket, None);
         process.line("listening ", 120);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
