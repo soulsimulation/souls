@@ -893,6 +893,109 @@
       }
     },
     {
+      "name": "bookcase_read_every_need_met",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "bookcase_read_none_left",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase",
+            "fields": {
+              "books": 0
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "bookcase_read_hands_full",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase"
+          },
+          "b1": {
+            "hands": {
+              "left": "p1",
+              "right": "p2"
+            }
+          },
+          "p1": {
+            "kind": "eden:apple"
+          },
+          "p2": {
+            "kind": "eden:apple"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 1,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
       "name": "bookcase_straighten_every_need_met",
       "act": {
         "this": "x1",
