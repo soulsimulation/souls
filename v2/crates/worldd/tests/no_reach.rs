@@ -229,8 +229,9 @@ fn places_and_walk_points_are_judged_the_same_on_one_thread_and_on_eight() {
 /// it. When no seat of the thing has a place a body may stand within a sit's reach of its stand point (Eden's sailboat
 /// moored out on open water, every seat's landing on the water and no ground within its boarding reach), the form is
 /// published `no-place-to-stand` and refused by that name before any walk, never `souls:no-way` after one. Here the
-/// party table's entry has only two seats, each stand point 900 m off every ground, and a `board` form that walks to
-/// the seat it is given and sits; the benches' seats, on the grass, are reached.
+/// party table's entry has only two seats, each stand point 900 m off every ground (and no boarding reach: with one,
+/// the start would board them from the grass beside the table, `worldd::places`), and a `board` form that walks to the
+/// seat it is given and sits; the benches' seats, on the grass, are reached.
 #[test]
 fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
     let (mut town, mut found, table, names) = party_town(&[], 0);
@@ -251,7 +252,7 @@ fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
     );
     for (k, x) in [("port", -500), ("starboard", 500)] {
         let slot = format!(
-            r#"{{"admits":"body","posture":"sit","most":1,"at_mm":[{x},450,-500],"stand":"off_shore","board_mm":4000}}"#
+            r#"{{"admits":"body","posture":"sit","most":1,"at_mm":[{x},450,-500],"stand":"off_shore"}}"#
         );
         add(e, "slots", k, json::parse(&slot).unwrap());
     }
