@@ -30,9 +30,10 @@
 //!   An end's points are in the frame of its node; the line is in the building's frame, and [`Building::place`] is
 //!   the building's frame on the open ground. Read alone ([`Building::read`]), such a doorway has one end and is
 //!   `link-end-off-ground`. Only the parts of its two ends that face each other across it are its ends (#7512): the
-//!   floor's patch and the ground's squares are cut apart, for each size, and a wide opening may keep its floor
-//!   end's west part and its ground end's east. Ends that share no span along it are `link-ends-apart`, never a line
-//!   along the opening over what cut both. A doorway the open ground holds both ends of (a gate in a garden wall or a fence, whose
+//!   floor's patch and the ground's squares are cut apart, for each size. An opening split by what stands in it (a
+//!   post halving an arch) keeps a segment for each half on both sides (#7543), and the ends are the first floor
+//!   segment that faces one of the ground's, cut to the span they share. Ends that share no span along it are
+//!   `link-ends-apart`, never a line along the opening over what cut both. A doorway the open ground holds both ends of (a gate in a garden wall or a fence, whose
 //!   thing has no floor) is a link of the open ground itself ([`Building::of_ground`]), in the ground's frame.
 //!
 //! - **Steps.** A low floor's open edge (a porch's front, N3's steps) is a [`Kind::Step`] read with the open ground:
