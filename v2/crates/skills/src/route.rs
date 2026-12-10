@@ -570,15 +570,22 @@ impl Skill for Route {
         // A new route from the world (N10's reroute): walked from its first leg. While the world carries the body across
         // a link (#7549) it keeps its crossing: a route that crosses that link is taken from there, landing on its next
         // leg; any other waits until the body lands. Asked its way mid-carry, it is off any surface and refused.
-        let carried = (self.crossing.is_some() && host.field(body, F_CROSSING).is_some())
-            .then(|| self.legs.get(self.leg).and_then(|l| l.link))
-            .flatten();
+        // The link is the one its body shows it carried across; a leg crosses it the same way when it walks to the same
+        // end first (a leg carries no direction: one across it the other way walks to its other end).
+        let carried = self
+            .crossing
+            .and_then(|_| host.field(body, F_CROSSING))
+            .and_then(|v| read_id(&v).ok())
+            .map(|link| (link, self.legs.get(self.leg).map(|l| l.to)));
         let new =
             route_of(host.field(body, F_ROUTE), self.route).and_then(|(n, legs)| match carried {
                 None => Some((n, legs, 0, None)),
-                Some(link) => legs
+                Some((link, from)) => legs
                     .iter()
-                    .position(|l| l.link == Some(link))
+                    .position(|l| {
+                        l.link == Some(link)
+                            && from.is_some_and(|f| len([l.to.x - f.x, l.to.z - f.z]) <= AT_GOAL)
+                    })
                     .map(|k| (n, legs, k, self.crossing)),
             });
         if let Some((n, legs, leg, crossing)) = new {

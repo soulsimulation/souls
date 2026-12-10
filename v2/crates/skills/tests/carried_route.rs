@@ -202,3 +202,25 @@ fn a_route_that_does_not_cross_the_carried_link_waits_until_it_lands() {
     assert_eq!(run.legs, other, "taken once it landed");
     assert_eq!(run.leg, 0);
 }
+
+/// #7549 (review): a route that crosses the carried link the other way (its leg walks to the link's other end first) is
+/// not the same crossing: it waits until the body lands, never taken mid-carry and walked on in the wrong frame.
+#[test]
+fn a_route_across_the_carried_link_the_other_way_waits_until_it_lands() {
+    let back = vec![
+        Leg {
+            to: Vec3::new(0, 100_000, 500_000),
+            link: Some(link()),
+        },
+        Leg {
+            to: Vec3::new(0, 0, -2_000_000),
+            link: None,
+        },
+    ];
+    let (run, _, carried) = carried_with(&back);
+    assert!(
+        carried.iter().all(|p| *p == Progress::Going),
+        "carried, it goes on: {carried:?}"
+    );
+    assert_eq!(run.legs, legs(), "the route the other way waits");
+}
