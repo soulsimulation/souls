@@ -8897,7 +8897,7 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
     // #7757: its crew's hands go on from where the raise ended to where a standing part is held, sampled for a second
     // of world time (`raise::CONTACT_SETTLE`): held once they are there. The world runs on until then, at most 5 s.
     let mut ran = Duration::ZERO;
-    while !grips_of(crew).is_some_and(|h| h.phase == HELD) && ran < Duration::from_secs(5) {
+    while grips_of(crew).is_none_or(|h| h.phase != HELD) && ran < Duration::from_secs(5) {
         pass(&w, step);
         ran += step;
     }
