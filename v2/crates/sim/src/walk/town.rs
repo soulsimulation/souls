@@ -2469,12 +2469,29 @@ impl Town {
         // One cut of the open ground and one read of its buildings, shared with the map (S5, 0.133): the squares cut
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
-        let cuts = open.cut_all(threads);
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
-        // ground cover it finds, as a local edit's do ([`Town::recut`]).
-        let index = Index::of(tree, ground, terrain.clone())?;
+        // ground cover it finds, as a local edit's do ([`Town::recut`]). It reads nothing the cut makes, so a start
+        // reads it beside the cut (#7618: a quarter second of every start).
+        let (cuts, index) = if threads > 1 {
+            std::thread::scope(|s| {
+                let index = s.spawn(|| Index::of(tree, ground, terrain.clone()));
+                let cuts = open.cut_all(threads);
+                (
+                    cuts,
+                    index
+                        .join()
+                        .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                )
+            })
+        } else {
+            (
+                open.cut_all(threads),
+                Index::of(tree, ground, terrain.clone()),
+            )
+        };
+        let index = index?;
         let tops = terrain
             .as_ref()
             .map(|t| Arc::new(t.with_tops(&index.tops())));
