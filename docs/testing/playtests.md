@@ -395,10 +395,9 @@ declared kit byte for byte. Its starting load is recorded, not gated, since the 
 
 ## Request ceilings on local test worlds
 
-Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: `node apps/server/src/main.ts` directly
+These test worlds are the old engine's (`apps/server`), which leaves with #2839. Callers launch them exactly as `arena/provision.mjs` `startWorld` does: `node apps/server/src/main.ts` directly
 on `127.0.0.1:<port>` with the release defaults. Set no load variables (`SIM_ADMISSION`, `SIM_FLOOD`, `SIM_LOAD_*`,
-`SIM_WAKING_LIMIT`). The world then admits like production, so a test world measures what the live one does
-([load contract](../architecture/load.md) §2b). What applies there:
+`SIM_WAKING_LIMIT`). The world then admits like production, so a test world measures what the old engine's live one did. What applies there:
 
 - **No per-address limit.** The world's flood guard (`apps/server/src/flood.ts`) and the launcher's address ceilings
   (`tools/world-launcher/flood.mjs` `SOUL_CEILINGS.ipPer10s/ipConcurrent/ipListen`) both key on `x-forwarded-for`, which

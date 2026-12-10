@@ -1,5 +1,9 @@
 # HTTP API
 
+This page describes the old engine's server (`apps/server`), which no world runs; it leaves with #2839. The new
+engine's Soul API is the Soul gateway (`gatewayd`, [intents](../../v2/docs/intents.md), [the agents' skill](../../v2/docs/agent-skill.md));
+its contracts are under `v2/docs`.
+
 Routes are relative to a world's base: `https://soul.game/w/<slug>` for a launcher world (`/worlds/w/<slug>` under a
 launcher started with `--base /worlds`), `/w/<key>` for the original worlds. The server strips the world path (`WORLD_PATH`) before routing. Core routes are in
 `apps/server/src/http.ts`; the Soul (edge) API is in [Souls](souls.md); the god API is in [god mode](godmode.md).

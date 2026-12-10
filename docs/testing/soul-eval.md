@@ -73,7 +73,7 @@ node tools/playtest/eval/soul-eval.mjs load --server-root <checkout> --souls 12,
   several times harder. Either way the report gives the act calls' server time and queue at p50, p95 and p99. Timed
   runs accept it in `args` (#2437).
 - A load report also gives the world's own side from its `live.json`: an act's queue, handler, wait and commit at p50
-  and p99 with the acts that waited more than three ticks, and each 10-second tick window ([load.md](../architecture/load.md)).
+  and p99 with the acts that waited more than three ticks, and each 10-second tick window.
 - `--warm-sec 40` holds each instruction until the Soul is 40 s old, so a run can show the steady state beside the cold start (`sinceCreateMs` is recorded either way).
 
 The battery is checked against each world's own catalog before its episode, so a missing place fails fast.

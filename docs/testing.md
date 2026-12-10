@@ -15,12 +15,22 @@ All of them use fake minds and isolated data directories. None touches productio
 
 ## Unit tests and typecheck
 
+Every world runs on the new engine, `v2/` (Rust: `worldd`, `gatewayd`, `directoryd`, the page's replica). Its checks:
+
+```sh
+v2/tools/ci.sh quick                         # before each push of a v2/ change: format, Clippy, the small checks
+(cd v2 && cargo test -p gatewayd)            # one crate's tests
+(cd v2 && cargo test -p worldd --test <file>)  # one test file
+```
+
+`v2/tools/ci.sh <leg>` runs one CI leg as CI does ([CI window](#ci-window)). The rest of the repository is TypeScript
+and JavaScript:
+
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
-pnpm --filter @souls/server test               # one package
-node --test apps/server/src/god/buildsafe.test.ts   # one file
+node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
-pnpm test:mars                               # the vendored engine's deterministic suite
+pnpm test:mars                               # the old engine's deterministic suite (mars/viewer/engine)
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
@@ -66,7 +76,8 @@ current.
 
 ## Walk gate
 
-Walkability is a release invariant. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
+The old engine's walk gate: it runs on `apps/server`'s walk audit and leaves with it (#2839); CI still runs it
+(`V3-walk`) on the paths it audits. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
 a fresh genesis and a generated fuzz world (every building type at several yaws and grounds, packed, furnished,
 stacked and nested), and the gate fails when any place is worse than `tools/test-harness/walk/baseline/`: more
 destinations a Soul cannot walk to and back, more one-way links, more goalless things, or floating things.
@@ -157,7 +168,8 @@ against the live site.
 
 ## Replay corpus
 
-Old history must keep its meaning. `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
+The old engine's replay corpus, which leaves with `apps/server` (#2839); a new-engine world's history is kept by its
+own log ([durability](../v2/docs/durability.md)). `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
 worlds recorded in a temporary database (never production): a toy world, a green-field god world with world-edits that
 adopts the boot runtime-policy chain at its first boot, and a Mars campus world with decisions, a body assignment and a
 retire that adopts the chain mid-history, so it has pins before and after. Each entry is `<name>.log.json` (the world
@@ -546,7 +558,7 @@ other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 | Change | Run before the PR |
 |---|---|
 | Docs, tools only | links resolve; the tool's own tests if it has them |
-| Server or package logic | `node --test` on touched files, `tsc -p` of touched packages |
+| Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
 | Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
 | Anything that can move geometry, navigation or god builds | add the walk gate |
 | Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
