@@ -3830,9 +3830,13 @@ async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
         (boot_no.kind, boot_no.reason.as_str()),
         "an unknown form is refused by the same name"
     );
-    // The form runner's path checks no form's `needs` for any kind, content or creator's (the Soul's own check
-    // stops it before it is sent, as the client test shows): the same answer as a content form's.
-    assert_eq!(again.kind, 1, "{again:?}");
+    // The world judges a creator's form's `needs` as it judges a content form's, from the kind's record as the world
+    // holds it (#7662): the bell is rung, so its `ring` (`rung` is false) is refused by the need's name.
+    assert_eq!(
+        (again.kind, again.reason.as_str()),
+        (2, "field_differs"),
+        "{again:?}"
+    );
 
     drop(s);
 }
