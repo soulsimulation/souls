@@ -169,7 +169,7 @@ fn walk_points(entry: &Json) -> Vec<(String, String, Vec3)> {
             if s.get("step").and_then(Json::str) != Some("walk_to") {
                 continue;
             }
-            let seats = steps
+            let sits = steps
                 .get(i + 1)
                 .and_then(|n| n.get("step"))
                 .and_then(Json::str)
@@ -189,7 +189,7 @@ fn walk_points(entry: &Json) -> Vec<(String, String, Vec3)> {
                     )),
                     _ => None,
                 });
-            if let (false, Some(at)) = (seats, at) {
+            if let (false, Some(at)) = (sits, at) {
                 out.push((form.clone(), p.to_owned(), at));
             }
         }
@@ -202,14 +202,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_walk_to_an_own_point_not_before_a_seat_is_judged() {
+    fn only_a_walk_to_an_own_point_not_before_a_sit_is_judged() {
         let entry = replica::rules::json::parse(
-            r#"{"points":{"stand":{"at_mm":[0,0,-600]},"seat_front":{"at_mm":[0,0,500]}},
-                "slots":{"seat":{"at_mm":[0,450,0]}},
+            r#"{"points":{"stand":{"at_mm":[0,0,-600]},"front":{"at_mm":[0,0,500]}},
+                "slots":{"place":{"at_mm":[0,450,0]}},
                 "forms":{"open":{"steps":[{"step":"walk_to","point":"stand"},{"step":"move","move":"slide"}]},
-                         "sit":{"steps":[{"step":"walk_to","point":"seat_front"},{"step":"sit","slot":"seat"}]},
+                         "sit":{"steps":[{"step":"walk_to","point":"front"},{"step":"sit","slot":"place"}]},
                          "go":{"steps":[{"step":"walk_to","point":{"arg":"to"}}]},
-                         "slot":{"steps":[{"step":"walk_to","point":"seat"}]}}}"#,
+                         "slot":{"steps":[{"step":"walk_to","point":"place"}]}}}"#,
         )
         .unwrap();
         assert_eq!(

@@ -1555,6 +1555,73 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
     assert!(after.cannot(true) < before.cannot(true));
 }
 
+/// #7365: the forms of Eden's things whose walk point no standard body reaches, as `worldd serve` works them out at its
+/// start ([`worldd::no_reach::NoReach::of`], on the entries `worldd seed` imports, the entry at the origin as seed's
+/// default `--at`): counted by entry, form and reason, and printed. Found by #7323's sweep: 49 window stand points
+/// with no place to stand within reach.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[allow(clippy::disallowed_methods)]
+fn the_walk_points_no_body_reaches_on_eden_are_published() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        im.nodes["ground"],
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(replica::pose::Vec3::ZERO);
+    let _ = worldd::places::register(&mut town, &found);
+    let t0 = std::time::Instant::now();
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &found);
+    let took = t0.elapsed();
+    let fact = no_reach.to_json();
+    let uses = fact.get("uses").and_then(|u| u.arr()).unwrap_or(&[]);
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    for u in uses {
+        let thing = u.get("thing").and_then(|t| t.str()).unwrap();
+        let (scope, n) = thing.split_once('-').unwrap();
+        let id = Id::new(
+            replica::ids::Scope(
+                replica::encode::from_hex(scope)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ),
+            n.parse().unwrap(),
+        )
+        .unwrap();
+        let tree = &town.tree;
+        let node = tree.node(tree.handle(id).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields()).to_owned();
+        let key = format!(
+            "{entry} {} -> {} ({})",
+            u.get("form").and_then(|f| f.str()).unwrap(),
+            u.get("point").and_then(|f| f.str()).unwrap(),
+            u.get("why").and_then(|f| f.str()).unwrap()
+        );
+        *by.entry(key).or_default() += 1;
+    }
+    let (all, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {all} forms of things ({no_place} no-place-to-stand, {sealed} not-reached), \
+         judged in {} ms; {} bytes served",
+        took.as_millis(),
+        fact.to_json().len()
+    );
+    for (k, n) in &by {
+        println!("  {k}: {n}");
+    }
+    assert!(all > 0, "#7323 found window stand points no body reaches");
+}
+
 /// #5848: the things of Eden's showcase areas: each thing a showcase batch (`worlds/patches/eden-2026-showcase-*`)
 /// moves, places into or names (a `<building>/<room>` path: the things in that room), with everything in it, and each
 /// thing on the open ground within [`SHOWCASE_NEAR`] of one of those on the open ground or of a place a batch puts a
