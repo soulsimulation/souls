@@ -1029,9 +1029,10 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                 .filter(|(grant, _)| {
                     !grant.starts_with("creator-")
                         || match &created {
+                            // A creator whose worlds cannot be read loses its own grant here, no other.
                             Some(Ok(each)) => creator(grant)
                                 .and_then(|c| each.get(&c))
-                                .is_some_and(|worlds| !worlds.is_empty()),
+                                .is_some_and(|worlds| worlds.as_ref().is_ok_and(|w| !w.is_empty())),
                             Some(Err(_)) => false,
                             None => creator_worlds_of(grant, app)
                                 .is_some_and(|worlds| !worlds.is_empty()),
@@ -1911,6 +1912,82 @@ mod view_token_reads_tests {
             bucket.reads.load(Ordering::SeqCst),
             2,
             "the list, and the account's one world's record"
+        );
+    }
+
+    /// #7591 review: one creator's world whose ownership cannot be read (no name record: a torn or bad row) drops that
+    /// creator's grant from the view token alone; the other creator keeps its grant.
+    #[test]
+    fn i7591_a_bad_row_drops_only_its_own_creators_grant() {
+        let objects = Memory::default();
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let (good, bad) = (
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        );
+        for g in [&good, &bad] {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let record = NameRecord {
+            name: "world-1".into(),
+            lineage: [1; 16],
+            zone: Id::new(Scope([1; 16]), 1).unwrap(),
+            creator: a.principal,
+            source: [8; 16],
+        };
+        objects
+            .put(
+                &NameRecord::key(&record.name),
+                &record.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        // The other creator's world is on the list with no name record: its ownership cannot be read.
+        let rows = json!([
+            {"name": record.name, "lineage": to_hex(&record.lineage), "zone": principal_text(record.zone),
+             "creator": principal_text(a.principal)},
+            {"name": "world-2", "lineage": to_hex(&[2; 16]),
+             "zone": principal_text(Id::new(Scope([2; 16]), 1).unwrap()), "creator": principal_text(other)},
+        ]);
+        objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = Box::leak(Box::new(objects));
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["owned"],
+            json!([{"grant": good, "follow": null}]),
+            "the good creator keeps its grant; the bad row's creator alone loses its"
         );
     }
 

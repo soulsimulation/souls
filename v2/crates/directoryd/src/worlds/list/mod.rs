@@ -410,18 +410,18 @@ impl<S: Store> Worlds<S> {
     /// The lineages (hex) of the worlds whose current creator is `creator`, unlisted and fenced ones too: the worlds a
     /// creator grant's prayers and view token cover (G11, #3335). A world with a handoff pending has no creator.
     pub fn created_by(&self, creator: Id) -> R<Vec<String>> {
-        Ok(self
-            .created_by_each(&[creator])?
+        self.created_by_each(&[creator])?
             .remove(&creator)
-            .unwrap_or_default())
+            .unwrap_or(Ok(Vec::new()))
     }
 
     /// [`Worlds::created_by`] for each of `creators`, from one read of the list (#7591: a view token for an account
-    /// with several creator grants read it once a grant), outside the list's lock.
-    pub fn created_by_each(&self, creators: &[Id]) -> R<BTreeMap<Id, Vec<String>>> {
+    /// with several creator grants read it once a grant), outside the list's lock. A world whose ownership cannot be
+    /// read (a torn or bad row) is that creator's refusal alone: every other creator's worlds are still answered.
+    pub fn created_by_each(&self, creators: &[Id]) -> R<BTreeMap<Id, R<Vec<String>>>> {
         let (_, rows) = read_rows(&self.reads)?;
-        let mut out: BTreeMap<Id, Vec<String>> =
-            creators.iter().map(|c| (*c, Vec::new())).collect();
+        let mut out: BTreeMap<Id, R<Vec<String>>> =
+            creators.iter().map(|c| (*c, Ok(Vec::new()))).collect();
         // Only a row that names one of them and has no handoff pending can have it as its current creator, so only
         // those rows' name records are read (#7586: one bucket read a world on the list made a view token take
         // seconds).
@@ -430,12 +430,15 @@ impl<S: Store> Worlds<S> {
             else {
                 continue;
             };
-            let Some(worlds) = out.get_mut(&creator) else {
+            let Some(Ok(worlds)) = out.get_mut(&creator) else {
                 continue;
             };
-            let owner = handoff::ownership(&self.reads, row)?;
-            if owner.creator == Some(creator) {
-                worlds.push(to_hex(&owner.lineage));
+            match handoff::ownership(&self.reads, row) {
+                Ok(owner) if owner.creator == Some(creator) => worlds.push(to_hex(&owner.lineage)),
+                Ok(_) => {}
+                Err(e) => {
+                    out.insert(creator, Err(e));
+                }
             }
         }
         Ok(out)
