@@ -205,7 +205,8 @@ pub const RESTARTED: &str = "souls:restarted";
 /// its Soul's client reads it as it reads the ladder's entries on its body. Its event's fields: 1 the body, 2 how, by
 /// name (`climb-out`, `resume-nearest`, `resume-seated`, `resume-seated-other`, `resume-placed`, `resume-stood`,
 /// `resume-lifted`, `resume-entry`, `resume-overlap`: found inside a thing's boxes and left there, #7129;
-/// `resume-holds`: found on a line of holds, carried down them, #7373), 3 the node it is on now, 4 where the log had it,
+/// `resume-holds`: found on a line of holds, carried down them, #7373; `holds-foot-taken`, `holds-foot-blocked`: held
+/// on the line while its foot is taken or blocked, #7478), 3 the node it is on now, 4 where the log had it,
 /// 5 where it is placed (carried on: where it lands), and with `holds` 6 the line it comes down and each limb's contact
 /// on the way (`replica::moves::HoldLine`, as a move record's field 11), so the page draws it on the holds.
 pub fn restarted(
