@@ -58,6 +58,12 @@ test('domains: a domain whose answers are not our front door\'s (0.162: souls.ga
   assert.match(ours.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
 });
 
+test('domains: our front door\'s answers (souls-game.caddy marks them) are named so in what was seen', async () => {
+  const r = await check(site({ ours: ['https://souls.game'] }), ['domains']);
+  assert.deepEqual(r.problems, []);
+  assert.ok(r.seen.filter((l) => l.includes('https://souls.game')).every((l) => l.endsWith('(our front door)')), r.seen.join('\n'));
+});
+
 test('domains: souls-game.caddy marks every answer as our front door\'s', () => {
   const file = readFileSync(new URL('./proxy/souls-game.caddy', import.meta.url), 'utf8');
   assert.match(/^https:\/\/souls\.game \{\n(\t[^\n]*\n)*?\theader X-Souls-Redirect /m.exec(file)?.[0] ?? '', /X-Souls-Redirect/);
