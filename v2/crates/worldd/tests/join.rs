@@ -1543,8 +1543,16 @@ fn t7561_a_soul_paired_with_a_look_is_born_wearing_it() {
             hex(params)
         ),
     );
-    // the world has the file before Bo's first act, as it has it before the token that act needs
-    std::thread::sleep(Duration::from_millis(300));
+    // the world has the file before Bo's first act, as it has it before the token that act needs: its clock thread takes
+    // its events in order, so an answer to a later one says the file was taken
+    let (states, taken) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::States(states))
+        .unwrap();
+    taken
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the world takes its events in order");
     b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
     let bo_body = run.body_of(bo()).expect("born");
     let r = run.replay();
