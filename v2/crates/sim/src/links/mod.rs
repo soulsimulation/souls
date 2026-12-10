@@ -648,7 +648,6 @@ fn up_rungs(mut line: Vec<Vec3>, rungs: Option<(Vec3, i64)>) -> Vec<Vec3> {
     line
 }
 
-/// The unit (µm per metre) from `a` to `b` on the ground plane.
 /// How far (µm) two ends of a link may miss each other along it and still be crossed straight: half a cut's cell.
 const FACING_SLACK: i128 = 50_000;
 
@@ -696,6 +695,7 @@ fn part(a: Vec3, b: Vec3, f: i64) -> Vec3 {
     Vec3::new(p(a.x, b.x), p(a.y, b.y), p(a.z, b.z))
 }
 
+/// The unit (µm per metre) from `a` to `b` on the ground plane.
 fn unit(a: Vec3, b: Vec3) -> [i64; 2] {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let l = (sq(dx) + sq(dz)).isqrt().max(1) as i64;
@@ -839,11 +839,25 @@ impl Building {
                         // (#7512): the floor's patch and the ground's squares are cut apart, and a wide opening may
                         // keep one end's west part and the other's east. A line between those runs along the
                         // opening, over what cut both, not through it.
-                        if let Some(f) = ends[1 - k]
-                            && let (Ok(fa), Ok(fb)) = (o.place.point(f.a), o.place.point(f.b))
-                        {
-                            match facing([fa, fb], [e.a, e.b]) {
-                                Some([pf, pg]) => {
+                        // The floor's side may have several meets (one per piece its passage overlaps): the end is
+                        // the first that faces the ground's, on the patch first.
+                        if let Some(first) = ends[1 - k] {
+                            let fs: i8 = if k == 0 { 1 } else { -1 };
+                            let end = |m: &&Meet| End {
+                                floor,
+                                a: um(m.a),
+                                b: um(m.b),
+                            };
+                            let on = ms.iter().filter(|m| m.side == fs);
+                            let faced = std::iter::once(first)
+                                .chain(on.clone().filter(|m| on_patch(patch, end(m).middle(), MEET_ON)).map(end))
+                                .chain(on.map(end))
+                                .find_map(|f| {
+                                    let (fa, fb) = (o.place.point(f.a).ok()?, o.place.point(f.b).ok()?);
+                                    Some((f, facing([fa, fb], [e.a, e.b])?))
+                                });
+                            match faced {
+                                Some((f, [pf, pg])) => {
                                     ends[1 - k] = Some(End {
                                         a: part(f.a, f.b, pf[0]),
                                         b: part(f.a, f.b, pf[1]),
