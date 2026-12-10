@@ -498,6 +498,89 @@ fn a_pointer_a_fenced_writer_puts_before_a_takeover_opens_is_not_adopted() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// #7696 read: a pointer one takeover fenced stays fenced for each after it. A's pointer (checkpoint 25) is put after
+/// C took over from 20; C lands 20 to 29 with no checkpoint; D takes over from 30. D does not adopt A's pointer, and a
+/// rebuild skips it, so A's checkpoint is never replayed with C's pieces.
+#[test]
+fn a_pointer_fenced_by_an_earlier_takeover_is_not_adopted_by_a_later_one() {
+    let root = std::env::temp_dir().join(format!("o3-fence-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir_a = root.join("a");
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = a_until_19(&store, &clock, &dir_a, false);
+    for n in 20..30u64 {
+        a.push(item(n, false)).expect("pushes");
+    }
+    clock.advance(LOSS_BAR_US);
+    a.poll().expect("A lands 20 to 29; the mark stays at 19");
+    let mut dc = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim_c = dc.claim(&LINEAGE, zone()).expect("claims");
+    assert_eq!(claim_c.takeover.from, 20);
+    let mut c =
+        Shipper::open(dc, claim_c, LINEAGE, zone(), b"header", 20, clock.clone()).expect("opens");
+    // A, fenced, puts its checkpoint at 25 (its mark move is refused).
+    std::fs::write(dir_a.join(format!("ckpt-{:020}", 25)), b"checkpoint 25").expect("writes");
+    clock.advance(LOSS_BAR_US);
+    let _ = a.poll();
+    let fenced = pointer_in(&store).expect("A's pointer");
+    assert_eq!((fenced.epoch, fenced.record, fenced.from), (1, 25, 20));
+    // C lands its own 20 to 29, the last holding an act that cannot be undone: the mark moves to 29.
+    for n in 20..30u64 {
+        c.push(item(n, n == 29)).expect("pushes");
+    }
+    clock.advance(LOSS_BAR_US);
+    c.poll().expect("C lands 20 to 29");
+    let mut dd = Directory::new(&store, Name::new("machine-d").expect("a name"));
+    let claim_d = dd.claim(&LINEAGE, zone()).expect("claims");
+    assert_eq!(claim_d.takeover.from, 30, "D continues after C's mark");
+    let _d =
+        Shipper::open(dd, claim_d, LINEAGE, zone(), b"header", 30, clock.clone()).expect("opens");
+    assert_eq!(
+        pointer_in(&store),
+        Some(fenced),
+        "D does not adopt A's pointer"
+    );
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.checkpoint, None, "A's checkpoint is skipped: {:?}", f.log);
+    assert_eq!(
+        f.pieces.first().map(|p| p.first),
+        Some(0),
+        "read from record 0"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #7696 read: a takeover that opened with no pointer, then a fenced writer that creates one at the takeover's `from`
+/// (so not fenced): the takeover's first checkpoint still replaces it, as it was written under a lower epoch.
+#[test]
+fn a_pointer_a_fenced_writer_creates_at_a_takeovers_from_is_replaced() {
+    let root = std::env::temp_dir().join(format!("o3-fence-at-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_c) = (root.join("a"), root.join("c"));
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    std::fs::create_dir_all(&dir_c).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = a_until_19(&store, &clock, &dir_a, false);
+    let mut d = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim = d.claim(&LINEAGE, zone()).expect("claims");
+    let (epoch, from) = (claim.takeover.epoch, claim.takeover.from);
+    let mut c = Shipper::open(d, claim, LINEAGE, zone(), b"header", from, clock.clone())
+        .expect("opens")
+        .checkpoints(&dir_c, 0);
+    std::fs::write(dir_a.join(format!("ckpt-{:020}", 20)), b"checkpoint 20").expect("writes");
+    clock.advance(LOSS_BAR_US);
+    let _ = a.poll();
+    let p = pointer_in(&store).expect("A's pointer");
+    assert_eq!((p.epoch, p.record), (1, from), "A's pointer, at C's from");
+    c_ships(&mut c, &clock, &dir_c).expect("C's checkpoint ships");
+    let p = pointer_in(&store).expect("C's pointer");
+    assert_eq!((p.epoch, p.record), (epoch, 25));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A piece is read back only when its checksum holds.
 #[test]
 fn a_piece_checks_its_bytes() {

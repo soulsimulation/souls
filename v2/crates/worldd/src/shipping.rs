@@ -23,7 +23,8 @@
 //!    the newest whose records are all landed, at most one each [`CHECKPOINT_GAP_US`], at
 //!    `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`, then a pointer `ckpt/<lineage>/<zone>/newest`, `{1: format,
 //!    2: checkpoint key, 3: its record, 4: the record of the piece the log resumes in}`, replaced on its ETag. A
-//!    rebuild ([`fetch`]) reads the pointer, one checkpoint and the pieces after it, never a world's whole life.
+//!    rebuild ([`fetch`]) reads the pointer, one checkpoint and the pieces after it, not a world's whole life; a
+//!    pointer a fenced writer put ([`fenced`], #7696) is skipped, and then every piece is read from record 0.
 //! 6. **Two gauges** ([`Gauges`]): the seconds the oldest record not yet off the machine has waited, and its acts.
 //!
 //! Not here: an unreachable bucket (O10: a failed upload is kept and tried again at the next poll), the restore
@@ -245,12 +246,18 @@ impl Pointer {
     }
 }
 
-/// Whether pointer `p` is fenced by a takeover of epoch `epoch` from record `from` (#7696): a claim before that
-/// takeover wrote it (its epoch is lower) and its checkpoint holds records at or past the takeover's `from`, which are
-/// the fenced writer's, not the history the takeover continues. A pointer that names no epoch (0, before #7660) is
-/// never judged fenced. A checkpoint at `from` itself holds only the records before it, shared by both.
-pub fn fenced(p: &Pointer, epoch: u64, from: u64) -> bool {
-    p.epoch != 0 && p.epoch < epoch && p.record > from
+/// The takeover among `takeovers` that fences pointer `p` (#7696): a claim before that takeover wrote it (its epoch
+/// is lower) and its checkpoint holds records at or past the takeover's `from`, which are the fenced writer's, not the
+/// history the takeover continues. Every takeover is asked, not only the newest: a pointer one takeover fenced stays
+/// fenced for each after it. A pointer that names no epoch (0, before #7660) is never judged fenced. A checkpoint at
+/// `from` itself holds only the records before it, shared by both.
+pub fn fenced<'a>(p: &Pointer, takeovers: &'a [Takeover]) -> Option<&'a Takeover> {
+    if p.epoch == 0 {
+        return None;
+    }
+    takeovers
+        .iter()
+        .find(|t| p.epoch < t.epoch && p.record > t.from)
 }
 
 // --- The marks and the gauges ------------------------------------------------------------------------------------
@@ -386,10 +393,10 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         let pointer_etag = match dir.store.get(&key)? {
             Some(o) => {
                 let mut p = Pointer::read(&o.bytes)?;
-                // A pointer the fenced writer put after this claim began (#7696) is not adopted: its ETag is kept, so
-                // this claim's first checkpoint replaces it.
+                // A pointer a fenced writer put (#7696), fenced by this claim's takeover or any before it, is not
+                // adopted: its ETag is kept, so this claim's first checkpoint replaces it.
                 if p.epoch == claim.takeover.epoch
-                    || fenced(&p, claim.takeover.epoch, claim.takeover.from)
+                    || fenced(&p, &claim.record().takeovers).is_some()
                 {
                     Some(o.etag)
                 } else {
@@ -614,16 +621,11 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         let pkey = pointer_key(&self.lineage, self.zone);
         let etag = match self.dir.store.put(&pkey, &pointer, when) {
             Ok(e) => e,
-            // The pointer moved under this claim (#7696): one a fenced writer put (created after this claim opened
-            // with none, or put before it opened) is replaced; any other stands, and the refusal with it.
+            // The pointer moved under this claim (#7696): one a claim before it wrote (a fenced writer that created it
+            // after this claim opened with none, or put it before this claim opened) is replaced, wherever its record
+            // is, as this checkpoint is at or past this claim's `from`. One of a later claim stands, and the refusal.
             Err(e) if e.name == "precondition-failed" => match self.dir.store.get(&pkey)? {
-                Some(o)
-                    if fenced(
-                        &Pointer::read(&o.bytes)?,
-                        self.claim.takeover.epoch,
-                        self.claim.takeover.from,
-                    ) =>
-                {
+                Some(o) if Pointer::read(&o.bytes)?.epoch < self.claim.takeover.epoch => {
                     self.dir.store.put(&pkey, &pointer, When::Is(&o.etag))?
                 }
                 _ => return Err(e),
@@ -717,11 +719,7 @@ pub fn fetch<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Fetched> {
         let p = Pointer::read(&p.bytes)?;
         // #7696: a pointer a fenced writer put, its checkpoint past a later takeover's `from`, is skipped: the log is
         // read from record 0, every piece of the history in force.
-        if let Some(t) = record
-            .takeovers
-            .iter()
-            .find(|t| fenced(&p, t.epoch, t.from))
-        {
+        if let Some(t) = fenced(&p, &record.takeovers) {
             log.push(format!(
                 "checkpoint {} skipped: written under epoch {}, its record {} is past the takeover of epoch {} from {}",
                 p.checkpoint, p.epoch, p.record, t.epoch, t.from
