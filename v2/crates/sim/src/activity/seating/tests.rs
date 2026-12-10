@@ -1080,8 +1080,16 @@ fn origin_a_part_set_down_on_the_way_and_taken_again_keeps_its_first_until_laid_
     let away = v(home.x + 3_000_000, 0, home.z + 1_000_000);
     let act = w.crew(ground, &[4, 5]);
     let target = w.onto_ground(away);
-    w.move_part(act, [4, 5], b1, home, beam_across, W::beam_inside(), &target)
-        .expect("set down on the way");
+    w.move_part(
+        act,
+        [4, 5],
+        b1,
+        home,
+        beam_across,
+        W::beam_inside(),
+        &target,
+    )
+    .expect("set down on the way");
     let first = origin(&w.tree, b1).expect("an origin");
     println!(
         "taken from ({}, {}) mm, set down at ({}, {}) mm: origin on {} at ({}, {}) mm",
@@ -1111,8 +1119,16 @@ fn origin_a_part_set_down_on_the_way_and_taken_again_keeps_its_first_until_laid_
     // Taken again: its origin is still its first, not where it was set down.
     let target = w.onto_ground(home);
     let taken = w.seating.parts.len();
-    w.move_part(act, [4, 5], b1, from, beam_across, W::beam_inside(), &target)
-        .expect("laid back");
+    w.move_part(
+        act,
+        [4, 5],
+        b1,
+        from,
+        beam_across,
+        W::beam_inside(),
+        &target,
+    )
+    .expect("laid back");
     let wrote_origin = w.seating.parts[taken..].iter().flatten().any(|e| {
         matches!(&e.body, EffectBody::Changes(cs) if cs.iter().any(|c| matches!(
             &c.change,

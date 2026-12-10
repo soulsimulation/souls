@@ -521,10 +521,16 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     };
     let lay_pose = {
         let t = &s.town.tree;
-        let n = t.node(t.handle(s.board).expect("the board")).expect("a node");
+        let n = t
+            .node(t.handle(s.board).expect("the board"))
+            .expect("a node");
         (n.parent(), n.place().expect("a place").position)
     };
-    assert_eq!(super::origin(&s.town.tree, s.board), None, "no origin before");
+    assert_eq!(
+        super::origin(&s.town.tree, s.board),
+        None,
+        "no origin before"
+    );
     carry
         .lift(
             &mut s.town.tree,
