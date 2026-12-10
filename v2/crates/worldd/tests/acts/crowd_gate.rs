@@ -1510,11 +1510,24 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 println!("pair {seed}:{k} tick {t} event {name} {fields}");
             }
         }
-        for r in tr[a].iter().chain(tr[b].iter()).filter(|r| r.tick >= t0 - 600 && r.tick <= t0 + 20) {
-            let k = if tr[a].iter().any(|x| std::ptr::eq(x, r)) { a } else { b };
+        for r in tr[a]
+            .iter()
+            .chain(tr[b].iter())
+            .filter(|r| r.tick >= t0 - 600 && r.tick <= t0 + 20)
+        {
+            let k = if tr[a].iter().any(|x| std::ptr::eq(x, r)) {
+                a
+            } else {
+                b
+            };
             println!(
                 "pair {seed}:{k} tick {} at ({}, {}, {}) frame {:?} seated {}",
-                r.tick, r.at.x / 1000, r.at.y / 1000, r.at.z / 1000, r.frame, r.seated
+                r.tick,
+                r.at.x / 1000,
+                r.at.y / 1000,
+                r.at.z / 1000,
+                r.frame,
+                r.seated
             );
         }
         println!("pair {seed}:{a}:{b} at rest from tick {t0}");
