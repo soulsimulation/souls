@@ -526,7 +526,7 @@ impl Seating {
             support,
         };
         // #5453: a part laid back where it came from is plain stock again.
-        if let Some(c) = origin_laid(tree, part, target.to, target.place) {
+        if let Some(c) = origin_laid(tree, part, target.to, target.place, target.turn) {
             out.push((part, a, changes(vec![c])));
         }
         out.push((part, a, leave(&self.header, id, part, into)));

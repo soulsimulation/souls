@@ -1458,9 +1458,13 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         }
     }
 
-    // (5) Every part on its pile.
+    // (5) Every part on its pile. A frame lowered where it stood lies there, not as it stood: it keeps its origin.
     for f in k.frames() {
-        println!("{} lowered: its origin {:?}", show(f), origin_at(&k.w, f));
+        assert!(
+            origin_at(&k.w, f).is_some(),
+            "{} lowered keeps its origin",
+            show(f)
+        );
     }
     for (part, (dx, dz)) in piles {
         let (parent, _, at) = where_is(&k.w, part);

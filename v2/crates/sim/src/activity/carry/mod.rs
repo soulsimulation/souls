@@ -215,12 +215,28 @@ pub fn origin_taken(tree: &Tree, part: Id) -> Option<Change> {
     })
 }
 
-/// The change that clears `part`'s origin ([`F_ORIGIN`] to `[]`) when it is laid in frame `to` at `position` there, at
-/// its origin: the same node and slot, and in no slot within [`ORIGIN_NEAR`] of its point on the plan. None when it has
-/// no origin or is laid elsewhere.
-pub fn origin_laid(tree: &Tree, part: Id, to: Frame, position: Vec3) -> Option<Change> {
+/// The change that clears `part`'s origin ([`F_ORIGIN`] to `[]`) when it is laid in frame `to` at `position` turned
+/// `orientation` there, at its origin: the same node and slot, the same way up (its up within about 10° of its
+/// origin's: a standing part laid down where it stood is not back; its yaw is not read), and in no slot within
+/// [`ORIGIN_NEAR`] of its point on the plan. None when it has no origin or is laid elsewhere.
+pub fn origin_laid(
+    tree: &Tree,
+    part: Id,
+    to: Frame,
+    position: Vec3,
+    orientation: Quat,
+) -> Option<Change> {
     let o = origin(tree, part)?;
     if o.frame != to {
+        return None;
+    }
+    let up = |q: Quat| q.rotate(Vec3::new(0, 1 << 20, 0)).ok();
+    let (a, b) = (up(o.orientation)?, up(orientation)?);
+    let dot = i128::from(a.x) * i128::from(b.x)
+        + i128::from(a.y) * i128::from(b.y)
+        + i128::from(a.z) * i128::from(b.z);
+    // cos 10° is 0.985 of the product of the two lengths, each 2^20.
+    if dot * 1000 < 985 * (1i128 << 40) {
         return None;
     }
     let (dx, dz) = (
@@ -2784,7 +2800,8 @@ impl Carry {
         };
         let mut out = Vec::new();
         // #5453: a load laid back where it came from is plain stock again.
-        if let Some(change) = origin_laid(tree, self.board, Frame { node, slot: None }, position) {
+        let laid = Frame { node, slot: None };
+        if let Some(change) = origin_laid(tree, self.board, laid, position, orientation) {
             out.push((
                 self.board,
                 self.audience,

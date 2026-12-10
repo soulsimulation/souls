@@ -544,7 +544,7 @@ whose standing parts are braced now (`F_BRACED`, field 150) and what keeps each 
 the same part as each change to what fills it, right after a creator's edit that places it or changes what fills it,
 and at its start. A part taken up from rest outside an assembly records where it lay or stood (`F_ORIGIN`, field 161,
 `[pose]` on the part), once: set down on the way and taken again, it keeps its first; laid back there (its support and
-slot, within 0.1 m on the plan), its origin is `[]` again.
+slot, the same way up, within 0.1 m on the plan), its origin is `[]` again.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
