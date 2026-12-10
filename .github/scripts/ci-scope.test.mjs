@@ -838,7 +838,8 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
   for (const f of [...NIGHTLY, ...out]) assert.ok(all.includes(f), `${f} is listed but does not exist`);
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
   assert.deepEqual([...ci.filter(f => !MEDIA.includes(f)), ...nightly, ...out].sort(), all);
-  assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
+  // a floor against a set emptied by mistake; #7806 deleted the old engine's playtest tests (89 left)
+  assert.ok(ci.length > 80, `${ci.length} files in the playtest job`);
 });
 
 test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
