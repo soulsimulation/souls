@@ -3587,25 +3587,9 @@ fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
     use serde_json::{Value, json};
     let (pairing, tokens) = store();
     let accounts = tokens.with_file_name("accounts.sqlite");
-    let app = App {
-        store: crate::accounts::store::Store::open(&accounts).unwrap(),
-        verifier: None,
-        test_sign_in: true,
-        view_key: None,
-        origin: None,
-        mailbox_key: None,
-        pairing: Some(pairing),
-        log: Mutex::new(Box::new(std::io::sink())),
-        worlds: None,
-    };
-    let post = |path: &str, body: Value| -> (u16, Value) {
-        let (status, _, text, _) =
-            route::route(&app, "POST", path, None, body.to_string().as_bytes(), None)
-                .expect("a pairing path");
-        (status, serde_json::from_str(&text).unwrap_or_default())
-    };
-    let ada = app
-        .store
+    // Ada's account first, then X11's tables beside it (the store holds its file exclusively while open)
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
         .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
         .expect("signed in")
         .account;
@@ -3625,6 +3609,23 @@ fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
         )
         .unwrap();
     }
+    let app = App {
+        store: crate::accounts::store::Store::open(&accounts).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            route::route(&app, "POST", path, None, body.to_string().as_bytes(), None)
+                .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
     let listed = || post("/v1/account/souls", json!({"test_person": "Ada"})).1["souls"][0].clone();
     assert_eq!(listed()["soul"], json!(grant), "listed though never paired");
     assert_eq!(listed()["portrait"], Value::Null);
