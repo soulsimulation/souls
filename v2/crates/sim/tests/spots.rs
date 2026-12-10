@@ -1325,14 +1325,16 @@ fn a_clear_point_kept_for_anothers_room_is_not_given() {
     c.tick(&mut t).unwrap();
     let got = c.granted[&id(2)];
     println!("#5592 kept for room: {}", shown(near, Ok(got)));
-    assert_eq!(got, at_mm(5_000, -3_800), "as before #5592");
-    assert!(flat(got, held) >= 640_000, "out of its room: {got:?}");
+    // #7483: the nearest fine place out of that body's room, not the first full ring (5000, -3800) as before.
+    assert_eq!(got, at_mm(5_000, -4_200), "as near as a body fits");
+    assert!(flat(got, held) >= 700_000, "out of its room: {got:?}");
 }
 
-/// #7483: a large body sent to a point 717 mm from where a medium body holds its own point (the two keep 890 mm,
-/// `Size::room_mm`) ends as near the point as it fits beside that body: within one large radius of the nearest such
-/// place (890 mm from the medium body, on the line through the point), never inside the medium body's room. Before,
-/// only the full rings were offered and the walk ended a ring (0.7 m) or more off the point. Run from four sides.
+/// #7483: a large body sent to a point 717 mm from where a medium body holds its own point (the spot tables keep the
+/// two `Size::room_mm` apart, 1030 mm: both radii, 890 mm, and 140 more) ends as near the point as it fits beside that
+/// body: within one large radius of the nearest such place (on their line through the point), never inside the medium
+/// body's room, and on the fine rings round the point. Before, only the full rings were offered and the walk ended a
+/// ring (0.7 m) or more off the point (1.2 m in the crowd gate). Run from four sides.
 #[test]
 fn a_walk_to_a_point_another_body_keeps_ends_as_near_as_a_body_fits() {
     use replica::kinds::sizes::{Build, Size};
@@ -1356,7 +1358,7 @@ fn a_walk_to_a_point_another_body_keeps_ends_as_near_as_a_body_fits() {
             .expect("the classes");
         let g = t.ground;
         let mut c = Runner::new(TICK);
-        let mut place = |c: &mut Runner, t: &Town, who: Id, at: Vec3, size: Size| {
+        let place = |c: &mut Runner, t: &Town, who: Id, at: Vec3, size: Size| {
             let b = t.surfaces_for(size).expect("prepared")[&g]
                 .place_built(who, Frame { node: g, slot: None }, at, Quat::IDENTITY, built(size))
                 .expect("a body stands");
@@ -1411,8 +1413,8 @@ fn a_walk_to_a_point_another_body_keeps_ends_as_near_as_a_body_fits() {
             "{side}: out of the medium body's room: {p:?}"
         );
         assert!(
-            flat(p, to) <= 400_000,
-            "{side}: within a walker's goal tolerance of its point: {p:?}"
+            flat(p, to) <= sim::spots::NEAR_MOST + skills::route::AT_SPOT,
+            "{side}: on the fine rings round its point: {p:?}"
         );
     }
 }

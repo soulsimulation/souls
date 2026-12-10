@@ -2848,8 +2848,11 @@ impl Bodies {
                             self.goal_moved.insert(id, (asked, Some(why)));
                         }
                         // #7483: a point another body keeps (its place, or it stands there, within both radii), the walk
-                        // granted a fine place beside it: done as near as the crowd allows, naming that body (below).
-                        None if asked <= STOPPED_SHORT_MM && self.taken_by(body, t, p).is_some() => {
+                        // at a fine place beside it (`sim::spots::NEAR_MOST` off, reached within `AT_SPOT`): done as
+                        // near as the crowd allows at once, naming that body (below), not sent again.
+                        None if asked * 1_000 <= sim::spots::NEAR_MOST + skills::route::AT_SPOT
+                            && self.taken_by(body, t, p).is_some() =>
+                        {
                             self.short.insert(id);
                         }
                         None if asked <= STOPPED_SHORT_MM => {
