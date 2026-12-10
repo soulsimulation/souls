@@ -1132,6 +1132,23 @@ fn shade_the_cloth_walked_out_beyond_then_in_keeps_its_ends_out_of_the_posts() {
     );
 }
 
+/// #7576: the crew walks the cloth in beside the posts (to 0.6 m east of its slot, its ends stepping beyond their places
+/// in the posts' room), then back out to 2 m, then in again. Walking out, its ends start beyond and the walk needs no
+/// step beyond at its end: they keep beyond while their straight way back to their places crosses a post's room, so
+/// neither is pulled against a post and the walk is done (on main it ended `souls:carry-blocked`).
+#[test]
+fn shade_the_cloth_walked_in_beside_the_posts_then_out_keeps_its_ends_clear() {
+    cloth_walked_in(
+        "shadecloth7576",
+        &[
+            (3_500, "beside the site"),
+            (600, "0.6 m east of the slot"),
+            (2_000, "back out to 2 m east of the slot"),
+            (600, "in again to 0.6 m"),
+        ],
+    );
+}
+
 /// The cloth's crew of four at its own places, the frame built, walked in by its leader to each `(east of the slot,
 /// mm, what)` of `walks` in turn and then put: every walk done, neither end in a post's room at a walk's end, and the
 /// cloth seated in its slot with nothing set down.

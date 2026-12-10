@@ -817,18 +817,28 @@ impl Map {
                 };
                 Building::read_sized(tree, id, Some(open), radius)
             };
+            // Thread `t` reads every `threads`th building from the `t`th, so neighbouring big buildings (a street of
+            // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
             let threads = crate::ground::fan_out(threads, placed.len());
-            let chunk = placed.len().div_ceil(threads).max(1);
-            std::thread::scope(|s| {
-                let parts: Vec<_> = placed
-                    .chunks(chunk)
-                    .map(|c| s.spawn(move || c.iter().map(read).collect::<Vec<_>>()))
+            let placed = &placed;
+            let mut reads: Vec<_> = std::thread::scope(|s| {
+                let parts: Vec<_> = (0..threads)
+                    .map(|t| {
+                        s.spawn(move || {
+                            (t..placed.len())
+                                .step_by(threads)
+                                .map(|k| (k, read(&placed[k])))
+                                .collect::<Vec<_>>()
+                        })
+                    })
                     .collect();
                 parts
                     .into_iter()
                     .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                    .collect::<Vec<_>>()
-            })
+                    .collect()
+            });
+            reads.sort_by_key(|(k, _)| *k);
+            reads.into_iter().map(|(_, b)| b)
         };
         for ((id, place), b) in placed.into_iter().zip(reads) {
             let b = match b {

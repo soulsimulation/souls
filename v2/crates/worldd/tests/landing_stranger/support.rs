@@ -530,6 +530,16 @@ fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
     (n.parent(), n.slot(), at)
 }
 
+/// Where `id` is on the ground and its own x and z axes there, each 1 m long (µm).
+fn axes_of(w: &Seeded, id: Id) -> (Vec3, Vec3, Vec3) {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let x = sim::ground::scene::xform_to(t, t.handle(id).expect("the node"), t.handle(w.ground).unwrap())
+        .expect("on the ground");
+    let axis = |v: Vec3| x.rot.rotate(v).expect("a turn");
+    (x.pos, axis(Vec3::new(M, 0, 0)), axis(Vec3::new(0, 0, M)))
+}
+
 fn body_of(w: &Seeded, soul: Id) -> Id {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
