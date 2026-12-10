@@ -110,10 +110,12 @@ mode="${1:-install}"
 # 2. the file, from the routes table; nothing to do when it is the live one
 rendered || unchanged "could not render the file (above)"
 WORLDS="$(worlds)"
-# the worlds the move left stopped on purpose (worldd disabled): their lines stay, and nothing here or in moved-install.sh
-# checks them, so they never block the install; a running world that does not answer still refuses
+# the worlds the move left stopped on purpose (worldd disabled), and those whose gatewayd is not serving at all: their
+# lines stay, and nothing here or in moved-install.sh checks them, so they never block the install; a gatewayd that is
+# serving but does not answer as it should still refuses
 STOPPED="$(SRC="$work/filled" bash "$here/moved-install.sh" stopped | cut -d' ' -f1)"
-RUNNING="$(grep -vxF -f <(printf '%s\n' "$STOPPED") <<< "$WORLDS" || true)"
+UNSERVED="$(SRC="$work/filled" bash "$here/moved-install.sh" unserved | cut -d' ' -f1)"
+RUNNING="$(grep -vxF -f <(printf '%s\n%s\n' "$STOPPED" "$UNSERVED" | grep .) <<< "$WORLDS" || true)"
 [ -n "$WORLD" ] || WORLD="$(head -1 <<< "${RUNNING:-$WORLDS}")"
 say "the routes table's worlds: $(tr '\n' ' ' <<< "$WORLDS")"
 if cmp -s "$work/rendered" "$LIVE"; then
@@ -201,4 +203,5 @@ fi
 
 # 6.
 [ -z "$STOPPED" ] || say "warn: frontdoor.world-stopped: not checked, stopped on purpose (worldd disabled): $(tr '\n' ' ' <<< "$STOPPED")"
+[ -z "$UNSERVED" ] || say "warn: frontdoor.gateway-not-serving: not checked, nothing serves at their gatewayd's address: $(tr '\n' ' ' <<< "$UNSERVED")"
 say "OK: $(grep -c . <<< "$RUNNING") worlds' /v2/ws and /v2/kinds$([ -z "$STOPPED" ] || echo " ($(grep -c . <<< "$STOPPED") stopped on purpose, not checked: $(tr '\n' ' ' <<< "$STOPPED" | sed 's/ $//'))"), the connector, the directory's agent paths and the launcher through the front door; the file before this run is $PREVIOUS (undo: sudo bash $here/frontdoor-install.sh undo)"
