@@ -10269,7 +10269,9 @@ fn edit_checker(
                         }
                         continue;
                     }
-                    CheckJob::Reprepare(_) | CheckJob::Release(_) => continue,
+                    CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
+                        continue;
+                    }
                     CheckJob::Wear(request) => {
                         let request = *request;
                         let copy = publisher.wait_for(request.version, Duration::from_secs(1));
