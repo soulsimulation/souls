@@ -97,7 +97,12 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
     let entry = parse(SITTING).unwrap();
     // Each ask by a medium body fresh from the fixture, so one ask's run never stands in another's way.
     let ask = |acts: &mut Acts, n: u64| {
-        let (town, ground) = town();
+        let (mut town, ground) = town();
+        town.prepare_classes([
+            replica::kinds::sizes::Size::Standard,
+            replica::kinds::sizes::Size::Medium,
+        ])
+        .expect("the medium class's walk map");
         let frame = Frame {
             node: ground,
             slot: None,
@@ -110,7 +115,8 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
             .place_built(w1(), frame, at1(), Quat::IDENTITY, build)
             .expect("a medium body placed");
         let mut b = Bodies::new(town, 50_000).expect("the bodies");
-        b.add_body(humanoid(), placed).expect("a medium body");
+        b.add_body_built(humanoid(), placed, build)
+            .expect("a medium body");
         b.begin(now);
         acts.start(
             r.tree(),
