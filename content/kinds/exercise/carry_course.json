@@ -10,7 +10,10 @@
     "far": { "role": "stand", "at_mm": [0, 0, -2000], "yaw_mdeg": 0 }
   },
   "geometry": { "bounds_mm": [1400, 400, 4600] },
+  "slots": {"rack": {"admits": "thing", "kinds": ["eden:carry_weight"], "most": 1, "at_mm": [-500, 0, 2250]}},
   "forms": {
+    "take_weight": {"who": "anyone", "starts": "act", "takes": {"weight": {"type": "thing", "select": {"of": "things", "kind": "eden:carry_weight", "in": "this", "anchor": "this", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "start"}], "effects": [{"change": "reparent", "what": {"arg": "weight"}, "into": "actor_hand", "event": "took_a_weight"}]},
+    "put_back_weight": {"who": "anyone", "starts": "act", "takes": {"weight": {"type": "thing", "select": {"of": "things", "kind": "eden:carry_weight", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "weight"}}, {"need": "slot_free", "slot": "rack"}], "steps": [{"step": "walk_to", "point": "start"}], "effects": [{"change": "reparent", "what": {"arg": "weight"}, "into": "rack", "event": "put_the_weight_back"}]},
     "carry_shuttle": {
       "who": "anyone",
       "starts": "act",
@@ -34,8 +37,8 @@
     "exercise": "exercise",
     "loaded_carry": "loaded carry",
     "shuttle": "shuttle",
-    "howto_carry": "Pick up a carry weight, then walk it from the near stripe to the far one and back; only a whole shuttle counts."
+    "howto_carry": "Take a carry weight from the rack at the near stripe, walk it to the far stripe and back (only a whole shuttle counts), then put it back."
   },
   "card": { "text": "card", "category": "exercise", "synonyms": ["loaded_carry", "shuttle"] },
-  "howtos": { "carry": { "text": "howto_carry", "steps": [{ "form": "carry_shuttle" }] } }
+  "howtos": { "carry": { "text": "howto_carry", "steps": [{ "form": "take_weight" }, { "form": "carry_shuttle" }, { "form": "put_back_weight" }] } }
 }

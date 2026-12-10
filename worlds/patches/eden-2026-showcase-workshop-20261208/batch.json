@@ -21,7 +21,7 @@
     {"op": "place", "name": "showcase-workshop-honing-stone", "kind": "eden:honing_stone", "in": "showcase-workshop-tool-table", "at": [1.1, 0.76, 0.12], "title": "Honing stone"},
     {"op": "place", "name": "showcase-workshop-repair-table", "kind": "eden:long_table", "in": "region-makers-yard-workshop-1/Barn", "at": [2, 0, 0], "yaw": 0, "title": "Repair table"},
     {"op": "place", "name": "showcase-workshop-hammer", "kind": "eden:hammer", "in": "showcase-workshop-repair-table", "at": [-0.9, 0.76, 0.12], "title": "Repair hammer"},
-    {"op": "place", "name": "showcase-workshop-lacquer-brush", "kind": "eden:lacquer_brush", "in": "showcase-workshop-repair-table", "at": [-0.3, 0.76, 0.12], "title": "Lacquer brush"},
+    {"op": "place", "name": "showcase-workshop-lacquer-brush", "kind": "eden:lacquer_brush", "on": "showcase-workshop-gold-seam", "title": "Lacquer brush"},
     {"op": "place", "name": "showcase-workshop-sewing-awl", "kind": "eden:sewing_awl", "in": "showcase-workshop-repair-table", "at": [0.3, 0.76, 0.12], "title": "Sewing awl"}
   ],
   "views": [
