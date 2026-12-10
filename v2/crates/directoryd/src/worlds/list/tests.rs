@@ -11,6 +11,7 @@ use super::*;
 use crate::directory::store::{Memory, Object};
 
 /// A store that counts its reads.
+#[derive(Clone, Copy)]
 struct Counted<'a> {
     inner: &'a Memory,
     gets: &'a AtomicUsize,
@@ -875,10 +876,8 @@ fn w16_handoff_hash_only_named_expiry_pending_restart_and_round_trip() {
         .begin_handoff("garden", code, "acct_next", person(2), 10 * DAY)
         .unwrap();
     assert_eq!(creator_of(&store, &id.lineage, id.zone).unwrap(), None);
-    assert_eq!(
-        w.creators().unwrap(),
-        vec![(to_hex(&id.lineage), String::new())]
-    );
+    assert!(w.created_by(person(1)).unwrap().is_empty());
+    assert!(w.created_by(person(2)).unwrap().is_empty());
     assert_eq!(
         w.settings("garden", person(1), None, None, None)
             .unwrap_err()
@@ -1088,6 +1087,42 @@ fn w17_current_creator_confirmation_archive_restore_and_reservations_survive_rel
     assert_eq!(next.creator_generation, 2);
     assert_eq!(next.creator, person(1));
     assert_ne!(next.request, phase.request);
+}
+
+#[test]
+fn archive_enqueue_names_the_host_agents_last_refusal() {
+    // #7507: the host agent answers a request whose last run was refused with that step's name; the directory gives
+    // it to the asker, and a bare acceptance is still pending.
+    let host = |answer: Json| {
+        let call: crate::host::Call = Arc::new(move |_, _, _, _| Ok(answer.clone()));
+        crate::host::Hosts::new("here", vec![("here".into(), true)], call)
+    };
+    let request = "a".repeat(64);
+    let accepted = host(json!({"request": request, "accepted": true}));
+    assert_eq!(
+        archive::enqueue(Some(&accepted), None, &request).unwrap(),
+        None
+    );
+    let stopped =
+        host(json!({"request": request, "accepted": true, "last_refused": "archive-stop-pending"}));
+    assert_eq!(
+        archive::enqueue(Some(&stopped), None, &request)
+            .unwrap()
+            .as_deref(),
+        Some("archive-stop-pending")
+    );
+    let odd =
+        host(json!({"request": request, "accepted": true, "last_refused": "/a path: and words"}));
+    assert_eq!(
+        archive::enqueue(Some(&odd), None, &request)
+            .unwrap()
+            .as_deref(),
+        Some("archive-refused")
+    );
+    assert_eq!(
+        archive::enqueue(None, None, &request).unwrap_err().name,
+        "archive-unavailable"
+    );
 }
 
 #[test]
@@ -1439,7 +1474,7 @@ fn machine_full(e: &Refusal) {
     let d: Json = serde_json::from_str(&e.detail).expect("json");
     assert_eq!(
         d,
-        json!({"limit": "This machine is full. Try again later.", "retry_after": null})
+        json!({"limit": "Every machine is full. Try again later.", "retry_after": null})
     );
 }
 
@@ -1616,7 +1651,7 @@ fn fit_a_full_machine_answers_429_with_its_line() {
         call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask),
         (
             429,
-            json!({"refused": "world-limit-machine", "limit": "This machine is full. Try again later.", "retry_after": null})
+            json!({"refused": "world-limit-machine", "limit": "Every machine is full. Try again later.", "retry_after": null})
         )
     );
     let _ = std::fs::remove_dir_all(dir);
@@ -1729,4 +1764,252 @@ fn t6591_a3_with_one_machines_agent_stopped_the_list_answers_within_3_s_with_the
     );
     assert_eq!(row(&listed, "there-too")["souls"], Json::Null);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// #6540 A1 and A2: machines fill in the list's order. The first machine (this one) holds worlds while it has room;
+/// full, the next world goes to the second, whose host agent is asked to place it and then says it placed it there;
+/// with both full, or the second's agent not answering, a create is refused `world-limit-machine`, every machine full.
+/// A machine not accepting new worlds is passed over though it has room.
+#[test]
+#[allow(clippy::disallowed_methods)] // Waits, in wall time, for the probe that brings a machine back.
+fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
+    let cap = 18 * GIB;
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut w = worlds(&store, &gets, forks);
+    let root = std::env::temp_dir().join(format!("directoryd-next-{}", std::process::id()));
+    let (m0, m1, m2) = (root.join("m0"), root.join("m1"), root.join("m2"));
+    let (hosts, stand_in) =
+        crate::host::stand_in::hosts(&[("m1", &m1, true), ("m0", &m0, false), ("m2", &m2, true)]);
+    w.starter = placement::starter(hosts.clone(), None);
+    w.hosts = Some(hosts);
+    let numbers = |worlds: u64| json!({"anon": worlds * 19 * GIB / 10, "cap": cap, "tasks": 100, "tasks_max": 4096});
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m0".into(), numbers(0));
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m2".into(), numbers(6));
+    let t = 10 * DAY;
+    let row = |w: &Worlds<Counted<'_>>, name: &str| {
+        w.list().unwrap()["worlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .cloned()
+            .expect("listed")
+    };
+    // This machine has room: the world is placed here, and its row names no machine.
+    w.slice = Some(slice(
+        "next-room",
+        worlds_of(6),
+        &cap.to_string(),
+        100,
+        "4096",
+    ));
+    let here = ask("k1", "here", "Ann");
+    assert_eq!(
+        w.create(&here, person(1), 0, t).unwrap_err().name,
+        "world-starting"
+    );
+    assert_eq!(row(&w, "here").get("machine"), None);
+    // A1: this machine full, the next world goes to m2 (m0 does not accept), whose agent is asked to place it.
+    w.slice = Some(slice(
+        "next-full",
+        worlds_of(7),
+        &cap.to_string(),
+        100,
+        "4096",
+    ));
+    let there = ask("k2", "there", "Bo");
+    assert_eq!(
+        w.create(&there, person(2), 0, t).unwrap_err().name,
+        "world-starting"
+    );
+    let made = row(&w, "there");
+    assert_eq!(made["machine"], "m2", "the next machine with room");
+    let requests = stand_in.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests.last().map(|(m, _)| m.as_str()),
+        Some("m2"),
+        "{requests:?}"
+    );
+    // Once m2's agent says it placed the world, the same create answers it ready, on m2.
+    let lineage = made["lineage"].as_str().unwrap().to_owned();
+    let request = requests.last().unwrap().1.clone();
+    let instance = folder_of(&made).unwrap();
+    let founder = made["creator"].as_str().unwrap().to_owned();
+    stand_in.place("m2", "there", &lineage, &request, &instance, &founder);
+    let ready = w.create(&there, person(2), 0, t).expect("placed on m2");
+    // Reached at the one address: this machine's agent wrote the world's route here, naming m2, its gateway's port and
+    // the paths m2's own route names.
+    let route = stand_in
+        .routes
+        .lock()
+        .unwrap()
+        .get(&("m1".to_owned(), "there".to_owned()))
+        .cloned();
+    assert_eq!(
+        route,
+        Some(json!({"name": "there", "machine": "m2", "port": 7500,
+            "stream": format!("/s/w/{instance}/views/v1/"), "history": format!("/s/w/{instance}/history/")}))
+    );
+    assert_eq!(
+        (
+            ready["world"]["ready"].clone(),
+            ready["world"]["machine"].clone()
+        ),
+        (json!(true), json!("m2"))
+    );
+    // m2 holds one more beside its six worlds; that create, still being placed, counts there next.
+    assert_eq!(
+        w.create(&ask("k3", "three", "Cy"), person(3), 0, t)
+            .unwrap_err()
+            .name,
+        "world-starting"
+    );
+    assert_eq!(row(&w, "three")["machine"], "m2");
+    // A2: both full: refused, every machine full, and no row is left.
+    machine_full(
+        &w.create(&ask("k4", "four", "Di"), person(4), 0, t)
+            .expect_err("every machine full"),
+    );
+    assert!(
+        w.list().unwrap()["worlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["name"] != "four")
+    );
+    // m2 with room again but its agent not answering: passed over, so every machine is full.
+    stand_in
+        .slices
+        .lock()
+        .unwrap()
+        .insert("m2".into(), numbers(0));
+    stand_in.stopped.lock().unwrap().insert("m2".into());
+    machine_full(
+        &w.create(&ask("k5", "five", "Ed"), person(5), 0, t)
+            .expect_err("m2 does not answer"),
+    );
+    stand_in.stopped.lock().unwrap().clear();
+    // Its first answer to the probe brings it back.
+    let hosts = w.hosts.clone().unwrap();
+    for _ in 0..100 {
+        // A call while it is marked down starts the probe; its answer brings the machine back.
+        let _ = hosts.call(Some("m2"), "facts", &json!({}));
+        if !hosts.down(Some("m2")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!hosts.down(Some("m2")), "m2 answers again");
+    // m2's agent cannot read its numbers (`null`): not checked, as on this machine, so it takes the world.
+    stand_in.slices.lock().unwrap().remove("m2");
+    assert_eq!(
+        w.create(&ask("k6", "six", "Fa"), person(6), 0, t)
+            .unwrap_err()
+            .name,
+        "world-starting"
+    );
+    assert_eq!(row(&w, "six")["machine"], "m2");
+    for tag in ["next-room", "next-full"] {
+        let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #7591: a request that reads a world's record (its creator's own list, with its unlisted world) holds no lock while it
+/// reads: a second request for the list is answered while the first's record read is still waiting on the store.
+#[test]
+fn i7591_a_list_is_answered_while_another_request_waits_on_a_record_read() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Condvar, Mutex as Lock, mpsc};
+    use std::time::Duration;
+    /// A store whose record reads, once armed, wait until the gate opens; the list's own object is read at once.
+    #[derive(Clone, Copy)]
+    struct Gated<'a> {
+        inner: &'a Memory,
+        armed: &'a AtomicBool,
+        waiting: &'a AtomicBool,
+        gate: &'a (Lock<bool>, Condvar),
+    }
+    impl Store for Gated<'_> {
+        fn get(&self, key: &str) -> R<Option<Object>> {
+            if key != KEY && self.armed.load(Ordering::SeqCst) {
+                self.waiting.store(true, Ordering::SeqCst);
+                let (open, opened) = self.gate;
+                let held = open.lock().unwrap();
+                let _held = opened
+                    .wait_timeout_while(held, Duration::from_secs(20), |o| !*o)
+                    .unwrap();
+            }
+            self.inner.get(key)
+        }
+        fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+            self.inner.put(key, bytes, when)
+        }
+        fn delete(&self, key: &str) -> R<()> {
+            self.inner.delete(key)
+        }
+    }
+    let (memory, gets) = (Memory::default(), AtomicUsize::new(0));
+    let made = worlds(&memory, &gets, Arc::new(AtomicUsize::new(0)));
+    made.create(&ask("lock", "mine", "Mine"), person(1), 0, 10 * DAY)
+        .expect("made");
+    made.settings("mine", person(1), Some(true), None, None)
+        .expect("off the list");
+    let (armed, waiting, gate) = (
+        AtomicBool::new(true),
+        AtomicBool::new(false),
+        (Lock::new(false), Condvar::new()),
+    );
+    let w = Worlds::new(
+        Directory::new(
+            Gated {
+                inner: &memory,
+                armed: &armed,
+                waiting: &waiting,
+                gate: &gate,
+            },
+            Name::new("m2").expect("a name"),
+        ),
+        BTreeMap::new(),
+        Box::new(|_| Ok(())),
+    );
+    std::thread::scope(|s| {
+        let first = s.spawn(|| w.list_for(Some(person(1))));
+        let mut spins = 0;
+        while !waiting.load(Ordering::SeqCst) {
+            spins += 1;
+            assert!(spins < 2_000, "the first request reads its world's record");
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (done, answered) = mpsc::channel();
+        let w = &w;
+        s.spawn(move || {
+            let _ = done.send(w.list_for(None).map(|l| l["worlds"].clone()));
+        });
+        let second = answered.recv_timeout(Duration::from_secs(3));
+        // Open the gate whatever the second did, so the first ends.
+        armed.store(false, Ordering::SeqCst);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        assert_eq!(
+            second.map(|l| l.expect("the list")).ok(),
+            Some(json!([])),
+            "the list is answered while the other request waits on its record read"
+        );
+        let own = first.join().unwrap().expect("her list");
+        assert_eq!(own["worlds"][0]["name"], "mine");
+    });
 }

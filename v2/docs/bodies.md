@@ -571,5 +571,13 @@ A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top,
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.
 It is written only by the Soul's own `life:look` (parameter 1: the params' bytes, one JSON object of at most 2 KiB), one
 `Change::Set` by the body answered with a receipt; refused `look.wears-body` while field32 holds a hash, `look.worn`
-when it already carries those bytes and `look.malformed` otherwise. The world does not read it; a page draws it over
-the default body, and a worn hash always wins.
+when it already carries those bytes and `look.malformed` otherwise. The world reads one field of it, `height` (#7427):
+metres as decimal digits to whole millimetres (no float parsing), clamped to 1500-2000, absent, malformed or not above
+zero meaning 1750. That height is the body's admitted build (the default class and hover), on the write, at a birth
+from `births.json` and on every restart, so its standing reach scales with it; a new height is refused
+`body-change-in-use` while the body is busy, as a wear is. The rest of the look is a costume a page draws over the
+default body. A worn hash always wins.
+
+Seat, carry, take and raise reach follow each body's own admitted build, presets included
+(`sim::slots::standing_reach`, `Slots::shared_reach`): a seat is refused `place-out-of-reach` above the sitter's
+reach, and a crew holds a part only where its shortest member reaches.

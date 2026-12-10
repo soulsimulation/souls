@@ -189,9 +189,10 @@ the next tick when the search is quick), and one whose way has not come back by 
 and the back carriers stand), and the carriers walk it.
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
-carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
-counted from the load's own − end (E202), so a side beside a grip holds that grip whichever end the lift was opened from
-and in whatever order the sides joined. It is kept on the carry's node (its field 6) and said to its
+carriers hold the grips between them in order along the load, the pairing nearest in sum, a tie to the grip nearer the
+carry's back (E202, [#7604](https://github.com/soulsimulation/souls/issues/7604)), so a side beside a grip holds
+that grip whichever end the lift was opened from and in whatever order the sides joined, and a crew standing off the
+load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
 [{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
 the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
@@ -369,7 +370,7 @@ reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
-(`dance_together`) offered to several takes up to eight.
+(`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
 A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
 they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
 two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
@@ -468,6 +469,9 @@ A `list` field holds a short bounded list of small records: `most` (required, 1 
 whole on every change, Engine v2 F11, [#2774](https://github.com/soulsimulation/souls/issues/2774)), `of` (one to eight
 named fields, each `bool`, `enum`, `int` or `duration`; never text and never an id, so a Soul cannot be inside a
 record), an optional `key` (a field of the record; the rules add, remove or set one item by it) and an empty default.
+A form's `set` may write a list whole from a literal list of its records (#7333): `{"change": "set", "field": "pieces",
+"to": [{"square": 0, "piece": 4}, ...]}`, at most `most` records, each with every field of `of` and no other, no two
+with the same `key`; `[]` clears it. A chess table's `begin` sets out its pieces this way; a scoreboard's reset its rows.
 `stateAtMax(entry)` counts a kind's state with every list full and every child kind at its bound; the check gate uses
 it rather than the empty default.
 
@@ -598,13 +602,17 @@ lamp's pattern is lit). It is not a section: it is a key of the form, so the kin
 
 `module` is the hash of the function's WASM module; `reads` is every field (a bool, enum, int, duration, timed value or
 list) and every `count` or `duration` argument the function may see, and nothing else; `steps_most` is the meter, from 1 to
-1 000 000; `answers` is `"verdict"` (the form can be done only if the function says yes) or `{"field": <name>}` (its whole
-number answer is that field's new value); `why` names a text entry saying what no declared form could do. The function is
+1 000 000; `answers` is `"verdict"` (the form can be done only if the function says yes), `{"field": <name>}` (its whole
+number answer is that field's new value) or `{"fields": [<name>, ...]}` (a verdict, and with a yes it writes these
+fields' new values, a list's records among them, in place of the form's own sets of them: the chess table's moves answer
+`pieces`, `en_passant` and `castling`); `why` names a text entry saying what no declared form could do. The function is
 pure: no I/O, no clock, no randomness, no float, the same bytes in Node, the browser and the new engine. The check gate
 (rule `hatch`) refuses a hatch that reads fewer than two things, or only bool fields with a verdict (a declared form's needs
 say those), and a kind with more than four. It prints the number of hatches in the kit, and marks an entry that names one
-`waiting_for_engine`: until Engine v2 runs hatches, such an entry is validated, hashed and checked, never run. Cases for the
-two known uses are data (`tools/entry/cases/hatch.json`). No function is written.
+`waiting_for_engine` for the old engine. Engine v2 runs it: `worldd seed --entries` ships every `.wasm` beside the
+entries into the world's `hatches/`, loaded by its hash; the chess table's module is `content/kinds/games/chess_move.wasm`,
+whose source and build script are `v2/crates/sim/tests/hatch/chess-move` (#7333). Cases for the two known uses are data
+(`tools/entry/cases/hatch.json`).
 
 ### A slot's arrangement (`arrange`, #6479)
 

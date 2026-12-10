@@ -1193,7 +1193,7 @@ pub(crate) fn added_kinds(
     out
 }
 
-/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
 fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
@@ -1204,7 +1204,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         built.root.scope(),
     )
     .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -4355,6 +4355,16 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
+    // the acts.
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let (unreached, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
+        worldd::no_reach::NO_PLACE,
+        worldd::no_reach::NOT_REACHED
+    );
+    stamp("walk points judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
@@ -4609,6 +4619,12 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
     cfg.served_activities = Some((served_path, served_from));
+    // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
+    let no_reach_path = dir.join(worldd::no_reach::FILE);
+    let tmp = no_reach_path.with_extension("json.tmp");
+    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
+    cfg.no_reach = Arc::new(no_reach);
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -5490,7 +5506,8 @@ mod tests {
                 continue;
             }
             assert_eq!(k.follows, None);
-            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way; the dance's eight in a ring.
+            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way. #7534: the dance's others stand in a
+            // ring sized by who joined, 1 m apart, facing its middle, in place of a list of eight.
             if mv == "hold_hand" {
                 let s: Vec<(Vec3, i64)> = k.roles.iter().flat_map(|r| r.stands.clone()).collect();
                 assert_eq!(
@@ -5502,11 +5519,24 @@ mod tests {
                 );
             }
             if mv == "dance" {
-                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 8);
+                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 0);
+                let ring = k.roles[1]
+                    .shape
+                    .as_ref()
+                    .expect("the dance's others in a shape");
+                assert!(
+                    matches!(ring.shape, replica::arrange::Shape::Ring)
+                        && ring.apart == Some(1_000_000)
+                        && matches!(ring.facing, replica::arrange::Facing::Centre),
+                    "a ring 1 m apart facing its middle: {ring:?}"
+                );
             }
-            // 0.134 T3: the dance takes up to eight, on the beat; each touch is a pair.
+            // 0.134 T3: the dance takes up to its links' 31 (#7534), on the beat; each touch is a pair.
             let dance = mv == "dance";
-            assert_eq!((k.most, k.beat), if dance { (8, true) } else { (2, false) });
+            assert_eq!(
+                (k.most, k.beat),
+                if dance { (31, true) } else { (2, false) }
+            );
             for r in &k.roles {
                 assert_eq!(
                     r.mv.as_ref().map(Name::as_str),
@@ -5562,7 +5592,8 @@ mod tests {
             hug.get("near_m").is_some() && hug.get("at").is_none(),
             "a hug is anywhere, within its reach"
         );
-        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(7)));
+        // #7534: its others stand in a ring sized by who joined, up to its link's 30.
+        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(30)));
         assert!(
             one("eden:dance_together").get("near_m").is_none(),
             "a dance checks no distance"

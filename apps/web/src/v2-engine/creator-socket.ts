@@ -9,6 +9,7 @@
 // The token stays in memory only.
 import { MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
+import { asksExchangeFirst, godHint } from '../god-ui/god-early.ts';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 
 /** An id as T3 writes it: `[scope, counter]`. */
@@ -293,8 +294,14 @@ export class V2Creator {
     this.whoAsked ??= (async () => {
       const place = placeNow(this.stream);
       if (!place) return { creator: false as const, refused: 'no-gateway' };
-      if (!(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
-      try { return { creator: true as const, grant: (await creatorToken(place)).grant }; } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
+      // #7516: a browser this world's owner used before asks the exchange at once (one round trip less before God Mode
+      // knows its owner); anyone else is first checked against the directory's view, as before
+      if (!asksExchangeFirst(godHint(), pageSession()) && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
+      try {
+        const got = await creatorToken(place);
+        this.exchanged = { at: Date.now(), got };
+        return { creator: true as const, grant: got.grant };
+      } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
     })();
     const asked = this.whoAsked;
     // A refusal that can pass (the gateway not yet holding the world's creator, a 503) is asked again on the status's
@@ -303,12 +310,16 @@ export class V2Creator {
     return asked;
   }
   private whoAsked: Promise<{ creator: true; grant: string } | { creator: false; refused: string }> | null = null;
+  /** #7516: the exchange `who` just made, taken once by the socket opened soon after it (the mailbox, on God's open) */
+  private exchanged: { at: number; got: { token: string; grant: string } } | null = null;
 
   private open(): Promise<CreatorSession> {
     this.session ??= (async () => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s gateway is not reachable from this page.');
-      const [{ token, grant }, cborg] = await Promise.all([creatorToken(place), import('cborg')]);
+      const fresh = this.exchanged && Date.now() - this.exchanged.at < 30_000 ? this.exchanged.got : null;
+      this.exchanged = null;
+      const [{ token, grant }, cborg] = await Promise.all([fresh ?? creatorToken(place), import('cborg')]);
       const ws = new WebSocket(place.gateway);
       ws.binaryType = 'arraybuffer';
       return await new Promise<CreatorSession>((ok, fail) => {
@@ -386,10 +397,12 @@ export class V2Creator {
 
   /** The old command box's inbox (god-store.ts `GodInbox`) from the creator's mailbox: `text` sent first when given.
    *  Connected while the gateway says a socket is signed in for the creator's grant (#5006 rows 2 and 5: it said
-   *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. */
-  async inbox(text?: string): Promise<{ v2: true; connected: boolean; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
+   *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. #7517:
+   *  `unknown` until the gateway has said either (its first word comes as the box's socket starts watching), so a page
+   *  just loaded says it is checking, never that a connected agent is not connected. */
+  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
     const box = this.mailbox(), a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a);
-    return { v2: true, connected: a.connected, presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
+    return { v2: true, connected: a.connected, ...(a.link === undefined && !a.unavailable ? { unknown: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
   }
 
   /** The creator's mailbox: the command box's words to the creator's agent (its `listen` prints them). */

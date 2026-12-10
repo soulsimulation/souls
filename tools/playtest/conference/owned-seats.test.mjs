@@ -204,6 +204,9 @@ for (const [approvalStatus, readyLine, error] of [[403, 'ready', /synthetic crea
     const principal = 'a'.repeat(32) + '-0', home = join(data, 'seats/conference-creator/.souls');
     const root = join(home, 'bin/client/fixture'); mkdirSync(root, { recursive: true });
     const approvalFile = join(run, 'approved'), abort = new AbortController(), localChildren = [], residents = [];
+    // the release first: a refused fetch fails the test before the server below listens, so nothing keeps the file's
+    // process alive (a listening server left open hung the job to its timeout when the download was rate-limited)
+    const pinned = (await pinnedClient()).root;   // the release's own modules (#7364)
     const server = createServer(async (req, res) => {
       let text = ''; for await (const chunk of req) text += chunk;
       assert.deepEqual(JSON.parse(text), { code: 'unit-approval', confirm: true, test_person: 'Ada' });
@@ -218,7 +221,6 @@ console.log(JSON.stringify({ok:true,soul:'c_${principal}'}));`,
       'src/daemon/daemon.mjs': `import {writeSync} from 'node:fs'; writeSync(3,${JSON.stringify(readyLine + '\n')}); setInterval(()=>{},1000);`,
       'src/cli/souls.mjs': '', 'src/creator/souls-god.mjs': '',
     };
-    const pinned = (await pinnedClient()).root;   // the release's own modules (#7364)
     for (const file of ['src/daemon/client.mjs', 'src/home/home.mjs', 'src/home/lock.mjs', 'tools/lib/is-main.mjs'])
       files[file] = readFileSync(join(pinned, file), 'utf8');
     for (const [file, text] of Object.entries(files)) {

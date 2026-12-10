@@ -11,6 +11,12 @@
 //!
 //! - `retired <grant>`: the Soul was retired.
 //! - `words <grant> <name hex> <description hex>`: its saved words as UTF-8 in hex, `-` for one not saved.
+//! - `look <grant> <params hex>` (#7561): the look its owner's agent asked for at pairing, a humanoid look's params as
+//!   UTF-8 JSON in hex (one object, at most `skills::wear::LOOK_MOST` bytes; any other is passed over). Its body is
+//!   born wearing it, carried in the join the world records (`answers::JOIN_LOOK`, #7565); a Soul whose body was born
+//!   before the line came (or by another first act) is given it then, once, as its own `life:look`, unless its body
+//!   wears a look of its own or a preset.
+//!   Only the params: never a picture.
 //!
 //! A grant is the Soul's, `soul-<scope hex>-<counter>`, as the tokens file names it.
 
@@ -36,6 +42,8 @@ pub struct Words {
 pub struct Directory {
     pub retired: BTreeSet<Id>,
     pub words: BTreeMap<Id, Words>,
+    /// The look each Soul's body is born wearing (#7561), its params' bytes.
+    pub looks: BTreeMap<Id, Vec<u8>>,
 }
 
 impl Directory {
@@ -56,6 +64,15 @@ impl Directory {
                     let (name, description) = (w(), w());
                     d.words.insert(s, Words { name, description });
                 }
+                (Some("look"), Some(s)) => {
+                    if let Some(look) = parts
+                        .next()
+                        .and_then(|h| from_hex(h).ok())
+                        .filter(|b| is_look(b))
+                    {
+                        d.looks.insert(s, look);
+                    }
+                }
                 _ => {}
             }
         }
@@ -64,8 +81,20 @@ impl Directory {
 
     /// Every Soul the file names.
     pub fn souls(&self) -> impl Iterator<Item = Id> + '_ {
-        self.retired.iter().chain(self.words.keys()).copied()
+        self.retired
+            .iter()
+            .chain(self.words.keys())
+            .chain(self.looks.keys())
+            .copied()
     }
+}
+
+/// Whether `bytes` are a look's params as the world keeps them (`skills::wear::look_params`): one JSON object as
+/// UTF-8, at most `skills::wear::LOOK_MOST` bytes.
+fn is_look(bytes: &[u8]) -> bool {
+    bytes.len() <= skills::wear::LOOK_MOST
+        && std::str::from_utf8(bytes)
+            .is_ok_and(|t| replica::rules::json::parse(t).is_ok_and(|v| v.obj().is_some()))
 }
 
 /// A Soul's id from its grant, `soul-<scope hex>-<counter>`.

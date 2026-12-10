@@ -39,7 +39,7 @@ pub(super) fn build_pin() -> R<Vec<u8>> {
 /// The starter over the host agents (#6591): the placement of the world's machine is asked for (`request`) and asked
 /// whether it placed the world (`status`); the directory touches no placement folder. A world placed is recorded in the
 /// directory's own copy of the map of placed worlds (`placed`, [`crate::pairing::PLACED_ENV`]), with its machine, so its
-/// Souls can pair. A machine that does not answer refuses a create `start-failed` and leaves a probe not known.
+/// Souls can pair, and a world on another machine gets its route on this one (#6540), so it is reached at the one address. A machine that does not answer refuses a create `start-failed` and leaves a probe not known.
 pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
     Box::new(move |s: &Start| {
         let lineage = replica::encode::to_hex(&s.lineage);
@@ -53,6 +53,15 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
             else {
                 return refuse("start-failed", "a placement status names no instance");
             };
+            // #6540: a world placed on another machine is reached at this one's address through its route here, which
+            // this machine's host agent writes: that machine's name, its gateway's port, the paths its own route names.
+            if let Some(machine) = s.machine.filter(|m| *m != hosts.here) {
+                let route = json!({"name": s.name, "machine": machine, "port": a["port"],
+                    "stream": a["route"]["stream"], "history": a["route"]["history"]});
+                hosts
+                    .call(None, "route", &route)
+                    .or_else(|e| refuse("start-failed", format!("the world's route here: {e}")))?;
+            }
             match &placed {
                 Some(file) => {
                     crate::pairing::record_placed(file, s.name, instance, creator, s.machine)

@@ -12,14 +12,19 @@
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The world names the signed-in account sees: the public list and its own unlisted worlds (directoryd `list_for`). */
-export async function seenWorlds(page) {
-  const r = await page.evaluate(async () => {
+/** Where the signed-in creator's own worlds are listed, unlisted ones too: the directory's `POST /v1/worlds/mine`, which
+ *  the site sends to it (v2/tools/ops/proxy/front-paths.json, directory.worlds). Never the public list: `GET /v1/worlds`
+ *  is the launcher's, not the directory's, and leaves unlisted worlds out (#7589). */
+export const OWN_WORLDS = '/v1/worlds/mine';
+
+/** The names of the worlds the signed-in account made and still holds (directoryd `Worlds::mine`). */
+export async function ownWorlds(page) {
+  const r = await page.evaluate(async (path) => {
     const token = await window.Clerk?.session?.getToken?.().catch(() => null);
     if (!token) return { signedOut: true };
-    const res = await fetch('/v1/worlds', { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+    const res = await fetch(path, { method: 'POST', headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
     return { status: res.status, body: await res.json().catch(() => null) };
-  });
+  }, OWN_WORLDS);
   if (r.signedOut) throw new Error('made-worlds.signed-out: the profile is not signed in');
   if (r.status !== 200 || !Array.isArray(r.body?.worlds)) throw new Error(`made-worlds.list-refused: ${r.status}`);
   return r.body.worlds.map((w) => w.name).filter((n) => typeof n === 'string');
@@ -49,11 +54,11 @@ export async function archiveWorld(page, world, { waitMs = 120_000, everyMs = 30
 /** The worlds in `after` that were not in `before`, in order. */
 export const madeSince = (before, after) => { const had = new Set(before); return after.filter((w) => !had.has(w)); };
 
-/** Archives every world the account sees now that it did not see in `before`. A world someone else made in the
- *  meantime is refused `not-the-creator` by the directory and left alone. → [{world, answer}] */
+/** Archives every world the account holds now that it did not hold in `before` (an `ownWorlds` list). A world handed to
+ *  it meanwhile is its own too; the directory refuses any it is not the creator of (`not-the-creator`). → [{world, answer}] */
 export async function archiveMadeSince(page, before) {
   const out = [];
-  for (const world of madeSince(before, await seenWorlds(page))) out.push({ world, answer: await archiveWorld(page, world) });
+  for (const world of madeSince(before, await ownWorlds(page))) out.push({ world, answer: await archiveWorld(page, world) });
   return out;
 }
 

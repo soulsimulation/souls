@@ -390,6 +390,8 @@ struct FormRun {
     round: Option<(replica::moves::Round, i64)>,
     /// Its move's round is going: `walk` is the move's own driver, which the move's end releases.
     rounding: bool,
+    /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
+    round_held: Option<Id>,
 }
 
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
@@ -704,6 +706,8 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
 /// A leave's rise that waits because every exit spot of its standing place is taken (#7472): the body stays standing
 /// in its place, and steps out once a spot clears.
 pub const WAY_OUT_BLOCKED: &str = "way-out-blocked";
+/// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
+pub const ROUND_BLOCKED: &str = "round-blocked";
 
 /// A leave of a place asked by a body that holds no place of the thing (#7485): it has nothing to leave.
 pub const NOT_IN_PLACE: &str = "not-in-place";
@@ -2210,6 +2214,7 @@ impl Forms {
                 uses_held,
                 round: None,
                 rounding: false,
+                round_held: None,
             },
         );
         self.by_body.insert(body, run);
@@ -3212,6 +3217,7 @@ impl Forms {
         let body = fr.body;
         fr.walk = Some(driver);
         fr.rounding = true;
+        fr.round_held = Some(rec.target);
         self.marks.push(WalkMarks::Began(body));
         self.walks.push(Run {
             body,
@@ -3449,6 +3455,41 @@ impl Forms {
                 if let Some(n) = fr.mv.take() {
                     w.moves.cancel(w.controller, w.due, n, now, how.clone());
                 }
+                // Blocked (#7569): its words name what is in the way and where, as a stalled walk's do (the thing it
+                // holds is never that), so the act's answer says what to move from or round.
+                if how.as_str() == ROUND_BLOCKED {
+                    let held = fr.round_held.take().unwrap_or(fr.node);
+                    let words = w.controller.body(body).map(|b| {
+                        let here = [b.pose.position.x, b.pose.position.z];
+                        let what = crate::walk::stall::blocker_but(
+                            w.tree,
+                            crate::walk::node_of(b),
+                            here,
+                            &[held],
+                        );
+                        // (the edge's words already say where)
+                        if what.starts_with("the edge") {
+                            format!("in the way: {what}")
+                        } else {
+                            format!(
+                                "in the way: {what}; stopped at {}",
+                                crate::walk::stall::at(here)
+                            )
+                        }
+                    });
+                    if let Some(detail) = words {
+                        self.refused(
+                            w,
+                            run,
+                            Refusal {
+                                name: ROUND_BLOCKED,
+                                detail,
+                            },
+                            now,
+                        );
+                        continue;
+                    }
+                }
                 self.wake(w, run, Woke::Moved(how), now);
                 continue;
             }
@@ -3653,7 +3694,13 @@ pub fn may(
     let holds = parent == Some(body) || (!carried && drives(tree, body, node, entry));
     let (ends, seen) = match (&who, &thing) {
         (Who::Link(t), Some(n)) => {
-            let ty = audience::link_type(n.kind().as_str(), t);
+            // Named by the entry's kind, as its link effect names it: a thing that borrows an entry (#7333) holds the
+            // links that entry's forms made.
+            let kind = entry
+                .get("kind")
+                .and_then(replica::rules::json::Value::str)
+                .unwrap_or(n.kind().as_str());
+            let ty = audience::link_type(kind, t);
             let links: Vec<_> = tree
                 .links_at(node)
                 .iter()

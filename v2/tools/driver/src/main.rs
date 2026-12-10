@@ -365,10 +365,13 @@ fn visible_report(agents: &[Sent], seen: &stream::Seen) -> serde_like::Obj {
 const MOVED_UM: i128 = 1_000_000;
 /// S11: each node's motion samples as the public stream showed them ([`stream::Seen::motion`]).
 type Motion = HashMap<Id, Vec<stream::Sample>>;
+/// #7479: each body's moves as the public stream showed them, Unix ms start and end ([`stream::Seen::moves`]).
+type Moves = HashMap<Id, Vec<(u64, u64)>>;
 
 fn stuck_report(
     agents: &[Sent],
     motion: Option<&Motion>,
+    moves: Option<&Moves>,
     bodies: &[Option<Id>],
 ) -> serde_like::Obj {
     const STUCK_MS: u64 = 60_000;
@@ -421,9 +424,25 @@ fn stuck_report(
         .copied()
         .filter(|&k| moved(k, agents[k].stall_window))
         .collect();
+    // #7479: a Soul still is under way, not stuck, while the public stream shows its body's move going at the window's
+    // end: started by then and not yet at its length (a dance in place, for its whole length). By the world's facts
+    // alone, whatever the move.
+    let going = |k: usize, (_, to): (u64, u64)| -> bool {
+        bodies
+            .get(k)
+            .copied()
+            .flatten()
+            .and_then(|b| moves?.get(&b))
+            .is_some_and(|spans| spans.iter().any(|&(s, e)| s <= to && e > to))
+    };
+    let under_way: Vec<usize> = long
+        .iter()
+        .copied()
+        .filter(|&k| !on_way.contains(&k) && going(k, agents[k].stall_window))
+        .collect();
     let stuck: Vec<String> = long
         .iter()
-        .filter(|k| !on_way.contains(k))
+        .filter(|k| !on_way.contains(k) && !under_way.contains(k))
         .map(|k| k.to_string())
         .collect();
     let refused = who(&|a| a.refused_only_ms >= STUCK_MS);
@@ -434,10 +453,11 @@ fn stuck_report(
     serde_like::Obj::new()
         .raw(
             "rule",
-            "\"stuck: an act unanswered for 60 s while its Soul, as the public stream shows it, was neither moving at its end nor 1 m or more, net, from where it was at its start; a Soul moved by others counts as moving\"".into(),
+            "\"stuck: an act unanswered for 60 s while its Soul, as the public stream shows it, was neither moving at its end nor 1 m or more, net, from where it was at its start, nor in a move still within its length at its end; a Soul moved by others counts as moving, one in such a move (a dance in place) as under way\"".into(),
         )
         .n("stuck", stuck.len() as f64)
         .n("onTheirWay", on_way.len() as f64)
+        .n("underWay", under_way.len() as f64)
         .n(
             "unseen",
             long.iter()
@@ -470,6 +490,8 @@ fn stuck_report(
                     .map(|(k, a)| {
                         let how = if on_way.contains(&k) {
                             "moving"
+                        } else if under_way.contains(&k) {
+                            "under way"
                         } else {
                             "still"
                         };
@@ -1792,7 +1814,12 @@ async fn main() {
             _ => None,
         })
         .collect();
-    let stuck = stuck_report(&sent, seen.as_ref().map(|v| &v.motion), &bodies);
+    let stuck = stuck_report(
+        &sent,
+        seen.as_ref().map(|v| &v.motion),
+        seen.as_ref().map(|v| &v.moves),
+        &bodies,
+    );
     let accuracy = after
         .as_ref()
         .map(|seen| accuracy_report(&sent, &last_place, &actors, seen));
@@ -2011,11 +2038,97 @@ mod tests {
                 ],
             ),
         ]);
-        let json = stuck_report(&agents, Some(&motion), &bodies).json();
+        let json = stuck_report(&agents, Some(&motion), None, &bodies).json();
         assert!(json.contains("\"stuck\": 2"), "{json}");
         assert!(json.contains("\"onTheirWay\": 2"), "{json}");
         assert!(json.contains("\"stuckAgents\": [2, 3]"), "{json}");
         assert!(json.contains("\"unseen\": 1"), "{json}");
+    }
+
+    /// #7479: a Soul in a long move in place (a dance accepted 70 s ago, for up to an hour) is under way, not stuck,
+    /// while the public stream shows its move within its length; one whose move ended before the window's end, or
+    /// that shows none, still is stuck. The move is read from the world's own record, whatever its name.
+    #[test]
+    fn a_soul_in_a_move_within_its_length_is_under_way_not_stuck() {
+        let agent = |window| Sent {
+            stall_ms: 70_000,
+            stall_window: window,
+            stall_act: "dance accepted 70000ms".into(),
+            ..Sent::default()
+        };
+        let agents = [
+            agent((1_000, 71_000)),
+            agent((1_000, 71_000)),
+            agent((1_000, 71_000)),
+            agent((1_000, 71_000)),
+        ];
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let ground = id(100);
+        let bodies: Vec<Option<Id>> = vec![Some(id(1)), Some(id(2)), Some(id(3)), Some(id(4))];
+        // All four stand still where they are, as a dance in place does.
+        let motion: Motion = (1..=4)
+            .map(|n| {
+                (
+                    id(n),
+                    vec![
+                        (500, ground, [0, 0], false),
+                        (60_000, ground, [0, 0], false),
+                    ],
+                )
+            })
+            .collect();
+        let moves: Moves = HashMap::from([
+            // An hour's dance from 1 s: going at the window's end.
+            (id(1), vec![(1_000, 3_601_000)]),
+            // A phase held until released, not yet released.
+            (id(2), vec![(1_000, u64::MAX)]),
+            // A move that ended at 30 s: still at the end, stuck.
+            (id(3), vec![(1_000, 30_000)]),
+        ]);
+        let json = stuck_report(&agents, Some(&motion), Some(&moves), &bodies).json();
+        assert!(json.contains("\"underWay\": 2"), "{json}");
+        assert!(json.contains("\"stuck\": 2"), "{json}");
+        assert!(json.contains("\"stuckAgents\": [2, 3]"), "{json}");
+        assert!(
+            json.contains("\"dance accepted 70000ms under way\""),
+            "{json}"
+        );
+        // On the stream: the run's move record as the world writes it, its texts as bytes; its span, then cut short
+        // by the run's end.
+        let rec = |ended: Option<i64>| {
+            let mut r = BTreeMap::from([
+                (1, id(1).to_value()),
+                (2, Value::Bytes(b"m".to_vec())),
+                (7, Value::Uint(2_000_000)),
+                (
+                    8,
+                    Value::Array(vec![Value::Uint(3_000_000), Value::Uint(3_602_000_000)]),
+                ),
+            ]);
+            if let Some(at) = ended {
+                r.insert(
+                    9,
+                    Value::Map(BTreeMap::from([
+                        (1, Value::Uint(at as u64)),
+                        (2, Value::Bytes(b"done".to_vec())),
+                    ])),
+                );
+            }
+            BTreeMap::from([
+                (1, Value::Uint(9)),
+                (2, id(1).to_value()),
+                (3, Value::Map(r)),
+            ])
+        };
+        assert_eq!(
+            stream::move_span(&rec(None)),
+            Some((id(1), 2_000_000, 3_602_000_000))
+        );
+        assert_eq!(
+            stream::move_span(&rec(Some(40_000_000))),
+            Some((id(1), 2_000_000, 40_000_000))
+        );
+        assert_eq!(stream::move_span(&BTreeMap::new()), None);
     }
 
     #[test]

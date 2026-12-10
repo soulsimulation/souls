@@ -79,21 +79,59 @@
         {"change": "set", "field": "turn", "to": "white", "event": "white_to_move"},
         {"change": "set", "field": "winner", "to": "none", "event": "no_winner_yet"},
         {"change": "set", "field": "castling", "to": 15, "event": "castling_restored"},
-        {"change": "set", "field": "en_passant", "to": 64, "event": "no_en_passant"}
+        {"change": "set", "field": "en_passant", "to": 64, "event": "no_en_passant"},
+        {
+          "change": "set",
+          "field": "pieces",
+          "to": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}],
+          "event": "pieces_set_out"
+        }
       ]
     },
     "move_white": {
       "who": {"link": "white"},
       "starts": "act",
+      "takes": {"from": {"type": "count"}, "to": {"type": "count"}, "promotion": {"type": "count"}},
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "white"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
+      "hatch": {
+        "module": "prov-12203ac19915965fce39e921c820a49341fb7cb3660a8e88103493ee12f39ca7b174",
+        "reads": [
+          {"field": "pieces"},
+          {"field": "turn"},
+          {"field": "en_passant"},
+          {"field": "castling"},
+          {"arg": "from"},
+          {"arg": "to"},
+          {"arg": "promotion"}
+        ],
+        "steps_most": 20000,
+        "answers": {"fields": ["pieces", "en_passant", "castling"]},
+        "why": "why_chess"
+      },
       "effects": [{"change": "set", "field": "turn", "to": "black", "event": "moved"}]
     },
     "move_black": {
       "who": {"link": "black"},
       "starts": "act",
+      "takes": {"from": {"type": "count"}, "to": {"type": "count"}, "promotion": {"type": "count"}},
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "black"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
+      "hatch": {
+        "module": "prov-12203ac19915965fce39e921c820a49341fb7cb3660a8e88103493ee12f39ca7b174",
+        "reads": [
+          {"field": "pieces"},
+          {"field": "turn"},
+          {"field": "en_passant"},
+          {"field": "castling"},
+          {"arg": "from"},
+          {"arg": "to"},
+          {"arg": "promotion"}
+        ],
+        "steps_most": 20000,
+        "answers": {"fields": ["pieces", "en_passant", "castling"]},
+        "why": "why_chess"
+      },
       "effects": [{"change": "set", "field": "turn", "to": "white", "event": "moved"}]
     },
     "resign_white": {
@@ -234,7 +272,8 @@
     "game": "game",
     "chess": "chess",
     "board_game": "board game",
-    "howto_play": "Take a side, begin once both sides are taken, then move in turn until the game ends or a player resigns."
+    "why_chess": "Whether a chess move is legal depends on every piece, the castling rights and en passant; no declared need can say it.",
+    "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A move names its squares, from and to, 0 (a1) to 63 (h8), and promotion: 0, or 2 to 5 (knight, bishop, rook, queen) when a pawn reaches the last rank. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
   },
   "card": {"text": "card", "category": "game", "synonyms": ["chess", "board_game"]},
   "howtos": {"play": {"text": "howto_play", "steps": [{"form": "play_white"}, {"form": "begin"}, {"form": "move_white"}]}}

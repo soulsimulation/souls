@@ -1,0 +1,18 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the shop counter, shelves and display table, and the arboretum courts and benches in Town Park. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 5,
+  "with_uses": 1,
+  "bytes": 168
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6103","kind":"eden:bookshelf","at":[13.92,0.1,131.543],"node":"shop-shelf-1","title":"display shelf","aliases":["west shelf","shop-shelf-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6104","kind":"eden:bookshelf","at":[27.08,0.1,131.543],"node":"shop-shelf-2","title":"bench shelf","aliases":["east shelf","shop-shelf-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5756","kind":"eden:bench","at":[-14,0,129],"node":"promenade-bench-5","title":"hammock bench","aliases":["picnic blanket bench","promenade-bench-5"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5754","kind":"eden:bench","at":[8,0,126],"node":"promenade-bench-3","title":"volleyball bench","aliases":["court bench","promenade-bench-3"],"uses":["watch volleyball"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9971","kind":"eden:petanque_piste","at":[-4,-1.034,124],"node":"park-petanque-piste","title":"pétanque court","aliases":["boules court","boules pitch","pétanque","park-petanque-piste"],"merge":true}
+ ]
+}

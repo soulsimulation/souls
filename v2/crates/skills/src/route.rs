@@ -35,7 +35,9 @@
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
-//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first.
+//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first. So
+//!   does a form's walk before a step that needs its place within reach, held farther off than it may end short at
+//!   once ([`Route::short_within`], #7497): the step judges its own reach from there.
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
@@ -100,6 +102,11 @@ pub const KEEP: i64 = 400_000;
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
 pub const AT_SPOT: i64 = 50_000;
+/// A walk that takes its place in a shape reaches its granted spot within this, µm (#7475, [`Route::spot_within`]):
+/// its last step, never longer than what is left, lands on the spot unless something holds it, so where a member
+/// stands does not hang on where its steps happened to fall. Within [`AT_SPOT`], two members whose places keep 1.5 m
+/// ended up to 10 cm nearer, by the length of each one's walk.
+pub const ON_SPOT: i64 = 10_000;
 /// Within this of its granted standing spot, µm, no body pushes a walker (N9).
 pub const CALM: i64 = 1_000_000;
 /// A body's own space, µm: its personal radius, until the body def carries one (#4215). No step ends within two of
@@ -216,17 +223,25 @@ pub struct Route {
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
     crowd: u32,
+    /// Ticks in all, on this route, a walk that may end short only near its goal was kept farther off by the crowd
+    /// (#7497), counted apart from [`Route::crowd`] so the guard's [`HOLD`] near the goal keeps its own count.
+    kept: u32,
     /// How near its last leg's end the walk is done, µm: [`AT_GOAL`], or [`AT_SPOT`] for a form's walk right before a
     /// move, which ends on the stand point its move is reached from, not up to [`AT_GOAL`] short of it on the side
     /// it came from (0.135 E20). Held by the guard within [`AT_GOAL`] of its goal for [`HOLD`] ticks (a body standing
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
+    /// How near its granted spot a walk to one is done, µm: [`AT_SPOT`], or [`ON_SPOT`] for a walk taking its place in
+    /// a shape (#7475). Held short of it by the guard, it ends short as any walk does ([`F_SHORT`]).
+    pub spot_within: i64,
     /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
     /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
-    /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
-    /// held: a way round, the world's make-way and a stall's end by name come first. Never less than [`BESIDE`]: a
-    /// body at rest on the goal holds the walk that far off, and the step after it judges its own reach from there.
+    /// contact, #7261): ended short farther off at once, that step would be refused out of reach. Held farther off
+    /// (within [`CROWDED`]), it ends short only once held so [`CROWD_TICKS`] ticks in all, a way round having had its
+    /// turn (#7497): the step then judges its reach from there and is done or refused by name. Never less than
+    /// [`BESIDE`]: a body at rest on the goal holds the walk that far off, and the step after it judges its own reach
+    /// from there.
     pub short_within: i64,
 }
 
@@ -261,7 +276,9 @@ impl Route {
             short: false,
             landed: None,
             crowd: 0,
+            kept: 0,
             arrive: AT_GOAL,
+            spot_within: AT_SPOT,
             short_within: CROWDED,
         }
     }
@@ -558,10 +575,30 @@ impl Skill for Route {
         let Some(p) = host.position(body) else {
             return Progress::Failed(name("souls:body-gone"));
         };
-        // A new route from the world (N10's reroute): walked from its first leg.
-        if let Some((n, legs)) = route_of(host.field(body, F_ROUTE), self.route) {
-            (self.route, self.legs, self.leg) = (n, legs, 0);
-            (self.crossing, self.last, self.crowd) = (None, None, 0);
+        // A new route from the world (N10's reroute): walked from its first leg. While the world carries the body across
+        // a link (#7549) it keeps its crossing: a route that crosses that link is taken from there, landing on its next
+        // leg; any other waits until the body lands. Asked its way mid-carry, it is off any surface and refused.
+        // The link is the one its body shows it carried across; a leg crosses it the same way when it walks to the same
+        // end first (a leg carries no direction: one across it the other way walks to its other end).
+        let carried = self
+            .crossing
+            .and_then(|_| host.field(body, F_CROSSING))
+            .and_then(|v| read_id(&v).ok())
+            .map(|link| (link, self.legs.get(self.leg).map(|l| l.to)));
+        let new =
+            route_of(host.field(body, F_ROUTE), self.route).and_then(|(n, legs)| match carried {
+                None => Some((n, legs, 0, None)),
+                Some((link, from)) => legs
+                    .iter()
+                    .position(|l| {
+                        l.link == Some(link)
+                            && from.is_some_and(|f| len([l.to.x - f.x, l.to.z - f.z]) <= AT_GOAL)
+                    })
+                    .map(|k| (n, legs, k, self.crossing)),
+            });
+        if let Some((n, legs, leg, crossing)) = new {
+            (self.route, self.legs, self.leg) = (n, legs, leg);
+            (self.crossing, self.last, self.crowd, self.kept) = (crossing, None, 0, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
             // walker near it reads it every tick) does not copy the legs (#3213).
             let taken = Value::Array(vec![Value::Uint(n), Value::Array(Vec::new())]);
@@ -826,7 +863,20 @@ impl Skill for Route {
                 self.crossing = Some(Crossing::Asked);
                 return Progress::Going;
             }
-            None if gap <= if self.spot { AT_SPOT } else { self.arrive } => {
+            // A walk to its spot asked nearer than AT_SPOT (#7475) is done there too once its last step took it no
+            // nearer (an edge, the mover): as near as it gets.
+            None if gap
+                <= if self.spot {
+                    self.spot_within
+                } else {
+                    self.arrive
+                }
+                || (self.spot
+                    && gap <= AT_SPOT
+                    && self
+                        .last
+                        .is_some_and(|(q, _, _)| len([leg.to.x - q.x, leg.to.z - q.z]) <= gap)) =>
+            {
                 walk(host, [0, 0]);
                 return Progress::Done;
             }
@@ -1042,7 +1092,26 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= self.short_within.max(BESIDE) && len(step) * 4 < len(want) {
+        // #7497: a walk that may end short only near its goal (a form's walk before a step that needs its place within
+        // reach) and is kept farther off, within CROWDED, by bodies at rest nearer the goal (within RANGE of it, a way
+        // round going along them or not) ends short where it is next held once so kept CROWD_TICKS ticks in all: a way
+        // round has had its turn, and the step after it judges its own reach from there (done, or refused by name),
+        // never a run held for a minute.
+        let far = gap > self.short_within.max(BESIDE);
+        if far
+            && last
+            && !in_mouth
+            && gap <= CROWDED
+            && near.iter().any(|n| {
+                n.velocity.x == 0
+                    && n.velocity.z == 0
+                    && dist(n) <= RANGE
+                    && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < gap
+            })
+        {
+            self.kept += 1;
+        }
+        if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
@@ -1061,17 +1130,27 @@ impl Skill for Route {
                     n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
                 })
             };
-            let held = held
-                && (!self.spot || taken() || {
+            let mut counted = false;
+            let held =
+                held && (!self.spot || taken() || {
                     self.crowd += 1;
+                    counted = true;
                     self.crowd >= CROWD_TICKS
-                });
-            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
-            // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
-            // beside the stand point is not nearer the goal, so the rule above never ends it.
+                }) && (!far || self.kept >= CROWD_TICKS);
+            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20), or nearer its spot than
+            // AT_SPOT (one taking its place in a shape, #7475), that the guard holds within that of its goal for HOLD
+            // ticks in all is as near as it gets: a body standing just past or beside the stand point is not nearer
+            // the goal, so the rule above never ends it.
+            let nearer = if self.spot {
+                self.spot_within < AT_SPOT && gap <= AT_SPOT
+            } else {
+                self.arrive < AT_GOAL && gap <= AT_GOAL
+            };
             let held = held
-                || (!self.spot && self.arrive < AT_GOAL && gap <= AT_GOAL && {
-                    self.crowd += 1;
+                || (nearer && {
+                    if !counted {
+                        self.crowd += 1;
+                    }
                     self.crowd >= HOLD
                 });
             if held {

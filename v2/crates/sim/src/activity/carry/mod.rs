@@ -53,8 +53,8 @@
 //!
 //! - **Carriers at every grip (0.135 C5).** The front and the back are the carry's ends as above; each member after
 //!   them is a side carrier, beside one of the load's grips between its ends ([`Load::inner`]; its places, from the back
-//!   toward the front, alternating sides: [`Load::side_places`]), holding the free one it stands nearest along the load
-//!   ([`pair_sides`], E202). More members than grips is refused
+//!   toward the front, alternating sides: [`Load::side_places`]), the sides paired with those grips in order along
+//!   the load ([`pair_sides`], E202, #7604). More members than grips is refused
 //!   `carry-crew-too-large`, and each side is checked at its grip by name ([`Load::check_sides`]). The frame's pose is
 //!   still the front's and the back's: each side walks its own way, and one that drifts more than [`STRETCH`] from
 //!   its place at the lift ([`Carry::sides`]) breaks the carry off. A side's leave with the load's crew left goes on,
@@ -720,8 +720,8 @@ impl Load {
     /// open ground's plan, µm) within [`GRIP_REACH`] of where it holds the load ([`Load::hold_along`] its grip, at the
     /// load's edge as it is held on the side it stands: [`grips::assign`]'s contact, #5067), or refused
     /// `carry-grip-out-of-reach`, naming it, its grip (by its point name in `names`, its kind's grips in its own order)
-    /// and where to stand: beside that grip, [`SIDE_REACH`] off the load's side it is on. Each side holds the free grip
-    /// between the ends that it stands nearest along the load ([`pair_sides`], E202). The load's middle at `middle`,
+    /// and where to stand: beside that grip, [`SIDE_REACH`] off the load's side it is on. The sides hold the grips between
+    /// the ends in order along the load ([`pair_sides`], E202, #7604). The load's middle at `middle`,
     /// its grips along `axis` (the front's and the back's line when none), from the back at `back` toward the front at
     /// `front`.
     #[allow(clippy::too_many_arguments)]
@@ -777,7 +777,7 @@ impl Load {
                 return refuse(
                     "carry-grip-out-of-reach",
                     format!(
-                        "the side carrier {} stands {} mm from {}, the nearest free grip between its ends, at ({}, {}) \
+                        "the side carrier {} stands {} mm from {}, its grip between its ends in order along the load, at ({}, {}) \
                          mm; at most {} mm; next: stand at ({}, {}) mm",
                         replica::world_model::show(*who),
                         off / 1000,
@@ -923,23 +923,49 @@ fn len(d: Xz) -> i64 {
     (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() as i64
 }
 
-/// Which grip between its ends each side carrier of a load holds (E202, #5424): in join order, each the free one it
-/// stands nearest along the load, ties to the lower number. `grips`: where each of those grips lies along the load, in
-/// its own order (from its own − end: `side 1` first); `sides`: where each side carrier stands along it, from the same
-/// origin, in join order. Each side's grip as its index in `grips`, none for a side past them. [`Load::check_sides`] and
-/// [`grips::assign`] both pair by it, so the lift checks the hold it says.
+/// Which grip between its ends each side carrier of a load holds (E202, #5424, #7604): the sides in order along the
+/// load with the grips in order along it, the pairing that keeps the sum of each side's distance from its grip least
+/// (on a line that pairing never crosses). A crew standing off the load's middle by more than half a grip's pitch has
+/// each side one grip along, never one side left with the far grip. On a tie a side takes the grip earlier along
+/// `grips`' measure. `grips`: where each of those grips lies along the load, in its own order (from its own − end: `side 1`
+/// first); `sides`: where each side carrier stands along it, from the same origin, in join order. Each side's grip as
+/// its index in `grips`; with more sides than grips, the sides the pairing leaves out hold none.
+/// [`Load::check_sides`] and [`grips::assign`] both pair by it, so the lift checks the hold it says.
 pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
-    let mut free = vec![true; grips.len()];
-    sides
-        .iter()
-        .map(|s| {
-            let k = (0..grips.len())
-                .filter(|k| free[*k])
-                .min_by_key(|k| ((grips[*k] - s).abs(), *k))?;
-            free[k] = false;
-            Some(k)
-        })
-        .collect()
+    let mut g: Vec<usize> = (0..grips.len()).collect();
+    g.sort_by_key(|k| (grips[*k], *k));
+    let mut s: Vec<usize> = (0..sides.len()).collect();
+    s.sort_by_key(|k| (sides[*k], *k));
+    let (n, m) = (s.len(), g.len());
+    // `best[i][j]`: the least sum pairing sides `s[i..]` with grips `g[j..]`, every side held while the grips last.
+    let mut best = vec![vec![0_i128; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let take =
+                (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs() + best[i + 1][j + 1];
+            best[i][j] = if n - i < m - j {
+                take.min(best[i][j + 1])
+            } else if n - i > m - j {
+                take.min(best[i + 1][j])
+            } else {
+                take
+            };
+        }
+    }
+    let mut out = vec![None; n];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        let take = (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs() + best[i + 1][j + 1];
+        if take == best[i][j] {
+            out[s[i]] = Some(g[j]);
+            (i, j) = (i + 1, j + 1);
+        } else if n - i < m - j {
+            j += 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 fn scale(d: Xz, by: i64, of: i64) -> Xz {
@@ -2068,6 +2094,20 @@ impl Carry {
     /// carrying height ([`Carry::pose_at`]) and the offset it is held at ([`Carry::held`]).
     pub fn node_at(&self, front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         self.held_off(Carry::pose_at(front, back, self.load.carried)?)
+    }
+
+    /// A carrier's place `p` from its carriers' middle (`[along, across]` in their frame, µm: the front half the span
+    /// ahead, the back half behind, a side where it stood) in the frame of the node they hold off that middle
+    /// ([`Carry::held`], #7579): where it stood from the part at the take, so a put keeps it there, whichever class it
+    /// is. On the plan: its height left at 0.
+    pub fn place_from_node(&self, p: [i64; 2]) -> R<Vec3> {
+        let Some((d, t)) = self.held else {
+            return Ok(Vec3::new(p[0], 0, p[1]));
+        };
+        let o = inverse(t)?
+            .rotate(Vec3::new(p[0] - d.x, 0, p[1] - d.z))
+            .map_err(pose_refusal)?;
+        Ok(Vec3::new(o.x, 0, o.z))
     }
 
     /// Carriers' pose `(c, q)` with the node's offset ([`Carry::held`]) on it.
