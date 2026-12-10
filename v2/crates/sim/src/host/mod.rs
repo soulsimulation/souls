@@ -799,6 +799,9 @@ pub struct Runner {
     pub granted: BTreeMap<Id, Vec3>,
     /// The walks granted an overflow point round a crowded target, until they end (A2-5).
     pub overflow: BTreeSet<Id>,
+    /// The bodies held in a place (a seat, a bed) since their spot was granted (#7640): off that spot, never settled
+    /// on it again until a new one is granted.
+    left_spot: BTreeSet<Id>,
     /// The actual planner's route metrics, bound to the body and its current order (C29).
     route_metrics: BTreeMap<Id, (Id, crate::walk::town::RouteMetrics)>,
     /// The last tick's refusals, each of one body (the tick went on for the others), in the order they came; each
@@ -1443,6 +1446,7 @@ impl Runner {
             asks: BTreeMap::new(),
             granted: BTreeMap::new(),
             overflow: BTreeSet::new(),
+            left_spot: BTreeSet::new(),
             route_metrics: BTreeMap::new(),
             refused: Vec::new(),
             said: Vec::new(),
@@ -1549,9 +1553,29 @@ impl Runner {
         .then_some(*metrics)
     }
 
+    /// A body whose walk has ended and that is now held in a place (a seat, a bed) has left the standing spot that walk
+    /// was granted (#7640): it is not settled on it again, seated or risen, until a new spot is granted. Its spot is
+    /// kept as the spot tables hold it. Else, risen from that place, it would count as settled on a spot it no longer
+    /// stands on, and a walk to its own spot nearby would keep no room from it at rest (`skills::route`'s room at rest
+    /// leaves out a body settled on its spot), ending done inside that room.
+    fn leave_spots_for_places(&mut self) {
+        let (granted, left) = (&self.granted, &mut self.left_spot);
+        left.retain(|b| granted.contains_key(b));
+        for b in granted.keys() {
+            if self
+                .controller
+                .body(*b)
+                .is_some_and(|m| matches!(m.pose.support, replica::pose::Support::Slot))
+            {
+                left.insert(*b);
+            }
+        }
+    }
+
     /// Whether `body` stands on the standing spot it was granted: its walk there arrived, and it still holds it.
     pub fn settled(&self, body: Id) -> bool {
         self.granted.contains_key(&body)
+            && !self.left_spot.contains(&body)
             && matches!(self.ended.get(&body), Some((_, Progress::Done)))
     }
 
@@ -2022,6 +2046,7 @@ impl Runner {
         town.water.grounds = self.controller.grounds();
         wants.classes.clone_from(&town.body_classes);
         self.reground(town);
+        self.leave_spots_for_places();
         let at = self.now + self.tick;
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
@@ -2077,6 +2102,7 @@ impl Runner {
                     Some((o, Ok((p, legs, metrics)))) if *o == order => {
                         self.route_metrics.insert(who, (order, *metrics));
                         self.granted.insert(who, p.at);
+                        self.left_spot.remove(&who);
                         if p.overflow {
                             self.overflow.insert(who);
                         }
@@ -2105,6 +2131,7 @@ impl Runner {
                     Ok((legs, metrics)) => {
                         self.route_metrics.insert(who, (order, metrics));
                         self.granted.insert(who, p.at);
+                        self.left_spot.remove(&who);
                         if p.overflow {
                             self.overflow.insert(who);
                         }
