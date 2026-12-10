@@ -17,8 +17,6 @@ import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/body-authorin
 import { coreAsset } from '../../../tools/body-authoring/admit/core-revisions.ts';
 import { PIP_PRESET } from '../../../tools/body-authoring/admit/pip.ts';
 import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/body-authoring/admit/shared-bodies.ts';
-import { HUMANOID2_DEF } from '../../../packages/world-compiler/src/core-kit/humanoid2.ts';
-import { sha256Hex, stableStringify } from '../../../packages/world-compiler/src/hash.ts';
 import { BODY_SOURCE_FILES } from '../../web/body-assets.ts';
 import { decodeBaked } from '../../web/src/crowd/bake.ts';
 import { decoderBytes } from './decode-draco.ts';
@@ -42,21 +40,12 @@ function releasedLegacy(preset: string): unknown {
   const modelUrl = `/world-assets/littlemartians/characters/${model.file.replace(/^kin\//, '')}`;
   return { family: 'floater', type: 'ceramic', model: model.id, modelUrl, avatar: { kind: 'body', modelUrl, bodyType: 'ceramic' }, radius: .35, hoverHeight: 1.45, motion: structuredClone(LITTLE_MARTIANS_MOTION) };
 }
+/** The default look's template key. lookKey (apps/web/src/humanoid/look.ts) drops every added param at its default, so the
+ *  default look keeps its first key; apps/web/test/humanoid-look-keys.test.ts checks this pin against lookKey({}). Pinned,
+ *  not imported: look.ts needs the workspace's packages, which the engine's jobs do not install. */
+export const DEFAULT_LOOK_KEY = 'humanoid2-fe611a595001c0a6';
 function canonicalDefaultLook() {
-  const source = readFileSync(join(REPO, 'apps/web/src/humanoid/look.ts'), 'utf8');
-  const contracts = [
-    "export const LOOK_KEY_PREFIX = 'humanoid2-';",
-    "export const ACCESSORY_SLOTS = ['facialHair', 'scarf', 'gloves', 'mask', 'jewellery'] as const;",
-    "export const SHAPE_KEYS = ['shoulders', 'chest', 'hips', 'weight'] as const;",
-    "export const V2_KEYS = [...ACCESSORY_SLOTS, 'accessory', ...SHAPE_KEYS] as const;",
-    'for (const k of V2_KEYS) if (look[k] === HUMANOID_PARAMS[k].default) delete look[k];',
-    'return LOOK_KEY_PREFIX + sha256Hex(stableStringify(look)).slice(0, 16);',
-  ];
-  if (contracts.some((contract) => !source.includes(contract))) throw Error('body.legacy-default-source');
-  if (HUMANOID2_DEF.params?.preset.default !== 'none') throw Error('body.legacy-default-source');
-  const look = Object.fromEntries(Object.entries(HUMANOID2_DEF.params ?? {}).map(([key, field]) => [key, field.default]));
-  for (const key of ['facialHair', 'scarf', 'gloves', 'mask', 'jewellery', 'accessory', 'shoulders', 'chest', 'hips', 'weight']) delete look[key];
-  return { family: 'humanoid', model: 'humanoid2-' + sha256Hex(stableStringify(look)).slice(0, 16), params: {} };
+  return { family: 'humanoid', model: DEFAULT_LOOK_KEY, params: {} };
 }
 export const legacyDefaults = [null, { family: 'humanoid' }, { family: 'humanoid', type: 'humanoid' }, canonicalDefaultLook()];
 const rigidActions = ['go', 'stand', 'turn', 'look', 'speak', 'rest', 'wake']; // Existing validator's RIGID_CORE.

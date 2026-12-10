@@ -1076,6 +1076,21 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
             }
         })
         .collect();
+    // #7412: a thing's kind taken at the world's revision is listed by both pins, so a creator's copy, which keys the
+    // text's kind lines by this build's pins, checks a place in a thing that holds the world's pin as the world does
+    // (`replica::world_model::take_revisions`). Activities have their boot lines above.
+    for (ours, theirs) in renames {
+        if built
+            .rules
+            .kinds
+            .get(theirs)
+            .is_some_and(|k| k.owner != "activity")
+        {
+            built
+                .kinds_text
+                .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
+        }
+    }
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1178,6 +1193,26 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
+/// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
+/// canonical starting replica, the log mark and the checkpoint selection stay as they are.
+fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
+    let engine = worldd::engine::Engine::new(
+        built.header.clone(),
+        built.rules.clone(),
+        Vec::new(),
+        built.root.scope(),
+    )
+    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
+    for (offset, effect) in geometry.iter_mut().enumerate() {
+        effect.envelope.sequence = live.version() + offset as u64;
+    }
+    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+        .map_err(refusal)?;
+    live.apply(&projected).map_err(refusal)
+}
+
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
@@ -1186,6 +1221,7 @@ fn recovered_towns(
     initial: &Replica,
     records: &[Vec<u8>],
     classes: &[replica::kinds::sizes::Size],
+    entries: &[(String, Json)],
 ) -> R<(Town, Town)> {
     let mut live = initial.frozen();
     for bytes in records {
@@ -1195,6 +1231,7 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
+    project_resting(built, &mut live, entries)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -3273,6 +3310,18 @@ fn archive_parts(
     closed: &impl Fn(u64),
     last: &LastWindow,
 ) -> Result<(), Refusal> {
+    // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
+    // the archive's closed objects, each store call tried until answered, as the parts after it are.
+    if !a.is_based() && feed.cut > 0 {
+        a.resume_public(feed.cut)?;
+        a.shelf.flush()?;
+        // Written so that a closed stdout cannot panic the archiver's thread (R18).
+        let _ = writeln!(
+            std::io::stdout(),
+            "archive: the public history resumes at part {}, from the archive's closed objects",
+            feed.cut
+        );
+    }
     // How far its closed objects reach, for the log's compactor (#3837).
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
     publish(&a);
@@ -3361,6 +3410,8 @@ struct Feed {
     log: LogReader,
     based: bool,
     base: u64,
+    /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
+    cut: u64,
 }
 
 /// One batch of the parts left in the log, pushed in order; whether the read moved on.
@@ -3711,7 +3762,7 @@ fn off_machine(
     );
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
-    let feed = |rx, based, base| Feed {
+    let feed = |rx, based, base, cut| Feed {
         rx,
         handover: Arc::clone(&handover),
         log: LogReader {
@@ -3720,6 +3771,7 @@ fn off_machine(
         },
         based,
         base,
+        cut,
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -3750,7 +3802,7 @@ fn off_machine(
             "the archiver",
             archiving(
                 open,
-                feed(rx, true, archive_base),
+                feed(rx, true, archive_base, 0),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
@@ -3791,7 +3843,7 @@ fn off_machine(
             "the archiver",
             archiving(
                 open,
-                feed(rx, false, 0),
+                feed(rx, false, 0, parts_from),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
@@ -4152,6 +4204,7 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
+        project_resting(&built, &mut live, &kinds)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
@@ -4196,7 +4249,7 @@ fn serve(args: &[String]) -> R<()> {
                 let mut at =
                     Replica::restored(initial.header().clone(), r.tree, r.root.version.sequence);
                 at.tree_for_seal().set_carried_kinds(built.carried.clone());
-                let towns = recovered_towns(&built, &at, found.after(record), &classes)?;
+                let towns = recovered_towns(&built, &at, found.after(record), &classes, &kinds)?;
                 (initial, Some((at, record)), None, None, towns)
             }
             None if found.first > 0 => {
@@ -4206,7 +4259,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
             }
             None => {
-                let towns = recovered_towns(&built, &initial, &found.records, &classes)?;
+                let towns = recovered_towns(&built, &initial, &found.records, &classes, &kinds)?;
                 (initial, None, None, None, towns)
             }
         }
@@ -4220,8 +4273,18 @@ fn serve(args: &[String]) -> R<()> {
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
     // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
     // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
+    // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
+    // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
-    let made = worldd::activity_kinds::of_definitions(&defined);
+    let made =
+        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    let older: Vec<Name> = {
+        let newest = worldd::activity_kinds::of_definitions(&defined);
+        made.iter()
+            .filter(|a| !newest.iter().any(|n| n.name == a.name))
+            .map(|a| a.name.clone())
+            .collect()
+    };
     worldd::activity_kinds::admit(
         &mut built.rules.kinds,
         Some(&town.tree),
@@ -4306,7 +4369,20 @@ fn serve(args: &[String]) -> R<()> {
         ),
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
+    stamp("main ground");
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    stamp("places registered");
+    // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
+    // the acts.
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let (unreached, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
+        worldd::no_reach::NO_PLACE,
+        worldd::no_reach::NOT_REACHED
+    );
+    stamp("walk points judged");
+    let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
     // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
@@ -4374,9 +4450,15 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    let served_kinds: Vec<_> = built
+        .activities
+        .iter()
+        .filter(|a| !older.contains(&a.name))
+        .cloned()
+        .collect();
     let served = served_activities(
         &[kinds.as_slice(), defined.as_slice()].concat(),
-        &built.activities,
+        &served_kinds,
         &worldd::moves::library().map_err(refusal)?,
     );
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
@@ -4510,10 +4592,11 @@ fn serve(args: &[String]) -> R<()> {
     drop(found);
     cfg.served = Some(feed.clone());
     worldd::views::served::listen(feed, &socket.with_extension("views")).map_err(refusal)?;
-    // O20's shipper for the world's own stores (its words, uploads and removal list), keyed by its lineage as O12's
-    // restore reads them back (O20b, #3523); with no bucket set it says so once and ships nothing.
+    // O20's shipper for the world's own stores (its words, uploads and removal list, its tokens, the gateway's uploads
+    // and its store generation label: #6752), keyed by its lineage as O12's restore reads them back (O20b, #3523);
+    // with no bucket set it says so once and ships nothing.
     let lineage = to_hex(&built.header.lineage.0);
-    let stores = directoryd::backup::owned_by("worldd", &[&lineage]).map_err(refusal)?;
+    let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
@@ -4553,6 +4636,12 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
     cfg.served_activities = Some((served_path, served_from));
+    // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
+    let no_reach_path = dir.join(worldd::no_reach::FILE);
+    let tmp = no_reach_path.with_extension("json.tmp");
+    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
+    cfg.no_reach = Arc::new(no_reach);
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -4586,6 +4675,11 @@ fn serve(args: &[String]) -> R<()> {
             }
             for (thing, course) in &given {
                 b.slots.give_course(*thing, course.clone());
+            }
+            // Each place a line of holds leads to is climbed to (#7373).
+            for (thing, slot, line, grips) in &holds {
+                b.slots.set_holds(*thing, *slot, line.clone());
+                b.slots.set_grips(*thing, *slot, grips.clone());
             }
             b
         });
@@ -5180,6 +5274,7 @@ fn test_clock_listen(
     });
     Ok(())
 }
+
 #[cfg(test)]
 fn stream_writer(
     views: &Path,
@@ -5375,7 +5470,7 @@ mod tests {
     }
 
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
-    /// the other, and the client offers each by the name the world pins (`v2/client/src/together/together.mjs`).
+    /// the other, and the world serves each by its name (`activities.json`), so a client offers it with no pin of its own.
     #[test]
     fn t1_together_entries_are_the_activity_kinds_the_client_offers() {
         let read = |t: &str| json::parse(t).unwrap();
@@ -5415,7 +5510,6 @@ mod tests {
                 )),
             ),
         ];
-        let client = include_str!("../../../client/src/together/together.mjs");
         let kinds = activity_kinds(&entries).unwrap();
         for (k, mv) in kinds
             .iter()
@@ -5430,7 +5524,8 @@ mod tests {
                 continue;
             }
             assert_eq!(k.follows, None);
-            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way; the dance's eight in a ring.
+            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way. #7534: the dance's others stand in a
+            // ring sized by who joined, 1 m apart, facing its middle, in place of a list of eight.
             if mv == "hold_hand" {
                 let s: Vec<(Vec3, i64)> = k.roles.iter().flat_map(|r| r.stands.clone()).collect();
                 assert_eq!(
@@ -5442,11 +5537,24 @@ mod tests {
                 );
             }
             if mv == "dance" {
-                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 8);
+                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 0);
+                let ring = k.roles[1]
+                    .shape
+                    .as_ref()
+                    .expect("the dance's others in a shape");
+                assert!(
+                    matches!(ring.shape, replica::arrange::Shape::Ring)
+                        && ring.apart == Some(1_000_000)
+                        && matches!(ring.facing, replica::arrange::Facing::Centre),
+                    "a ring 1 m apart facing its middle: {ring:?}"
+                );
             }
-            // 0.134 T3: the dance takes up to eight, on the beat; each touch is a pair.
+            // 0.134 T3: the dance takes up to its links' 31 (#7534), on the beat; each touch is a pair.
             let dance = mv == "dance";
-            assert_eq!((k.most, k.beat), if dance { (8, true) } else { (2, false) });
+            assert_eq!(
+                (k.most, k.beat),
+                if dance { (31, true) } else { (2, false) }
+            );
             for r in &k.roles {
                 assert_eq!(
                     r.mv.as_ref().map(Name::as_str),
@@ -5484,7 +5592,6 @@ mod tests {
         assert_eq!(list.len(), kinds.len());
         for (a, k) in list.iter().zip(&kinds) {
             assert_eq!(a.get("name").and_then(Json::str), Some(k.name.as_str()));
-            assert!(!client.contains(k.name.as_str()), "no pin in the client");
         }
         let one = |kind: &str| {
             list.iter()
@@ -5503,7 +5610,8 @@ mod tests {
             hug.get("near_m").is_some() && hug.get("at").is_none(),
             "a hug is anywhere, within its reach"
         );
-        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(7)));
+        // #7534: its others stand in a ring sized by who joined, up to its link's 30.
+        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(30)));
         assert!(
             one("eden:dance_together").get("near_m").is_none(),
             "a dance checks no distance"
@@ -5820,8 +5928,14 @@ mod tests {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (before, _) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (before, _) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         assert!(before.surfaces.contains_key(&floor));
         let mut live = initial.frozen();
         live.apply(&replica::effects::Part::read(&built.part).unwrap())
@@ -5848,7 +5962,8 @@ mod tests {
         )
         .unwrap();
         let records = vec![built.part.clone(), edited.stored().to_vec()];
-        let (mut town, mut planner) = recovered_towns(&built, &initial, &records, &[]).unwrap();
+        let (mut town, mut planner) =
+            recovered_towns(&built, &initial, &records, &[], &[]).unwrap();
         for one in [&mut town, &mut planner] {
             one.prepare_classes([Size::Large]).unwrap();
             assert_eq!(one.tree.to_state(), live.tree().to_state());
@@ -5861,7 +5976,7 @@ mod tests {
         }
         let mut invalid = records;
         invalid.push(vec![0xff]);
-        assert!(recovered_towns(&built, &initial, &invalid, &[]).is_err());
+        assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
     }
 
     #[test]
@@ -6077,6 +6192,7 @@ mod tests {
             },
             based: false,
             base: 0,
+            cut: 0,
         };
         let (ship, _shipped) = channel();
         let mut off = Off {
@@ -7436,8 +7552,14 @@ mod tests {
         let facts = testworld::generate(1, 0).unwrap();
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, mut planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, mut planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let mut copy = town.copy().unwrap();
         for t in [&mut town, &mut planner, &mut copy] {
             t.prepare_classes([replica::kinds::sizes::Size::Large])
@@ -7926,6 +8048,47 @@ mod header_tests {
         assert!(!b.rules.kinds.contains_key(&h3));
     }
 
+    /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
+    /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
+    #[test]
+    fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
+        let mut b = built();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| b.rules.kinds.get(k).is_some_and(|r| r.owner == "thing"))
+            .expect("a thing kind");
+        let theirs = pin(plain(&ours), 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
+        adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
+        let line = format!("# souls-kind-taken {theirs} {ours}");
+        assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
+        // The cause: the text's kind lines alone give the copy no kind of the world's pin.
+        let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
+        replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+        assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
+    }
+
     #[test]
     fn a_changed_activity_is_made_and_offered_by_the_worlds_pin() {
         let mut b = built();
@@ -8360,8 +8523,14 @@ mod s10c_lockstep {
             let n = log.append(built.part.clone()).unwrap();
             log.wait_durable(n + 1).unwrap();
             let store = log.close();
-            let (mut town, planner) =
-                recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+            let (mut town, planner) = recovered_towns(
+                &built,
+                &initial,
+                std::slice::from_ref(&built.part),
+                &[],
+                &kinds,
+            )
+            .unwrap();
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
@@ -8766,8 +8935,14 @@ mod s10c_lockstep {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let (places, ..) = worldd::places::register(&mut town, &[]);
         let (link, door) = town
             .buildings

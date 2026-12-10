@@ -53,8 +53,8 @@
 //!
 //! - **Carriers at every grip (0.135 C5).** The front and the back are the carry's ends as above; each member after
 //!   them is a side carrier, beside one of the load's grips between its ends ([`Load::inner`]; its places, from the back
-//!   toward the front, alternating sides: [`Load::side_places`]), holding the free one it stands nearest along the load
-//!   ([`pair_sides`], E202). More members than grips is refused
+//!   toward the front, alternating sides: [`Load::side_places`]), the sides paired with those grips in order along
+//!   the load ([`pair_sides`], E202, #7604). More members than grips is refused
 //!   `carry-crew-too-large`, and each side is checked at its grip by name ([`Load::check_sides`]). The frame's pose is
 //!   still the front's and the back's: each side walks its own way, and one that drifts more than [`STRETCH`] from
 //!   its place at the lift ([`Carry::sides`]) breaks the carry off. A side's leave with the load's crew left goes on,
@@ -720,8 +720,8 @@ impl Load {
     /// open ground's plan, µm) within [`GRIP_REACH`] of where it holds the load ([`Load::hold_along`] its grip, at the
     /// load's edge as it is held on the side it stands: [`grips::assign`]'s contact, #5067), or refused
     /// `carry-grip-out-of-reach`, naming it, its grip (by its point name in `names`, its kind's grips in its own order)
-    /// and where to stand: beside that grip, [`SIDE_REACH`] off the load's side it is on. Each side holds the free grip
-    /// between the ends that it stands nearest along the load ([`pair_sides`], E202). The load's middle at `middle`,
+    /// and where to stand: beside that grip, [`SIDE_REACH`] off the load's side it is on. The sides hold the grips between
+    /// the ends in order along the load ([`pair_sides`], E202, #7604). The load's middle at `middle`,
     /// its grips along `axis` (the front's and the back's line when none), from the back at `back` toward the front at
     /// `front`.
     #[allow(clippy::too_many_arguments)]
@@ -777,7 +777,7 @@ impl Load {
                 return refuse(
                     "carry-grip-out-of-reach",
                     format!(
-                        "the side carrier {} stands {} mm from {}, the nearest free grip between its ends, at ({}, {}) \
+                        "the side carrier {} stands {} mm from {}, its grip between its ends in order along the load, at ({}, {}) \
                          mm; at most {} mm; next: stand at ({}, {}) mm",
                         replica::world_model::show(*who),
                         off / 1000,
@@ -923,23 +923,64 @@ fn len(d: Xz) -> i64 {
     (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() as i64
 }
 
-/// Which grip between its ends each side carrier of a load holds (E202, #5424): in join order, each the free one it
-/// stands nearest along the load, ties to the lower number. `grips`: where each of those grips lies along the load, in
-/// its own order (from its own − end: `side 1` first); `sides`: where each side carrier stands along it, from the same
-/// origin, in join order. Each side's grip as its index in `grips`, none for a side past them. [`Load::check_sides`] and
-/// [`grips::assign`] both pair by it, so the lift checks the hold it says.
+/// Which grip between its ends each side carrier of a load holds (E202, #5424, #7604): the sides in order along the
+/// load with the grips in order along it (on a line, the nearest pairings never cross), the pairing whose farthest side
+/// stands least far from its grip, and of those the one least far in sum. A crew standing off the load's middle by more
+/// than half a grip's pitch has each side one grip along, never one side left with the far grip; and no side is sent
+/// farther than another order would send it, the reach each is checked by. On a tie a side takes the grip earlier
+/// along `grips`' measure. `grips`: where each of those grips lies along the load, in its own order (from its own −
+/// end: `side 1` first); `sides`: where each side carrier stands along it, from the same origin, in join order. Each
+/// side's grip as its index in `grips`; with more sides than grips, the sides the pairing leaves out hold none.
+/// [`Load::check_sides`] and [`grips::assign`] both pair by it, so the lift checks the hold it says.
 pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
-    let mut free = vec![true; grips.len()];
-    sides
-        .iter()
-        .map(|s| {
-            let k = (0..grips.len())
-                .filter(|k| free[*k])
-                .min_by_key(|k| ((grips[*k] - s).abs(), *k))?;
-            free[k] = false;
-            Some(k)
-        })
-        .collect()
+    let mut g: Vec<usize> = (0..grips.len()).collect();
+    g.sort_by_key(|k| (grips[*k], *k));
+    let mut s: Vec<usize> = (0..sides.len()).collect();
+    s.sort_by_key(|k| (sides[*k], *k));
+    let (n, m) = (s.len(), g.len());
+    let apart = |i: usize, j: usize| (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs();
+    // `table[i][j]`: the least over the pairings of sides `s[i..]` with grips `g[j..]` (every side held while the
+    // grips last) of what `take` makes of a pair and the rest's least; none where no pairing is allowed.
+    let least = |take: &dyn Fn(i128, i128) -> Option<i128>| {
+        let mut table = vec![vec![Some(0_i128); m + 1]; n + 1];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                let paired = table[i + 1][j + 1].and_then(|rest| take(apart(i, j), rest));
+                let skipped = if n - i < m - j {
+                    table[i][j + 1]
+                } else if n - i > m - j {
+                    table[i + 1][j]
+                } else {
+                    None
+                };
+                table[i][j] = match (paired, skipped) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+        }
+        table
+    };
+    // The farthest any side must stand from its grip, then the least sum within it.
+    let farthest = least(&|d, rest| Some(d.max(rest)))[0][0].unwrap_or(0);
+    let sum = least(&|d, rest| (d <= farthest).then_some(d + rest));
+    let mut out = vec![None; n];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        let d = apart(i, j);
+        let paired = sum[i + 1][j + 1]
+            .filter(|_| d <= farthest)
+            .map(|rest| d + rest);
+        if paired.is_some() && paired == sum[i][j] {
+            out[s[i]] = Some(g[j]);
+            (i, j) = (i + 1, j + 1);
+        } else if n - i < m - j {
+            j += 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 fn scale(d: Xz, by: i64, of: i64) -> Xz {
@@ -1732,6 +1773,34 @@ impl Carry {
         }
     }
 
+    /// A copy of the carry with an empty log of its own, at its log's next sequence: a set-down planned on it, on a copy
+    /// of the tree, writes nothing of the carry's (#7353: its landing judged before the load goes down).
+    pub fn planning_copy(&self) -> Carry {
+        Carry {
+            activity: self.activity,
+            board: self.board,
+            ground: self.ground,
+            audience: self.audience,
+            log: Log::new(
+                self.log.header.clone(),
+                self.log.rules.clone(),
+                self.log.next,
+            ),
+            track: self.track.clone(),
+            span: self.span,
+            load: self.load,
+            sides: self.sides.clone(),
+            began_in: self.began_in.clone(),
+            began_deep: self.began_deep.clone(),
+            raise: self.raise,
+            way: self.way.clone(),
+            hoist: self.hoist,
+            back: self.back,
+            held: self.held,
+            aside: self.aside,
+        }
+    }
+
     /// The lowest corner of the held load with the node at `(p, q)`, y µm (#5067): its middle is [`Load::above`] the
     /// node's origin.
     pub fn low(&self, (p, q): (Vec3, Quat)) -> R<i64> {
@@ -1816,12 +1885,10 @@ impl Carry {
             Some(h) if !self.back => {
                 // Straight down from where the node is on its track, to rest under it on its carriers' floor (the
                 // track's end is between them at the carry's own height: #5067, 0.15 m for a load held standing).
-                let floor = match (self.track.last(), here) {
-                    (Some(&(_, c, _)), _) => c.y - self.load.carried,
-                    (None, Some((_, Some(f)))) => f,
-                    _ => h.to.0.y - self.load.carried,
+                let Some((under, _)) = self.release_under(here) else {
+                    return refuse("carry-set-down-nowhere", "no floor under the lift");
                 };
-                let under = Vec3::new(h.at.0.x, floor, h.at.0.z);
+                let floor = under.y;
                 self.hoist = None;
                 return self
                     .lower_from(
@@ -1855,12 +1922,16 @@ impl Carry {
             }
             None => {}
         }
-        let (from, height) = match (self.track.last(), here) {
-            (Some(&(_, c, q)), _) => ((c, q), self.load.carried),
-            (None, Some((p, floor))) => (p, floor.map_or(self.load.carried, |f| p.0.y - f)),
-            (None, None) => return refuse("carry-set-down-nowhere", "no sample of the carry"),
+        let (Some((under, _)), Some(from)) = (
+            self.release_under(here),
+            self.track
+                .last()
+                .map(|&(_, c, q)| (c, q))
+                .or(here.map(|h| h.0)),
+        ) else {
+            return refuse("carry-set-down-nowhere", "no sample of the carry");
         };
-        let under = Vec3::new(from.0.x, from.0.y - height, from.0.z);
+        let height = from.0.y - under.y;
         self.lower_from(
             tree,
             at,
@@ -2038,6 +2109,20 @@ impl Carry {
     /// carrying height ([`Carry::pose_at`]) and the offset it is held at ([`Carry::held`]).
     pub fn node_at(&self, front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
         self.held_off(Carry::pose_at(front, back, self.load.carried)?)
+    }
+
+    /// A carrier's place `p` from its carriers' middle (`[along, across]` in their frame, µm: the front half the span
+    /// ahead, the back half behind, a side where it stood) in the frame of the node they hold off that middle
+    /// ([`Carry::held`], #7579): where it stood from the part at the take, so a put keeps it there, whichever class it
+    /// is. On the plan: its height left at 0.
+    pub fn place_from_node(&self, p: [i64; 2]) -> R<Vec3> {
+        let Some((d, t)) = self.held else {
+            return Ok(Vec3::new(p[0], 0, p[1]));
+        };
+        let o = inverse(t)?
+            .rotate(Vec3::new(p[0] - d.x, 0, p[1] - d.z))
+            .map_err(pose_refusal)?;
+        Ok(Vec3::new(o.x, 0, o.z))
     }
 
     /// Carriers' pose `(c, q)` with the node's offset ([`Carry::held`]) on it.
@@ -2399,21 +2484,81 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
-    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) with
-    /// no body in it (#7270: `bodies`, those standing inside an outline, its carriers too), reached straight across at
-    /// the height it is held, each 100 mm of the way meeting no body but those already under it and no fixed box of
-    /// `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135 C7; a box lower than that is one it then
-    /// comes down onto, as any release does): searched outward from there in rings 100 mm apart, sixteen ways round
-    /// each, out to the load's own length, the offset on the plan, µm. None when no such place is that near, or the
-    /// landing has no outline.
+    /// Where breaking the carry off now would set its load down, before any step aside ([`Carry::release`]): the point
+    /// on its carriers' floor under the node, and the node's turn. Under its last sample, at the carry's height above
+    /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
+    /// track, under where the node is, on the floor its last sample or its track's end has. None when it is on a
+    /// set-down's track already, goes back along its lift, or has no sample and no `here`.
+    fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
+        match self.hoist {
+            Some(h) if h.phase == Phase::Lift && !self.back => {
+                let floor = match (self.track.last(), here) {
+                    (Some(&(_, c, _)), _) => c.y - self.load.carried,
+                    (None, Some((_, Some(f)))) => f,
+                    _ => h.to.0.y - self.load.carried,
+                };
+                Some((Vec3::new(h.at.0.x, floor, h.at.0.z), h.at.1))
+            }
+            Some(_) => None,
+            None => {
+                let (from, height) = match (self.track.last(), here) {
+                    (Some(&(_, c, q)), _) => ((c, q), self.load.carried),
+                    (None, Some((p, floor))) => (p, floor.map_or(self.load.carried, |f| p.0.y - f)),
+                    (None, None) => return None,
+                };
+                Some((Vec3::new(from.0.x, from.0.y - height, from.0.z), from.1))
+            }
+        }
+    }
+
+    /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
+    /// it may rest (#7270; `rests`, given its outline there and the heights it spans resting there, judges the bodies
+    /// about it, its carriers too, as its landing will for burying and contact), reached straight across at the height
+    /// it is held, each 100 mm of the way meeting no body (`bodies`, those standing inside an outline) but those
+    /// already under it and no fixed box of `fixed` at that height ([`Fixed::hit_but`], as a carry is judged, 0.135
+    /// C7; a box lower than that is one it then comes down onto, as any release does): searched outward from there in
+    /// rings 100 mm apart, sixteen ways round each, out to the load's own length, the offset on the plan, µm. None
+    /// when no such place is that near, or the landing has no outline.
+    ///
+    /// Not judged here: whether its landing would cut a body off (`edit.would-cut-off`), which only the landing's own
+    /// guard judges, off the clock (#7353): the caller asks it of each place in turn ([`Carry::clear_asides`]) before
+    /// the load goes down, and the load is held meanwhile.
     pub fn clear_aside(
         &self,
-        here: Option<(Vec3, Quat)>,
+        here: Option<((Vec3, Quat), Option<i64>)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
     ) -> R<Option<Xz>> {
-        let Some(landing) = self.release_landing(here)? else {
-            return Ok(None);
+        Ok(self
+            .clear_asides(here, fixed, bodies, rests, 1)?
+            .first()
+            .copied())
+    }
+
+    /// The first `most` places beside of [`Carry::clear_aside`], nearest first (#7353: each judged in turn by its
+    /// landing's own guard, off the clock, before the load goes down).
+    pub fn clear_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
+        let (Some(landing), Some((under, turn))) = (
+            self.release_landing(here.map(|h| h.0))?,
+            self.release_under(here),
+        ) else {
+            return Ok(Vec::new());
+        };
+        // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
+        // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
+        // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
+        let resting = |d: Xz| -> R<[i64; 2]> {
+            let c = Vec3::new(under.x + d[0], under.y, under.z + d[1]);
+            let low = under.y + self.up_on(fixed, &[], c, turn)?;
+            Ok([low, low + 2 * self.load.rest])
         };
         // Sixteen ways round, ppm of a unit step (cos, sin of k * 22.5 degrees).
         const ROUND: [[i64; 2]; 16] = [
@@ -2435,26 +2580,30 @@ impl Carry {
             [923_880, -382_683],
         ];
         const RING: i64 = 100_000;
-        let most = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = self.load.as_held()?;
         let first = bodies(&landing);
         let free = |q: &Quad| fixed.hit_but(q, band, &[]).is_none() && bodies(q).is_subset(&first);
         let mut r = RING;
-        while r <= most {
+        while r <= far {
             for [cx, sz] in ROUND {
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if way && bodies(&shifted(d)).is_empty() {
-                    return Ok(Some(d));
+                if way && rests(&shifted(d), resting(d)?) {
+                    found.push(d);
+                    if found.len() >= most {
+                        return Ok(found);
+                    }
                 }
             }
             r += RING;
         }
-        Ok(None)
+        Ok(found)
     }
 
     /// The outline on the plan of the load resting under its node held at `(c, q)` ([`Carry::landing`]).
@@ -2509,13 +2658,19 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        self.up_on(&fixed, &own, c, q)
+    }
+
+    /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`
+    /// ([`Carry::rests_on`]): on the top of a low box under it ([`rest_top`]), else on the floor.
+    fn up_on(&self, fixed: &Fixed, own: &[Quad], c: Vec3, q: Quat) -> R<i64> {
         let d = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
         let h = scale([d.x, d.z], 1_000_000, len([d.x, d.z]));
         rest_top(
-            &fixed,
+            fixed,
             &self.load,
             ([c.x + h[0], c.z + h[1]], [c.x - h[0], c.z - h[1]]),
-            &own,
+            own,
         )
     }
 

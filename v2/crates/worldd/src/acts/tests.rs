@@ -49,10 +49,40 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
             arg.to_owned(),
             skills::form_runner::Arg::Name(place.to_owned()),
         )]);
-        let t = tie_of(&entry(path), form, &all, node).expect("a tie");
+        let t = tie_of(&entry(path), form, &all, node, node).expect("a tie");
         assert!(t.stand, "{path}: a standing place");
         assert_eq!(t.links, want, "{path}");
     }
+}
+
+/// #7417: a seat of the form's own thing that the form's `sit` takes by a named argument (a card table's `sit_in`, its
+/// seat picked from its own free slots) is a tie too, with the links its own leave takes down, those from the Soul
+/// among them; before, only a standing place named so was, and a Soul that rose stayed a player.
+#[test]
+fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/games/card_table.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let soul = Id::new(replica::ids::Scope([8; 16]), 1).unwrap();
+    // The form's one slot argument, by the name the entry gives it.
+    let arg = entry
+        .get("forms")
+        .and_then(|f| f.get("sit_in"))
+        .and_then(|f| f.get("takes"))
+        .and_then(Json::obj)
+        .and_then(|t| t.first())
+        .map(|(k, _)| k.clone())
+        .expect("its slot argument");
+    let all = skills::form_runner::Args::from([(
+        arg,
+        skills::form_runner::Arg::Name("south".to_owned()),
+    )]);
+    let t = tie_of(&entry, "sit_in", &all, node, soul).expect("a tie");
+    assert!(!t.stand, "a sitting place, not a standing one");
+    assert_eq!((t.on, t.slot), (node, 3), "its own third slot");
+    assert_eq!(t.links, vec!["eden:player", "eden:turn"]);
+    assert_eq!(t.soul, soul);
 }
 
 #[test]
@@ -2268,22 +2298,21 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
         .keys()
         .map(|k| Value::Text(Name::new(k).expect("a name")))
         .collect();
-    let header = Header::read(
-        &replica::encode::encode(&Value::Map(BTreeMap::from([
-            (
-                1,
-                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
-            ),
-            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
-            (3, Value::Bytes(zone.scope().0.to_vec())),
-            (4, zone.to_value()),
-            (5, Value::Uint(0)),
-            (6, Value::Array(pinned)),
-            (7, Value::Array(Vec::new())),
-        ])))
-        .expect("bytes"),
-    )
-    .expect("a header");
+    let bytes = replica::encode::encode(&Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
+        ),
+        (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+        (3, Value::Bytes(zone.scope().0.to_vec())),
+        (4, zone.to_value()),
+        (5, Value::Uint(0)),
+        (6, Value::Array(pinned)),
+        (7, Value::Array(Vec::new())),
+    ])))
+    .expect("bytes");
+    let header = Header::read(&bytes).expect("a header");
+    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
     let acts = Acts::new(
         Json::object([(kind.as_str(), entry)]),
         Vec::new(),
@@ -2291,7 +2320,6 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
         Scope([0x28; 16]),
     );
     let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
-    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
     (
         tree,
         acts,
@@ -2539,4 +2567,51 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
         Vec3::new(500_000, 0, 2_500_000),
         0
     ));
+}
+
+/// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
+/// and teller, gets up by another act: the tie's links are the ones from its body or from its Soul, so both are taken
+/// down in the tick it leaves, and its sit there again is a fresh Soul's. Before, only links at the body were read,
+/// and a joined Soul (its own id, not its body's) kept them: its next sit was refused `already_linked`.
+#[test]
+fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    // The world's bodies, nobody in any seat (the synthetic test world's: `untie` reads only who holds the tie's seat).
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(
+        imported.tree,
+        imported.nodes["ground"],
+        Doors::new(header, imported.rules, 0),
+    )
+    .expect("the town");
+    let bodies = Bodies::new(town, 50_000).expect("the bodies");
+    let node = tree
+        .link(member)
+        .map(|(_, ends, ..)| ends[1])
+        .expect("the member link");
+    let ty = |l: Id| tree.link(l).expect("a link").0.as_str().to_owned();
+    acts.tied = true;
+    acts.ties.insert(
+        body,
+        Tie {
+            node,
+            on: node,
+            slot: 1,
+            links: vec![ty(member), ty(teller)],
+            soul: s51,
+            seated: true,
+            stand: false,
+            own: false,
+            sets: Vec::new(),
+        },
+    );
+    let out = acts.untie(&tree, Some(&bodies));
+    assert_eq!(
+        out.links,
+        vec![(node, member), (node, teller)],
+        "both links from the Soul end as the body leaves its place"
+    );
+    assert!(acts.ties.is_empty(), "the tie is over");
 }

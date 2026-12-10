@@ -135,8 +135,9 @@ pub enum Refusal {
     /// `child-not-admitted`: the parent's kind (or the named slot of it) does not admit the child's kind.
     NotAdmitted {
         node: Id,
-        kind: String,
-        parent_kind: String,
+        kind: Box<str>,
+        parent: Id,
+        parent_kind: Box<str>,
         slot: Option<u64>,
     },
     /// `link-end-missing`: an end that is neither a node of this world nor a Soul it knows.
@@ -198,18 +199,18 @@ impl fmt::Display for Refusal {
             Refusal::NotAdmitted {
                 node,
                 kind,
+                parent,
                 parent_kind,
                 slot,
             } => {
                 let (kind, parent_kind) = (plain(kind), plain(parent_kind));
-                match slot {
-                    Some(s) => write!(
-                        f,
-                        "{parent_kind} slot {s} does not admit {kind} ({})",
-                        show(*node)
-                    ),
-                    None => write!(f, "{parent_kind} does not admit {kind} ({})", show(*node)),
-                }
+                let place = slot.map_or(String::new(), |s| format!(" slot {s}"));
+                write!(
+                    f,
+                    "{parent_kind} ({}){place} does not admit {kind} ({})",
+                    show(*parent),
+                    show(*node)
+                )
             }
             Refusal::EndMissing { link, end } => {
                 write!(f, "link {}'s end {} is not here", show(*link), show(*end))
@@ -458,8 +459,9 @@ fn admitted(draft: &Draft, nodes: &BTreeMap<Id, Node>, n: &Node) -> Result<(), R
     } else {
         Err(Refusal::NotAdmitted {
             node: n.id,
-            kind: n.kind.clone(),
-            parent_kind: p.kind.clone(),
+            kind: n.kind.as_str().into(),
+            parent: p.id,
+            parent_kind: p.kind.as_str().into(),
             slot: n.slot,
         })
     }
@@ -509,6 +511,55 @@ fn names(v: Option<&Value>, what: &str) -> Result<BTreeSet<String>, Refusal> {
             .map(|n| text(Some(n), what))
             .collect(),
     }
+}
+
+/// A full kind name, `namespace:name@1220<64 hex>`, split at its `@`.
+fn full_pin(pin: &str) -> Option<(&str, &str)> {
+    let (base, hash) = pin.split_once('@')?;
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    (base.contains(':')
+        && !base.is_empty()
+        && hash.len() == 68
+        && hash.starts_with("1220")
+        && hash.bytes().all(hex))
+    .then_some((base, hash))
+}
+
+/// The kinds a world takes at its own revision (#7412): `# souls-kind-taken <world pin> <pin>` lines of a world's kinds
+/// text. A world serves its header's pin of a kind whose definition its build changed (an entry the release brought
+/// up) under the build's rules (worldd `serve::adopt`); the text's kind lines are the build's, so the world's pin,
+/// which every thing placed before holds, is not among them. Each line keys `<pin>`'s kind under the world's pin as
+/// well, so a creator's copy checks a place in such a thing as the world does. Both pins are full and of one plain
+/// name; a line naming no kind of the text, or a world pin the text defines already, changes nothing.
+pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("# souls-kind-taken"))
+    {
+        let fields: Vec<&str> = line
+            .strip_prefix("# souls-kind-taken ")
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        let [world, pin] = fields.as_slice() else {
+            return source(format!("malformed kind taken: {line}"));
+        };
+        match (full_pin(world), full_pin(pin)) {
+            (Some((a, _)), Some((b, _))) if a == b => {}
+            _ => {
+                return source(format!(
+                    "a kind taken names two full pins of one name: {line}"
+                ));
+            }
+        }
+        // One whose `<pin>` the text has no kind line of (an activity the engine makes) has nothing to key; a world pin
+        // the text defines already keeps its own line's kind.
+        if let Some(kind) = kinds.get(*pin).cloned() {
+            kinds.entry((*world).to_owned()).or_insert(kind);
+        }
+    }
+    Ok(())
 }
 
 /// Reads the kinds file: one kind per line, `{1: name, 2: owner, 6: {slot: [admits]}, 11: [admits]}`. Each line is

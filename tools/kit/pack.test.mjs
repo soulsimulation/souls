@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { PROGRAMS, check, hostPlatform, nextVersion, pack, readProtocol, verifyFiles } from './pack.mjs';
+import { PROGRAMS, check, hostPlatform, nextVersion, pack, readProtocol, shareFiles, verifyFiles } from './pack.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'kit-test-'));
 const bin = join(dir, 'bin');
@@ -55,7 +55,7 @@ test('the pack names the library, the programs and the shared files in kit.json,
   for (const p of PROGRAMS) assert.ok(names.includes(`bin/${hostPlatform()}/${p}`), p);
   for (const f of ['lib/replica.js', 'lib/replica_bg.wasm', 'share/packages/ground/src/index.ts', 'share/v2/tools/origin/origin.mjs',
     'share/v2/tools/teardown/stop.mjs', 'share/v2/client/served/serve.mjs', 'share/tools/god-skill/recipes/furnish/house.json',
-    'share/tools/entry/format.mjs', 'share/tools/entry/activity.mjs']) {
+    'share/tools/entry/format.mjs', 'share/tools/entry/activity.mjs', 'share/v2/tools/ops/host-agent/host.mjs']) {
     assert.ok(names.includes(f), f);
   }
   assert.ok(!names.some(n => /\.test\./.test(n)), 'no test files');
@@ -94,4 +94,18 @@ test('the check refuses changed bytes and a kit for another platform', async () 
 test('the pack refuses a version for another protocol and a short commit', async () => {
   await assert.rejects(pack({ version: `${readProtocol() + 1}.1`, commit, bin, pkg, out: join(dir, 'x') }), /this commit speaks/);
   await assert.rejects(pack({ version, commit: 'c0ffee', bin, pkg, out: join(dir, 'x') }), /40-hex/);
+});
+
+test('every module a shared file names by a relative path is in the kit too (kit 2.3 lacked world-machines.mjs)', () => {
+  const root = join(import.meta.dirname, '..', '..'), shared = new Set(shareFiles());
+  const missing = [];
+  for (const file of shared) {
+    if (!file.endsWith('.mjs')) continue;
+    const named = [...readFileSync(join(root, file), 'utf8').matchAll(/['"`](\.{1,2}\/[^'"`\s]+\.m?js)['"`]/g)].map((m) => join(dirname(file), m[1]));
+    // a module named two ways (beside it, else at its path here: world-routes.mjs) is there when either is
+    const byName = new Map();
+    for (const path of named) byName.set(path.split('/').at(-1), [...(byName.get(path.split('/').at(-1)) ?? []), path]);
+    for (const [name, paths] of byName) if (!paths.some((p) => shared.has(p))) missing.push(`${file} → ${name}`);
+  }
+  assert.deepEqual(missing, []);
 });

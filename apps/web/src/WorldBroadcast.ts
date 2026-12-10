@@ -235,6 +235,8 @@ export class WorldBroadcast {
    *  showed. */
   private cutClock = -Infinity;
   private wasPlanned: boolean | null = null;
+  /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
+  private epoch: number | null = null;
   private shownKey: string | null = null;
   /** The pose last put on screen, before the horizon lift (the planner starts from it) and as shown (a hold keeps it). */
   private shown: CameraPose | null = null;
@@ -344,12 +346,15 @@ export class WorldBroadcast {
       this.wasPlanned = planned; this.shownKey = key;
     }
     if (!held) this.shown = shot?.pose ?? null;
-    const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, Date.now() / 1000, (pose, id) => {
+    // (#6506 A5: a record is stamped with its frame's time, the clock its cuts are decided on, on the epoch's scale: stamped
+    // when the frame's work was done, two cuts MIN_CUT apart read 5.99 s apart on the reel)
+    this.epoch ??= Date.now() / 1000 - wallSeconds;
+    const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, wallSeconds + this.epoch, (pose, id) => {
       const e = id ? frame[id] : null;
       return shotScale(pose, aspect, e ? { p: e.p, height: e.activity === 'sit' ? 1.35 : 1.75 } : null);
     }) : null;
     // #6507: the director remembers each shot as the rundown closes it (on its own clock: wall seconds)
-    if (closed) { const k = wallSeconds - Date.now() / 1000, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
+    if (closed) { const k = -this.epoch, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
       this.picker.remember({ key: closed.key, souls: closed.souls, t0: closed.t0 + k, t1: closed.t1 + k, scale: closed.scale, move: closed.move,
         view: closed.key.startsWith('view:') ? closed.key.slice(5) : null, place: p ? placeOf(p) : null, tier: closed.tier, ...(closed.mine ? { mine: true } : {}) }); }
     // #2202: the camera's own cost per frame (ms), last 600 frames (#6505: 20,000 with ?camera-log=1, for the reel).
@@ -476,6 +481,13 @@ export class WorldBroadcast {
     if (now - this.trackPrepared >= .1 || now < this.trackPrepared) { this.rendered.prepare(roots); this.trackPrepared = now; }
     const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, now, { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
     if (moving === 'pending') {
+      // (a move round that has begun and plans its next one, after the tracker's retry, holds its last frame until a cut
+      // is allowed on Broadcast's one clock, as a move that stops mid-beat does: handed to the planner at once, it cut
+      // 3.8 s after the round's own cut on the reel)
+      if (this.round.begun) {
+        if (this.onScreen && now - this.cutClock < MIN_CUT) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:round-held`, held: true as const }; }
+        return null;
+      }
       if (now - this.round.since >= ROUND_WAIT || !this.onScreen) return null;
       this.framing = this.rundownHeld();
       return { pose: this.onScreen, shot: `${choice.label}:round-planning`, held: true as const };

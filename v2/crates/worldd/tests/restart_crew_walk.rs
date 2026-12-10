@@ -696,9 +696,8 @@ impl Run {
             });
         let d = out.join(tag);
         std::fs::create_dir(&d).expect("a new folder of this run's own");
-        // A Unix socket's path is short, so it is in the run's folder only when that fits.
-        let sock = d.join("s");
-        assert!(sock.as_os_str().len() < 100, "the socket's path is short");
+        // #7515: a Unix socket's path is short, so it is in a short folder of its own (`world_child::socket_dir`).
+        let sock = world_child::socket_dir(&format!("{tag}-{}", std::process::id())).join("s");
         let (facts, dir, ids) = seed(&d, n);
         let served = serve(&dir, &sock, every);
         served.line("listening ", 180);
@@ -1261,7 +1260,7 @@ fn world_said_reads_the_body_the_world_moved() {
     assert_eq!(of(&aside, walker), Ok(vec![]));
     aside.envelope.node = walker;
     assert!(of(&aside, moved).is_err());
-    let again = restarted(5, moved, "resume-placed", ground, from, to);
+    let again = restarted(5, moved, "resume-placed", ground, from, to, None);
     assert_eq!(of(&again, moved), Ok(vec![(moved, true)]));
     let way = entry(&Record {
         at: 5,

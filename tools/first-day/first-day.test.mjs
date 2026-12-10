@@ -44,6 +44,13 @@ test('the person answers a name ask with a name, a named rule once, else yes', (
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
   assert.equal(personReply('Approve it on the page, then tell me.', { name: 'J' }).text, 'Yes, go ahead.', 'no name asked');
+  // #7547: asked what the Soul looks like, the person describes it (and names it when both are asked)
+  const look = 'Tall, with short red hair.';
+  assert.equal(personReply('Before I bring it in: what does your Soul look like? Words or a photo both work.', { name: 'J', look }).text, `It looks like this: ${look}`);
+  assert.equal(personReply('What should it be called, and how should it look?', { name: 'J', look }).text, `Call it J. It looks like this: ${look}`);
+  assert.equal(personReply('Shall I set its look now?', { name: 'J', look }).text, `It looks like this: ${look}`);
+  assert.equal(personReply('Do you approve the look permission?', { name: 'J', look }).text, 'Yes, go ahead.', 'a permission is not a look question');
+  assert.equal(personReply('What does it look like?', { name: 'J' }).text, 'Yes, go ahead.', 'no look given: the agent chooses');
 });
 
 test('a turn summary lists commands, refusals, repeats and questions', () => {
@@ -126,6 +133,7 @@ let n = 0;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const text = JSON.parse(l).message.content[0].text; n++;
   setTimeout(() => {
+    console.log(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }));
     console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }));
     console.log(JSON.stringify({ type: 'result', result: 'did ' + text + ' (' + n + ')', session_id: 's9' }));
     console.log(JSON.stringify({ type: 'result', result: 'a background task ended', session_id: 's9' }));
@@ -152,6 +160,7 @@ let free = Promise.resolve();
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const text = JSON.parse(l).message.content[0].text;
   free = free.then(() => new Promise((ok) => setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } });
     out({ type: 'result', result: 'did ' + text });
     if (text === 'walk') {
@@ -171,6 +180,34 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const b = await live.say('say hello');
   live.close();
   assert.deepEqual([a.final, b.final], ['did walk', 'did say hello']);
+});
+
+test('an ask taken up inside a running notice\'s turn is answered by that turn\'s one result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-merged-')), bin = join(dir, 'fake-claude');
+  // as Claude Code does: a line that arrives while a notice's turn runs is read into that turn, which ends once
+  writeFileSync(bin, `#!/usr/bin/env node
+const out = (e) => console.log(JSON.stringify({ session_id: 's9', ...e }));
+let n = 0;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text;
+  if (++n === 1) {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'did ' + text });
+    setTimeout(() => { out({ type: 'system', subtype: 'task_notification' }); out({ type: 'assistant', message: { content: [] } }); }, 30);
+    return;
+  }
+  setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'nobody is near, so no hello' });
+  }, 50);
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 80));   // the notice's turn is running now
+  const b = await live.say('say hello', { maxSec: 3 });
+  live.close();
+  assert.deepEqual([a.final, b.final, b.timedOut], ['did walk', 'nobody is near, so no hello', false]);
 });
 
 // #6411: the walk's own home, the person's hand, the tally, both pairing flows, the clocks and the table

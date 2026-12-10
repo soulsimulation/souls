@@ -1,0 +1,15 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the two golf flags in Clubhouse Copse apart: the one by the clubhouse and the one to the east. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 2,
+  "with_uses": 0,
+  "bytes": 69
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9201","kind":"eden:golf_flag","at":[186,0,-132],"node":"golf-flag-5","title":"clubhouse flag","aliases":["clubhouse green","clubhouse pin","golf-flag-5"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9198","kind":"eden:golf_flag","at":[214,0,-122],"node":"golf-flag-2","title":"east flag","aliases":["east green","east pin","golf-flag-2"],"merge":true}
+ ]
+}

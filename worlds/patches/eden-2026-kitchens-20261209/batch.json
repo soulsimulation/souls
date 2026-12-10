@@ -1,0 +1,3451 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "issue": 7464,
+ "note": "#7464: Eden's kitchens a body can work in. The 81 kitchen counters the template placed as workbenches (core/workbench@1, eden:workbench) become counters (eden:counter), turned to face the room where only that side has floor; in the townhouses the kitchen table and its two chairs stand 0.4 m further from the counter, in the cottages a chair that stood with its back to a wall or in front of the counter sits at the table's side, and in the small cottages the two chairs stand side by side against the wall. Room frame, metres, radians about +y; a node is <building>/<thing>. worlds/templates/eden-2026.json carries the same change. Removes first, then moves, then the counters placed again.",
+ "counts": {
+  "remove": 81,
+  "move": 110,
+  "place": 81
+ },
+ "ops": [
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-1-kitchen/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-2-kitchen/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-2-kitchen/kitchen-1-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-3-kitchen/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-3-kitchen/kitchen-1-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-4-kitchen/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-courtyard-quarter-house-4-kitchen/kitchen-1-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-abbey-cloister-kitchen/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-abbey-cloister-kitchen/kitchen-1-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-farm-hamlet-farmhouse/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-vineyard-villa/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-west-lake-inn/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-campsite-lodge/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "region-west-river-watermill/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "campus-residence-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "campus-residence-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-4/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-5/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-6/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-7/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-8/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-9/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-10/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-11/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-west-home-12/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-4/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-5/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-6/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-7/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-8/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-9/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-10/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-11/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "canal-east-home-12/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-4/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-5/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-6/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "alpine-chalet-7/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-4/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-5/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-8/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "artists-studio-9/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-9/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-13/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-14/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-15/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-17/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-18/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-21/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-24/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-25/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "cliff-house-27/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-1/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-2/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-3/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-4/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-5/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-7/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-8/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-9/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-10/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-11/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-12/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-13/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-14/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-15/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "remove",
+   "node": "hillside-home-16/kitchen-counter",
+   "def": "core/workbench@1"
+  },
+  {
+   "op": "move",
+   "node": "region-farm-hamlet-farmhouse/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-1/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-1/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-1/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-2/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-2/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-2/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-3/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-3/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-4/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-4/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-4/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-5/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-5/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-5/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-6/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-6/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-6/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-7/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-7/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-7/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-8/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-8/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-8/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-9/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-9/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-9/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-10/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-10/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-10/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-11/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-11/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-11/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-12/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-12/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-west-home-12/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-1/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-1/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-1/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-2/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-2/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-2/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-3/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-3/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-4/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-4/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-4/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-5/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-5/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-5/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-6/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-6/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-6/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-7/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-7/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-7/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-8/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-8/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-8/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-9/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-9/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-9/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-10/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-10/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-10/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-11/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-11/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-11/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-12/kitchen-table",
+   "def": "core/table@1",
+   "room": "kitchen",
+   "from": [
+    0.138,
+    0,
+    0
+   ],
+   "at": [
+    0.138,
+    0,
+    0.4
+   ],
+   "from_r": 1.571,
+   "r": 1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-12/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.75,
+    0,
+    0
+   ],
+   "at": [
+    0.75,
+    0,
+    0.4
+   ],
+   "from_r": -1.571,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "canal-east-home-12/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.831
+   ],
+   "at": [
+    0.138,
+    0,
+    1.231
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-1/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-2/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-4/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-5/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-6/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "alpine-chalet-7/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.953
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-1/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-2/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-4/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-5/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-8/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "artists-studio-9/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.865
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-2/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.874
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 0,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.556
+   ],
+   "at": [
+    0.0,
+    0,
+    0.593
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-3/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.397
+   ],
+   "at": [
+    0.55,
+    0,
+    0.593
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-9/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.001,
+    0,
+    0.565
+   ],
+   "at": [
+    0.0,
+    0,
+    0.606
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-9/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0.001,
+    0,
+    -0.404
+   ],
+   "at": [
+    0.55,
+    0,
+    0.606
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-13/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.632
+   ],
+   "at": [
+    0.0,
+    0,
+    0.701
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-13/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.451
+   ],
+   "at": [
+    0.55,
+    0,
+    0.701
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-15/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.797
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 0,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-18/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.826
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 0,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-21/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.613
+   ],
+   "at": [
+    0.0,
+    0,
+    0.675
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-21/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.438
+   ],
+   "at": [
+    0.55,
+    0,
+    0.675
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-24/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.61
+   ],
+   "at": [
+    0.0,
+    0,
+    0.671
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-24/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.436
+   ],
+   "at": [
+    0.55,
+    0,
+    0.671
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-25/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.55
+   ],
+   "at": [
+    0.0,
+    0,
+    0.66
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "cliff-house-25/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.393
+   ],
+   "at": [
+    0.55,
+    0,
+    0.66
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-1/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.823
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-3/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.944
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-5/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.9
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-7/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.697
+   ],
+   "at": [
+    0.0,
+    0,
+    0.794
+   ],
+   "from_r": 3.142,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-7/kitchen-chair-2",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    -0.498
+   ],
+   "at": [
+    0.55,
+    0,
+    0.794
+   ],
+   "from_r": 0,
+   "r": 3.142
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-10/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.842
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-11/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    -0.001,
+    0,
+    0.909
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "move",
+   "node": "hillside-home-15/kitchen-chair-1",
+   "def": "core/chair@1",
+   "room": "kitchen",
+   "from": [
+    0,
+    0,
+    0.926
+   ],
+   "at": [
+    -0.07,
+    0,
+    0
+   ],
+   "from_r": 3.142,
+   "r": -1.571
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-1-kitchen-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-1-kitchen/Kitchen",
+   "at": [
+    -7.342,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-2-kitchen-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-2-kitchen/Kitchen",
+   "at": [
+    6.343,
+    0,
+    0
+   ],
+   "yaw": -1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-2-kitchen-kitchen-1-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-2-kitchen/Kitchen upstairs 1",
+   "at": [
+    0,
+    0,
+    -0.942
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-3-kitchen-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-3-kitchen/Kitchen",
+   "at": [
+    7.343,
+    0,
+    0
+   ],
+   "yaw": -1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-3-kitchen-kitchen-1-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-3-kitchen/Kitchen upstairs 1",
+   "at": [
+    0,
+    0,
+    -0.942
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-4-kitchen-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-4-kitchen/Kitchen",
+   "at": [
+    8.343,
+    0,
+    0
+   ],
+   "yaw": -1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-courtyard-quarter-house-4-kitchen-kitchen-1-counter",
+   "kind": "eden:counter",
+   "in": "region-courtyard-quarter-house-4-kitchen/Kitchen upstairs 1",
+   "at": [
+    0,
+    0,
+    -0.942
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-abbey-cloister-kitchen-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-abbey-cloister-kitchen/Kitchen",
+   "at": [
+    8.343,
+    0,
+    0
+   ],
+   "yaw": -1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-abbey-cloister-kitchen-kitchen-1-counter",
+   "kind": "eden:counter",
+   "in": "region-abbey-cloister-kitchen/Kitchen upstairs 1",
+   "at": [
+    0,
+    0,
+    -0.942
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-farm-hamlet-farmhouse-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-farm-hamlet-farmhouse/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-vineyard-villa-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-vineyard-villa/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.922
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-west-lake-inn-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-west-lake-inn/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.672
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-campsite-lodge-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-campsite-lodge/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.672
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "region-west-river-watermill-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "region-west-river-watermill/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "campus-residence-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "campus-residence-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "campus-residence-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "campus-residence-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-3/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-4-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-4/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-5-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-5/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-6-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-6/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-7-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-7/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-8-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-8/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-9-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-9/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-10-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-10/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-11-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-11/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-west-home-12-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-west-home-12/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-3/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-4-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-4/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-5-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-5/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-6-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-6/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-7-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-7/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-8-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-8/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-9-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-9/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-10-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-10/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-11-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-11/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "canal-east-home-12-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "canal-east-home-12/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.472
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-3/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-4-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-4/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-5-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-5/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-6-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-6/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "alpine-chalet-7-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "alpine-chalet-7/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.172
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-3/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-4-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-4/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-5-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-5/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-8-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-8/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "artists-studio-9-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "artists-studio-9/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.047
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.559
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-3/Kitchen",
+   "at": [
+    -0.678,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-9-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-9/Kitchen",
+   "at": [
+    -0.676,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-13-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-13/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-14-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-14/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.592
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-15-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-15/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.405
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-17-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-17/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.606
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-18-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-18/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.464
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-21-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-21/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-24-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-24/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-25-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-25/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "cliff-house-27-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "cliff-house-27/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.361
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-1-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-1/Kitchen",
+   "at": [
+    0,
+    0,
+    -0.985
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-2-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-2/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.384
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-3-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-3/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.161
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-4-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-4/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.321
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-5-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-5/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.096
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-7-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-7/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-8-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-8/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.052
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-9-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-9/Kitchen",
+   "at": [
+    0,
+    0,
+    -0.978
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-10-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-10/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.013
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-11-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-11/Kitchen",
+   "at": [
+    -0.001,
+    0,
+    -1.111
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-12-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-12/Kitchen",
+   "at": [
+    -0.677,
+    0,
+    0.001
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-13-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-13/Kitchen",
+   "at": [
+    -0.001,
+    0,
+    -0.994
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-14-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-14/Kitchen",
+   "at": [
+    0.001,
+    0,
+    -1.377
+   ],
+   "yaw": 0,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-15-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-15/Kitchen",
+   "at": [
+    0,
+    0,
+    -1.133
+   ],
+   "yaw": 3.142,
+   "title": "Kitchen counter"
+  },
+  {
+   "op": "place",
+   "name": "hillside-home-16-kitchen-counter",
+   "kind": "eden:counter",
+   "in": "hillside-home-16/Kitchen",
+   "at": [
+    -0.774,
+    0,
+    0
+   ],
+   "yaw": 1.571,
+   "title": "Kitchen counter"
+  }
+ ]
+}

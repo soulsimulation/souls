@@ -21,6 +21,13 @@
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
 //! - `kind.board-too-far`: such a place boarded from farther than [`BOARD_MOST_MM`] (`board_mm`);
+//! - `kind.holds-not-a-line`: such a place's line of holds (`holds_mm`, #7373) empty, reaching outside the bounds, not
+//!   rising hold by hold from the floor to the place, or rising more than [`HOLD_STEP_MOST_MM`] in one step; or grips
+//!   (`grips_mm`, #7525) on a place with no holds;
+//! - `kind.grip-in-path`: a grip of such a line (a point only the hands hold) outside the bounds, or within
+//!   [`GRIP_CLEAR_MM`] of the line the feet take (the stand point, each hold, the place): the body passes through it;
+//! - `kind.grip-out-of-reach`: such a grip farther across than [`GRIP_REACH_MM`] from every point the feet take that
+//!   it is in a standard body's hand band above ([`GRIP_BAND_MM`]), or above none: no hand on the line reaches it;
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -597,6 +604,19 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
                     ("geometry", Json::Obj(g)) => {
                         Json::Obj(g.iter().filter(|(k, _)| k != "parts").cloned().collect())
                     }
+                    // A timed field or a schedule is not an amount the loader holds: left out, as a boot entry's are
+                    // (`worldd::acts::loaded`), so a creator's kind may have one (#6780). The record keeps it.
+                    ("state", Json::Obj(st)) => Json::Obj(
+                        st.iter()
+                            .filter(|(_, f)| {
+                                !matches!(
+                                    f.get("type").and_then(Json::str),
+                                    Some("timed" | "schedule")
+                                )
+                            })
+                            .cloned()
+                            .collect(),
+                    ),
                     _ => v.clone(),
                 };
                 (k.clone(), v)
@@ -764,9 +784,153 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                 ),
             ));
         }
+        // A line of holds (#7373): each hold on the thing, rising from the floor to the place, no step more than
+        // [`HOLD_STEP_MOST_MM`] up, so a body climbs it hold by hold.
+        let mut feet: Vec<[i64; 3]> = Vec::new();
+        if let Some(p) = d.get("stand").and_then(Json::str)
+            && let Some(s) = row(
+                entry
+                    .get("points")
+                    .and_then(|ps| ps.get(p))
+                    .and_then(|p| p.get("at_mm")),
+                3,
+                &format!("points.{p}.at_mm"),
+            )?
+        {
+            feet.push([s[0], s[1], s[2]]);
+        }
+        if d.get("grips_mm").is_some() && d.get("holds_mm").is_none() {
+            return Err((
+                "kind.holds-not-a-line",
+                format!(
+                    "{}: grips belong to a line of holds (holds_mm)",
+                    what("grips_mm")
+                ),
+            ));
+        }
+        if let Some(rows) = d.get("holds_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err((
+                    "kind.holds-not-a-line",
+                    format!("{}: {why}", what("holds_mm")),
+                ))
+            };
+            let Some(rows) = rows.arr().filter(|r| !r.is_empty()) else {
+                return bad("a list of holds, each [x, y, z] in whole mm".to_owned());
+            };
+            let mut below = 0;
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("holds_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                if p[1] <= below || p[1] - below > HOLD_STEP_MOST_MM {
+                    return bad(format!(
+                        "row {k} is {} mm above what is below it; each hold rises, at most {HOLD_STEP_MOST_MM} mm",
+                        p[1] - below
+                    ));
+                }
+                below = p[1];
+                feet.push([p[0], p[1], p[2]]);
+            }
+            if at[1] < below || at[1] - below > HOLD_STEP_MOST_MM {
+                return bad(format!(
+                    "the place is {} mm above the top hold; it is at most {HOLD_STEP_MOST_MM} mm above it",
+                    at[1] - below
+                ));
+            }
+            feet.push([at[0], at[1], at[2]]);
+        }
+        // A line's grips (#7525): points of the thing only the hands hold, clear of the line its feet take.
+        if let Some(rows) = d.get("grips_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err(("kind.grip-in-path", format!("{}: {why}", what("grips_mm"))))
+            };
+            let Some(rows) = rows.arr() else {
+                return bad("a list of grips, each [x, y, z] in whole mm".to_owned());
+            };
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("grips_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                let q = [p[0], p[1], p[2]];
+                if feet
+                    .windows(2)
+                    .any(|s| near_segment(q, s[0], s[1], GRIP_CLEAR_MM))
+                {
+                    return bad(format!(
+                        "row {k} {p:?} mm is within {GRIP_CLEAR_MM} mm of the line the feet take (the stand point, \
+                         each hold, the place); a grip is held, never stood on or passed through"
+                    ));
+                }
+                // Reached from a point the feet take that it is in the hand band above, across no farther than an arm.
+                let (low, high) = GRIP_BAND_MM;
+                let across = |f: &[i64; 3]| {
+                    let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
+                    d(q[0], f[0]) + d(q[2], f[2])
+                };
+                let reach = i128::from(GRIP_REACH_MM) * i128::from(GRIP_REACH_MM);
+                if !feet
+                    .iter()
+                    .any(|f| (low..=high).contains(&(q[1] - f[1])) && across(f) <= reach)
+                {
+                    return Err((
+                        "kind.grip-out-of-reach",
+                        format!(
+                            "{} row {k} {p:?} mm: no point the feet take (the stand point, each hold, the place) is \
+                             {low} to {high} mm below it and within {GRIP_REACH_MM} mm across; a hand on the line \
+                             never reaches it",
+                            what("grips_mm")
+                        ),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
+
+/// How near the line a body's feet take (its stand point, each hold, its place) a grip may not be, mm (#7525): a foot
+/// beside the line's point and its width. Nearer, the body steps on it or passes through it.
+pub const GRIP_CLEAR_MM: i64 = 150;
+
+/// How far across (in plan, from the point its feet are on) a standard body's hand reaches a grip, mm (#7525): an arm
+/// held out ahead, from a ladder's rung to its rails or a bunk's guard rail.
+pub const GRIP_REACH_MM: i64 = 500;
+
+/// How far above its feet a standard body's hand holds, mm: `sim::slots::holds::HAND_OVER_FEET` to `ARM_OVER_FEET`
+/// (#7502), which a grip is reached within.
+pub const GRIP_BAND_MM: (i64, i64) = (600, 1400);
+
+/// Whether `q` is less than `most` from the segment `a` to `b`, all mm: exactly, in whole numbers.
+fn near_segment(q: [i64; 3], a: [i64; 3], b: [i64; 3], most: i64) -> bool {
+    let u: Vec<i128> = (0..3).map(|i| i128::from(b[i] - a[i])).collect();
+    let v: Vec<i128> = (0..3).map(|i| i128::from(q[i] - a[i])).collect();
+    let dot = |x: &[i128], y: &[i128]| x.iter().zip(y).map(|(p, q)| p * q).sum::<i128>();
+    let (uv, uu, vv) = (dot(&u, &v), dot(&u, &u), dot(&v, &v));
+    let m = i128::from(most) * i128::from(most);
+    if uv <= 0 || uu == 0 {
+        vv < m
+    } else if uv >= uu {
+        let e: Vec<i128> = (0..3).map(|i| v[i] - u[i]).collect();
+        dot(&e, &e) < m
+    } else {
+        vv * uu - uv * uv < m * uu
+    }
+}
+
+/// The most a line of holds rises from the floor to its first hold, between two holds, or from its top hold to its
+/// place, mm (#7373): a body's step up.
+pub const HOLD_STEP_MOST_MM: i64 = 600;
 
 /// The most records [`stored`] keeps read.
 const STORED_MOST: usize = 4096;
@@ -1308,6 +1472,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap();
                 if !text.starts_with("{\n  \"from\": ") {
                     continue;
@@ -1474,6 +1641,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 if entry.get("roles").is_some() || entry.get("howtos").is_some() {
                     activity_checked(&entry)
@@ -1654,6 +1824,127 @@ mod tests {
             place(b, "[0, 450]", "[0, 0, 500]", ""),
             Err("kind.invalid"),
             "a point is three numbers"
+        );
+    }
+
+    /// #7373: a place's line of holds lies on its thing and rises from the floor to the place hold by hold, each step
+    /// at most [`HOLD_STEP_MOST_MM`]; or the record is refused by name.
+    #[test]
+    fn a_places_line_of_holds_rises_hold_by_hold_on_its_thing() {
+        let place = |holds: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:steps", "owner": "thing",
+                    "geometry": {{"bounds_mm": [600, 2000, 900]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 700]}}}},
+                    "slots": {{"top": {{"admits": "body", "posture": "sit", "at_mm": [0, 1550, 0],
+                                        "stand": "foot", "holds_mm": {holds}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        assert_eq!(
+            place("[[0, 350, 290], [0, 750, 215], [0, 1150, 145]]"),
+            Ok(())
+        );
+        for (holds, why) in [
+            ("[]", "no holds"),
+            ("[[0, 650, 290], [0, 1150, 145]]", "a first step of 650 mm"),
+            (
+                "[[0, 350, 290], [0, 750, 215]]",
+                "800 mm from the top hold to the place",
+            ),
+            (
+                "[[0, 350, 290], [0, 350, 215], [0, 1150, 145]]",
+                "two holds level",
+            ),
+            (
+                "[[0, 0, 290], [0, 500, 215], [0, 1000, 145]]",
+                "a hold on the floor",
+            ),
+            (
+                "[[0, 350, 290], [0, 750, 451], [0, 1150, 145]]",
+                "past the bounds",
+            ),
+        ] {
+            assert_eq!(place(holds), Err("kind.holds-not-a-line"), "{why}");
+        }
+        assert_eq!(
+            place("[[0, 350]]"),
+            Err("kind.invalid"),
+            "a hold is three numbers"
+        );
+    }
+
+    /// #7525: a line may name grips, points only the hands hold, on its thing and clear of the line the feet take; one
+    /// in the body's path, off the thing, or on a place with no holds is refused by name. A bunk's upper berth, its
+    /// ladder at the berth's foot and a guard rail along the berth's edge: no ladder's own rails.
+    #[test]
+    fn a_lines_grips_lie_on_its_thing_clear_of_the_feet() {
+        let bunk = |holds: &str, grips: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:bunk", "owner": "thing",
+                    "geometry": {{"bounds_mm": [900, 2000, 2000]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 850]}}}},
+                    "slots": {{"berth": {{"admits": "body", "posture": "lie", "at_mm": [0, 1430, 0],
+                                          "stand": "foot"{holds}{grips}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        let rungs = r#", "holds_mm": [[0, 300, 400], [0, 700, 400], [0, 1100, 400]]"#;
+        // the guard rail at the berth's edge over the ladder, 300 mm over the mattress
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 150]]"#), Ok(()));
+        // along the edge, 800 mm across from the rungs it is held from: out of an arm's reach
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, -400]]"#),
+            Err("kind.grip-out-of-reach")
+        );
+        // 500 mm across from the top rung, the most a hand reaches; 501, refused
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 900]]"#), Ok(()));
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, 901]]"#),
+            Err("kind.grip-out-of-reach")
+        );
+        // the review's loft: a back rail in reach from the place only, which the entry accepts and the engine takes
+        // only from the place (sim `a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach`)
+        let loft = r#"{"format": "souls-entry/1", "kind": "yard:loft", "owner": "thing",
+            "geometry": {"bounds_mm": [1000, 2800, 2000]},
+            "points": {"foot": {"role": "stand", "at_mm": [0, 0, 900]}},
+            "slots": {"top": {"admits": "body", "posture": "stand", "at_mm": [0, 1500, 100], "stand": "foot",
+                              "holds_mm": [[0, 400, 600], [0, 800, 600], [0, 1200, 600]],
+                              "grips_mm": [[0, 2500, -400]]}}}"#;
+        assert_eq!(
+            read(loft.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0),
+            Ok(())
+        );
+        assert_eq!(bunk(rungs, ""), Ok(()), "no grips: as before");
+        for (grips, why) in [
+            ("[[0, 1100, 400]]", "on a rung"),
+            ("[[0, 900, 400]]", "between two rungs"),
+            ("[[80, 1430, 0]]", "beside the place"),
+            ("[[0, 100, 700]]", "on the way from the stand point"),
+            ("[[0, 2100, 0]]", "above the bounds"),
+            ("[[0, 1730, 1001]]", "past the bounds"),
+        ] {
+            assert_eq!(
+                bunk(rungs, &format!(r#", "grips_mm": {grips}"#)),
+                Err("kind.grip-in-path"),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            bunk("", r#", "grips_mm": [[0, 1730, 150]]"#),
+            Err("kind.holds-not-a-line"),
+            "grips with no holds"
+        );
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730]]"#),
+            Err("kind.invalid"),
+            "a grip is three numbers"
         );
     }
 }

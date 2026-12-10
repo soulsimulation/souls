@@ -57,7 +57,8 @@
 //!     puts again). On the track each carrier either stands or walks beside the part, keeping its place from it
 //!     ([`Walk`]: the world carries its body along a straight line on its ground at the track's own pace, as it
 //!     carries a body out of a seat, so it is where its hold is all the way). A set-in that moves the part less than
-//!     [`WALK_LEAST`] on the plan moves nobody. Beyond that a side carrier walks with the part when the straight way
+//!     [`WALK_LEAST`] on the plan moves nobody, but one a few centimetres out of reach where it ends, who steps toward
+//!     its hold ([`step_in`], #5528, #7233), else is refused by name. Beyond that a side carrier walks with the part when the straight way
 //!     beside it is ground it can stand on, else it stands; the front and the back stand when they reach their holds
 //!     at both ends of the track (on a straight track a carrier who stands is farthest from its hold at one end or the
 //!     other), else they walk with it. A carrier who can neither stand within reach nor walk beside the part refuses
@@ -139,7 +140,8 @@ pub const GRASP: i64 = 1_500_000;
 /// short and straight, not a way to move a part across the world.
 pub const PUT_REACH: i64 = 1_000_000;
 /// How far on the plan a set-in must move its part before any carrier walks with it, µm: a tick's step. Under it the
-/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails).
+/// part is set in between carriers who stand (a frame lowered into its slot, a cloth raised onto its rails), but one a
+/// few centimetres out of reach where it ends, who steps toward its hold ([`step_in`]).
 pub const WALK_LEAST: i64 = 50_000;
 /// How long before its set-in track ends a carrier walking beside the part is where it stands at the end, µs: two
 /// ticks, so the seating's commit finds every body at rest.
@@ -167,6 +169,15 @@ fn dist(a: Vec3, b: Vec3) -> i64 {
 /// Which step a part of entries is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// A generic carry lift, admitted through the same canonical and ground-map transaction.
+    GenericLift,
+    /// The final generic lower transfer; intermediate motion remains on its existing track.
+    GenericLanding,
+    /// A landing judged only, never written (#7353): the guard's verdict on a load set down at a place, asked before
+    /// it goes down, so it never rests where its landing would be refused.
+    Probe,
+    /// Several crews' lifts of one tick, prepared and written as one part with one map (#7128).
+    Together,
     Taken,
     Seated,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
@@ -178,45 +189,39 @@ pub enum Step {
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
 #[derive(Clone, Debug)]
 pub struct Ready {
-    pub intent: Id,
-    pub soul: Id,
+    pub by: Option<(Id, Id)>,
     pub activity: Id,
     pub step: Step,
     pub effects: Vec<Effect>,
+    /// The bodies holding the load of a lift or landing as it was prepared (#7128): its guard does not judge them,
+    /// who stand where they hold and step out once it is down. None for a take or seating.
+    pub holders: Vec<Id>,
 }
 
 impl Ready {
-    /// The seating as the walkers' ground sees it: the part's move and its joints, without the crew's node, which no
-    /// walkers' map holds (their tree takes only what changes geometry). A take is not written to their map at all, so
-    /// to them a part stays where it last rested until it is seated again.
+    /// The real request whose terminal answer follows this commit, if this is not autonomous recovery.
+    pub fn answer_intent(&self) -> Option<Id> {
+        self.by.map(|by| by.0)
+    }
+
+    /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
+    /// do not change geometry; remove them individually so a mixed effect keeps its transfers and other changes.
     pub fn town_part(&self) -> Vec<Effect> {
-        use replica::effects::{Body, Change, TransferRec};
-        let crew = self.activity;
-        let kept: std::collections::BTreeSet<Id> = self
-            .effects
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { transfer, node, .. }) if *node != crew => {
-                    Some(*transfer)
-                }
-                _ => None,
-            })
-            .collect();
+        use replica::effects::{Body, Change};
         self.effects
             .iter()
-            .filter(|e| e.envelope.node != crew)
-            .filter(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { node, .. }) => *node != crew,
-                Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
-                Body::Changes(cs) => cs.iter().all(|c| match &c.change {
-                    Change::Link { ends, .. } => !ends.contains(&crew),
-                    // An assembly's facts (#5374, E209) change nothing walkers go round.
-                    Change::Set { field, .. } => !is_fact(*field),
-                    _ => true,
-                }),
-                _ => true,
+            .filter_map(|effect| {
+                let mut effect = effect.clone();
+                if let Body::Changes(changes) = &mut effect.body {
+                    changes.retain(
+                        |c| !matches!(&c.change, Change::Set { field, .. } if is_fact(*field)),
+                    );
+                    if changes.is_empty() {
+                        return None;
+                    }
+                }
+                Some(effect)
             })
-            .cloned()
             .collect()
     }
 }
@@ -521,8 +526,25 @@ pub fn ways_turning(
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far <= i128::from(WALK_LEAST) {
-        out_of_reach(carriers, (to, turn))?;
-        return Ok(Vec::new());
+        // A set-in this short walks nobody beside the part; one a few centimetres out of reach where it ends steps toward
+        // its hold, as on a longer track (#5528, [`step_in`]): a set-down where its crew stands moves the part off its
+        // carriers by as much as that (#7233: a free set-down left a carrier 711 mm from its hold where it ended).
+        let mut walks = Vec::new();
+        for c in carriers {
+            let Err(r) = out_of_reach(&[*c], (to, turn)) else {
+                continue;
+            };
+            match step_in(c, (to, turn)).filter(|p| walkable(c.body, c.feet, *p)) {
+                Some(p) => walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: p,
+                    speed: 0,
+                }),
+                None => return Err(r),
+            }
+        }
+        return Ok(walks);
     }
     let mut walks = Vec::new();
     for c in carriers {
@@ -659,6 +681,94 @@ pub(crate) fn step_beyond(
     None
 }
 
+/// Where an unseat's end standing at `feet` stands squared onto its part's line (#7310), on the plan at its height:
+/// on the part's long `axis` through its `middle`, on its hold's (`hold`) side, as far from the middle as it stands, but
+/// never nearer than its own place (its hold put on that line, pushed out by the load's reach of that end, `reach`:
+/// the load's [`Load::reach`], the back's for the axis' minus side, the front's for its plus side). A walk to its place
+/// ends some centimetres off it, and where the place is no ground (a rack beam's, by an upright) beyond it.
+pub(crate) fn end_place(
+    hold: Vec3,
+    middle: Vec3,
+    axis: [i64; 2],
+    reach: [i64; 2],
+    feet: Vec3,
+) -> Option<Vec3> {
+    let n = (i128::from(axis[0]).pow(2) + i128::from(axis[1]).pow(2)).isqrt();
+    if n == 0 {
+        return None;
+    }
+    let along = |p: Vec3| {
+        (i128::from(p.x - middle.x) * i128::from(axis[0])
+            + i128::from(p.z - middle.z) * i128::from(axis[1]))
+            / n
+    };
+    let (h, stands) = (along(hold), along(feet));
+    let out = match h < 0 {
+        true => (h - i128::from(reach[0])).min(stands),
+        false => (h + i128::from(reach[1])).max(stands),
+    };
+    let at = |m: i64, a: i64| m + i64::try_from(out * i128::from(a) / n).unwrap_or(0);
+    Some(Vec3::new(
+        at(middle.x, axis[0]),
+        feet.y,
+        at(middle.z, axis[1]),
+    ))
+}
+
+/// Where an unseat's end carrier `c` stands to take its part out (#7310), the crew's node holding the part at `node`:
+/// none when it may stay where it stands. An end off its own `place` on the part's line (a walk to it ends within
+/// some centimetres) walks to it when the way there is `ground`: the crew holds the part along its carriers' line,
+/// and ends standing crooked would turn the part as it is carried, deeper into what it was seated between. Then, its
+/// way `across` the part's line not ground (each way from its place as far as `across` says, the part's half width and
+/// a side carrier's reach beside it: where its crew's sides stand to carry it, the way the crew turns or sidesteps
+/// out), the first point beyond its place on its line from its hold whose way across is ground and from which it
+/// reaches its hold ([`step_beyond`], as a set-in's end is stepped where it ends, #7181), its straight way there
+/// `ground` too: an end gripped at its place between what stands at the part's ends (posts, uprights) is walked out
+/// past their room as the part comes out, so the crew leaves square. With no such point in reach it stays at its
+/// place, as before.
+pub(crate) fn unseat_place(
+    c: &Carrier,
+    node: (Vec3, Quat),
+    place: Option<Vec3>,
+    across: [i64; 2],
+    ground: &dyn Fn(Vec3, Vec3) -> bool,
+) -> Option<Vec3> {
+    let clear = |p: Vec3| {
+        [1, -1]
+            .into_iter()
+            .all(|s| ground(p, Vec3::new(p.x + s * across[0], p.y, p.z + s * across[1])))
+    };
+    let near = |p: &Vec3| on_plan(c.feet, *p) <= i128::from(STEP_IN);
+    let reaches = |p: &Vec3| out_of_reach(&[Carrier { feet: *p, ..*c }], node).is_ok();
+    let base = place
+        .filter(|p| *p != c.feet && near(p) && reaches(p) && ground(c.feet, *p))
+        .unwrap_or(c.feet);
+    let moved = (base != c.feet).then_some(base);
+    if clear(base) {
+        return moved;
+    }
+    let at = Carrier { feet: base, ..*c };
+    step_beyond(&at, node, base, &|p| ground(c.feet, p) && clear(p)).or(moved)
+}
+
+/// Where an unseat's two ends (`old`: front, back) take their part from (#7310): where `walks` (some of the ends', from
+/// [`Assembly::unseat_steps`]) take them, when neither end is `busy` (already carried on a track, mid-walk: a second
+/// track would replace it) and the take is `admitted` from there; else where they stand, with no walk. An unseat the
+/// world takes from where its ends stand is never refused for where they would go.
+pub(crate) fn unseat_ends(
+    old: [(Id, Vec3); 2],
+    walks: Vec<Walk>,
+    busy: bool,
+    admitted: &mut dyn FnMut([Vec3; 2]) -> bool,
+) -> ([Vec3; 2], Vec<Walk>) {
+    let at = |(b, p): (Id, Vec3)| walks.iter().find(|w| w.body == b).map_or(p, |w| w.to);
+    let new = [at(old[0]), at(old[1])];
+    match busy || walks.is_empty() || !admitted(new) {
+        true => ([old[0].1, old[1].1], Vec::new()),
+        false => (new, walks),
+    }
+}
+
 /// The farthest beyond its base point a carrier is stepped to be clear of the ground its crew's part will cut, µm
 /// (#5612): the world moves a body to a place its Soul did not name no farther than this.
 pub(crate) const STEP_OUT: i64 = 100_000;
@@ -724,13 +834,110 @@ pub(crate) fn clear_out(
     Ok(None)
 }
 
+/// How far along its own line [`retake_point`] looks from a carrier's base, either way, µm.
+const RETAKE_MOST: i64 = 1_000_000;
+
+/// #7579: where a carrier whose place where its part goes will not do (inside its own class's cut of the part there
+/// with no step within the cap, or ground it cannot walk to or a place out of its reach) could stand instead, for a
+/// take again. Points on its own line from the crew's `middle` through `base` (its place, else where it would stand),
+/// nearest first, either way, up to [`RETAKE_MOST`]: a take keeps each carrier where it stood from the part, and a part
+/// taken lying and put standing keeps only that line's share of where it stood (#7566's panel). A point is taken when
+/// it is not `inside` the cut, the carrier `reaches` its hold from it, and it is `walkable` from where it stands; then
+/// [`sim::orders::ARRIVED`] further out when that is too, so a walk that ends that short of it still ends clear. None
+/// when there is no such point.
+fn retake_point(
+    middle: Vec3,
+    base: Vec3,
+    inside: &dyn Fn(Vec3) -> R<bool>,
+    reaches: &dyn Fn(Vec3) -> bool,
+    walkable: &dyn Fn(Vec3) -> bool,
+) -> R<Option<Vec3>> {
+    let (dx, dz) = (
+        i128::from(base.x) - i128::from(middle.x),
+        i128::from(base.z) - i128::from(middle.z),
+    );
+    let len = (dx * dx + dz * dz).isqrt();
+    if len == 0 {
+        return Ok(None);
+    }
+    let at = |d: i64| {
+        let out = |v: i128| (v * i128::from(d) / len) as i64;
+        Vec3::new(base.x + out(dx), base.y, base.z + out(dz))
+    };
+    let fits = |p: Vec3| -> R<bool> { Ok(!inside(p)? && reaches(p) && walkable(p)) };
+    for k in 0..=RETAKE_MOST / STEP_OUT_BY {
+        for d in [k * STEP_OUT_BY, -k * STEP_OUT_BY] {
+            if !fits(at(d))? {
+                continue;
+            }
+            let more = at(d + d.signum() * sim::orders::ARRIVED);
+            return Ok(Some(if d != 0 && fits(more)? { more } else { at(d) }));
+        }
+    }
+    Ok(None)
+}
+
+/// #7579: what a crew whose put is refused for its own carriers does next, never the same put again. `stuck`: each
+/// such carrier, its body, the point where it could stand for a take again where the part is now ([`retake_point`],
+/// carried back from where the part would go), else the largest smaller class that would fit, or none. Set down
+/// (straight down), each walks to its point (`walk to x,z`, metres) and the crew takes the part again: a take keeps
+/// each where it stood from the part, and so does the same put after it. Kept short: a refusal's detail is cut at
+/// [`replica::intents::DETAIL_MOST`] bytes. A carrier no point fits names the class that would; where none would, the
+/// part goes to another place.
+fn retake_words(
+    activity: Id,
+    part: Id,
+    again: &str,
+    stuck: &[(Id, Result<Vec3, Option<replica::kinds::sizes::Size>>)],
+) -> String {
+    let crew = show(activity);
+    let mut walks = Vec::new();
+    for (body, way) in stuck {
+        match way {
+            Ok(p) => walks.push(format!(
+                "{} walk to {},{}",
+                show(*body),
+                metres(p.x),
+                metres(p.z)
+            )),
+            Err(Some(class)) => {
+                return format!(
+                    "next: carry set-down {crew}; {} cannot stand clear of it there: a {} body would, in its place",
+                    show(*body),
+                    class.name()
+                );
+            }
+            Err(None) => {
+                return format!(
+                    "next: carry {crew} to another place, then part put there: no body of any class can stand clear \
+                     of it at {again}"
+                );
+            }
+        }
+    }
+    format!(
+        "next: carry set-down {crew}, then {}, then part take {crew} {}, then the same put",
+        walks.join(", "),
+        show(part)
+    )
+}
+
 /// What is round a crew whose put tries a point of [`clear_out`] (#5612), read only then.
 pub struct Around<'a> {
     /// A body as the world's controller has it: whether it lies, and its build; none when it has no such body.
     pub body: &'a dyn Fn(Id) -> Option<(bool, replica::kinds::sizes::Build)>,
-    /// Whether a body may go straight from one point to the other, on the crew's ground, through no box at a body's
-    /// height ([`walk_clear`] of the ground's fixed geometry with every part seated on it, in whatever holds it).
-    pub clear: &'a dyn Fn(&Tree, Vec3, Vec3) -> bool,
+    /// Whether a body of the given radius (mm, its size class's) may go straight from one point to the other, on the
+    /// crew's ground, through no box at a body's height ([`walk_clear`] of the ground's fixed geometry with every part
+    /// seated on it, in whatever holds it).
+    pub clear: &'a dyn Fn(&Tree, Vec3, Vec3, i64) -> bool,
+}
+
+/// The radius of `body`'s size class, mm, as the world's controller has its build (#7230): a step is judged by the
+/// carrier's own class, as the walkers' map cuts round it; standard for a body it has no build for.
+fn radius_of(around: &Around, body: Id) -> i64 {
+    (around.body)(body)
+        .map_or(replica::kinds::sizes::Size::Standard, |(_, b)| b.size)
+        .radius_mm()
 }
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
@@ -754,12 +961,12 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
         .collect()
 }
 
-/// Whether a body of [`sim::ground::HUMAN_RADIUS`] goes straight from `a` to `b` through none of `fixed`'s boxes at a
-/// body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of it added to
-/// the radius, so nothing between two points is missed.
-pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
+/// Whether a body of `radius` (mm, its size class's: #7230) goes straight from `a` to `b` through none of `fixed`'s
+/// boxes at a body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of
+/// it added to the radius, so nothing between two points is missed.
+pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
     let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
-    let r = sim::ground::HUMAN_RADIUS * 1000 + BOX_STEP / 2 + 1;
+    let r = radius * 1000 + BOX_STEP / 2 + 1;
     along(a, b, BOX_STEP).iter().all(|p| {
         fixed.quads.iter().zip(&fixed.heights).all(|(q, [lo, hi])| {
             let meets = *lo < band[1] && *hi > band[0];
@@ -895,11 +1102,17 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
         }
         Ok(true)
     };
-    let room = |other: i64| i128::from(BODY_WIDTH / 2 + other);
+    // #7230: judged by the carrier's own size class, as the walkers' map cuts round it.
+    let radius = radius_of(rule.around, c.body);
+    let room = |other: i64| i128::from(radius * 1000 + other);
     let crew = rule.carriers.iter().filter(|o| o.body != c.body).all(|o| {
         let w = walks.iter().find(|w| w.body == o.body);
         let theirs = w.map_or((o.feet, o.feet), |w| (w.from, w.to));
-        keep_apart((c.feet, to), theirs, i128::from(BODY_WIDTH))
+        keep_apart(
+            (c.feet, to),
+            theirs,
+            room(radius_of(rule.around, o.body) * 1000),
+        )
     });
     if !crew
         || !holds_on_the_way()?
@@ -917,7 +1130,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
         seen.iter()
             .all(|o| off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet)))
     });
-    Ok(clear && (rule.around.clear)(rule.tree, c.feet, to))
+    Ok(clear && (rule.around.clear)(rule.tree, c.feet, to, radius))
 }
 
 /// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
@@ -1250,7 +1463,7 @@ impl Crew<'_> {
             return Err(r);
         }
         let between = if role.starts_with("the side") {
-            ", the nearest free grip between its ends,"
+            ", its grip between its ends in order along the load,"
         } else {
             ""
         };
@@ -1308,8 +1521,11 @@ pub struct Feed<'a, T> {
     pub clear: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
     /// Whether the part, its node there, rests on a fixed part under it.
     pub bears: &'a dyn Fn(&T, (Vec3, Quat)) -> bool,
-    /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the bay.
+    /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the
+    /// holder.
     pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
+    /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
+    pub radius: &'a dyn Fn(Id) -> i64,
 }
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
@@ -1330,8 +1546,6 @@ pub struct Fed {
 /// that near the place it let go from (E102, found on #5386: else the two end in one place). More than a standard
 /// body's width (two of `replica::kinds::sizes::Size::Standard`'s 280 mm radius).
 pub const STEP_ASIDE: i64 = 600_000;
-/// A standard body's width, µm: two of its radius.
-const BODY_WIDTH: i64 = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
 /// The fastest a carrier who let go steps aside, µm a second: a walk's pace.
 pub const STEP_MOST_PACE: i64 = 1_400_000;
 
@@ -1504,17 +1718,23 @@ fn step_asides<T>(
             .map(|k| k * tick);
         // Review of the step (#5386, 2): each side's end is judged by how near it comes to the lines of the walkers,
         // the feet of the crew who stand, and the ends of steps already taken; the side farther from them first, and
-        // only one more than a body's width from all of them.
+        // only one clear of all of them by more than the two bodies' radii (#7584: each of its own size class).
+        let mine = (feed.radius)(c.body);
         let clearance = |to: Vec3| {
-            let lines = walks.iter().map(|w| (w.from, w.to));
+            let lines = walks.iter().map(|w| (w.body, w.from, w.to));
             let points = carriers
                 .iter()
                 .filter(|o| o.body != c.body && !walks.iter().any(|w| w.body == o.body))
-                .map(|o| (o.feet, o.feet))
-                .chain(out.iter().map(|(w, _): &(Walk, Micros)| (w.to, w.to)));
+                .map(|o| (o.body, o.feet, o.feet))
+                .chain(
+                    out.iter()
+                        .map(|(w, _): &(Walk, Micros)| (w.body, w.to, w.to)),
+                );
             lines
                 .chain(points)
-                .map(|(a, b)| off_segment(to, a, b))
+                .map(|(o, a, b)| {
+                    off_segment(to, a, b) - i128::from((mine + (feed.radius)(o)) * 1000)
+                })
                 .min()
                 .unwrap_or(i128::MAX)
         };
@@ -1526,7 +1746,7 @@ fn step_asides<T>(
         sides.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
         let side = sides
             .into_iter()
-            .find(|(d, to)| *d > i128::from(BODY_WIDTH) && (feed.walk)(t, c.body, c.feet, *to))
+            .find(|(d, to)| *d > 0 && (feed.walk)(t, c.body, c.feet, *to))
             .map(|(_, to)| to)
             .ok_or_else(|| {
                 blocked(format!(
@@ -1989,11 +2209,11 @@ impl Assembly {
             })
             .collect();
         self.ready.push(Ready {
-            intent: by.0,
-            soul: by.1,
+            by: Some(by),
             activity,
             step,
             effects,
+            holders: Vec::new(),
         });
     }
 
@@ -2118,6 +2338,56 @@ impl Assembly {
         self.drain(tree, now, by, activity, Step::Taken, was);
         self.held.insert(activity, part);
         Ok(taken)
+    }
+
+    /// An unseat's end carriers' walks to where [`unseat_place`] would have them (#7310), each judged as a put's step
+    /// of its own carrier is ([`may_step`]): against the crew's other carriers and the walks already taken, every other
+    /// body on the ground, and every box at a body's height (`around`), on the open ground only. An end whose walk is
+    /// not clear stays where it stands. `wanted` is each end and where it would go, in order: front, then back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn unseat_steps(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        now: Micros,
+        crew: &[Id],
+        carriers: &[Carrier],
+        node: (Vec3, Quat),
+        wanted: &[(Carrier, Vec3)],
+        walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+        around: &Around,
+    ) -> R<Vec<Walk>> {
+        let is_body = |k: &str| {
+            let kinds = &self.seating.rules.kinds;
+            kinds.get(k).is_some_and(|d| d.owner == "family")
+        };
+        let rule = StepRule {
+            carriers,
+            holds: &|_| false,
+            from: node,
+            to: node,
+            track: 0,
+            tree,
+            ground,
+            now,
+            is_body: &is_body,
+            crew,
+            walkable,
+            around,
+            seen: Seen::default(),
+        };
+        let mut walks = Vec::new();
+        for (c, to) in wanted {
+            if *to != c.feet && may_step(&rule, c, &walks, *to)? {
+                walks.push(Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to: *to,
+                    speed: SET_IN_PACE,
+                });
+            }
+        }
+        Ok(walks)
     }
 
     /// [`Assembly::take`]'s checks, written nothing (#5412: a crew's `ready` is judged by them): the take as it would
@@ -2374,7 +2644,8 @@ impl Assembly {
     /// The end of a raise or a lowering (#5067): crew `activity`'s `part` out of its slot onto `ground` at `at` (its
     /// position and turn there), its crew holding it on (`hold`: a part stood up, their node under it) or their node at
     /// rest (one laid down). No track: the part is there already. Checked as a seating is (`site.occupied` when a body
-    /// stands where it would be), then written on `tree` and waiting in [`Assembly::ready`] as a seating.
+    /// stands where it would be, each body judged by its own `radius`, mm, its size class's: #7584), then written on
+    /// `tree` and waiting in [`Assembly::ready`] as a seating.
     #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
@@ -2389,6 +2660,7 @@ impl Assembly {
         at: (Vec3, Quat),
         hold: bool,
         reach: i64,
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         let target = Target {
             to: Frame {
@@ -2404,7 +2676,7 @@ impl Assembly {
         self.aim(tree, activity, ground)?;
         let done = self
             .seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2413,6 +2685,7 @@ impl Assembly {
                 &target,
                 reach,
                 &[],
+                radius,
             )
             .and_then(|()| {
                 self.seating
@@ -2426,10 +2699,12 @@ impl Assembly {
         Ok(())
     }
 
-    /// The end of a raise into a bay's slot (#5067): crew `activity`'s `part`, standing at `at` (the slot's point on
-    /// the crew's ground, the part slid there), seated in slot `k` of `bay` with its crew holding it, their node under it.
-    /// Checked as a seating is (`slot.occupied`, `site.occupied`, the bay's rules), then written on `tree` and waiting
-    /// in [`Assembly::ready`] as a seating. A standing part in a bay is joined to nothing by default, as a put's is.
+    /// The end of a raise into a holder's slot (#5067): crew `activity`'s `part`, standing at `at` (the slot's point on
+    /// the crew's ground, the part slid there), seated in slot `k` of `holder` with its crew holding it, their node
+    /// under it. Checked as a seating is (`slot.occupied`, `site.occupied`, the holder's rules), then written on `tree`
+    /// and waiting in [`Assembly::ready`] as a seating. A standing part in a holder is joined to nothing by default, as
+    /// a put's is. Each body where the part goes is judged by its own `radius` (mm, its size class's: #7584), as
+    /// [`Assembly::settle`] judges it.
     #[allow(clippy::too_many_arguments)]
     pub fn settle_into(
         &mut self,
@@ -2440,17 +2715,18 @@ impl Assembly {
         by: (Id, Id),
         activity: Id,
         part: Id,
-        (bay, k, at, turned): (Id, u64, Vec3, Quat),
+        (holder, k, at, turned): (Id, u64, Vec3, Quat),
         ground: Id,
         reach: i64,
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         self.aim(tree, activity, ground)?;
         // Turned as the slot, or a half turn from it for a part the same either way (`turned`: its pose on the ground).
         let turn = {
             let (bh, gh) = tree
-                .handle(bay)
+                .handle(holder)
                 .zip(tree.handle(ground))
-                .ok_or_else(|| refusal("part-nowhere", show(bay)))?;
+                .ok_or_else(|| refusal("part-nowhere", show(holder)))?;
             let x = xform_to(tree, bh, gh).map_err(|e| refusal("part-pose", e))?;
             conj(x.rot)?
                 .then(turned)
@@ -2458,7 +2734,7 @@ impl Assembly {
         };
         let target = Target {
             to: Frame {
-                node: bay,
+                node: holder,
                 slot: Some(k),
             },
             place: Vec3::ZERO,
@@ -2469,7 +2745,7 @@ impl Assembly {
         };
         let done = self
             .seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2478,6 +2754,7 @@ impl Assembly {
                 &target,
                 reach,
                 &[],
+                radius,
             )
             .and_then(|()| {
                 self.seating
@@ -2487,7 +2764,7 @@ impl Assembly {
             self.seating.parts.clear();
             return Err(r);
         }
-        self.drain(tree, now, by, activity, Step::Seated, Some(bay));
+        self.drain(tree, now, by, activity, Step::Seated, Some(holder));
         Ok(())
     }
 
@@ -2634,6 +2911,49 @@ impl Assembly {
             Ok(Some(Vec3::new(p.x + o.x, c.feet.y, p.z + o.z)))
         };
         let moved = |c: &Carrier, feet: Vec3| Carrier { feet, ..*c };
+        // #7579: a carrier whose place where the part goes will not do, and the crew's next step for it. Where it
+        // could stand for a take again ([`retake_point`], judged where the part goes: its own class's cut, its hold
+        // there, and its walk to it now), carried back to where the part is now: set down, the part lies where it is
+        // held, and a take keeps each carrier where it stood from it. Else the largest smaller class that would fit.
+        let pose_err = |e| refusal("part-pose", format!("{e:?}"));
+        let back_end = conj(end.1)?;
+        // On the plan: the node's height over the feet is no part of where a carrier stands from the part.
+        let now_of = |p: Vec3| -> R<Vec3> {
+            let e = back_end
+                .rotate(Vec3::new(p.x - end.0.x, 0, p.z - end.0.z))
+                .map_err(pose_err)?;
+            let w = from.1.rotate(e).map_err(pose_err)?;
+            Ok(Vec3::new(from.0.x + w.x, p.y, from.0.z + w.z))
+        };
+        let cut_by = |radius: i64, at: Vec3| {
+            sim::ground::scene::cut_at(
+                tree,
+                ground,
+                part,
+                Frame { node: to, slot },
+                place,
+                seat_turn,
+                radius,
+                at,
+            )
+            .map_err(|e| refusal("seating.unread", e))
+        };
+        type Way = Result<Vec3, Option<replica::kinds::sizes::Size>>;
+        let retake = |c: &Carrier, base: Vec3| -> R<Way> {
+            let own = radius_of(around, c.body);
+            let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
+            let walk_now = |p: Vec3| now_of(p).is_ok_and(|w| walkable(c.body, c.feet, w));
+            let find = |r: i64| retake_point(end.0, base, &|p| cut_by(r, p), &reaches, &walk_now);
+            if let Some(p) = find(own)? {
+                return Ok(Ok(now_of(p)?));
+            }
+            for class in replica::kinds::sizes::Size::ALL.iter().rev() {
+                if class.radius_mm() < own && find(class.radius_mm())?.is_some() {
+                    return Ok(Err(Some(*class)));
+                }
+            }
+            Ok(Err(None))
+        };
         // #5528: one off its place (a crew walk ends within 0.3 m of its goal; one held up catches up behind it) and
         // so out of reach where the set-in starts is judged at its place there, and walked from where it stands to its
         // place at the track's end.
@@ -2752,9 +3072,11 @@ impl Assembly {
                         None => "it has no place in the crew".to_owned(),
                     };
                     let again = put_words(activity, Frame { node: to, slot }, at);
+                    let way = retake(c, there.unwrap_or(c.feet))?;
                     r.detail = format!(
-                        "{}; off its place: {why}; next: carry to {again}, then part put {again}",
-                        r.detail
+                        "{}; off its place: {why}; {}",
+                        r.detail,
+                        retake_words(activity, part, &again, &[(c.body, way)])
                     );
                     return Err(r);
                 }
@@ -2783,7 +3105,7 @@ impl Assembly {
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
         self.seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2792,6 +3114,7 @@ impl Assembly {
                 &target,
                 reach,
                 &walking,
+                &|b| radius_of(around, b),
             )
             .map_err(|r| next_put(r, activity, &target))?;
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
@@ -2803,7 +3126,8 @@ impl Assembly {
         // #5547: judged by the ground's own cut (`cut_round`), not a circle of the radius and margin: the strangers'
         // back stood 341 mm from a post, clear of that circle and off the cut ground, and the put was refused
         // `off-surface` at its commit.
-        let inside = |at: Vec3| {
+        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class.
+        let inside = |body: Id, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -2811,7 +3135,7 @@ impl Assembly {
                 target.to,
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS,
+                radius_of(around, body),
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
@@ -2827,7 +3151,7 @@ impl Assembly {
                     .chain(&f.walks)
                     .find(|w| w.body == c.body)
                     .map_or(c.feet, |w| w.to);
-                if inside(ends)? {
+                if inside(c.body, ends)? {
                     return Err(refusal(
                         "site.occupied",
                         format!(
@@ -2847,12 +3171,12 @@ impl Assembly {
                 .iter()
                 .find(|w| w.body == c.body)
                 .map_or(c.feet, |w| w.to);
-            if !inside(stands)? {
+            if !inside(c.body, stands)? {
                 continue;
             }
             let there = spot(c, end)?;
             let walked = |to: Vec3| -> R<bool> {
-                Ok(!inside(to)?
+                Ok(!inside(c.body, to)?
                     && out_of_reach(&[moved(c, to)], end).is_ok()
                     && walkable(c.body, c.feet, to))
             };
@@ -2901,26 +3225,17 @@ impl Assembly {
             around,
             seen: Seen::default(),
         };
+        // #7579: every carrier with no such point is named in the refusal's next step, the first by name.
+        let (mut first, mut stuck) = (None, Vec::new());
         for (c, stands, there) in &cut_off {
             let bases: Vec<Vec3> = there.iter().copied().chain([*stands]).collect();
             let step = |to: Vec3| may_step(&rule, c, &walks, to);
             let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
-            let Some(to) = clear_out(end.0, &bases, &inside, Some(&reaches), &step)? else {
-                let its = there.map_or("none".to_owned(), |p| {
-                    format!("{},{} m", metres(p.x), metres(p.z))
-                });
-                let again = put_words(activity, target.to, target.at);
-                return Err(refusal(
-                    "site.occupied",
-                    format!(
-                        "{} holds {} and would stand where it goes (at {},{} m; its place {its}); next: carry \
-                         to {again}, then part put {again}",
-                        show(c.body),
-                        show(part),
-                        metres(stands.x),
-                        metres(stands.z),
-                    ),
-                ));
+            let its_cut = |p: Vec3| inside(c.body, p);
+            let Some(to) = clear_out(end.0, &bases, &its_cut, Some(&reaches), &step)? else {
+                first.get_or_insert((c.body, *stands, *there));
+                stuck.push((c.body, retake(c, there.unwrap_or(*stands))?));
+                continue;
             };
             walks.retain(|w| w.body != c.body);
             walks.push(Walk {
@@ -2929,6 +3244,23 @@ impl Assembly {
                 to,
                 speed: 0,
             });
+        }
+        if let Some((body, stands, there)) = first {
+            let its = there.map_or("none".to_owned(), |p| {
+                format!("{},{} m", metres(p.x), metres(p.z))
+            });
+            let again = put_words(activity, target.to, target.at);
+            return Err(refusal(
+                "site.occupied",
+                format!(
+                    "{} holds {} and would stand where it goes (at {},{} m; its place {its}); {}",
+                    show(body),
+                    show(part),
+                    metres(stands.x),
+                    metres(stands.z),
+                    retake_words(activity, part, &again, &stuck)
+                ),
+            ));
         }
         // The seating as it would be committed, on a copy: the world's own rules refuse it now, not at the track's end.
         let mut copy = tree.frozen();
@@ -3171,8 +3503,16 @@ impl Assembly {
     }
 
     /// The seatings whose track has ended by `now`, written on `tree`: each waits in [`Assembly::ready`], or is refused
-    /// into [`Assembly::refused`], the part left in its crew's slot.
-    pub fn due(&mut self, tree: &mut Tree, acts: &Activities, mint: &mut Minter, now: Micros) {
+    /// into [`Assembly::refused`], the part left in its crew's slot. A body where the part goes is judged by its
+    /// `radius` (mm, its size class's: #7566), as the put judged it.
+    pub fn due(
+        &mut self,
+        tree: &mut Tree,
+        acts: &Activities,
+        mint: &mut Minter,
+        now: Micros,
+        radius: &dyn Fn(Id) -> i64,
+    ) {
         let ended: Vec<Id> = self
             .setting
             .iter()
@@ -3200,7 +3540,7 @@ impl Assembly {
             // Checked again as the world is now: another crew may have filled the slot, or a Soul stepped in.
             let done = self.aim(tree, activity, s.ground).and_then(|()| {
                 self.seating
-                    .check(
+                    .check_by(
                         tree,
                         acts,
                         &mut mint.clone(),
@@ -3209,6 +3549,7 @@ impl Assembly {
                         &s.target,
                         s.reach,
                         &[],
+                        radius,
                     )
                     .map_err(|r| next_put(r, activity, &s.target))?;
                 self.seating
@@ -3251,7 +3592,13 @@ impl Assembly {
                     self.stopped.push((activity, s));
                 }
             }
-            (Step::Taken, true) | (Step::Laid, _) | (Step::Retired, _) => {}
+            (Step::Taken, true)
+            | (Step::Laid, _)
+            | (Step::Retired, _)
+            | (Step::GenericLift, _)
+            | (Step::GenericLanding, _)
+            | (Step::Probe, _)
+            | (Step::Together, _) => {}
         }
     }
 
@@ -3406,6 +3753,7 @@ mod tests {
             clear: &clear,
             bears: &borne,
             walk: &ground,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
         assert_eq!(f.via, (Vec3::new(2_200_000, 1_946_000, 0), Quat::IDENTITY));
@@ -3606,6 +3954,7 @@ mod tests {
             clear: &|_, _, _| Ok(()),
             bears: &|_, _| true,
             walk: &open,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
         };
         let slide = 5_500_000;
         let lets = [(id(2), 1_000_000)];
@@ -3855,6 +4204,17 @@ mod tests {
             ways(&crew, ends, from, Vec3::ZERO, turn, &open),
             Ok(Vec::new())
         );
+        // #7233: set down 18 mm off where it is held, away from its front, who stood 693 mm from its hold: 711 mm where
+        // the track ends. Too short a track to walk beside it, the front steps toward its hold, to 10 mm inside its
+        // reach; with no ground to step on it is refused by name, as before.
+        let short = [c(1, 0, 1_790_000, 0, 1_097_000), crew[1]];
+        let down = Vec3::new(0, 0, -18_000);
+        let w = ways(&short, ends, from, down, turn, &open).expect("admitted");
+        assert_eq!(who(&w), [id(1)]);
+        assert_eq!(w[0].to.z - (down.z + 1_097_000), GRIP_REACH - STEP_MARGIN);
+        let r = ways(&short, ends, from, down, turn, &walled).expect_err("out of reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(r.detail.contains("would stand 711 mm"), "{}", r.detail);
         // 0.45 m east: the sides walk beside it, the ends stand, 0.57 m from their holds at its end.
         let east = Vec3::new(450_000, 0, 0);
         let w = ways(&crew, ends, from, east, turn, &open).expect("admitted");
@@ -3957,6 +4317,210 @@ mod tests {
         off[1].feet.z -= 400_000;
         let r = ways(&off, ends, from, east, turn, &open).expect_err("out of reach");
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
+        // #7310: an unseat's ends gripped at their places, 0.35 m beyond the grips, with a post 0.39 m wide of each
+        // place's line just inside it (a body's room round it reaching 1.89 m off the part's middle, as the shade's
+        // bents' posts do round its cloth): their way across the part's line, out to where its sides stand (1.3 m), is
+        // not ground, so each walks out on its own line from its hold to the first place past the posts' room.
+        let hold = (Vec3::new(0, HEIGHT, 0), turn);
+        let posts = |a: Vec3, b: Vec3| {
+            let n = 100;
+            (0..=n).all(|k| {
+                let (x, z) = (a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n);
+                [850_000, -850_000].iter().all(|px| {
+                    [1_500_000, -1_500_000].iter().all(|pz| {
+                        let (dx, dz) = (i128::from(x - px), i128::from(z - pz));
+                        dx * dx + dz * dz >= 390_000i128.pow(2)
+                    })
+                })
+            })
+        };
+        let across = [1_300_000, 0];
+        let cloth = [
+            c(1, 0, 1_740_000, 0, 1_390_000),
+            c(2, 0, -1_740_000, 0, -1_390_000),
+        ];
+        let out = cloth
+            .iter()
+            .map(|e| unseat_place(e, hold, None, across, &posts))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            out,
+            [
+                Some(Vec3::new(0, 0, 1_890_000)),
+                Some(Vec3::new(0, 0, -1_890_000))
+            ],
+            "past the posts' room, on its line from the hold"
+        );
+        // On open ground, or a side carrier: it stays.
+        let open_ground = |_: Vec3, _: Vec3| true;
+        assert_eq!(
+            unseat_place(&cloth[0], hold, None, across, &open_ground),
+            None
+        );
+        // A rack's beam seated through its two frames, between each frame's two uprights (0.9 m deep, its line
+        // midway), 2.4 m long along x at 1.5 m up: each end's place, 0.35 m beyond its grip, is 0.2 m outside its frame's
+        // uprights, clear of their room (0.35 m round each) where it stands, but its way across the beam's line (into
+        // the bay's depth and out, 0.9 m each way) passes inside it; so it walks out along the beam's line past it.
+        let beam = [
+            Carrier {
+                body: id(5),
+                feet: Vec3::new(1_450_000, 0, 0),
+                reach: 2_060_000,
+                grip: Vec3::new(1_100_000, 0, 0),
+            },
+            Carrier {
+                body: id(6),
+                feet: Vec3::new(-1_450_000, 0, 0),
+                reach: 2_060_000,
+                grip: Vec3::new(-1_100_000, 0, 0),
+            },
+        ];
+        let high = (Vec3::new(0, 1_500_000, 0), turn);
+        let uprights = |a: Vec3, b: Vec3| {
+            let n = 100;
+            (0..=n).all(|k| {
+                let (x, z) = (a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n);
+                [1_250_000, -1_250_000].iter().all(|ux| {
+                    [450_000, -450_000].iter().all(|uz| {
+                        let (dx, dz) = (i128::from(x - ux), i128::from(z - uz));
+                        dx * dx + dz * dz >= 350_000i128.pow(2)
+                    })
+                })
+            })
+        };
+        let out = beam
+            .iter()
+            .map(|e| unseat_place(e, high, None, [0, 900_000], &uprights))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            out,
+            [
+                Some(Vec3::new(1_600_000, 0, 0)),
+                Some(Vec3::new(-1_600_000, 0, 0))
+            ],
+            "past the uprights' room, along the beam's line"
+        );
+        for (e, p) in beam.iter().zip(&out) {
+            let p = p.expect("a place");
+            assert!(out_of_reach(&[Carrier { feet: p, ..*e }], high).is_ok());
+        }
+        // Its east end walked there 150 mm off the beam's line (a walk ends within some centimetres): it goes to its own
+        // place on the beam's line first ([`end_place`]: its hold, 1.1 m east of the middle, out by the load's reach),
+        // then past the uprights' room as before, so the crew holds the beam along its own line.
+        let place = end_place(
+            Vec3::new(1_100_000, 1_500_000, 0),
+            Vec3::new(0, 1_500_000, 0),
+            [1_200_000, 0],
+            [350_000, 350_000],
+            Vec3::ZERO,
+        );
+        assert_eq!(place, Some(Vec3::new(1_450_000, 0, 0)));
+        let crooked = Carrier {
+            feet: Vec3::new(1_440_000, 0, 150_000),
+            ..beam[0]
+        };
+        assert_eq!(
+            unseat_place(&crooked, high, place, [0, 900_000], &uprights),
+            Some(Vec3::new(1_600_000, 0, 0)),
+            "onto its line, then past the uprights"
+        );
+        // On open ground it only squares up; standing at its place there it stays.
+        assert_eq!(
+            unseat_place(&crooked, high, place, [0, 900_000], &open_ground),
+            place
+        );
+        assert_eq!(
+            unseat_place(&beam[0], high, place, [0, 900_000], &open_ground),
+            None
+        );
+        // As a rack bay seats its beam (`rack_bay`): along z between two frames 2.9 m apart, its line 28 mm inside its
+        // frame's posts' line (posts at x 28 mm and -1.172 m, z ±1.448 m, a body's room 0.35 m round each). Its end's place
+        // (0.35 m beyond its grip, `rack_beam`'s at 1.197 m) is inside a post's room, so a walk to it ends beyond, here 60 mm off the
+        // beam's line: it squares onto the line where it stands, and from there its way across is clear, so it goes no
+        // farther. The step beyond is not needed on a rack; the squaring is.
+        let posts = |a: Vec3, b: Vec3| {
+            let n = 100;
+            (0..=n).all(|k| {
+                let (x, z) = (a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n);
+                [
+                    (28_000, 1_448_000),
+                    (-1_172_000, 1_448_000),
+                    (28_000, -1_448_000),
+                    (-1_172_000, -1_448_000),
+                ]
+                .iter()
+                .all(|(px, pz)| {
+                    let (dx, dz) = (i128::from(x - px), i128::from(z - pz));
+                    dx * dx + dz * dz >= 350_000i128.pow(2)
+                })
+            })
+        };
+        let rack_end = Carrier {
+            body: id(7),
+            feet: Vec3::new(60_000, 0, 1_800_000),
+            reach: 2_060_000,
+            grip: Vec3::new(0, 0, 1_197_000),
+        };
+        let seated = (Vec3::new(0, 863_000, 0), turn);
+        let place = end_place(
+            Vec3::new(0, 0, 1_197_000),
+            Vec3::ZERO,
+            [0, 1_450_000],
+            [350_000, 350_000],
+            rack_end.feet,
+        );
+        assert_eq!(
+            place,
+            Some(Vec3::new(0, 0, 1_800_000)),
+            "on its line where it stands"
+        );
+        assert_eq!(
+            unseat_place(&rack_end, seated, place, [500_000, 0], &posts),
+            place,
+            "squared, and no farther"
+        );
+        // A squaring walk is a few centimetres: one more than a step in (0.3 m) is not taken.
+        let far = Carrier {
+            feet: Vec3::new(400_000, 0, 1_800_000),
+            ..rack_end
+        };
+        assert_eq!(
+            unseat_place(&far, seated, place, [500_000, 0], &open_ground),
+            None
+        );
+        // An unseat the world takes from where its ends stand is never refused for where they would go: when the take is
+        // not admitted from there, they stay with no walk; when it is, they walk.
+        let walk = Walk {
+            body: id(1),
+            from: Vec3::new(0, 0, 1_740_000),
+            to: Vec3::new(0, 0, 1_890_000),
+            speed: SET_IN_PACE,
+        };
+        let old = [(id(1), walk.from), (id(2), Vec3::new(0, 0, -1_740_000))];
+        assert_eq!(
+            unseat_ends(old, vec![walk], false, &mut |_| false),
+            ([old[0].1, old[1].1], Vec::new())
+        );
+        assert_eq!(
+            unseat_ends(old, vec![walk], false, &mut |_| true),
+            ([walk.to, old[1].1], vec![walk])
+        );
+        // An end already carried on a track (mid-walk): no walk, the take from where they stand, its check not asked.
+        assert_eq!(
+            unseat_ends(old, vec![walk], true, &mut |_| unreachable!("not asked")),
+            ([old[0].1, old[1].1], Vec::new())
+        );
+        // An axis pointing west: the west end is on its plus side, out by the front's reach.
+        assert_eq!(
+            end_place(
+                Vec3::new(-1_100_000, 0, 20_000),
+                Vec3::ZERO,
+                [-2_400_000, 0],
+                [300_000, 350_000],
+                Vec3::ZERO
+            ),
+            Some(Vec3::new(-1_450_000, 0, 0))
+        );
     }
 
     /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that
@@ -4489,7 +5053,7 @@ mod tests {
                             };
                             (b == self.stranger).then_some((self.lies, build))
                         },
-                        clear: &|_, _, _| self.open,
+                        clear: &|_, _, _, _| self.open,
                     },
                 )
                 .map(|(_, walks)| walks)
@@ -4625,6 +5189,103 @@ mod tests {
         );
     }
 
+    /// #7230: the step rule judges a carrier by its own size class, as the walkers' map does. Beside a trestle's leg (a
+    /// post of a holder that is not a rack), a large carrier (0.5 m) is still inside the leg's cut where a standard body
+    /// is stepped clear, so it is stepped further out, clear of its own class's cut; and a walk past a rail a standard
+    /// body passes is not clear for it.
+    #[test]
+    fn a_large_carrier_is_stepped_clear_of_its_own_classes_cut() {
+        use replica::kinds::sizes::{Build, Size};
+        let body = Id::new(replica::ids::Scope([0x72; 16]), 1).expect("an id");
+        let of = |size: Size| Build {
+            size,
+            ..Build::STANDARD
+        };
+        let (large, standard) = (of(Size::Large), of(Size::Standard));
+        let as_large = Around {
+            body: &|_| Some((false, large)),
+            clear: &|_, _, _, _| true,
+        };
+        let as_standard = Around {
+            body: &|_| Some((false, standard)),
+            clear: &|_, _, _, _| true,
+        };
+        let unknown = Around {
+            body: &|_| None,
+            clear: &|_, _, _, _| true,
+        };
+        assert_eq!(radius_of(&as_large, body), 500);
+        assert_eq!(radius_of(&as_standard, body), sim::ground::HUMAN_RADIUS);
+        assert_eq!(
+            radius_of(&unknown, body),
+            sim::ground::HUMAN_RADIUS,
+            "no build: standard"
+        );
+        // The leg, 0.1 m square, west of the carrier; the crew's middle further west, so its line out runs east.
+        let leg = [
+            [9_100_000, 13_450_000],
+            [9_200_000, 13_450_000],
+            [9_200_000, 13_550_000],
+            [9_100_000, 13_550_000],
+        ];
+        let middle = Vec3::new(8_000_000, 0, 13_500_000);
+        let cut = |around: &Around| {
+            let r = radius_of(around, body);
+            move |p: Vec3| Ok(sim::ground::cut_round(&leg, [p.x, p.z], r))
+        };
+        let (large_cut, standard_cut) = (cut(&as_large), cut(&as_standard));
+        let yes = |_: Vec3| Ok(true);
+        let out = |base: Vec3, inside: &dyn Fn(Vec3) -> R<bool>| {
+            clear_out(middle, &[base], inside, Some(&|_| true), &yes).expect("read")
+        };
+        // 0.3 m from the leg's face: a standard body steps just clear; a large one is still inside its own class's cut
+        // there and at every point within the cap, so it has no step and the put would be refused by the rule.
+        let near = Vec3::new(9_500_000, 0, 13_500_000);
+        assert_eq!(
+            standard_cut(near),
+            Ok(true),
+            "its place inside a standard body's cut"
+        );
+        let s = out(near, &standard_cut).expect("a standard body's point out");
+        assert_eq!(
+            large_cut(s),
+            Ok(true),
+            "a standard body's step leaves a large one inside: {s:?}"
+        );
+        assert_eq!(
+            out(near, &large_cut),
+            None,
+            "no step clear of a large body's cut within the cap"
+        );
+        // 0.5 m from the face: clear for a standard body, which is not stepped; a large one is stepped out of its cut.
+        let far = Vec3::new(9_700_000, 0, 13_500_000);
+        assert_eq!(standard_cut(far), Ok(false), "no step for a standard body");
+        assert_eq!(out(far, &standard_cut), None);
+        let l = out(far, &large_cut).expect("a large body's point out");
+        assert_eq!(
+            large_cut(l),
+            Ok(false),
+            "clear of its own class's cut: {l:?}"
+        );
+        assert!(
+            l.x > far.x && dist(far, l) <= STEP_OUT,
+            "out along its line, within the cap: {l:?}"
+        );
+        // The trestle's rail, 2 mm thick and 0.7 m up, 0.4 m beside the walk: clear for a standard body, not a large one.
+        let rail = Fixed::with_heights(
+            vec![[
+                [400_000, -900_000],
+                [402_000, -900_000],
+                [402_000, 900_000],
+                [400_000, 900_000],
+            ]],
+            vec![[700_000, 760_000]],
+        );
+        let (a, b) = (Vec3::ZERO, Vec3::new(0, 0, 100_000));
+        assert!(walk_clear(&rail, a, b, radius_of(&as_standard, body)));
+        assert!(!walk_clear(&rail, a, b, radius_of(&as_large, body)));
+    }
+
     /// #5612: a crew whose places are both inside the ground its frame is cut round, at the engine's own readings of
     /// the stuck starts. The put is admitted, each carrier inside the cut walked to the first point clear of it on its
     /// line, 10 mm at a time out from its place.
@@ -4665,7 +5326,64 @@ mod tests {
         Vec3::new(5_000_000 + STUCK.2 + out, 0, side)
     }
 
-    /// What [`STUCK`]'s put says with nothing let through: main's own refusal, its looping next and all.
+    /// #7579: the point a carrier walks to for a take again is the first on its own line, out or in, that is clear of
+    /// its class's cut, in reach of its hold and walkable from where it stands, and 50 mm further out when that is too;
+    /// none when no point within 1 m is. Each refusal's next names it, else the class that would fit, else another
+    /// place: never the same put first.
+    #[test]
+    fn a_retake_point_is_the_first_clear_point_on_the_carriers_line() {
+        let mid = Vec3::new(0, 0, 0);
+        let base = Vec3::new(1_000_000, 0, 0);
+        let inside_to = |r: i64| move |p: Vec3| -> R<bool> { Ok(p.x.abs() < r) };
+        let yes = |_: Vec3| true;
+        let got = retake_point(mid, base, &inside_to(1_150_000), &yes, &yes).unwrap();
+        assert_eq!(
+            got,
+            Some(Vec3::new(1_200_000, 0, 0)),
+            "clear, and 50 mm more"
+        );
+        let near = |p: Vec3| p.x <= 1_160_000;
+        let got = retake_point(mid, base, &inside_to(1_150_000), &near, &yes).unwrap();
+        assert_eq!(
+            got,
+            Some(Vec3::new(1_150_000, 0, 0)),
+            "the 50 mm more out of reach"
+        );
+        let wall = |p: Vec3| p.x <= 1_100_000;
+        assert_eq!(
+            retake_point(mid, base, &inside_to(1_150_000), &yes, &wall).unwrap(),
+            None,
+            "no walkable point clear of the cut"
+        );
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let (crew, part, a, b) = (id(9), id(1), id(2), id(3));
+        let (c, p, sa, sb) = (show(crew), show(part), show(a), show(b));
+        let again = format!("{c} 5.000,0.000");
+        let to = Vec3::new(6_005_000, 0, -1_500_000);
+        assert_eq!(
+            retake_words(crew, part, &again, &[(a, Ok(to))]),
+            format!(
+                "next: carry set-down {c}, then {sa} walk to 6.005,-1.500, then part take {c} {p}, then the same put"
+            )
+        );
+        let small = Err(Some(replica::kinds::sizes::Size::Small));
+        assert_eq!(
+            retake_words(crew, part, &again, &[(a, Ok(to)), (b, small)]),
+            format!(
+                "next: carry set-down {c}; {sb} cannot stand clear of it there: a small body would, in its place"
+            )
+        );
+        assert_eq!(
+            retake_words(crew, part, &again, &[(b, Err(None))]),
+            format!(
+                "next: carry {c} to another place, then part put there: no body of any class can stand clear of it \
+                 at {again}"
+            )
+        );
+    }
+
+    /// What [`STUCK`]'s put says with nothing let through: its refusal, and a next that is not the same put (#7579): set
+    /// down, the front walks to where it would stand clear of the cut, and the crew takes the part again.
     fn refused_as_before(w: &mut PutWorld, why: &str) {
         let (span, feet, _) = STUCK;
         let before = w.tree.to_state();
@@ -4674,7 +5392,7 @@ mod tests {
         let (body, part, crew) = (show(w.bodies[0]), show(w.asm.held[&w.crew]), show(w.crew));
         let said = format!(
             "{body} holds {part} and would stand where it goes (at 5.906,0.000 m; its place 5.935,0.000 m); next: \
-             carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+             carry set-down {crew}, then {body} walk to 6.005,0.000, then part take {crew} {part}, then the same put"
         );
         assert_eq!(r.detail, said, "{why}");
         assert_eq!(w.tree.to_state(), before, "{why}: nothing written");
@@ -4717,14 +5435,20 @@ mod tests {
             assert_eq!(w.ends(feet, &walks), [want, want], "{place}: {walks:?}");
             assert!(walks.iter().all(|k| on_plan(k.from, k.to) == 100_000));
         }
-        for (place, at) in [(852_000, "5.852"), (851_770, "5.851")] {
+        // #7579: past the cap, each walks to where it stands clear of the cut and 50 mm more, and the crew takes again.
+        for (place, at, front, back) in [
+            (852_000, "5.852", "6.012", "3.988"),
+            (851_770, "5.851", "6.011", "3.988"),
+        ] {
             let mut w = PutWorld::new();
             let before = w.tree.to_state();
             let r = w.put(2 * place, [place, place]).expect_err("past the cap");
             let (body, part, crew) = (show(w.bodies[0]), show(w.asm.held[&w.crew]), show(w.crew));
+            let other = show(w.bodies[1]);
             let said = format!(
                 "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {at},0.000 m); next: \
-                 carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+                 carry set-down {crew}, then {body} walk to {front},0.000, {other} walk to {back},0.000, then part \
+                 take {crew} {part}, then the same put"
             );
             assert_eq!(
                 (r.name, r.detail.as_str()),
@@ -4927,13 +5651,25 @@ mod tests {
         Vec3::new(5_000_000 + [1, -1][k] * (955_000 + 300_000), 0, 0)
     }
 
-    /// The put of [`BOTH`] in `w` is refused in exactly these words, naming carrier `k`, and nothing else happens.
-    fn refused_naming(mut w: PutWorld, k: usize) {
+    /// The put of [`BOTH`] in `w` is refused in exactly these words, naming carrier `k`, and nothing else happens. Its
+    /// next (#7579): set down, each carrier of `stuck` walks to where it would stand clear, and the crew takes again.
+    fn refused_naming(mut w: PutWorld, k: usize, stuck: &[usize]) {
         let (at, place) = [("5.906", "5.935"), ("4.094", "4.065")][k];
         let (body, part, crew) = (show(w.bodies[k]), show(w.asm.held[&w.crew]), show(w.crew));
+        let walks: Vec<String> = stuck
+            .iter()
+            .map(|&j| {
+                format!(
+                    "{} walk to {},0.000",
+                    show(w.bodies[j]),
+                    ["6.005", "3.995"][j]
+                )
+            })
+            .collect();
         let said = format!(
             "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {place},0.000 m); next: \
-             carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+             carry set-down {crew}, then {}, then part take {crew} {part}, then the same put",
+            walks.join(", ")
         );
         let before = w.tree.to_state();
         let r = w.put(BOTH.0, BOTH.1).expect_err("refused");
@@ -4949,14 +5685,14 @@ mod tests {
     /// which steps nobody, names the first one cut off: the front too.
     #[test]
     fn a_put_names_the_front_when_only_the_front_cannot_step() {
-        refused_naming(PutWorld::with(in_the_way_of(0)), 0);
+        refused_naming(PutWorld::with(in_the_way_of(0)), 0, &[0]);
     }
 
     /// #5612: with both cut off and only the back unable to step, the refusal names the back. This is not main's text:
     /// main names the front. Both refuse, with the same next, which moves nobody in either (#5616).
     #[test]
     fn a_put_names_the_back_when_only_the_back_cannot_step() {
-        refused_naming(PutWorld::with(in_the_way_of(1)), 1);
+        refused_naming(PutWorld::with(in_the_way_of(1)), 1, &[1]);
     }
 
     /// #5612: with both cut off and neither able to step, the refusal names the front, as main's does.
@@ -4964,7 +5700,7 @@ mod tests {
     fn a_put_names_the_front_when_neither_can_step() {
         let mut w = PutWorld::new();
         w.open = false;
-        refused_naming(w, 0);
+        refused_naming(w, 0, &[0, 1]);
     }
 
     /// #5612: in each of the first two starts above, the one whose way is not blocked can step: cut off alone, the
@@ -5096,12 +5832,65 @@ mod tests {
         }
     }
 
+    /// #7584: the end of a raise judges a body where the part goes by its own size class, as the walkers' map cuts round
+    /// it. The frame stood up 5 m east, a body not of the crew 240 mm off a post's face: inside a standard body's
+    /// radius (280 mm), clear of a small one's (200 mm). Of the small class it refuses nothing and the frame is seated;
+    /// of the standard class it is `site.occupied`, nothing written.
+    #[test]
+    fn a_raises_end_judges_a_body_where_the_part_goes_by_its_own_class() {
+        use replica::kinds::sizes::Size;
+        let at = Vec3::new(5_000_000, 0, 0);
+        let turn = PutWorld::new().turn;
+        let off_post = turn
+            .rotate(Vec3::new(572_000, 0, 38_000 + 240_000))
+            .expect("a point");
+        let stranger = Vec3::new(at.x + off_post.x, 0, at.z + off_post.z);
+        for size in [Size::Small, Size::Standard] {
+            let mut w = PutWorld::with(stranger);
+            let part = w.asm.held[&w.crew];
+            let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
+            let before = w.tree.to_state();
+            let s = w.stranger;
+            let radius = |b: Id| {
+                if b == s {
+                    size.radius_mm()
+                } else {
+                    Size::Standard.radius_mm()
+                }
+            };
+            let got = w.asm.settle(
+                &mut w.tree,
+                &w.acts,
+                &mut w.mint,
+                w.now,
+                by,
+                w.crew,
+                part,
+                w.ground,
+                (at, turn),
+                true,
+                2_060_000,
+                &radius,
+            );
+            match size {
+                Size::Small => got.expect("a small body 240 mm off the post refuses nothing"),
+                _ => {
+                    let r = got.expect_err("a standard body 240 mm off the post");
+                    assert_eq!(r.name, "site.occupied", "{r:?}");
+                    assert!(r.detail.contains(&show(s)), "names it: {}", r.detail);
+                    assert_eq!(w.tree.to_state(), before, "nothing written");
+                }
+            }
+        }
+    }
+
     /// #5612: two carriers walking at once keep two radii apart at every moment, not only where they end; ones that
     /// start nearer never come nearer; ones that start farther may come nearer, down to it; they always end so.
     #[test]
     fn carriers_walking_at_once_keep_their_room_at_every_moment() {
         let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
-        let room = i128::from(BODY_WIDTH);
+        // Two standard bodies' radii.
+        let room = i128::from(2 * sim::ground::HUMAN_RADIUS * 1000);
         assert_eq!(room, 560_000);
         let ok = |a, b, why: &str| assert!(keep_apart(a, b, room), "{why}");
         let not = |a, b, why: &str| assert!(!keep_apart(a, b, room), "{why}");
@@ -5143,7 +5932,14 @@ mod tests {
             ];
             Fixed::with_heights(vec![q], vec![[lo * 1000, hi * 1000]])
         };
-        let walk = |f: &Fixed| walk_clear(f, Vec3::ZERO, Vec3::new(100_000, 0, 0));
+        let walk = |f: &Fixed| {
+            walk_clear(
+                f,
+                Vec3::ZERO,
+                Vec3::new(100_000, 0, 0),
+                sim::ground::HUMAN_RADIUS,
+            )
+        };
         assert!(!walk(&thin(50, 700, 760)), "a rail across it, 0.7 m up");
         assert!(!walk(&thin(379, 700, 760)), "within a body's radius");
         assert!(walk(&thin(400, 700, 760)), "beyond it");

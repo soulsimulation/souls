@@ -52,8 +52,8 @@ pub enum Answer {
     Near(Vec<Near>),
 }
 
-/// A body near the asker (rule 7, `Ask::Near`): its id, position in the shared node's frame and velocity, in T4's
-/// units, as of the previous tick.
+/// A body near the asker (rule 7, `Ask::Near`): its id, position and velocity in the asker's node's frame (a body on
+/// another walked surface brought into it, #6719), in T4's units, as of the previous tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Near {
     pub id: Id,
@@ -184,6 +184,12 @@ pub trait Host {
     /// radius, so a reach counts from the body's edge. 0 when the world does not say.
     fn reach_more(&self) -> i64 {
         0
+    }
+    /// How far apart this body's centre and `other`'s keep at rest, µm: the two classes' distance apart
+    /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say, and for a body held in
+    /// a place (a seat, a bed), whose spacing its place keeps (#7557).
+    fn apart(&self, _other: Id) -> Option<i64> {
+        None
     }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.

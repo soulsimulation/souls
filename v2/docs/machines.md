@@ -181,7 +181,15 @@ install enables and starts it.
 world's `tokens` and `tokens.souls` (`tokens`), asks a Soul's presence (`presence`) and the list's Souls (`souls`). It
 holds no world's folder and no placement folder: its unit may write only its own folders. A new world goes to the
 first machine of the list marked `accepts`, written in its row as `machine` (none: this machine); a placed one is
-recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). Keys: this
+recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). A create's
+`request` carries what its placement places it from (#7105): the stored create, the name's record and the list row's
+name, lineage, zone and creator. No machine reads the directory's store or holds a copy of it; a request with none is an
+archive request only. The placement re-reads them after writing its status (rule 10 of the list), so each call names
+how long they hold on the agent's own clock (`for_s`, at most 60 s; `placement-records-stale` past it, and the next
+click sends them again): set when the request is sent, so the re-read ends at least 60 s before rule 10 could end the
+create, and no placement is asked in a create's last two minutes. A world ships its history to the machine's bucket if
+its secrets file names one, else to the directory's folder on the directory's own machine; on another machine with no
+bucket it ships nowhere. Keys: this
 machine's `/etc/souls/host.key`, another's `/etc/souls/hosts/<name>.key`, read once at start; a listed machine with no
 key refuses the start. Limits: 2 s for `presence`, `souls` and `status`, 10 s for `tokens`, 300 s for `request`. A
 machine that does not answer is marked down: its calls fail at once until a probe hears it again, so it never holds
@@ -189,8 +197,20 @@ another machine's worlds. Its worlds list no Souls, a pairing there is refused `
 refused `tokens-file` and owed to the copier, which writes it once the agent answers. The owner a tokens file was last
 written with is kept in memory only: after a restart the first owner comes from the store.
 
-Not yet covered, each a later task of the plan: the directory from
-another machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+The directory from another machine (#6539): with `--machines /etc/souls/machines.json --machine <its machine>` the
+directory listens on that machine's listed address too (the port of `--listen`) and answers there only a listed
+machine; any other source is answered `403 {"refused":"not-a-listed-machine"}`. A world placed on another machine is
+given that address (`place-world.sh --directory <address>:<port>`, which takes only a listed address) for its owner's
+messages and its creator's sign-in. Stand-in: `v2/tools/ops/tests/directory-remote.sh`.
+
+A world's gateway on another machine (#7348): on a machine of a list of more than one, `place-world.sh` (with
+`SOULS_MACHINE`) gives the gateway `--machines /etc/souls/machines.json --machine <this machine>`, and it listens on this
+machine's listed address too, at its own port, where machine 1's front and relay reach it by the world's route (#6540).
+There it answers only a listed machine (403 `not-a-listed-machine` to any other, nothing read); a public listed address
+refuses start, and loopback is a listed address only in a stand-in. So every placed world's port is open on the private
+address, to the listed machines alone. Stand-in: `v2/tools/ops/tests/two-machines.sh`.
+
+Not yet covered, a later task of the plan: install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.
 

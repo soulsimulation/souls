@@ -15,13 +15,14 @@ use sim::slots::{PlaceAt, Slots};
 
 /// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
 /// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does).
+/// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
 type Delta = (
     Ref,
     Vec<(PlaceAt, Ref)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
+    Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
 );
 
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
@@ -127,6 +128,7 @@ impl Projection {
             let mut own = Vec::new();
             let mut runs = Vec::new();
             let mut trips = Vec::new();
+            let mut holds = Vec::new();
             if let Some(n) = preview
                 .tree()
                 .handle(thing)
@@ -159,6 +161,7 @@ impl Projection {
                         if own.is_empty() {
                             own = crate::places::footprint(preview.tree(), thing, floor);
                         }
+                        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
                         places.push((
                             PlaceAt {
                                 turns: slot.turns,
@@ -215,16 +218,20 @@ impl Projection {
                     }
                 }
             }
-            deltas.push((named(thing), places, own, runs, trips));
+            deltas.push((named(thing), places, own, runs, trips, holds));
         }
         Ok(Self(deltas, refresh))
     }
 
-    /// Rechecked on the commit tick, before any replica or slot mutation.
-    pub fn check(&self, slots: &Slots) -> Result<(), Refused> {
+    /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
+    /// line of holds of (#7373: `c`'s carry not yet landed), is in use.
+    pub fn check(&self, slots: &Slots, c: &sim::controller::Controller) -> Result<(), Refused> {
         for (thing, ..) in &self.0 {
             if let Ref::Node(id) = thing
-                && slots.holder(*id).is_some()
+                && slots
+                    .holder(*id)
+                    .or_else(|| slots.climbing_on(c, *id))
+                    .is_some()
             {
                 return Err(Refused {
                     op: None,
@@ -261,7 +268,7 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
-        for (thing, places, own, runs, trips) in self.0 {
+        for (thing, places, own, runs, trips, holds) in self.0 {
             let thing = id(thing);
             slots.footprint(thing, own);
             let floor = places.first().map(|(_, f)| id(*f));
@@ -284,6 +291,10 @@ impl Projection {
                 }
             }
             slots.replace(thing, places)?;
+            for (slot, line, grips) in holds {
+                slots.set_holds(thing, slot, line);
+                slots.set_grips(thing, slot, grips);
+            }
             if !trips.is_empty() {
                 slots.trip_ends(thing, trips);
             }
@@ -390,6 +401,7 @@ mod tests {
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
+                    Vec::new(),
                 )],
                 Vec::new(),
             )
@@ -464,6 +476,7 @@ mod tests {
                     vec![(place, Ref::Node(ground))],
                     Vec::new(),
                     runs,
+                    Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),

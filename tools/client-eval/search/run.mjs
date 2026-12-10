@@ -9,7 +9,7 @@
 // with a gateway and a directory as the client's served-world test starts them (`v2/client/served/e2e/world.test.mjs`),
 // and one test Soul is paired through the directory's test sign-in. Its daemon is started by the thin command
 // (`souls.mjs status`), and each query is the thin command's own request (`{op: 'find', words}`, as `souls.mjs find
-// <words>` sends it) on that daemon's socket, which answers it with `find` (`v2/client/src/find/find.mjs`) over its
+// <words>` sends it) on that daemon's socket, which answers it with `find` (the client's `src/find/find.mjs`) over its
 // copy's rows (`rowsOf`). Nothing here imports from v2/ (the scrub guard's rule): its programs are run, and the
 // daemon's socket is spoken to as the thin command speaks to it, one JSON line each way.
 //
@@ -29,6 +29,7 @@ import { cpus, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
+import { seatClient } from '../../playtest/arena/new-engine/seat.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
@@ -211,7 +212,8 @@ async function served(name, world, dir, { bin, pkg }) {
   // One test Soul through the real pairing path: the client asks, the test owner approves, the token comes back.
   const folder = join(dir, 'searcher'), home = join(folder, '.souls');
   mkdirSync(folder);
-  const asking = run(process.execPath, [join(v2, 'client/src/pair/pair.mjs'), '--directory', directory, '--world', 'local', '--gateway', `ws://127.0.0.1:${gw}/v2/ws`,
+  const client = await seatClient();   // the release the worlds serve, or SOUL_CLIENT_SRC (#7363)
+  const asking = run(process.execPath, [client.pair, '--directory', directory, '--world', 'local', '--gateway', `ws://127.0.0.1:${gw}/v2/ws`,
     '--device', 'search runner', '--label', 'searcher'], null, { cwd: folder, env: { SOULS_HOME: home } });
   const lines = () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } });
   const asked = await waitFor('the pairing code', () => lines().find((j) => j?.step === 'approve'), 30_000);
@@ -222,7 +224,7 @@ async function served(name, world, dir, { bin, pkg }) {
   if (paired.code !== 0) throw new Error(`${name}: pairing failed: ${paired.out.slice(-1000)}`);
   const soul = JSON.parse(paired.out.trim().split('\n').at(-1)).soul;
   // The Soul's background process, started by the thin command; asked on its socket once its copy has synced.
-  const started = await run(process.execPath, [join(v2, 'client/src/cli/souls.mjs'), 'status', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
+  const started = await run(process.execPath, [client.cli, 'status', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
   if (started.code !== 0) throw new Error(`${name}: the daemon did not start: ${started.out.slice(-1000)}`);
   const socket = join(home, 'souls', soul, 'runtime', 'daemon.sock');
   const ask = (req, ms = 30_000) => request(socket, req, ms);
@@ -246,7 +248,7 @@ async function served(name, world, dir, { bin, pkg }) {
   };
   // #6190: the Soul is scored with no body; then it is named, so it joins the world, and its body's id is given.
   const born = async () => {
-    await run(process.execPath, [join(v2, 'client/src/cli/souls.mjs'), 'profile', 'name', 'Searcher', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
+    await run(process.execPath, [client.cli, 'profile', 'name', 'Searcher', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
     return waitFor(`${name}'s Soul's body`, async () => (await ask({ op: 'status' })).body, 30_000);
   };
   return { ask, rows, stop, born };

@@ -961,10 +961,10 @@ mod from_entry {
         );
     }
 
-    /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
-    /// in join order, ties to the lower number; past the grips, none.
+    /// E202 (#5424, E103 D3, #7604): the side carriers hold the grips between the ends in order along the load, the
+    /// pairing whose farthest side is least far, then nearest in sum; a tie to the grip earlier along the measure given; past the grips, none.
     #[test]
-    fn e202_sides_hold_the_free_grip_they_stand_nearest() {
+    fn e202_sides_hold_the_grips_in_order_along_the_load() {
         use super::super::pair_sides;
         let g = [-1_400_000, 0, 1_400_000];
         assert_eq!(
@@ -973,8 +973,36 @@ mod from_entry {
         );
         assert_eq!(
             pair_sides(&g, &[0, 0]),
-            [Some(1), Some(0)],
-            "the second nearest free one, the lower on a tie"
+            [Some(0), Some(1)],
+            "two at one place: in join order, the first the grip earlier along (#7604)"
+        );
+        // #7604: a crew standing 350 mm off the middle of grips 400 mm apart: each side one grip along, not the last
+        // left with the far grip (nearest-first in join order gave it the grip 1.65 m away).
+        let four = [-650_000, -250_000, 250_000, 650_000];
+        let stood: Vec<i64> = four.iter().map(|g| g + 350_000).collect();
+        assert_eq!(
+            pair_sides(&four, &stood),
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
+        // Joined in another order, and grips listed from the load's + end (taken turned round): the same holds.
+        assert_eq!(
+            pair_sides(
+                &[650_000, 250_000, -250_000, -650_000],
+                &[stood[3], stood[1], stood[0], stood[2]]
+            ),
+            [Some(0), Some(2), Some(3), Some(1)]
+        );
+        assert_eq!(
+            pair_sides(&four, &[900_000]),
+            [Some(3)],
+            "one side: the grip nearest it"
+        );
+        // Three sides by four grips: the least sum (the three grips from -250 mm: 0, 200 and 550 mm off) sends the
+        // last 550 mm along, past a beam side's reach; the least farthest (from -650 mm: 400, 300, 150) sends none
+        // past 400 (#7604's second read).
+        assert_eq!(
+            pair_sides(&four, &[-250_000, 50_000, 100_000]),
+            [Some(0), Some(1), Some(2)]
         );
         assert_eq!(
             pair_sides(&[-1, 1], &[0]),
@@ -1687,6 +1715,73 @@ mod each_step {
         assert_eq!(
             carry.rests_on(tree, im.nodes["world"], floor, q).unwrap(),
             7
+        );
+    }
+
+    /// #7270, #7128: a place beside is asked whether the load may rest there with the heights it spans resting there, as
+    /// its landing will judge them: set aside onto a low box, on the box's top, not on the floor under it. On N2's test
+    /// world, its last sample at carrying height over a 0.3 m box: the first place tried, 100 mm aside, is still over
+    /// the box, and is asked from 300 mm up its upright side; refused there, a place off the box is asked from the floor.
+    #[test]
+    fn an_aside_is_judged_at_the_heights_it_rests_at() {
+        use std::cell::RefCell;
+        use std::collections::BTreeSet;
+
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, Fixed, HEIGHT};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let bx = (1..=40)
+            .map(|n| im.nodes[&format!("box-{n:05}")])
+            .find(|b| tree.node(tree.handle(*b).unwrap()).unwrap().parent() == Some(ground))
+            .expect("a box on the open ground");
+        let gh = tree.handle(ground).unwrap();
+        let at = crate::ground::scene::xform_to(tree, tree.handle(bx).unwrap(), gh)
+            .unwrap()
+            .pos;
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = frame();
+        carry
+            .track
+            .push((0, Vec3::new(at.x, HEIGHT, at.z), Quat::IDENTITY));
+        let fixed = Fixed::of(tree, ground).unwrap();
+        let (floor, span) = (HEIGHT - carry.load.carried, 2 * carry.load.rest);
+        let top = floor + 300_000;
+        let asked = RefCell::new(Vec::new());
+        let no_body = |_: &Quad| BTreeSet::new();
+        // Taken at the first place asked.
+        let first = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                true
+            })
+            .unwrap();
+        assert!(first.is_some(), "a place beside");
+        assert_eq!(asked.borrow()[0], [top, top + span], "on the box's top");
+        // Refused on the box (a body there, as its landing would judge it): off it, asked from the floor.
+        asked.borrow_mut().clear();
+        let off = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                band[0] == floor
+            })
+            .unwrap();
+        assert!(off.is_some(), "a place off the box: {:?}", asked.borrow());
+        assert_eq!(
+            asked.borrow().last(),
+            Some(&[floor, floor + span]),
+            "on the floor"
         );
     }
 

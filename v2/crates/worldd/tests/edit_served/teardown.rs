@@ -250,7 +250,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        // On the test clock (#7529): each act lands on a named tick, so a crew lets go of a part it unseated on the
+        // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
+        // made it, the unseat's track had carried the part further by then, and where it was set down decided
+        // whether the next beam's ends could be walked to (`walk.stopped-short`).
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -634,7 +638,7 @@ impl Bay {
             let got = self.act(a, "part:lower", c, self.frames[f]);
             self.ok(got, &format!("frame {} lowered", f + 1));
             // The lowering is a track; the part lies at its end and its crew can let go.
-            std::thread::sleep(Duration::from_secs(8));
+            pass(&self.w, Duration::from_secs(8));
             self.leave(a, c);
             self.leave(b, c);
             assert_eq!(
@@ -1178,6 +1182,17 @@ impl Kinds {
         let c = crew.unwrap();
         self.leave(0, c);
         self.leave(5, c);
+        // #7101: the frames' posts are on the walk map from the start, so their holders stand clear of them, within a
+        // body of where the 2x4s' ends are carried from (j1 and j5 lie by the frames): they step out of the way first.
+        self.walk(
+            &[
+                (1, (KBESIDE + 1_000, -1_448)),
+                (2, (-KBESIDE - 1_000, -1_448)),
+                (3, (KBESIDE + 1_000, 1_448)),
+                (4, (-KBESIDE - 1_000, 1_448)),
+            ],
+            "the holders clear of the 2x4s' ends",
+        );
         let high = [self.beam("beam_high_l"), self.beam("beam_high_r")];
         for (k, dz) in KJ_Z.iter().enumerate() {
             // The back 20 mm off the front's line, as `deck_kinds.rs`'s joist crew stands.

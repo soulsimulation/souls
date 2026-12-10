@@ -290,6 +290,48 @@ impl Store {
         Ok(out)
     }
 
+    /// The looks of this account's imported Souls (#7598, #7620): each one's old body as the import kept it
+    /// (`legacy_looks_v1`, eden-residents.mjs and keep-souls.mjs), by grant, as its humanoid look's params (JSON
+    /// text). The world gets the same look only when the Soul's agent first joins (`births.json`), so this is where a
+    /// Soul that never joined has one. A body that is not a humanoid look with params, or too long to wear, is left out.
+    pub fn imported_looks(
+        &self,
+        account: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        let db = self.db.lock().expect("the store");
+        let tables: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('imported_souls_v1','souls_v1','legacy_looks_v1')", [], |r| r.get(0))?;
+        let mut out = std::collections::BTreeMap::new();
+        if tables != 3 {
+            return Ok(out);
+        }
+        let mut query = db.prepare(
+            "SELECT i.soul, l.body FROM imported_souls_v1 i JOIN souls_v1 s ON s.soul = i.soul
+             JOIN legacy_looks_v1 l ON l.soul = i.soul WHERE s.account_id = ?1",
+        )?;
+        let rows = query.query_map(params![account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (soul, body) = row?;
+            let Ok(body) = serde_json::from_str::<serde_json::Value>(&body) else {
+                continue;
+            };
+            let params = body.get("params").filter(|p| p.is_object());
+            if let (Some(id), Some("humanoid"), Some(params)) = (
+                principal_from_text(&soul),
+                body.get("family").and_then(|f| f.as_str()),
+                params,
+            ) {
+                // as births.json takes it (eden-residents.mjs `lookOf`): at most the bytes a worn look may take
+                let text = params.to_string();
+                if text.len() <= crate::pairing::souls::LOOK_MOST {
+                    out.insert(super::view::grant_text("soul", id), text);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// How many accounts the store holds.
     pub fn accounts(&self) -> Result<u64, StoreError> {
         let db = self.db.lock().expect("the store");

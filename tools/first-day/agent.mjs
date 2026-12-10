@@ -188,10 +188,10 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
  * → {say(text, {onEvent, maxSec}) → the shape `say` gives, with `_at` from the moment the line was written; close()}
  */
 export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
-  const args = ['-p', '--input-format', 'stream-json', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
+  const args = ['-p', '--input-format', 'stream-json', '--replay-user-messages', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
-  let buf = '', err = '', current = null, init = null, closed = false, busy = false;
+  let buf = '', err = '', current = null, init = null, closed = false;
   const endTurn = (extra = {}) => {
     const t = current; if (!t) return;
     current = null; clearTimeout(t.timer);
@@ -207,12 +207,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       if (!line.trim()) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       if (e.type === 'system' && e.subtype === 'init') init ??= e;
-      // a turn a background task's notice began: running from its notice (or first words) to its result
-      if (e.type === 'result') busy = false; else if (e.type === 'assistant' || (e.type === 'system' && e.subtype === 'task_notification')) busy = true;
       if (!current) continue;   // between turns: a background task's notice, not the person's ask
-      // the result of the notice's turn that ran when the person spoke: not the reply to the ask, which is queued
-      // after it (a run's "say hello" was answered by the notice's "no change" and then never done)
-      if (e.type === 'result' && current.skip) { current.skip--; current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
+      // the ask counts from its echo (`--replay-user-messages`), when the agent takes it up: a result before it is a
+      // background notice's turn (a run's "say hello" was answered by the notice's "no change" and then never done);
+      // an ask taken up inside a running notice's turn is answered by that turn's one result, after the echo
+      if (e.type === 'user' && !current.heard && [e.message?.content].flat().some((c) => (c?.text ?? c) === current.text)) current.heard = true;
+      if (e.type === 'result' && !current.heard) { current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
       e._at = Date.now() - current.t0; current.events.push(e);
       let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
       if (r === 'stop') { endTurn({ stopped: true }); continue; }
@@ -225,7 +225,7 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   return {
     say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
       if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
-      current = { ok, onEvent, events: [], t0: Date.now(), skip: busy ? 1 : 0 };
+      current = { ok, onEvent, events: [], t0: Date.now(), text, heard: false };
       current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
       p.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
     }),
@@ -258,12 +258,16 @@ export const waitsForPerson = (final) => /\b(let me know|tell me|once you|when y
 
 /** What a newcomer answers to the agent's last words: a name when it asks for one, the permission when it names the
  *  rule, otherwise yes. → {text, why} */
-export function personReply(final, { name, ruleAdded = false }) {
+export function personReply(final, { name, ruleAdded = false, look = null }) {
   const f = String(final);
   // a name asked in one of its questions (7 Dec: "Do you approve, and what should the Soul be called?" came after a
   // page about approving, and the old test of the whole reply for "approve" answered it "Yes, go ahead.")
   const questions = f.replace(/[*_`]/g, '').split(/(?<=[.?!])\s+|\n+/).map((q) => q.trim()).filter((q) => q.endsWith('?'));
   const asked = questions.filter((q) => /\b(name|named|call|called)\b/i.test(q));
+  // #7547: New Soul's line has the agent ask what the Soul looks like; the person answers in words (with its name too
+  // when both are asked)
+  const askedLook = questions.some((q) => /\b(look|looks|appearance|describe|photo|picture)\b/i.test(q) && !/\b(approve|allow|permission)\b/i.test(q));
+  if (look && askedLook) return { text: `${name && asked.length ? `Call it ${name}. ` : ''}It looks like this: ${look}`, why: 'asked-look' };
   if (name && asked.length) return { text: asked.some((q) => /\b(approve|go ahead|proceed|ok|okay|shall i|should i)\b/i.test(q)) ? `Yes. Call it ${name}.` : `Call it ${name}.`, why: 'asked-name' };
   const rule = RULE_RE.exec(f)?.[0];
   if (!ruleAdded && rule) return { text: 'I added that rule. Go ahead.', why: 'asked-permission', addRule: true, rule };

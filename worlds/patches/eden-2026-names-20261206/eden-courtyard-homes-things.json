@@ -1,0 +1,20 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the courtyard's roof stairs, its two porch chairs and four planters so Souls can tell them apart. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 7,
+  "with_uses": 1,
+  "bytes": 208
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-1002","kind":"eden:mars_tool_library_stair","at":[45.39,0,30.27],"node":"eden-house-4-roof-stairs","title":"Courtyard Roof Stairs","aliases":["stairs","roof steps","stone stairs","eden-house-4-roof-stairs"],"uses":["climb to the roof"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9803","kind":"eden:chair","at":[41.4,0,28.6],"node":"street-chair-porchchair-5","title":"north porch chair","aliases":["porch chair","street-chair-porchchair-5"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9804","kind":"eden:chair","at":[41.6,0,30],"node":"street-chair-porchchair-6","title":"south porch chair","aliases":["porch chair","street-chair-porchchair-6"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9265","kind":"eden:planter_box","at":[41,0,27.59],"node":"eden-house-3-kitchen-roof-planter-2","title":"porch planter","aliases":["west planter","eden-house-3-kitchen-roof-planter-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9270","kind":"eden:planter_box","at":[47,0,27.59],"node":"eden-house-4-kitchen-roof-planter-1","title":"planter by the stairs","aliases":["stair planter","eden-house-4-kitchen-roof-planter-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9271","kind":"eden:planter_box","at":[47.25,0,24.09],"node":"eden-house-4-kitchen-roof-planter-2","title":"north planter","aliases":["eden-house-4-kitchen-roof-planter-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9272","kind":"eden:planter_box","at":[46.5,0,26.09],"node":"eden-house-4-kitchen-roof-planter-3","title":"middle planter","aliases":["eden-house-4-kitchen-roof-planter-3"],"merge":true}
+ ]
+}

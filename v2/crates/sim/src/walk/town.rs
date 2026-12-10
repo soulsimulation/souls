@@ -62,7 +62,8 @@ use crate::ground::{
 use crate::host::Links;
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Building, Doors, END_ON_EDGE, F_OPEN, Kind, Open, SquareMeet, back, ground_doors, steps_from,
+    Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
+    steps_from,
 };
 use crate::mover::{Body, Surface};
 use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
@@ -282,6 +283,8 @@ pub struct Basis {
     known: Arc<BTreeMap<Id, BTreeSet<Id>>>,
     /// Where each building reaches on the open ground ([`reach`]).
     reach: Arc<BTreeMap<Id, [i64; 4]>>,
+    /// Where each building's links stand on the open ground ([`ground_ends`]): the tops there place their ends.
+    ends: Arc<BTreeMap<Id, [i64; 4]>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
 }
@@ -315,6 +318,7 @@ impl Basis {
             && self.index.same(&other.index)
             && Arc::ptr_eq(&self.known, &other.known)
             && Arc::ptr_eq(&self.reach, &other.reach)
+            && Arc::ptr_eq(&self.ends, &other.ends)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -523,6 +527,45 @@ fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i
     Some([b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000])
 }
 
+/// How far past a link's points on the open ground what places its end there may look, µm (#6815): a stair's foot is
+/// carried along its flight to the first ground it meets and 100 mm past it ([`crate::links::APRON_MAX`]), an end is
+/// stood on the nearest dry ground ([`END_ON_EDGE`]), and the map rounds by 60 mm. A body's radius is added per class.
+const ENDS_REACH: i64 = (crate::links::APRON_MAX + 100 + END_ON_EDGE + 60) * 1000;
+
+/// The box, in the open ground's frame (µm), of the links of `b` with an end on the open ground `ground`, their ends
+/// and lines, grown by [`ENDS_REACH`] and `radius` (mm): where a change of the tops can move one of those ends. None
+/// when no link of it has an end there.
+fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
+    let mut out: Option<[i64; 4]> = None;
+    let mut add = |p: Vec3| {
+        let r = out.get_or_insert([p.x, p.z, p.x, p.z]);
+        *r = [r[0].min(p.x), r[1].min(p.z), r[2].max(p.x), r[3].max(p.z)];
+    };
+    for l in &b.links {
+        let on: Vec<&End> = l
+            .ends
+            .iter()
+            .flatten()
+            .filter(|e| e.floor == ground)
+            .collect();
+        if on.is_empty() {
+            continue;
+        }
+        // An end on the open ground is in its frame; the line is in the building's.
+        for e in on {
+            add(e.a);
+            add(e.b);
+        }
+        for p in &l.line {
+            if let Ok(w) = b.place.point(*p) {
+                add(w);
+            }
+        }
+    }
+    let grow = ENDS_REACH + radius * 1000;
+    out.map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
+}
+
 /// Whether boxes `a` and `b` meet.
 fn overlap(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
@@ -540,8 +583,12 @@ pub struct Rebuilt {
     classes: BTreeMap<Size, (Fresh, Option<&'static str>)>,
     after: Basis,
     before_layout: Arc<SurfaceLayout>,
-    /// Checked canonical pre-state needed by a part whose activity is new to the map tree.
+    /// Checked canonical pre-state needed by a part whose activity is new to the map tree: the nodes it names that the
+    /// map may lack, with their ancestors, as the world holds them (copied, not judged again: #7607).
     prerequisites: Arc<Vec<replica::effects::Effect>>,
+    /// The part's sets that set a thing's words, `(node, field)`, as [`Town::prerequisites`] judged them in the world's
+    /// tree (#7581, #7607): one on a node the map neither holds nor is given is left out of its commit.
+    words: Arc<BTreeSet<(Id, u64)>>,
     /// Why the whole ground was built for a change on the open ground, when it was (G3b).
     pub why: Option<&'static str>,
 }
@@ -566,6 +613,7 @@ impl Rebuilt {
             after: self.after.clone(),
             before_layout: Arc::clone(&self.before_layout),
             prerequisites: Arc::clone(&self.prerequisites),
+            words: Arc::clone(&self.words),
             why: self.why,
         }
     }
@@ -1328,6 +1376,7 @@ impl Town {
         crate::commit::off_clock();
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
+        let words = Arc::new(Self::word_sets(base, part));
         let ids = changed(base, part);
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
@@ -1444,6 +1493,7 @@ impl Town {
                 // it (the open ground's gates are neither): the next edit reads it on what it is.
                 let mut known = (*basis.known).clone();
                 let mut reaches = (*basis.reach).clone();
+                let mut ends = (*basis.ends).clone();
                 for (building, surfaces) in buildings {
                     // Removed floors are absent from the canonical tree; stale immutable sources cannot be selected.
                     floors.retain(|id, _| base.handle(*id).is_some());
@@ -1453,11 +1503,16 @@ impl Town {
                     if building.thing != ground && !is_building(base, building.thing) {
                         known.remove(&building.thing);
                         reaches.remove(&building.thing);
+                        ends.remove(&building.thing);
                     } else if building.thing != ground {
                         known.insert(building.thing, own_links(building));
                         match reach(building) {
                             Some(r) => reaches.insert(building.thing, r),
                             None => reaches.remove(&building.thing),
+                        };
+                        match ground_ends(building, ground, basis.size.radius_mm()) {
+                            Some(r) => ends.insert(building.thing, r),
+                            None => ends.remove(&building.thing),
                         };
                     }
                 }
@@ -1466,6 +1521,7 @@ impl Town {
                 after.floors = Arc::new(floors);
                 after.known = Arc::new(known);
                 after.reach = Arc::new(reaches);
+                after.ends = Arc::new(ends);
             }
             Ok((fresh, after, why))
         };
@@ -1506,6 +1562,7 @@ impl Town {
         }
         Ok(Rebuilt {
             prerequisites,
+            words,
             after,
             before_layout: Arc::clone(&basis.layout),
             classes,
@@ -1595,15 +1652,16 @@ impl Town {
         }
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
-        // open ground new ones; otherwise the terrain stays the one shared.
-        let mut tops_moved = false;
+        // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
+        let mut tops_at = Vec::new();
         if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
+                tops_at = t.tops_moved(&now);
                 cut_open.tops = Some(Arc::new(now));
-                tops_moved = true;
             }
         }
+        let tops_moved = !tops_at.is_empty();
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
@@ -1657,18 +1715,13 @@ impl Town {
             }
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
-        // New tops move where a link's end on the open ground stands (#6817): each building that reaches a square cut
-        // again is read again on them, as a whole build reads it.
-        if tops_moved {
-            let side = crate::ground::SQUARE * 1000;
-            let meets = |r: &[i64; 4], &(i, j): &(i32, i32)| {
-                let (x, z) = (i64::from(i) * side, i64::from(j) * side);
-                r[0] <= x + side && x <= r[2] && r[1] <= z + side && z <= r[3]
-            };
-            for (t, r) in basis.reach.iter() {
-                if cut.iter().any(|sq| meets(r, sq)) {
-                    things.insert(*t);
-                }
+        // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
+        // differ, or has a link's end there, is read again on them, as a whole build reads it. Elsewhere a link's end
+        // stands as it stood (#6815: not every building that reaches a square cut again, which read a joined one and
+        // built the whole ground).
+        for (t, r) in basis.reach.iter().chain(basis.ends.iter()) {
+            if tops_at.iter().any(|b| overlap(*r, *b)) {
+                things.insert(*t);
             }
         }
         let mut basis = basis;
@@ -2015,6 +2068,34 @@ impl Town {
             .map(|n| n.id())
     }
 
+    /// Whether setting `field` on `node` of `tree` sets a thing's words ([`replica::fields::sets_words`]).
+    fn words(tree: &Tree, node: Id, field: u64) -> bool {
+        tree.handle(node)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| replica::fields::sets_words(n.fields(), field))
+    }
+
+    /// The sets of `part` that set a thing's words in `tree` ([`Town::words`]), `(node, field)`: the one predicate both
+    /// [`Town::prerequisites`] and [`Town::install_then`] leave words out by (#7607).
+    fn word_sets(tree: &Tree, part: &Part) -> BTreeSet<(Id, u64)> {
+        part.effects
+            .iter()
+            .filter_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Set { node, field, .. }
+                    if Self::words(tree, *node, *field) =>
+                {
+                    Some((*node, *field))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
     /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
     /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
@@ -2023,6 +2104,14 @@ impl Town {
         use replica::pose::{HandOff, Pose};
         let mut refs = BTreeSet::new();
         for effect in &part.effects {
+            // #7581: a thing's words move, support and seat nothing: an effect that only sets them needs no projection.
+            if let Body::Changes(cs) = &effect.body
+                && cs.iter().all(|c| {
+                    matches!(&c.change, Change::Set { node, field, .. } if Self::words(tree, *node, *field))
+                })
+            {
+                continue;
+            }
             refs.insert(effect.envelope.node);
             match &effect.body {
                 Body::Changes(cs) => {
@@ -2035,6 +2124,8 @@ impl Town {
                                 if let Some(d) = Self::definition_of(tree, kind) {
                                     refs.insert(d);
                                 }
+                            }
+                            Change::Set { node, field, .. } if Self::words(tree, *node, *field) => {
                             }
                             Change::Remove { node } | Change::Set { node, .. } => {
                                 refs.insert(*node);
@@ -2192,15 +2283,53 @@ impl Town {
             })
             .cloned()
             .collect();
+        // #7581: a word set on a node the town neither holds nor is given is not the town's: it is left out, so it
+        // never projects the node or judges where it sits.
+        let given: BTreeSet<Id> = effects
+            .iter()
+            .chain(&p.effects)
+            .flat_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => cs.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Create { node, .. } => Some(*node),
+                _ => None,
+            })
+            .collect();
+        let has = |n: &Id| self.tree.handle(*n).is_some() || given.contains(n);
+        // #7607: by the predicate the prerequisites were judged by (a thing's words, never an activity's members), and
+        // only an effect this leaves with no change goes: one that had none keeps its place.
+        let mut emptied = Vec::with_capacity(p.effects.len());
+        for e in &mut p.effects {
+            let mut gone = false;
+            if let replica::effects::Body::Changes(cs) = &mut e.body {
+                let had = cs.len();
+                cs.retain(|c| match &c.change {
+                    replica::effects::Change::Set { node, field, .. } => {
+                        has(node) || !r.words.contains(&(*node, *field))
+                    }
+                    _ => true,
+                });
+                gone = had > 0 && cs.is_empty();
+            }
+            emptied.push(gone);
+        }
+        let mut gone = emptied.into_iter();
+        p.effects.retain(|_| !gone.next().unwrap_or(false));
+        let copied = effects.len();
         effects.append(&mut p.effects);
         p.effects = effects;
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
         let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
-        let committed = self.tree.commit_then(
+        // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
+        // effects are committed with the map's rules.
+        let committed = self.tree.commit_copied_then(
             &self.doors.header,
             &Part::read(&bytes)?,
+            copied,
             &self.doors.rules,
             commit,
         )?;
@@ -2340,12 +2469,29 @@ impl Town {
         // One cut of the open ground and one read of its buildings, shared with the map (S5, 0.133): the squares cut
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
         let open = OpenGround::of(tree, ground, size.radius_mm())?;
-        let cuts = open.cut_all(threads);
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
-        // ground cover it finds, as a local edit's do ([`Town::recut`]).
-        let index = Index::of(tree, ground, terrain.clone())?;
+        // ground cover it finds, as a local edit's do ([`Town::recut`]). It reads nothing the cut makes, so a start
+        // reads it beside the cut (#7618: a quarter second of every start).
+        let (cuts, index) = if threads > 1 {
+            std::thread::scope(|s| {
+                let index = s.spawn(|| Index::of(tree, ground, terrain.clone()));
+                let cuts = open.cut_all(threads);
+                (
+                    cuts,
+                    index
+                        .join()
+                        .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                )
+            })
+        } else {
+            (
+                open.cut_all(threads),
+                Index::of(tree, ground, terrain.clone()),
+            )
+        };
+        let index = index?;
         let tops = terrain
             .as_ref()
             .map(|t| Arc::new(t.with_tops(&index.tops())));
@@ -2429,6 +2575,11 @@ impl Town {
             .filter(|b| b.thing != ground)
             .filter_map(|b| Some((b.thing, reach(b)?)))
             .collect();
+        let ends = buildings
+            .iter()
+            .filter(|b| b.thing != ground)
+            .filter_map(|b| Some((b.thing, ground_ends(b, ground, size.radius_mm())?)))
+            .collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -2454,6 +2605,7 @@ impl Town {
             }),
             known: Arc::new(known),
             reach: Arc::new(reach),
+            ends: Arc::new(ends),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
@@ -2771,6 +2923,14 @@ impl Town {
             .iter()
             .find(|b| b.floors.contains_key(&node))
             .map(|b| b.place)
+    }
+
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: &self.tree,
+            surfaces: &self.surfaces,
+        }
     }
 
     /// The town as the host's questions read it in a tick: the map shared, a route search's scratch behind a cell
@@ -4158,6 +4318,14 @@ fn plan_on(
 }
 
 impl<'a> View<'a> {
+    /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
+    pub fn across(&self) -> crate::host::Across<'_> {
+        crate::host::Across {
+            tree: self.tree,
+            surfaces: self.surfaces,
+        }
+    }
+
     /// `body`'s abilities, and its own wet piece when it stands in the water (#3225).
     fn wet(&self, body: &Body) -> (Mask, Option<Spot>) {
         self.water.map_or((super::water::WALKER, None), |w| {
@@ -5338,6 +5506,7 @@ mod prepared_transport_tests {
             after: town.basis(),
             before_layout: Arc::clone(&town.basis.layout),
             prerequisites: Arc::new(Vec::new()),
+            words: Arc::new(BTreeSet::new()),
             classes: BTreeMap::new(),
             touched: BTreeSet::from([floor]),
             versions: Versions::default(),

@@ -7,7 +7,7 @@ import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredO
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
-import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles } from './ci-scope.mjs';
+import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,8 +89,9 @@ test('launcher-fast files: measured under 10 s, the three named, and what the ch
 
 test('A3: the release tools, v2\'s release and proxy tools and the release workflows run ops-tools (#6362)', () => {
   for (const f of ['tools/release/post-check.mjs', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/proxy/routes.mjs', 'tools/ci/setup-runners.sh',
-    '.github/workflows/release.yml', '.github/workflows/release-v2.yml']) assert.ok(names([f]).includes('ops-tools'), f);
+    '.github/workflows/release.yml', '.github/workflows/release-v2.yml', 'tools/kit/pack.mjs', '.github/workflows/kit.yml']) assert.ok(names([f]).includes('ops-tools'), f);
   assert.deepEqual(outputsFor(['tools/release/post-check.mjs']).matrix.map(j => j.name), ['ops-tools']);
+  for (const f of ['v2/tools/ops/install.sh', 'v2/tools/ops/units/souls-mcp.service']) assert.ok(names([f]).includes('ops-tools'), f);   // the connector (0.159)
   for (const f of ['tools/releases/x.mjs', 'v2/tools/ops/other/x.sh', 'apps/web/src/main.ts']) assert.ok(!names([f]).includes('ops-tools'), f);
   // the case block runs every test file under the paths that select it
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
@@ -223,10 +224,11 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
 });
 
 test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; the pick-up\'s own files add it', () => {
-  assert.deepEqual(names(['v2/client/release.json']), ['pickup']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']), ['pickup']);
+  // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup']);
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
-  for (const f of ['v2/client/src/cli/souls.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
+  for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
 });
 
@@ -255,11 +257,11 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
 const plan = (files, event = 'merge_group') => run('--files', files.join(','), '--event', event);
 test('affected paths: a client-only change runs the client and rust legs, not sim, worldd or WASM', () => {
   for (const event of ['merge_group', 'pull_request']) {
-    const p = run('--files', 'v2/client/src/cli/souls.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
+    const p = run('--files', 'v2/client/served/calendar.test.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
     assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client'], 'true'], event);
   }
-  assert.deepEqual(names(['v2/client/src/hatch/hatch.test.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
-  assert.deepEqual(names(['v2/client/src/history/history.mjs']), ['v2-rust', 'v2-wasm', 'v2-client']);
+  // #7364: the pinned client's source module also runs WASM, whose tools/facts reads the pinned client's history
+  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-wasm', 'v2-client', 'pickup']);
 });
 test('affected paths: a page-only change runs the client and rust legs; the page\'s hatch adds sim', () => {
   assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client']);
@@ -297,10 +299,9 @@ test('affected paths: a Soul Actions case runs the rust and sim legs, which chec
     assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim'], f);
   assert.equal(V2_PATHS.rust.test('packages/form-rules/src/rules.ts'), false);
 });
-test('affected paths: v2 docs run no leg except the MCP page the client reads', () => {
+test('affected paths: v2 docs run no leg (#7364: the pinned client carries its own MCP page)', () => {
   assert.deepEqual(names(['v2/docs/TRUNK.md']), []);
-  assert.deepEqual(names(['v2/docs/site/mcp.md']), ['v2-client']);
-  assert.match(readFileSync(fileURLToPath(new URL('../../v2/client/src/mcp/tools.mjs', import.meta.url)), 'utf8'), /docs\/site\/mcp\.md/);
+  assert.deepEqual(names(['v2/docs/site/mcp.md']), []);
 });
 test('affected paths: a changelog fragment beside code selects nothing itself; beside .github or the lockfile, everything runs', () => {
   assert.deepEqual(names(['apps/web/src/App.tsx', 'changes/x.md']), names(['apps/web/src/App.tsx']));
@@ -311,14 +312,14 @@ test('affected paths: a changelog fragment beside code selects nothing itself; b
 });
 test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  // rust leg: the origin tests import the client and the page; sim leg: the hatch step; wasm leg: tools/facts
+  // rust leg: the origin tests import the pinned client and the page; sim leg: the hatch step; wasm leg: tools/facts
   assert.match(ci, /if on sim; then tests_sim; wasm_pkg; hatch; fi/);
-  assert.match(ci, /client\/src\/hatch\/\*\.test\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
+  assert.match(ci, /node web\/src\/hatch\/hatch\.node\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
   const origin = readFileSync(fileURLToPath(new URL('../../v2/tools/origin/origin.test.mjs', import.meta.url)), 'utf8');
-  assert.match(origin, /\.\.\/\.\.\/client\/src\//); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
+  assert.match(origin, /\.\.\/\.\.\/client\/test\/compat\/pinned\/source\.mjs/); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
   const facts = readFileSync(fileURLToPath(new URL('../../v2/tools/facts/history.mjs', import.meta.url)), 'utf8');
-  assert.match(facts, /client\/src\/history\//);
-  assert.equal(V2_PATHS.worldd.test('v2/client/src/x.mjs') || V2_PATHS.wasm.test('v2/web/src/x.ts'), false);
+  assert.match(facts, /client\/test\/compat\/pinned\/source\.mjs/);   // #7364: the pinned client's history
+  assert.equal(V2_PATHS.worldd.test('v2/client/served/x.mjs') || V2_PATHS.wasm.test('v2/web/src/x.ts'), false);
 });
 
 test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the pinned toolchain', () => {
@@ -785,7 +786,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.deepEqual(g('v2/web/src/source/worker.ts'), { rust: false, web: true }, 'apps/web bundles the v2 reader');
   assert.deepEqual(g('pnpm-lock.yaml'), { rust: false, web: true });
   assert.deepEqual(g('docs/testing.md', 'v2/docs/TRUNK.md', 'v2/crates/sim/README.md'), { rust: false, web: false });
-  assert.deepEqual(g('v2/client/src/cli/souls.mjs'), { rust: false, web: false });
+  assert.deepEqual(g('v2/client/served/serve.mjs'), { rust: false, web: false });
   assert.deepEqual(g('.github/workflows/ci.yml'), { rust: true, web: true });
   assert.deepEqual(groupChecks(null), { rust: true, web: true }, 'no diff: both');
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
@@ -809,6 +810,7 @@ test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side
     'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
     'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
+  assert.match(job, /select\(\.status != "removed"\)/, 'a deleted file is not client work (#7362)');
   assert.equal(job.match(/::error/g).length, 1, 'one line');
   assert.match(job, /::error[^\n]*soulsimulation\/soul/);
   assert.doesNotMatch(job, /label/i, 'by path, with no label');
@@ -830,4 +832,16 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
   assert.deepEqual([...ci, ...nightly, ...out].sort(), all);
   assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
+});
+
+test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
+  const gone = ['tools/soul-repo/stage.mjs', 'tools/soul-repo/stage.test.mjs'];
+  assert.deepEqual(unscopedFiles(gone, 'pull_request', gone), [], 'deleted: nothing left to check');
+  assert.deepEqual(unscopedFiles([...gone, 'tools/god-skill/a.mjs'], 'pull_request', gone), ['tools/god-skill/a.mjs'], 'an added unchecked file');
+  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), ['tools/god-skill/a.mjs']);
+  const calls = [];
+  const git = (...a) => { calls.push(a); return gone.join('\n') + '\n'; };
+  assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);
+  assert.deepEqual(calls[0], ['diff', '--name-only', '--diff-filter=D', 'main...HEAD']);
+  assert.deepEqual(deletedFiles('', 'HEAD', git), [], 'a new branch: a full run, nothing deleted');
 });

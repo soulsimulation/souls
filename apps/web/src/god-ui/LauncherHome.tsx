@@ -123,9 +123,10 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       </div>
       {/* #2466: the signed-in person's own Souls, below the worlds, only when they have some */}
       <HomeSouls/>
-      {/* #897, #7073: the docs, the footer's only link; the changelog, terms and the rest are reached from them */}
+      {/* #388, #897, #7597: the footer's links: the docs, the agents' page, the public changelog (a static page the launcher
+          serves beside this list, apps/web/changelog.html), terms, privacy, X and GitHub */}
       <footer className="lh-footer">
-        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a></nav>
+        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
       </footer>
       {joining && (() => { const w = heroWorld(worlds); return w && <NewSoulDialog worldUrl={location.origin + w.basePath} worldName={w.name} onClose={() => setJoining(false)}/>; })()}
       {dialog && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}

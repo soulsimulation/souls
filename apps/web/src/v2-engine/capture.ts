@@ -1,5 +1,5 @@
 // A shot's camera on the page worlds serve (#5022's finding): the client's `shoot`, and a creator's `look`
-// (v2/client/src/shoot/shoot.mjs), load a world's page with `?shot=1` and wait for `globalThis.v2.capture.ready()`, then
+// (soul's src/shoot/shoot.mjs), load a world's page with `?shot=1` and wait for `globalThis.v2.capture.ready()`, then
 // put the camera on a named Soul, place or thing with `aim` and take the picture. The v2 page sets that hook
 // (v2/web/src/capture/capture.ts); this is the same hook for the old page (LiveWorld) on a world the new engine runs.
 // The names are the client's copy's: a place's public name (field 4), else a thing's own name, else its kind and counter
@@ -42,6 +42,11 @@ const norm = (s: string) => s.trim().toLowerCase();
 const kindName = (n: CaptureNode) => `${plainKind(n.kind).replace(/^.*:/, '')} ${counterOf(n.id)}`;
 /** Eye height above a Soul's feet, and how far ahead of its body the eye sits (out of its own head), m. */
 export const EYE_UP = 1.6, EYE_AHEAD = 0.35;
+/** #7545: a Soul's face shot: the face's height above its feet (a 1.75 m body; the 45° view, 1 m high there, holds the heads of 1.5 to 2.0 m
+ *  bodies) and how far in front of the face the camera stands, m. */
+export const FACE_UP = 1.6, FACE_AHEAD = 1.2;
+/** What `aim` may be asked to frame besides the spot as a whole: a Soul's face (#7545, the client's `shoot --face`). */
+export type Frame = 'face';
 
 /** Every Soul, place and thing the page holds, named. A place is a node that holds others. */
 export function spots(nodes: Nodes, body: (n: CaptureNode) => Drawn | null): (Spot & { also: string })[] {
@@ -83,9 +88,10 @@ const at = (nodes: Nodes, body: (n: CaptureNode) => Drawn | null, id: string): V
  * The camera for a shot of `spot` (as the v2 page's `aimAt`):
  * - a place: from above one corner of what it holds (an area: its outline), looking at its middle;
  * - a thing or a Soul: about 5 m back and 2.5 m up, looking at it;
- * - `eyes`, a Soul only: from its own eyes, the way it faces.
+ * - `eyes`, a Soul only: from its own eyes, the way it faces;
+ * - `frame` 'face', a Soul only (#7545): FACE_AHEAD in front of its face, level with it, looking at it.
  */
-export function aimAt(nodes: Nodes, body: (n: CaptureNode) => Drawn | null, spot: Spot, eyes = false): Aim | null {
+export function aimAt(nodes: Nodes, body: (n: CaptureNode) => Drawn | null, spot: Spot, eyes = false, frame?: Frame): Aim | null {
   const centre = at(nodes, body, spot.id), n = nodes.get(spot.id);
   if (spot.role === 'place' || n?.outline?.length) {
     const pts: V3[] = [];
@@ -104,6 +110,10 @@ export function aimAt(nodes: Nodes, body: (n: CaptureNode) => Drawn | null, spot
     const eye: V3 = [centre[0] + dir[0] * EYE_AHEAD, centre[1] + EYE_UP, centre[2] + dir[2] * EYE_AHEAD];
     return { eye, target: [eye[0] + dir[0] * 10, eye[1] - 0.6, eye[2] + dir[2] * 10] };
   }
+  if (spot.role === 'soul' && frame === 'face' && n) {
+    const yaw = body(n)?.yaw ?? 0, face: V3 = [centre[0], centre[1] + FACE_UP, centre[2]];
+    return { eye: [face[0] + Math.cos(yaw) * FACE_AHEAD, face[1], face[2] + Math.sin(yaw) * FACE_AHEAD], target: face };
+  }
   return aimOnThing(centre, spot.role === 'soul' ? 1.3 : 0.8);
 }
 /** The camera for a thing (or a Soul, `up` 1.3) standing at `centre`: about 5 m back and 2.5 m up, looking at it. */
@@ -119,16 +129,17 @@ export function installCapture(host: Host, page: CapturePage): { retire(): void 
   const capture = {
     ready: () => page.ready() && page.t() !== null && (page.nodes()?.size ?? 0) > 0,
     where: list,
-    /** Puts the camera on `name` (a Soul's own eyes with `eyes`); the spot and the camera, or null when nothing has that name. */
-    aim(name: string, eyes = false): { spot: Spot; aim: Aim } | null {
+    /** Puts the camera on `name` (a Soul's own eyes with `eyes`; its face with `frame` 'face', and the answer says
+     *  `frame: 'face'`); the spot and the camera, or null when nothing has that name. */
+    aim(name: string, eyes = false, frame?: string): { spot: Spot; aim: Aim; frame?: Frame } | null {
       const nodes = page.nodes();
       if (!nodes || page.t() === null) return null;
       const hit = resolveSpot(spots(nodes, page.body), String(name));
       if (!hit) return null;
       const { also: _, ...spot } = hit;
-      const a = aimAt(nodes, page.body, spot, eyes);
+      const face = frame === 'face' && spot.role === 'soul' && !eyes, a = aimAt(nodes, page.body, spot, eyes, face ? 'face' : undefined);
       // a place is seen from above its corner over its own roof; a thing or a Soul from in front of what hides it
-      return a ? { spot, aim: page.pin(a.eye, a.target, spot.role !== 'place' && !eyes) } : null;
+      return a ? { spot, aim: page.pin(a.eye, a.target, spot.role !== 'place' && !eyes), ...(face ? { frame: 'face' as const } : {}) } : null;
     },
   };
   // The world as the client's page reads (`where`/`clear`/`free --page`, `view`: v2/web's WorldView): its nodes, and

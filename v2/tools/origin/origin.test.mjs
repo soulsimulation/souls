@@ -15,8 +15,10 @@ import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
 import { updateWorldRoute } from '../ops/proxy/route-config.mjs';
 import { makeRoutes } from '../ops/proxy/routes.mjs';
-import { pairAddress, worldOf } from '../../client/src/cli/souls.mjs';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 import { canonicalRows } from '../../web/src/home/list.ts';
+// the address a pairing client reads, from the client people are served (#7364; gh's sign-in or GH_TOKEN)
+const { pairAddress, worldOf } = await (await pinnedClient()).module('cli/souls.mjs');
 
 const stream = 'ab12/cd-1/0/ef-2/0/everyone';
 const part = Buffer.from([0xa1, 0x01, 0x07]);

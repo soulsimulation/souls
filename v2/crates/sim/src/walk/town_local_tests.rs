@@ -79,9 +79,14 @@ fn part(t: &Town, changes: Vec<Change>) -> Part {
 
 /// [`part`], the effect on `node`.
 fn part_on(t: &Town, node: Id, changes: Vec<Change>) -> Part {
+    part_at(t, t.doors.next, node, changes)
+}
+
+/// [`part_on`], numbered `sequence`.
+fn part_at(t: &Town, sequence: u64, node: Id, changes: Vec<Change>) -> Part {
     let e = Effect {
         envelope: Envelope {
-            sequence: t.doors.next,
+            sequence,
             at: 0,
             cause: Cause::Intent(Id::new(Scope([7; 16]), 9_000).unwrap()),
             actor: Actor::Creator(Id::new(Scope([7; 16]), 9_001).unwrap()),
@@ -1616,6 +1621,68 @@ fn eden_building_path_and_wall_rebuild_times() {
     }
 }
 
+/// A deck 530 mm up reached by an outside stair whose foot stands 4 m out, 100 mm up, past the deck's reach; and a
+/// low box 120 mm tall (its top one a body stands on) far off (#6815 review).
+const STAIR_FOOT: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"},
+            {"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}],
+  "things": [
+    {"id": "e_deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-deck",
+     "floors": [{"level": 1, "y": 530, "polygon": [[-2000, -2000], [2000, -2000], [2000, 2000], [-2000, 2000]]}],
+     "stairs": [{"id": "steps", "kind": "stairs", "from": 0, "to": 1, "path": [[4000, 0], [2000, 0]], "width": 1200, "y0": 100, "y1": 530}]},
+    {"id": "e_path", "def": "core-path@1", "ref": "core-path@1", "parent": null, "pose": [12000, 0, 10000, 0],
+     "world": [12000, 0, 10000, 0], "scale_ppm": 1000000, "name": "test-path",
+     "solids": [[0, 0, 500, 800, 0, 0, 120, 0, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-18000, -18000], [18000, -18000], [18000, 18000], [-18000, 18000]]}],
+  "ground": {"tileM": 20, "tiles": [
+    {"tx":-1,"tz":-1,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":-1,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":-1,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="}]},
+  "bake": {"things": 2, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": 1, "solids": 1, "slots": 0, "windows": 0, "doorways": 0, "stairs:stairs": 1},
+  "byRef": {"core-deck@1": 1, "core-path@1": 1}
+}"#;
+
+/// #6815: a local edit that changes the tops reads again each building with a link's end on the open ground where the
+/// tops changed, though the end lies past the building's reach: the low box moved under the stair's foot, 4.4 m from
+/// the deck's middle, lifts the foot onto its top as a whole build does, in each class.
+#[test]
+fn a_cover_moved_under_a_stair_foot_past_the_decks_reach_equals_the_whole() {
+    let path = import_eden::load(STAIR_FOOT).unwrap().nodes["e_path"];
+    let mut t = town_of(STAIR_FOOT);
+    t.prepare_classes(CLASSES).unwrap();
+    let n = t.tree.node(t.tree.handle(path).unwrap()).unwrap();
+    let place = n.place().unwrap();
+    let frame = Frame {
+        node: t.ground,
+        slot: n.slot(),
+    };
+    let p = part_on(
+        &t,
+        path,
+        vec![Change::Reparent {
+            node: path,
+            from: frame,
+            pose: Pose {
+                frame,
+                position: Vec3::new(4_400_000, 0, 0),
+                orientation: place.orientation,
+                support: place.support,
+            },
+        }],
+    );
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the box's move is rebuilt locally ({why:?})");
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 100);
+    assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
 /// [`building`]'s building, its middle at (x, z) m on the open ground, its nodes numbered from `n` (the building, its
 /// floor, its two rooms).
 fn building_at(t: &Town, (x, z): (i64, i64), n: u64) -> Part {
@@ -1849,4 +1916,110 @@ fn a_box_set_before_a_front_door_reads_its_building_and_the_gates_again_and_equa
         gates > 0,
         "a box before a front door moves a link between its building and the gates in some class"
     );
+}
+
+/// #7581: a creator's word set on a node the town does not hold (as a thing a Soul came to hold after the town was
+/// built sits in a body the town never had) commits without the node being projected into the town: a thing's words
+/// move, support and seat nothing, so their set never judges where the node sits by the parent-admits-child rule.
+/// Here the node is a room straight on the open ground, which the world's rules do not admit there.
+#[test]
+fn i7581_a_word_set_on_a_node_the_town_lacks_is_not_projected() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (_, _, room) = building_kinds(&t);
+    let node = new_id(&t, 1);
+    let mut base = t.tree.frozen();
+    let header = t.doors.header.clone();
+    let made = part(
+        &t,
+        vec![Change::Create {
+            node,
+            kind: room,
+            pose: on_ground(&t, Vec3::ZERO),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    base.apply(&header, &made)
+        .expect("the canonical tree holds it");
+    assert!(t.tree.handle(node).is_none(), "the town does not hold it");
+    let named = |field| Change::Set {
+        node,
+        field,
+        to: Value::Map(BTreeMap::from([(21, node.to_value())])),
+        by: None,
+    };
+    let words = part_at(
+        &t,
+        t.doors.next + 1,
+        node,
+        replica::fields::WORDS.iter().map(|&f| named(f)).collect(),
+    );
+    let r = Town::rebuild_on(
+        &mut base,
+        &header,
+        t.ground,
+        &t.versions,
+        &t.basis(),
+        &words,
+    )
+    .expect("the rebuild");
+    t.install(r, &words)
+        .unwrap_or_else(|e| panic!("the word set is refused: {}: {}", e.name, e.detail));
+    assert!(
+        t.tree.handle(node).is_none(),
+        "nothing was projected for words"
+    );
+}
+
+/// #7607: any other set on a node the town does not hold copies the node in, with its ancestors, as the world holds and
+/// admitted them: they are not judged again. Here the node is a room straight on the open ground, which the world's
+/// rules do not admit there; a tint on it commits, and the town then holds it where the world has it.
+#[test]
+fn i7607_a_set_on_a_node_the_town_lacks_copies_it_as_the_world_has_it() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (_, _, room) = building_kinds(&t);
+    let node = new_id(&t, 1);
+    let mut base = t.tree.frozen();
+    let header = t.doors.header.clone();
+    let made = part(
+        &t,
+        vec![Change::Create {
+            node,
+            kind: room,
+            pose: on_ground(&t, Vec3::ZERO),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    base.apply(&header, &made)
+        .expect("the canonical tree holds it");
+    assert!(t.tree.handle(node).is_none(), "the town does not hold it");
+    let red = Value::Array(vec![Value::Array(vec![
+        Value::Text(Name::new(replica::tint::WHOLE).unwrap()),
+        Value::Uint(0xff0000),
+    ])]);
+    let tint = part_at(
+        &t,
+        t.doors.next + 1,
+        node,
+        vec![Change::Set {
+            node,
+            field: replica::tint::F_TINT,
+            to: red.clone(),
+            by: None,
+        }],
+    );
+    let r = Town::rebuild_on(&mut base, &header, t.ground, &t.versions, &t.basis(), &tint)
+        .expect("the rebuild");
+    t.install(r, &tint)
+        .unwrap_or_else(|e| panic!("the tint is refused: {}: {}", e.name, e.detail));
+    let n = t
+        .tree
+        .handle(node)
+        .and_then(|h| t.tree.node(h))
+        .expect("the town holds the node the world has");
+    assert_eq!(n.parent(), Some(t.ground), "where the world has it");
+    assert_eq!(n.fields().get(&replica::tint::F_TINT), Some(&red), "tinted");
 }

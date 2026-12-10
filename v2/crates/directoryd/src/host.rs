@@ -23,6 +23,12 @@ use std::time::Duration;
 pub const PORT: u16 = 7340;
 /// A call that got no answer (the machine down, a timeout, a transport error).
 pub const UNREACHABLE: &str = "host-unreachable";
+/// At most how many seconds a host agent may place a create from the records its `request` carried (#7105): the
+/// create, the name's record and the list's row. Each request names its own bound (`for_s`), counted on the agent's
+/// own clock from the call: this, or less so that the placement's re-read after its status still comes at least this
+/// long before rule 10 could end the create. No machine reads the directory's store; a placement whose records are
+/// older refuses `placement-records-stale` and the next click sends new ones.
+pub const RECORDS_FOR: u64 = 60;
 
 /// How long a call may take, by verb.
 pub fn limit(verb: &str) -> Duration {
@@ -61,14 +67,6 @@ impl Hosts {
     /// The machine a world record names, or this one when it names none.
     pub fn machine<'a>(&'a self, named: Option<&'a str>) -> &'a str {
         named.unwrap_or(&self.here)
-    }
-
-    /// The first listed machine marked accepting: where a new world goes (whether it has room is #6540's).
-    pub fn accepting(&self) -> Option<&str> {
-        self.machines
-            .iter()
-            .find(|(_, accepts)| *accepts)
-            .map(|(name, _)| name.as_str())
     }
 
     /// `verb` of `machine`'s host agent (`None`: this machine), within the verb's [`limit`].
@@ -320,6 +318,14 @@ pub mod stand_in {
         pub placed: Mutex<BTreeMap<(String, String), Placed>>,
         /// The requests each machine was sent.
         pub requests: Mutex<Vec<(String, String)>>,
+        /// Each machine's slice numbers, as its `facts` gives them (#6540); none: `null`, not readable.
+        pub slices: Mutex<BTreeMap<String, Json>>,
+        /// The routes each machine's agent wrote (`route`, #6540): (machine, world name) → the call's body.
+        pub routes: Mutex<BTreeMap<(String, String), Json>>,
+        /// The records each request carried (its body's `create`), in the same order.
+        pub records: Mutex<Vec<Json>>,
+        /// Each request's whole body, in the same order.
+        pub bodies: Mutex<Vec<Json>>,
     }
 
     impl StandIn {
@@ -404,6 +410,8 @@ pub mod stand_in {
                         .lock()
                         .unwrap()
                         .push((machine.to_owned(), request.to_owned()));
+                    self.records.lock().unwrap().push(body["create"].clone());
+                    self.bodies.lock().unwrap().push(body.clone());
                     Ok(json!({"request": request, "accepted": true}))
                 }
                 "status" => {
@@ -415,11 +423,23 @@ pub mod stand_in {
                         Some((lineage, request, instance, creator))
                             if body["lineage"] == *lineage =>
                         {
-                            json!({"state": "placed", "request": request, "instance": instance, "creator": creator})
+                            json!({"state": "placed", "request": request, "instance": instance, "creator": creator,
+                                "port": 7500, "route": {"stream": format!("/s/w/{instance}/views/v1/"),
+                                "history": format!("/s/w/{instance}/history/")}})
                         }
                         _ => json!({"state": "none"}),
                     })
                 }
+                "route" => {
+                    let name = body["name"].as_str().ok_or("host-body-invalid")?.to_owned();
+                    self.routes
+                        .lock()
+                        .unwrap()
+                        .insert((machine.to_owned(), name), body.clone());
+                    Ok(json!({"name": body["name"], "machine": body["machine"], "written": true}))
+                }
+                "facts" => Ok(json!({"facts": "machine-facts/1 stand-in",
+                    "slice": self.slices.lock().unwrap().get(machine).cloned().unwrap_or(Json::Null)})),
                 _ => Err("host-verb-unknown".into()),
             }
         }
@@ -481,7 +501,6 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("souls-host-{}", crate::accounts::serve::now()));
         let (hosts, stand_in) = stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
-        assert_eq!(hosts.accepting(), Some("m2"));
         stand_in.stopped.lock().unwrap().insert("m2".into());
         let body = json!({"name": "lab", "lineage": "0".repeat(32)});
         assert_eq!(

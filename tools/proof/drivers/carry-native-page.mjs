@@ -7,7 +7,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync, appendFileSync, fsyncSync, renameSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PAIR, pairArgs, lastJson, seatOf, seatEnv } from '../../playtest/arena/new-engine/seat.mjs';
+import { pairArgs, lastJson, seatClient, seatOf, seatEnv } from '../../playtest/arena/new-engine/seat.mjs';
 import { contactTools } from '../../playtest/carry-contact/oracle.mjs';
 import { entityId } from '../../../apps/web/src/v2-engine/entity-id.ts';
 import { layerDraws } from '../../../apps/web/src/v2-engine/layer-draws.ts';
@@ -149,10 +149,11 @@ const delay = (ms, signal) => new Promise((ok, no) => {
 });
 /** One ordinary command line of `who`'s own client; its answer, accepted or refused. */
 async function asked(state, who, ...words) {
+  const client = await seatClient();   // the client the worlds serve (#7364)
   state.signal.throwIfAborted();
   const seat = state.seats[who];
   const result = await new Promise((ok, no) => {
-    const child = execFile(process.execPath, [join(state.recipe.checkout, 'v2/client/src/cli/souls.mjs'), ...words, '--soul', seat.soul],
+    const child = execFile(process.execPath, [client.cli, ...words, '--soul', seat.soul],
       { cwd: seat.folder, env: seatEnv(seat.home, state.recipe.pkg), signal: state.signal, timeout: words[0] === 'carry' && words[1] === 'grip' ? 45000 : words[0] === 'carry' && words[1] === 'to' ? 40000 : words[0] === 'act' && words.includes('--wait') ? 75000 : 15000, maxBuffer: 4 << 20 },
       (error, stdout, stderr) => { const result = { who, words, stdout, stderr, code: child.exitCode, signal: child.signalCode }; save(state, `command-carry-${++state.ordinal}.json`, result); if (error) no(error); else { try { ok(JSON.parse(stdout)); } catch (e) { no(e); } } });
     state.recipe.registerCommand(child);
@@ -166,10 +167,11 @@ async function cli(state, who, ...words) {
 }
 // Same ordinary pair/approve interface as pairSeat, with every finite subprocess registered before waiting.
 async function pair(state, who) {
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const folder = join(state.paths.data, 'seats', who), home = join(folder, '.souls'); mkdirSync(folder, { recursive: true });
   let text = '', asked;
   const asking = new Promise((ok, no) => {
-    const child = execFile(process.execPath, [PAIR, ...pairArgs(state.recipe.world, who)],
+    const child = execFile(process.execPath, [client.pair, ...pairArgs(state.recipe.world, who)],
       { cwd: folder, env: seatEnv(home, state.recipe.pkg), signal: state.signal, timeout: 20000, maxBuffer: 1 << 20 },
       (error, stdout, stderr) => { save(state, `command-carry-pair-${who}.json`, { code: child.exitCode, signal: child.signalCode, stdout, stderr }); error ? no(error) : ok(lastJson(stdout)); });
     state.recipe.registerCommand(child);
@@ -193,11 +195,12 @@ async function pair(state, who) {
 /** The world's creator through the ordinary interface (rack-bay.mjs `pairCreator`): paired with --creator and approved
  *  as the seeded creator, its daemon started and registered like a Soul's, and `souls-god.mjs` asked as a command. */
 async function creatorOf(state) {
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const { recipe, paths, signal } = state, folder = join(paths.data, 'seats', 'creator'), home = join(folder, '.souls'), worldDir = join(paths.data, 'world');
   mkdirSync(folder, { recursive: true });
   const env = seatEnv(home, recipe.pkg); let text = '', approve;
   const asking = new Promise((ok, no) => {
-    const child = execFile(process.execPath, [PAIR, ...pairArgs(recipe.world, 'creator'), '--creator', `creator-${readFileSync(join(worldDir, 'creator'), 'utf8').trim()}`],
+    const child = execFile(process.execPath, [client.pair, ...pairArgs(recipe.world, 'creator'), '--creator', `creator-${readFileSync(join(worldDir, 'creator'), 'utf8').trim()}`],
       { cwd: folder, env, signal, timeout: 20000, maxBuffer: 1 << 20 },
       (error, stdout, stderr) => { save(state, 'command-carry-pair-creator.json', { code: child.exitCode, signal: child.signalCode, stdout, stderr }); error ? no(error) : ok(lastJson(stdout)); });
     recipe.registerCommand(child);
@@ -215,18 +218,19 @@ async function creatorOf(state) {
   const id = result.answer.soul; if (!/^c_/.test(id ?? '')) throw Error('carry-proof.creator-id');
   const fd = openSync(join(paths.dir, 'client-creator.log'), 'wx', 0o600);
   let daemon;
-  try { daemon = spawn(process.execPath, [join(recipe.checkout, 'v2/client/src/daemon/daemon.mjs'), '--home', home, '--soul', id, '--pkg', recipe.pkg, '--ready-fd', '3'], { cwd: folder, env, detached: true, stdio: ['ignore', fd, fd, 'pipe'] }); }
+  try { daemon = spawn(process.execPath, [join(client.src, 'daemon/daemon.mjs'), '--home', home, '--soul', id, '--pkg', recipe.pkg, '--ready-fd', '3'], { cwd: folder, env, detached: true, stdio: ['ignore', fd, fd, 'pipe'] }); }
   finally { closeSync(fd); }
   recipe.registerClient(daemon);
   await new Promise((ok, no) => { const timer = setTimeout(() => no(Error('carry-proof.creator-ready')), 10000); daemon.stdio[3].once('data', data => { clearTimeout(timer); String(data).trim() === 'ready' ? ok() : no(Error('carry-proof.creator-ready')); }); daemon.once('error', no); daemon.once('exit', () => no(Error('carry-proof.creator-exited'))); });
   return (...words) => new Promise((ok, no) => {
-    const child = execFile(process.execPath, [join(recipe.checkout, 'v2/client/src/creator/souls-god.mjs'), ...words], { cwd: folder, env, signal: state.signal, timeout: 60000, maxBuffer: 4 << 20 },
+    const child = execFile(process.execPath, [client.god, ...words], { cwd: folder, env, signal: state.signal, timeout: 60000, maxBuffer: 4 << 20 },
       (error, stdout, stderr) => { save(state, `command-carry-${++state.ordinal}.json`, { who: 'creator', words, stdout, stderr, code: child.exitCode, signal: child.signalCode }); const a = lastJson(stdout); a ? ok(a) : no(error ?? Error('carry-proof.creator-answer')); });
     recipe.registerCommand(child);
   });
 }
 export async function prepare({ paths, recipe, signal }) {
   if (recipe?.kind !== 'native-page' || !recipe.world || !recipe.registerClient) throw Error('carry-proof.recipe');
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const state = { paths, recipe, signal, seats: {}, bodies: {}, ordinal: 0, loaded: {}, pending: [], pageErrors: [] };
   states.set(paths.dir, state);
   await Promise.all(SCENE.who.map(async who => {
@@ -235,7 +239,7 @@ export async function prepare({ paths, recipe, signal }) {
     state.seats[who] = seat;
     const fd = openSync(join(paths.dir, `client-${who}.log`), 'wx', 0o600);
     let daemon;
-    try { daemon = spawn(process.execPath, [join(recipe.checkout, 'v2/client/src/daemon/daemon.mjs'), '--home', seat.home, '--soul', seat.soul, '--pkg', recipe.pkg, '--ready-fd', '3'],
+    try { daemon = spawn(process.execPath, [join(client.src, 'daemon/daemon.mjs'), '--home', seat.home, '--soul', seat.soul, '--pkg', recipe.pkg, '--ready-fd', '3'],
       { cwd: seat.folder, env: seatEnv(seat.home, recipe.pkg), detached: true, stdio: ['ignore', fd, fd, 'pipe'] }); }
     finally { closeSync(fd); }
     recipe.registerClient(daemon);

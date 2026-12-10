@@ -1,6 +1,10 @@
 //! The chess-move check, as a code hatch's module (Engine v2 F8, #2823; v2/docs/bodies.md rule 10). Pure: no imports,
 //! no floats. The host writes the declared reads at `input`, each as a count of little-endian i64 words and then the
-//! words, and calls `run(bytes)`; it answers 1 (a legal move) or 0.
+//! words, and calls `run(bytes)`; it answers 1 (a legal move) or 0. On a 1 it has written the position after the move
+//! at `output`, for the three fields the table's moves answer, in order: `pieces` (the square, piece pairs, by square),
+//! `en_passant` (the square a pawn passed over in a two-square push, else 64) and `castling` (the bits left after the
+//! move: a king's move clears its side's two, a rook's move from or capture on its corner clears that corner's one),
+//! each as a count of little-endian i64 words and then the words.
 //!
 //! The reads, in the chess table's order: `pieces` (square, piece pairs), `turn` (0 white, 1 black), `en_passant` (the
 //! square a pawn may take on, 64 for none), `castling` (bits: 1 white king side, 2 white queen side, 4 and 8 black's),
@@ -17,6 +21,13 @@ const WORDS: usize = 256;
 
 #[unsafe(export_name = "input")]
 pub static mut INPUT: [i64; WORDS] = [0; WORDS];
+
+/// The answered fields' words: a pair for each square at most for `pieces`, one word each for the other two, and the
+/// three counts.
+const OUT: usize = 3 + 128 + 2;
+
+#[unsafe(export_name = "output")]
+pub static mut OUTPUT: [i64; OUT] = [0; OUT];
 
 const P: u8 = 1;
 const N: u8 = 2;
@@ -58,10 +69,32 @@ pub extern "C" fn run(bytes: i32) -> i64 {
     let n = usize::try_from(bytes).unwrap_or(0) / 8;
     // SAFETY: the host writes the input before the call; nothing else touches it.
     let w = unsafe { &*(&raw const INPUT) };
-    i64::from(check(&w[..n.min(WORDS)]).unwrap_or(false))
+    let Some(after) = check(&w[..n.min(WORDS)]) else {
+        return 0;
+    };
+    // SAFETY: the host reads the output after the call; nothing else touches it.
+    let out = unsafe { &mut *(&raw mut OUTPUT) };
+    let mut i = 1;
+    for (s, p) in after.board.iter().enumerate() {
+        if *p != 0 {
+            out[i] = s as i64;
+            out[i + 1] = i64::from(*p);
+            i += 2;
+        }
+    }
+    out[0] = (i - 1) as i64;
+    out[i..i + 4].copy_from_slice(&[1, after.en_passant, 1, after.castling]);
+    1
 }
 
-fn check(w: &[i64]) -> Option<bool> {
+/// The position after a legal move: the board, the en passant square and the castling bits.
+struct After {
+    board: [u8; 64],
+    en_passant: i64,
+    castling: i64,
+}
+
+fn check(w: &[i64]) -> Option<After> {
     let mut r = Reads { w, at: 0 };
     let mut board = [0u8; 64];
     let pieces = r.next()?;
@@ -85,7 +118,7 @@ fn check(w: &[i64]) -> Option<bool> {
     let castling = r.one()?;
     let (from, to) = (square(r.one()?)?, square(r.one()?)?);
     let promotion = u8::try_from(r.one()?).ok()?;
-    Some(legal(&board, side, ep, castling, from, to, promotion))
+    legal(&board, side, ep, castling, from, to, promotion)
 }
 
 fn file(s: usize) -> i32 {
@@ -136,10 +169,21 @@ fn attacked(board: &[u8; 64], s: usize, by: u8) -> bool {
     (0..64).any(|f| board[f] != 0 && board[f] & BLACK == by && reaches(board, board[f], f, s))
 }
 
-fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: usize, promotion: u8) -> bool {
+/// The castling bit a rook on corner `s` stands for: 1 h1, 2 a1, 4 h8, 8 a8; 0 off the corners.
+fn corner(s: usize) -> i64 {
+    match s {
+        7 => 1,
+        0 => 2,
+        63 => 4,
+        56 => 8,
+        _ => 0,
+    }
+}
+
+fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: usize, promotion: u8) -> Option<After> {
     let p = board[from];
     if p == 0 || p & BLACK != side || from == to || (board[to] != 0 && board[to] & BLACK == side) {
-        return false;
+        return None;
     }
     let enemy = side ^ BLACK;
     let last = if side == 0 { 7 } else { 0 };
@@ -147,6 +191,7 @@ fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: us
     after[from] = 0;
     after[to] = p;
     let (df, dr) = (file(to) - file(from), rank(to) - rank(from));
+    let mut passed = 64;
     match p & 7 {
         P => {
             let dir = if side == 0 { 1 } else { -1 };
@@ -169,9 +214,12 @@ fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: us
             } else {
                 false
             };
+            if dr == 2 * dir {
+                passed = from as i64 + 8 * i64::from(dir);
+            }
             let promotes = rank(to) == last;
             if !ok || promotes != (2..=5).contains(&promotion) || (!promotes && promotion != 0) {
-                return false;
+                return None;
             }
             if promotes {
                 after[to] = promotion | side;
@@ -190,19 +238,29 @@ fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: us
                 || attacked(board, from, enemy)
                 || attacked(board, through, enemy)
             {
-                return false;
+                return None;
             }
             after[rook] = 0;
             after[through] = R | side;
         }
         _ => {
             if promotion != 0 || !reaches(board, p, from, to) {
-                return false;
+                return None;
             }
         }
     }
-    match (0..64).find(|s| after[*s] == (K | side)) {
-        Some(king) => !attacked(&after, king, enemy),
-        None => true,
+    if let Some(king) = (0..64).find(|s| after[*s] == (K | side))
+        && attacked(&after, king, enemy)
+    {
+        return None;
     }
+    let mut castling = castling & !(corner(from) | corner(to));
+    if p & 7 == K {
+        castling &= if side == 0 { !3 } else { !12 };
+    }
+    Some(After {
+        board: after,
+        en_passant: passed,
+        castling,
+    })
 }

@@ -316,6 +316,13 @@ fn entries() -> Json {
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
     .unwrap();
+    // #7246: the rack also carries the body family's own `put`, a put that names a place, not a slot.
+    let mut rack = rack;
+    if let Json::Obj(o) = &mut rack
+        && let Some((_, Json::Obj(forms))) = o.iter_mut().find(|(k, _)| k == "forms")
+    {
+        forms.push(("place".into(), family_put()));
+    }
     let crate_ = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:crate", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
@@ -369,6 +376,16 @@ fn entries() -> Json {
             )),
         ),
     ])
+}
+
+/// The body family's own `put` (`content/kinds/body/humanoid.json`): `thing`, a placement `at` and an `anchor`.
+fn family_put() -> Json {
+    parse(include_str!("../../../../content/kinds/body/humanoid.json"))
+        .expect("the family entry")
+        .get("forms")
+        .and_then(|f| f.get("put"))
+        .cloned()
+        .expect("the family's put")
 }
 
 /// The bench's entry (#4120): its one slot 2.5 m west of its origin, 900 mm up; its `make` makes a vessel there.
@@ -952,6 +969,51 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     let r = run.replay();
     assert_eq!(at(&r, crate_()).0, Some(ground()));
     assert_eq!(free(&r, body), 2, "both hands free");
+    run.stop();
+}
+
+/// `[[name, value], ...]`: a form's arguments by name.
+fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
+    let a = pairs
+        .iter()
+        .map(|(k, v)| Value::Array(vec![Value::Bytes(k.as_bytes().to_vec()), v.clone()]))
+        .collect();
+    BTreeMap::from([(1, Value::Array(a))])
+}
+
+/// #7246: a form whose put names a place, not a slot (the body family's `put thing=<id> at=<placement>`), is done as
+/// the set-down it describes, one receipt; it was refused `step-malformed`. A word not in the list is refused by
+/// E4's name and the thing stays in the hand.
+#[test]
+fn i7246_a_put_that_names_a_place_is_done_as_a_set_down() {
+    let (run, mut a, _b) = serve("i7246");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let word = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+    let bad = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("under"))]),
+    );
+    println!("#7246 an unknown word: {bad:?}");
+    assert_eq!(bad, Err("setdown.unknown-word".to_owned()));
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    let put = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("here"))]),
+    );
+    println!("#7246 put here: {put:?}");
+    let entries = put.expect("put down: one receipt");
+    assert_eq!(entries.len(), 2, "one transfer: its leave and its arrive");
+    let r = run.replay();
+    assert_eq!(at(&r, vessel()).0, Some(ground()), "on the open ground");
+    assert_eq!(at(&r, vessel()).1, None, "in no slot");
+    assert_eq!(free(&r, body), 2, "the hand is free");
     run.stop();
 }
 

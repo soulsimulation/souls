@@ -33,6 +33,9 @@ test('v2SoulId is the moved page\'s own Soul id; directorySouls keeps only moved
     { soul: 'soul-aa-5', world: 'eden', name: 'Bo', picture: null, portrait: 'data:image/png;base64,BBBB' },
     { soul: 'soul-aa-6', world: 'eden', name: 'Cy', picture: 'data:image/jpeg;base64,CCCC', portrait: 'data:image/png;base64,DDDD' },
     { soul: 'soul-aa-7', world: 'eden', name: 'Di', picture: null, portrait: 'https://elsewhere.example/face.png' },
+    // #7598: the look it was paired with is its body, which the home draws (and its portrait, when none is kept)
+    { soul: 'soul-aa-8', world: 'eden', name: 'Ev', picture: null, portrait: null, look: { height: 1.8 } },
+    { soul: 'soul-aa-9', world: 'eden', name: 'Fy', look: ['not', 'a', 'look'] },
   ], new Map([['eden', eden]]), (w) => `/w/${w.slug}/`);
   const at = [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }];
   assert.deepEqual(got, [
@@ -41,6 +44,8 @@ test('v2SoulId is the moved page\'s own Soul id; directorySouls keeps only moved
     { id: 's_aa-5', name: 'Bo', description: '', bornAt: null, photoUrl: 'data:image/png;base64,BBBB', body: null, worlds: at },
     { id: 's_aa-6', name: 'Cy', description: '', bornAt: null, photoUrl: 'data:image/jpeg;base64,CCCC', body: null, worlds: at },
     { id: 's_aa-7', name: 'Di', description: '', bornAt: null, photoUrl: null, body: null, worlds: at },
+    { id: 's_aa-8', name: 'Ev', description: '', bornAt: null, photoUrl: null, body: { family: 'humanoid', params: { height: 1.8 } }, worlds: at },
+    { id: 's_aa-9', name: 'Fy', description: '', bornAt: null, photoUrl: null, body: null, worlds: at },
   ]);
   assert.deepEqual(directorySouls(null, new Map(), String), []);
 });

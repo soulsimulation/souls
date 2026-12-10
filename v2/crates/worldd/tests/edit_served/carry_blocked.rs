@@ -30,7 +30,9 @@ fn points(detail: &str, crew: Id) -> Vec<Vec3> {
 /// carry to the first point named is done, the frame held.
 #[test]
 fn carry_blocked_names_what_blocks_and_its_next_runs() {
-    let mut c = stand_crew("c5533");
+    // #7128: the walk east is held up by a post in the back's way ([`super::stand_crew_held`]), not by frame A's old
+    // place in the stand, which a take now clears from the walkers' map. The way toward frame B is blocked as before.
+    let (mut c, _) = stand_crew_held("c5533", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let (end, _) = c.led(v3(f0.x + 3 * M, 0, f0.z), span);

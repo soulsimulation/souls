@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:watering_can by the rules alone: taken into the actor's free hand, it waters a planter, which soaks the soil full.",
+ "about": "eden:watering_can by the rules alone: taken into the actor's free hand, it waters a planter, which soaks the soil full; and, held, the can's own water (half full at the start) is poured on a planter, all of it or up to the planter's room (grams into the planter's milligrams, which keep drying at their rate) and filled again from a rain barrel.",
  "cases": [
   {
    "name": "take_the_can_then_water_a_planter",
@@ -90,6 +90,165 @@
    "after": {
     "c1": {
      "kind": "eden:watering_can"
+    }
+   }
+  },
+  {
+   "name": "pour_the_can_on_a_planter_then_fill_it_from_a_rain_barrel",
+   "state": {
+    "actor": "b1",
+    "now_us": 20000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "r1",
+       "p1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "r1": {
+      "kind": "eden:rain_collector",
+      "fields": {
+       "water": 3000
+      }
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "water": {
+        "value": 400000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "water",
+      "args": {
+       "plant": "p1"
+      }
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": {
+         "value": 2899700,
+         "per_s": -15,
+         "set_us": 20000000
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:watered",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "r1"
+      }
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "r1",
+        "field": "water",
+        "n": 28,
+        "to": 0,
+        "by": -3000
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 3000,
+        "by": 3000
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:filled",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:watering_can",
+     "fields": {
+      "water": 3000
+     }
+    },
+    "r1": {
+     "kind": "eden:rain_collector",
+     "fields": {
+      "water": 0
+     }
+    },
+    "p1": {
+     "kind": "eden:planter",
+     "fields": {
+      "water": {
+       "value": 2899700,
+       "per_s": -15,
+       "set_us": 20000000
+      }
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "c1",
+      "right": null
+     }
     }
    }
   }
