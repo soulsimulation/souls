@@ -300,8 +300,7 @@ after the cutoff are diagnostic only.
   `script: [{ "seat", "atSec", "channel": "chat"|"card", "text", "budgetSec", "expect"? }]`. A seat's scripted
   requests must not overlap their budgets.
 - **Batteries** are scripted scenarios that send the same basic requests to every seat and are scored by oracles
-  (`basics-walk-act-*.json`). `scenarios/unified/` holds frozen journey fixtures with exact physical targets; see its
-  README.
+  (`basics-walk-act-*.json`). The old engine's frozen journey fixtures (`scenarios/unified/`) went with #7806.
 
 ## Frozen sets and scorecards
 
