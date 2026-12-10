@@ -1509,7 +1509,7 @@ fn hatches(dir: &Path) -> R<Vec<Vec<u8>>> {
 }
 
 /// Every `.wasm` file under `dir`, sorted.
-fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
+pub(crate) fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))

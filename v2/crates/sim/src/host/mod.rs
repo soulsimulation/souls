@@ -71,7 +71,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
 
-use crate::controller::{Controller, Driver, Line, Part, Track};
+use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
@@ -150,6 +150,16 @@ pub trait Links {
     /// How far either side of the middle of `link`'s ends `body` may stand with its whole collision radius inside the
     /// link, µm (the narrower end's half span), if the world knows it (#6263: how far along its end a crossing may land).
     fn end_room(&self, _body: Id, _link: Id) -> Option<i64> {
+        None
+    }
+    /// `link`'s end on `node`, as its segment's two ends in that node's frame, if the world knows it (#7549: the spots
+    /// along the end a crossing that lands at a point of its own, `Track::arrive`, may land on instead).
+    fn end_on(&self, _link: Id, _node: Id) -> Option<(Vec3, Vec3)> {
+        None
+    }
+    /// `at` on `to`'s floor (that node's frame) in the frame a crossing from `here` follows its line in, if the world
+    /// knows both frames (#7549: where a crossing's line ends for a spot it lands on instead).
+    fn line_point(&self, _here: Id, _to: Id, _at: Vec3) -> Option<Vec3> {
         None
     }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
@@ -630,7 +640,7 @@ pub fn carry_past(
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
             // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) => {
+            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
@@ -643,12 +653,10 @@ pub fn carry_past(
                     || match along
                         .iter()
                         .copied()
-                        .find(|&q| landing_free(controller, landed, body, t.to, q))
+                        .find(|q| landing_free(controller, landed, body, t.to, q.stand))
                     {
                         Some(q) => {
-                            if let Some(e) = t.line.last_mut() {
-                                *e = q;
-                            }
+                            t.land_on(q);
                             true
                         }
                         None => false,
@@ -673,11 +681,19 @@ pub fn carry_past(
                     )
                 }
             }
-            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
+            // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
+            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
+            // one begun this tick too (#6719, #7664: its line is one track).
+            Ok(Some(t))
+                if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
+                    && !controller.oncoming(body, &t) =>
+            {
                 let lands = links.lands_on(body);
+                let ends = along_end(links, &b, link, &t);
                 let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                    .and_then(|()| controller.land_along(body, ends));
                 // Where it lands, for a crossing taken in turns asked after it this tick.
                 if let Some(landed) = landings.as_mut()
                     && let Some((n, p)) = controller.lands_at(body)
@@ -686,7 +702,8 @@ pub fn carry_past(
                 }
                 r
             }
-            // A shut door being opened, or a body standing where it would land (#4215): it stands and asks again.
+            // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
+            // link the other way (#6719): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
@@ -722,27 +739,42 @@ fn landing_free(
             .all(|&(o, n, p)| o == body || n != node || apart(p))
 }
 
-/// The other spots along `link`'s far end that `track` could land `body` on (#6263), nearest the end's middle first,
+/// The other spots along `link`'s far end that `track` could land `body` on (#6263, and #7549 for any link), nearest the end's middle first,
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
-fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
-    let (Some(half), None, [.., from, last]) =
-        (links.end_room(body.id, link), track.arrive, &track.line[..])
-    else {
+fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<EndSpot> {
+    let Some(half) = links.end_room(body.id, link) else {
         return Vec::new();
     };
-    let (dx, dz) = (last.x - from.x, last.z - from.z);
+    // Where it lands, and the way along the end there: square to the track's last stretch, or, for a crossing that lands
+    // at a point of its own on another floor (#7549), along that floor's end of the link, in that floor's frame; each
+    // spot is then also given in the line's frame, so the line ends where the body stands.
+    let (last, dx, dz) = match (track.arrive, &track.line[..]) {
+        (None, [.., from, last]) => (*last, -(last.z - from.z), last.x - from.x),
+        (Some(at), _) => match links.end_on(link, track.to) {
+            Some((a, b)) => (at, b.x - a.x, b.z - a.z),
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
     if len == 0 {
         return Vec::new();
     }
+    let here = crate::walk::node_of(body);
     (1..)
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
-        .map(|off| Vec3::new(last.x - dz * off / len, last.y, last.z + dx * off / len))
+        .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
         .filter(|&q| links.stands(body.id, track.to, q))
+        .filter_map(|q| match track.arrive {
+            None => Some(EndSpot { stand: q, line: q }),
+            Some(_) => links
+                .line_point(here, track.to, q)
+                .map(|line| EndSpot { stand: q, line }),
+        })
         .collect()
 }
 

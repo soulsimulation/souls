@@ -238,6 +238,15 @@ export function parseKitArgs(args: Record<string, unknown>): ReturnType<typeof k
   return r;
 }
 
+/** #7675: the state a kit's `@field` gates read: its def's state defaults, the entity's own over them. A thing the page
+ *  places from the stream (creator-kinds.ts) carries only the fields it maps, so a gate on another (an apple's `@left`)
+ *  read nothing and shut every part. */
+export function kitState(def: Pick<MeshCtx['def'], 'state'>, state: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, f] of Object.entries(def.state ?? {})) if ((f as { default?: unknown }).default !== undefined) out[k] = (f as { default?: unknown }).default;
+  return Object.assign(out, state ?? {});
+}
+
 registerMesh({
   gen: 'kit/2',
   build(ctx) {
@@ -245,7 +254,7 @@ registerMesh({
     const key = kitCacheKey(ctx, parsed.data);
     let proto = cache.get(key);
     if (!proto) {
-      proto = buildKit(parsed.data, { ...ctx, state: ctx.entity.state ?? {}, flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
+      proto = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
       // lane PERF-MATERIALS: a kit of several static casters casts as one proxy (shadow-proxy.ts); role parts keep their own
       try { addShadowProxy(proto, { generated: true }); } catch (e) { console.warn('kit shadow proxy skipped', e); }
       cache.set(key, proto);
@@ -266,5 +275,5 @@ registerMesh({
 function kitCacheKey(ctx: MeshCtx, args: KitProgramArgs): string {
   // R4: a creator's recolour of a palette key colours the prototype's vertices, so it is part of the key
   const recoloured = recolourOf(ctx.entity.state?.tint)?.parts;
-  return ctx.def.hash + ':' + JSON.stringify(Object.fromEntries(Object.entries(ctx.params).filter(([, v]) => typeof v === 'number' || typeof v === 'string' && /^#/.test(v)).sort(([a], [b]) => a.localeCompare(b)))) + ':' + kitWhenKey(args, ctx.params, ctx.entity.state) + (recoloured ? ':' + JSON.stringify(recoloured) : '');
+  return ctx.def.hash + ':' + JSON.stringify(Object.fromEntries(Object.entries(ctx.params).filter(([, v]) => typeof v === 'number' || typeof v === 'string' && /^#/.test(v)).sort(([a], [b]) => a.localeCompare(b)))) + ':' + kitWhenKey(args, ctx.params, kitState(ctx.def, ctx.entity.state)) + (recoloured ? ':' + JSON.stringify(recoloured) : '');
 }

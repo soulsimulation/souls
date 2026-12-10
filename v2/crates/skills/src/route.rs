@@ -31,7 +31,7 @@
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
 //!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
-//!   anyone waits for it (0.133 A2-4).
+//!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
@@ -683,10 +683,21 @@ impl Skill for Route {
                     return Progress::Going;
                 }
                 (Crossing::Asked, false) => {
-                    if let Some(link) = leg.link {
-                        host.cross(link, self.speed);
+                    // Asked and not carried, and the link now taken in turns without its leave (#7664: another was
+                    // let in from the far end in the tick it asked, the world holding this one back): it drops its
+                    // ask and waits its turn as one short of the end does, out of the mouth.
+                    let held = leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
+                        s.fields.contains_key(&F_TURNS)
+                            && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok()) != Some(body)
+                    });
+                    if held {
+                        self.crossing = None;
+                    } else {
+                        if let Some(link) = leg.link {
+                            host.cross(link, self.speed);
+                        }
+                        return Progress::Going;
                     }
-                    return Progress::Going;
                 }
             }
         }

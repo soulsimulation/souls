@@ -435,13 +435,18 @@ fn defaults_of_reads_each_kinds_timed_fields() {
     assert_eq!(table.of("eden:planter@abc"), Some(fields), "a pinned name");
     assert!(table.of("f5:plain").is_none());
     // #7264: a transfer finds a timed field by its name, with its limits and unit.
-    let (n, water) = table.named("eden:planter@abc", "water").expect("by name");
+    let (n, water) = table
+        .named("eden:planter@abc", "water", &|_| None)
+        .expect("by name");
     assert_eq!(n, 28);
     assert_eq!(
         (water.bounds.min, water.bounds.max, water.unit.as_deref()),
         (Some(0), Some(4_000_000), Some("mg"))
     );
-    assert!(table.named("eden:planter", "stage").is_none(), "not timed");
+    assert!(
+        table.named("eden:planter", "stage", &|_| None).is_none(),
+        "not timed"
+    );
     let day30: Micros = 30 * 24 * HOUR;
     let made = table.made("eden:planter@abc", day30);
     assert_eq!(made.len(), 2);

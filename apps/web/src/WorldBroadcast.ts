@@ -452,6 +452,9 @@ export class WorldBroadcast {
           const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: Record<string, unknown>[] }).__soulsBroadcastCuts ??= []);
           cuts.push({ t: Date.now() / 1000, key: choice.key, label: choice.label, beat: b.kind, lead: b.lead, wide: b.wide, why: b.why }); if (cuts.length > 400) cuts.shift();
         }
+        // #6883: a fresh beat (a new framing of the Souls on screen, glided to) restarts the director's hold count: before,
+        // only cuts did, so Souls together were cut away from at HOLD_LIMIT and, tier 1, came straight back (a return)
+        if (b.fresh && b !== last) this.picker.noteFresh(wallSeconds);
         this.lastBeat = b;
         const q = out.pose;
         this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale, beat: b.why,

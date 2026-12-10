@@ -273,8 +273,19 @@
     "chess": "chess",
     "board_game": "board game",
     "why_chess": "Whether a chess move is legal depends on every piece, the castling rights and en passant; no declared need can say it.",
-    "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A move names its squares, from and to, 0 (a1) to 63 (h8), and promotion: 0, or 2 to 5 (knight, bishop, rook, queen) when a pawn reaches the last rank. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
+    "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A move names its squares, from and to, 0 (a1) to 63 (h8), and promotion: 0, or 2 to 5 (knight, bishop, rook, queen) when a pawn reaches the last rank: white's pawn two squares forward from e2 is from=12 to=28 promotion=0, black's reply from e7 is from=52 to=36 promotion=0. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
   },
   "card": {"text": "card", "category": "game", "synonyms": ["chess", "board_game"]},
-  "howtos": {"play": {"text": "howto_play", "steps": [{"form": "play_white"}, {"form": "begin"}, {"form": "move_white"}]}}
+  "howtos": {
+    "play": {
+      "text": "howto_play",
+      "steps": [
+        {"form": "play_white"},
+        {"form": "play_black"},
+        {"form": "begin"},
+        {"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
+        {"form": "move_black", "args": {"from": 52, "to": 36, "promotion": 0}}
+      ]
+    }
+  }
 }
