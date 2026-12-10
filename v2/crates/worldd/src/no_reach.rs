@@ -11,6 +11,7 @@
 //!   seat of the thing has a place a standard body may stand within a sit's reach of its stand point
 //!   ([`skills::form_runner::SIT_REACH`]), as for a boat moored out on open water with no ground within its boarding
 //!   reach, each such form of the thing is listed `no-place-to-stand`, its point the walk's (`seat`, an argument).
+//!   A thing on a course is judged here too, where it is moored: it is boarded only there.
 //! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
 //!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
@@ -159,12 +160,11 @@ impl NoReach {
         // Each thing's sitting forms, read off the tree first; the view then judges its seats.
         let mut judged = Vec::new();
         for (thing, seats) in of {
+            // A thing on a course (a boat afloat) is judged too: its seats are registered where it is moored, and it
+            // is boarded only there (`sim::slots::Slots::boardable`).
             let Some(n) = town.tree.handle(thing).and_then(|h| town.tree.node(h)) else {
                 continue;
             };
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
-                continue;
-            }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
             let walks = by_name.get(name).map(|e| seat_walks(e)).unwrap_or_default();
             if !walks.is_empty() {
