@@ -78,7 +78,8 @@ impl Effector {
 
 /// The shortest a round may take, µs: quicker, its body would run.
 pub const ROUND_LEAST: Micros = 1_000_000;
-/// The longest a round may take, µs: with its start-up, within a form step's deadline (10 s).
+/// The longest a round may take with its start-up, µs: within a form step's deadline (10 s), with room for a slow
+/// tick.
 pub const ROUND_MOST: Micros = 8_000_000;
 
 /// The side a round keeps its contact on, as the body goes ([`Round`]): the hand on that side holds it.
@@ -172,8 +173,8 @@ impl Move {
     /// Reads a move, refusing by name: `not-a-move` (unknown fields included), `class-unknown`,
     /// `move-phases-too-few` (fewer than two), `move-phase-empty` (a length of zero), `move-reach-out-of-range`
     /// (none, or above [`REACH_MOST`]), `move-round-not-held` (a round whose last phase does not hold, or that does not
-    /// claim every leg, or a move that aims), `move-round-out-of-range` (a round quicker than [`ROUND_LEAST`] or longer
-    /// than [`ROUND_MOST`]).
+    /// claim every leg, or a move that aims), `move-round-out-of-range` (a round quicker than [`ROUND_LEAST`], or longer
+    /// with its start-up than [`ROUND_MOST`]).
     pub fn from_value(v: &Value) -> R<Move> {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
@@ -289,11 +290,13 @@ impl Move {
                     return refuse("not-a-move", "a round is {1: side, 2: µs above zero}");
                 }
                 let length = i64::try_from(length).unwrap_or(i64::MAX);
-                if !(ROUND_LEAST..=ROUND_MOST).contains(&length) {
+                // The round starts at contact, after every phase but the held last one.
+                let before: Micros = phases.iter().filter(|p| !p.held).map(|p| p.length).sum();
+                if length < ROUND_LEAST || before.saturating_add(length) > ROUND_MOST {
                     return refuse(
                         "move-round-out-of-range",
                         format!(
-                            "{}: {length} µs; {ROUND_LEAST} to {ROUND_MOST}",
+                            "{}: {length} µs after {before} µs; at least {ROUND_LEAST}, at most {ROUND_MOST} in all",
                             name.as_str()
                         ),
                     );
@@ -1081,7 +1084,7 @@ mod tests {
             r#"{"start_up_us": 400000, "recovery_us": 400000}"#,
         ));
         assert_eq!(unheld.map_err(|r| r.name), Err("move-round-not-held"));
-        for us in ["999999", "8000001"] {
+        for us in ["999999", "7600001"] {
             let odd = Move::from_entry(&entry(
                 &format!(r#""round": {{"side": "left", "turn_us": {us}}},"#),
                 held,

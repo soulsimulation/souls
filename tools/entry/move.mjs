@@ -66,7 +66,8 @@ export function validateMove(m) {
     if (!isObj(r) || Object.keys(r).some(k => !['side', 'turn_us'].includes(k))) err('round', '{side, turn_us}');
     else {
       if (!['left', 'right'].includes(r.side)) err('round.side', 'left or right');
-      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us >= ROUND_LEAST_US && r.turn_us <= ROUND_MOST_US)) err('round.turn_us', `whole microseconds, ${ROUND_LEAST_US} to ${ROUND_MOST_US} (a walk's pace; with its start-up, within a form step's 10 s)`);
+      const before = Object.entries(m.phases ?? {}).filter(([k, v]) => k !== 'hold_us' && Number.isSafeInteger(v)).reduce((a, [, v]) => a + v, 0);
+      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us >= ROUND_LEAST_US && before + r.turn_us <= ROUND_MOST_US)) err('round.turn_us', `whole microseconds, at least ${ROUND_LEAST_US}, and at most ${ROUND_MOST_US} with the phases before it (within a form step's 10 s)`);
     }
     if (!(Array.isArray(m.claims) && m.claims.includes('locomotion'))) err('claims', 'a round claims the legs (locomotion)');
     if (!['hand', 'held_point'].includes(m.effector)) err('effector', 'a round reaches with a hand');
