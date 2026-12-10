@@ -278,6 +278,20 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(skipped.stdout, new RegExp(`move: ${off.worlds[1]} stays stopped: worldd@${off.worlds[1]} is disabled`));
   assert.match(skipped.stdout, /is live on 1 worlds/);
 
+  // #7498: a world being archived carries the archive's fence, which both its units test before they start, so a
+  // deploy could only fail (0.163). The move names it and leaves it, and news announces the release without it.
+  const fenced = machine('fenced');
+  mkdirSync(join(fenced.env.RELEASE_ETC, 'placement-data/archived'), { recursive: true });
+  writeFileSync(join(fenced.env.RELEASE_ETC, 'placement-data/archived', fenced.worlds[1]), '{"format":"souls/archive-fence/1"}\n');
+  const left = run(['move', sha], fenced.env);
+  assert.equal(left.status, 0, left.stdout + left.stderr);
+  assert.deepEqual(fenced.lines().filter((l) => l.startsWith('deploy')), [`deploy ${fenced.worlds[0]}`]);
+  assert.doesNotMatch(read(`${fenced.env.LOG}.gateways`), new RegExp(fenced.worlds[1]));
+  assert.match(left.stdout, new RegExp(`move: ${fenced.worlds[1]} stays stopped: its archive fence is set`));
+  const told = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], fenced.env);
+  assert.equal(told.status, 0, told.stdout + told.stderr);
+  assert.match(told.stdout, /news: one entry/);
+
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
   const bad = machine('bad-directory', { BAD_DIRECTORY: '1' });

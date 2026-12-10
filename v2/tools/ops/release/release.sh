@@ -324,9 +324,14 @@ stage() {
 
 every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
 # A world whose worldd unit is disabled was stopped on purpose, its data kept (29 Nov: five test worlds, Gene's
-# choice). A release leaves it stopped: it is not deployed (which restarts), its gateway is not upgraded, and it is not
-# a world the release must move.
-stopped() { [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
+# choice). So is a world being archived or archived (#7498): the archive's fence, $ETC/placement-data/archived/<world>,
+# is set before its units stop, and both units test it before they start (worldd@.service, souls-gateway@.service), so
+# a deploy's restart could only fail (0.163). A release leaves either stopped: it is not deployed (which restarts), its
+# gateway is not upgraded, and it is not a world the release must move or announce.
+archiving() { [ -e "$ETC/placement-data/archived/$1" ]; }
+stopped() { archiving "$1" || [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
+# Why `stopped` holds, in words.
+why_stopped() { if archiving "$1"; then echo "its archive fence is set (archived, or being archived)"; else echo "worldd@$1 is disabled"; fi; }
 worlds() {
   local w
   for w in $(every_world); do stopped "$w" || echo "$w"; done
@@ -691,7 +696,7 @@ move() {
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
   all=$(worlds)
-  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: worldd@$w is disabled"; done
+  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: $(why_stopped "$w")"; done
   [ -n "$all" ] || refuse "release.no-worlds: nothing under $WORLDS_ROOT/worlds"
   # @eden: Eden's world (the cut-over's, $ETC/cutover.env), the canary of a release that reseeded it (0.133 R13)
   if [ "$canary" = @eden ]; then
