@@ -5253,6 +5253,21 @@ impl Links for Town {
             .map(|e| (e.a, e.b))
     }
 
+    /// The open ground is the world's frame; a floor's is its building's (`frame_of`), as a crossing's line is followed
+    /// (`Town::track`).
+    fn line_point(&self, here: Id, to: Id, at: Vec3) -> Option<Vec3> {
+        let world = if to == self.ground {
+            at
+        } else {
+            self.frame_of(to)?.point(at).ok()?
+        };
+        if here == self.ground {
+            Some(world)
+        } else {
+            crate::links::back(&self.frame_of(here)?, world).ok()
+        }
+    }
+
     fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
         let q = self.landing(self.size_of(body), node, at);
         q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))

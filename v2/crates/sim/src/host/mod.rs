@@ -71,7 +71,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
 
-use crate::controller::{Controller, Driver, Line, Part, Track};
+use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
@@ -155,6 +155,11 @@ pub trait Links {
     /// `link`'s end on `node`, as its segment's two ends in that node's frame, if the world knows it (#7549: the spots
     /// along the end a crossing that lands at a point of its own, `Track::arrive`, may land on instead).
     fn end_on(&self, _link: Id, _node: Id) -> Option<(Vec3, Vec3)> {
+        None
+    }
+    /// `at` on `to`'s floor (that node's frame) in the frame a crossing from `here` follows its line in, if the world
+    /// knows both frames (#7549: where a crossing's line ends for a spot it lands on instead).
+    fn line_point(&self, _here: Id, _to: Id, _at: Vec3) -> Option<Vec3> {
         None
     }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
@@ -648,17 +653,10 @@ pub fn carry_past(
                     || match along
                         .iter()
                         .copied()
-                        .find(|&q| landing_free(controller, landed, body, t.to, q))
+                        .find(|q| landing_free(controller, landed, body, t.to, q.stand))
                     {
                         Some(q) => {
-                            match t.arrive.as_mut() {
-                                Some(e) => *e = q,
-                                None => {
-                                    if let Some(e) = t.line.last_mut() {
-                                        *e = q;
-                                    }
-                                }
-                            }
+                            t.land_on(q);
                             true
                         }
                         None => false,
@@ -740,12 +738,13 @@ fn landing_free(
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
-fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
+fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<EndSpot> {
     let Some(half) = links.end_room(body.id, link) else {
         return Vec::new();
     };
     // Where it lands, and the way along the end there: square to the track's last stretch, or, for a crossing that lands
-    // at a point of its own on another floor (#7549), along that floor's end of the link, in that floor's frame.
+    // at a point of its own on another floor (#7549), along that floor's end of the link, in that floor's frame; each
+    // spot is then also given in the line's frame, so the line ends where the body stands.
     let (last, dx, dz) = match (track.arrive, &track.line[..]) {
         (None, [.., from, last]) => (*last, -(last.z - from.z), last.x - from.x),
         (Some(at), _) => match links.end_on(link, track.to) {
@@ -758,12 +757,19 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<V
     if len == 0 {
         return Vec::new();
     }
+    let here = crate::walk::node_of(body);
     (1..)
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
         .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
         .filter(|&q| links.stands(body.id, track.to, q))
+        .filter_map(|q| match track.arrive {
+            None => Some(EndSpot { stand: q, line: q }),
+            Some(_) => links
+                .line_point(here, track.to, q)
+                .map(|line| EndSpot { stand: q, line }),
+        })
         .collect()
 }
 

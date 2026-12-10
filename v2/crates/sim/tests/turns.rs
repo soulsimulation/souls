@@ -1213,6 +1213,38 @@ fn c6911_walled_in_walkers_at_one_end_never_hold_the_other_for_long() {
     );
 }
 
+/// Where `body` stands in the world's frame: a building's floor is in its building's frame, the open ground in the
+/// world's (#7549: a body's moves are compared across a crossing from one frame to another).
+fn in_world(t: &Town, body: Id, c: &Runner) -> Option<Vec3> {
+    let b = c.controller.body(body)?;
+    let (n, p) = (sim::walk::node_of(b), b.pose.position);
+    match t.buildings.iter().find(|g| g.floors.contains_key(&n)) {
+        Some(g) => g.place.point(p).ok(),
+        None => Some(p),
+    }
+}
+
+/// The longest of a body's moves in a tick, in the world's frame, one tick to the next (#7549: a crossing's last tick is a
+/// step to where it stands, never a jump).
+#[derive(Default)]
+struct Steps {
+    last: Option<Vec3>,
+    longest: i64,
+    at: u32,
+}
+
+impl Steps {
+    fn see(&mut self, k: u32, now: Option<Vec3>) {
+        if let (Some(p), Some(q)) = (self.last, now) {
+            let d = dist(p, q);
+            if d > self.longest {
+                (self.longest, self.at) = (d, k);
+            }
+        }
+        self.last = now;
+    }
+}
+
 /// #7549: a crossing does not leave a body set down on one at rest. With no turns on the stair, a first walker crosses to
 /// the stair's landing and stays there at rest; a second, sent to the same point, asks to cross from the stair's foot
 /// while the first is carried, the world's never-stuck ladder keeping both walks as Eden runs them. The stair's end is
@@ -1272,6 +1304,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_is_stepped_out_of_its_room() {
             .then(|| flat(p.pose.position, q.pose.position))
     };
     let (mut carried, mut asked, mut landed, mut out, mut longest) = (0, None, None, None, 0i64);
+    let mut steps = Steps::default();
     for k in 0..4_000u32 {
         // Half a second into the first's crossing, the second stands at the stair's foot and asks to go upstairs.
         if asked.is_none() && c.controller.carrying(first).is_some() {
@@ -1281,6 +1314,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_is_stepped_out_of_its_room() {
                 let legs = walk(&mut c, &mut t, w, SPEED, f1, landing.1).expect("a plan");
                 ladder.add(second, second, SPEED, f1, landing.1, legs);
                 asked = Some(k);
+                steps.see(k, in_world(&t, second, &c));
             }
         }
         let was = asked.and(c.controller.carrying(second));
@@ -1291,6 +1325,9 @@ fn c7549_a_crossing_onto_a_body_at_rest_is_stepped_out_of_its_room() {
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         let now = asked.and(c.controller.carrying(second));
+        if asked.is_some() {
+            steps.see(k, in_world(&t, second, &c));
+        }
         if was.is_some() && now.is_none() {
             landed = Some((k, apart(&c)));
         }
@@ -1329,6 +1366,12 @@ fn c7549_a_crossing_onto_a_body_at_rest_is_stepped_out_of_its_room() {
     assert!(
         longest <= 2 * SPEED * TICK / 1_000_000,
         "moved in steps, never a jump: {longest} µm in a tick"
+    );
+    assert!(
+        steps.longest <= 2 * SPEED * TICK / 1_000_000,
+        "from its ask on, every tick's move a step, its crossing's last too: {} µm at tick {}",
+        steps.longest,
+        steps.at
     );
     assert!(
         end.is_some_and(|d| d >= room),
@@ -1472,6 +1515,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     };
     let (mut carried, mut asked, mut landed) = (0, None, None);
     let (mut held, mut again, mut moved) = (false, false, 0i64);
+    let mut steps = Steps::default();
     for k in 0..4_000u32 {
         if asked.is_none() && c.controller.carrying(first).is_some() {
             carried += 1;
@@ -1480,6 +1524,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
                 let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
                 ladder.add(second, second, SPEED, f0, landing.1, legs);
                 asked = Some(k);
+                steps.see(k, in_world(&t, second, &c));
             }
         }
         let was = asked.and(c.controller.carrying(second));
@@ -1490,6 +1535,9 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         held |= asked.is_some() && c.controller.held(second);
+        if asked.is_some() {
+            steps.see(k, in_world(&t, second, &c));
+        }
         let now = asked.and(c.controller.carrying(second));
         if landed.is_some() && now.is_some() {
             again = true;
@@ -1506,9 +1554,11 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     }
     println!(
         "#7549 wide doorway: the second asked at tick {asked:?}; landed at {:?} mm from the body at rest; held {held}; \
-         carried again {again}; its longest move a tick in the 3 s after landing {} mm",
+         carried again {again}; its longest move a tick in the 3 s after landing {} mm; from its ask on {} mm at tick {}",
         landed.map(|(k, d)| (k, d.map(|d| d / 1000))),
-        moved / 1000
+        moved / 1000,
+        steps.longest / 1000,
+        steps.at
     );
     assert!(landed.is_some(), "the second crosses");
     assert!(
@@ -1517,4 +1567,10 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     );
     assert!(!held, "never held");
     assert!(!again, "never carried back");
+    assert!(
+        steps.longest <= 2 * SPEED * TICK / 1_000_000,
+        "from its ask on, every tick's move a step, its crossing's last too: {} µm at tick {}",
+        steps.longest,
+        steps.at
+    );
 }

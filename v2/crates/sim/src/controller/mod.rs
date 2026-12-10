@@ -327,6 +327,15 @@ pub struct Stepped {
     pub said: Vec<(Id, Line, Micros)>,
 }
 
+/// A spot along a link's end a crossing may land on instead of its track's end (#6263, #7549): where the body stands,
+/// in the frame of the node it lands on, and the same point as the track's line ends at it, in the line's frame. They
+/// differ only for a crossing that lands at a point of its own ([`Track::arrive`]) on another floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndSpot {
+    pub stand: Vec3,
+    pub line: Vec3,
+}
+
 /// A carry across a link by its move (T9b #3120), or by the world's own rule (N10's walk-out): a line to follow at a
 /// speed, then standing on a node's surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -445,6 +454,17 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 }
 
 impl Track {
+    /// Lands it on `spot` instead: its line ends there and, when it has a point of its own to stand on, that is there too,
+    /// the same place in each one's frame, so the last stretch of the line leads to where it stands (#7549).
+    pub fn land_on(&mut self, spot: EndSpot) {
+        if let Some(e) = self.line.last_mut() {
+            *e = spot.line;
+        }
+        if let Some(e) = self.arrive.as_mut() {
+            *e = spot.stand;
+        }
+    }
+
     /// One tick's position along the remaining line, using the controller's exact integer
     /// steps. Consumes reached points, without changing a body or admitting its landing.
     /// Admission may step a cloned track to check the positions the controller will execute.
@@ -531,10 +551,10 @@ struct Slot {
     landing: u32,
     /// A carry taken in turns (#6263): held at its end while its landing is taken, for at most [`HOLD_MAX`]; the
     /// other spots along the link's end it may land on instead ([`Controller::hold_along`]).
-    along: Option<Vec<Vec3>>,
+    along: Option<Vec<EndSpot>>,
     /// A crossing of an ordinary link (#7549): the spots along its link's end it lands on instead, the first free, when
     /// a body stands where it lands ([`Controller::land_along`]).
-    ends: Vec<Vec3>,
+    ends: Vec<EndSpot>,
     /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
     held: bool,
     /// A carry taken in turns: the node it began on and its way back there, the line's points the other way and the
@@ -1307,7 +1327,7 @@ impl Controller {
     /// another carry lands within [`LANDING_ROOM`] of where it lands, for up to [`HOLD_MAX`] ticks, not only
     /// [`LANDING_WAIT`]: at its end it lands on the first of `along` that is free instead, if any (#6263).
     /// `crossing-not-under-way` when not carried.
-    pub fn hold_along(&mut self, body: Id, along: Vec<Vec3>) -> R<()> {
+    pub fn hold_along(&mut self, body: Id, along: Vec<EndSpot>) -> R<()> {
         let s = self.slot(body)?;
         let Some(t) = s.track.as_ref() else {
             return refuse("crossing-not-under-way", replica::world_model::show(body));
@@ -1326,7 +1346,7 @@ impl Controller {
     /// free, when a body stands where it lands (#7549): at once if one is free, else after [`LANDING_WAIT`]; with none
     /// free by then it lands on its track's end and is stepped out of any body's room ([`Controller::landed_by_bound`]).
     /// `crossing-not-under-way` when not carried.
-    pub fn land_along(&mut self, body: Id, ends: Vec<Vec3>) -> R<()> {
+    pub fn land_along(&mut self, body: Id, ends: Vec<EndSpot>) -> R<()> {
         let s = self.slot(body)?;
         if s.track.is_none() {
             return refuse("crossing-not-under-way", replica::world_model::show(body));
@@ -1946,7 +1966,7 @@ impl Controller {
                 Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
             })
             .collect();
-        let mut respot: Vec<(Id, Vec3)> = Vec::new();
+        let mut respot: Vec<(Id, EndSpot)> = Vec::new();
         for (id, s) in &self.bodies {
             let Some(t) = s.track.as_ref().filter(|t| t.hold) else {
                 continue;
@@ -1988,18 +2008,18 @@ impl Controller {
                 // Taken in turns: the first spot along the end no body stands on or lands on. An ordinary link's
                 // crossing (#7549): the same, of the spots along its end ([`Controller::land_along`]).
                 let spot = match &s.along {
-                    Some(along) => along.iter().copied().find(|&q| !taken(q, &landings)),
+                    Some(along) => along.iter().copied().find(|q| !taken(q.stand, &landings)),
                     None => s
                         .ends
                         .iter()
                         .copied()
-                        .find(|&q| !stands(q) && !lands(q, &landings)),
+                        .find(|q| !stands(q.stand) && !lands(q.stand, &landings)),
                 };
                 match spot {
                     Some(q) => {
                         respot.push((*id, q));
                         landings.retain(|&(o, _, _)| o != *id);
-                        landings.push((*id, t.to, q));
+                        landings.push((*id, t.to, q.stand));
                     }
                     // Its wait spent with none free, it lands on its track's end now and is stepped out of any body's
                     // room once it stands, as a hold taken in turns past HOLD_MAX is.
@@ -2011,18 +2031,9 @@ impl Controller {
             }
         }
         self.bounded.extend(bound);
-        // Where it lands now: its own landing point when it has one (#7549: a crossing onto another floor), else the
-        // line's last point.
         for (id, q) in respot {
             if let Some(t) = self.bodies.get_mut(&id).and_then(|s| s.track.as_mut()) {
-                match t.arrive.as_mut() {
-                    Some(e) => *e = q,
-                    None => {
-                        if let Some(e) = t.line.last_mut() {
-                            *e = q;
-                        }
-                    }
-                }
+                t.land_on(q);
             }
         }
         for (id, s) in self.bodies.iter_mut() {
