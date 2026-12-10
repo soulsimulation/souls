@@ -53,6 +53,11 @@ pub const BATCH: usize = 4;
 /// How long an alarm start holds its place among the [`BATCH`] in flight when its world has not said `awake`, µs
 /// (#5487). A crowd of twenty due together is woken about 20 s early, which costs nothing: a world never commits early.
 pub const BATCH_WAIT_US: i64 = 5_000_000;
+/// A world's alarm is refused (`no wake-near`) when the plan would wake it sooner than this, µs (#5487): it is still
+/// going down, and a start of a unit still up is lost (`systemctl start` leaves a running unit as it is). It stays up
+/// and asks again; a crowd's front is woken minutes early, and a world its alarm started may have its next due change
+/// seconds on.
+pub const GOING_DOWN_US: i64 = 5_000_000;
 /// The longest the daemon blocks before it reads the wall clock again, µs.
 pub const RECHECK_US: i64 = 1_000_000;
 /// Wakes measured that the lead is the longest of.
@@ -296,12 +301,19 @@ impl<S: Store> Daemon<S> {
     /// waits for one of the [`BATCH`] places, each held at most that long), and no later than the wake time of any
     /// world due after it.
     pub fn plan(&self) -> Vec<(i64, String)> {
+        self.plan_with(None)
+    }
+
+    /// The plan with `world`'s alarm at `due` too, in place of any it has (`None`: the plan as it is).
+    fn plan_with(&self, alarm: Option<(&String, i64)>) -> Vec<(i64, String)> {
+        let other = |w: &String| alarm.is_none_or(|(a, _)| a != w);
         let mut due: Vec<(i64, &String)> = self
             .record
             .alarms
             .iter()
-            .filter(|(w, _)| !self.fired.contains_key(*w))
+            .filter(|(w, _)| !self.fired.contains_key(*w) && other(w))
             .filter_map(|(w, d)| d.map(|d| (d, w)))
+            .chain(alarm.map(|(w, d)| (d, w)))
             .collect();
         due.sort();
         let lead = self.lead();
@@ -357,6 +369,17 @@ impl<S: Store> Daemon<S> {
     pub fn handle(&mut self, msg: Msg, now: i64, waker: &mut dyn Waker) {
         match msg {
             Msg::Alarm(world, due, answer) => {
+                // #5487: a world the plan would start while it is still going down stays up, or its start is lost.
+                let wake = due.and_then(|d| {
+                    let plan = self.plan_with(Some((&world, d)));
+                    plan.into_iter()
+                        .find(|(_, w)| *w == world)
+                        .map(|(at, _)| at)
+                });
+                if wake.is_some_and(|at| at < now + GOING_DOWN_US) {
+                    let _ = answer.send("no wake-near".into());
+                    return;
+                }
                 let r = self.record.set(&world, due);
                 if r.is_ok() {
                     self.fired.remove(&world);
@@ -590,6 +613,32 @@ mod tests {
         );
         let b = started.get("b").copied().expect("b started");
         assert!(b + 2_400_000 <= due - 1_000_000, "b is up in time");
+    }
+
+    /// #5487 (sleep-linux's runs): an alarm the plan would wake before its world is down is refused, and the world
+    /// stays up: `systemctl start` leaves a unit still going down as it is, so that start would be lost.
+    #[test]
+    fn an_alarm_whose_wake_is_near_is_refused_and_the_world_stays_up() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+        let mut alarm = |d: &mut Daemon<&Memory>, world: &str, due: i64| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            d.handle(Msg::Alarm(world.into(), Some(due), tx), 0, &mut w);
+            rx.recv().expect("answered")
+        };
+        // Its next due change 3 s on (a world its alarm started, just after its change): it stays up.
+        assert_eq!(alarm(&mut d, "a", 3_000_000), "no wake-near");
+        assert!(!d.record.alarms.contains_key("a"));
+        assert_eq!(alarm(&mut d, "a", 60_000_000), "ok");
+        // Twenty due together 20 s on, the back first: the front would be woken over 20 s early, so it stays up.
+        let said: Vec<String> = (0..20)
+            .rev()
+            .map(|k| alarm(&mut d, &format!("c{k:02}"), 20_000_000))
+            .collect();
+        assert_eq!(said.first().map(String::as_str), Some("ok"));
+        assert_eq!(said.last().map(String::as_str), Some("no wake-near"));
+        assert!(d.plan().iter().all(|(at, _)| *at >= GOING_DOWN_US));
     }
 
     /// #5487: `awake` is answered `alarm` only for a start the daemon's alarm made; an intent's start, a unit's own

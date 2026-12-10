@@ -73,6 +73,10 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   about 4 GB. Twenty worlds due in one second are woken about 20 s early, in five calls, each up before its due
   change; worlds due at uneven times each take a free place at once. A world woken early waits; it never commits
   early.
+- **Not while going down (#5487):** an alarm the plan would wake within 5 s is refused (`no wake-near`) and the world
+  stays up, asking again later: a world still going down is a unit still up, and `systemctl start` leaves that as it
+  is, so its start would be lost. A crowd's front, and a world whose next due change is seconds after the one it was
+  woken for, stay up rather than sleep for a moment.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
   world's quiet spell, and only once that due change has committed.
