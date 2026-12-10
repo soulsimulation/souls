@@ -1009,12 +1009,11 @@ impl Skill for Route {
                     n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
                 })
             };
-            let held = held
-                && (!self.spot || taken() || {
+            let held =
+                held && (!self.spot || taken() || {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
-                })
-                && (!far || self.crowd >= CROWD_TICKS);
+                }) && (!far || self.crowd >= CROWD_TICKS);
             // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
             // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
             // beside the stand point is not nearer the goal, so the rule above never ends it.
