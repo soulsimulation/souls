@@ -40,6 +40,8 @@ assertion), `shots/` and `start.log`, plus `clip.mp4` (or `clip.webm` without ff
    - expect-api: run.sh is ready with its world `dev`; GET /__sim/healthz ok, auth dev
    - expect-api: POST /__sim/worlds → 201 smoke-hamlet on the new engine (after 202 world.starting while it is placed)
    - expect-api: the Soul is paired and joined, with a body
+   - expect (#7530, opened in a browser context of its own after the world is made and before the Soul is paired):
+     with no input for 10 s the camera stays on Broadcast, read each second from the camera chip's `data-camera`
 2. In a browser context of its own, open the world with `main.css` held back until the page's entry (`main-*.js`) has
    run, so the code is in before the parser reaches `#root`; then let the style through.
    - expect: the entry ran with no `#root`, the page still loading

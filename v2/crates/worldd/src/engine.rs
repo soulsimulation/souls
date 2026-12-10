@@ -606,6 +606,23 @@ pub fn at_its_thing<'a>(entries: &'a Json, kind: &Name) -> Option<&'a str> {
         .then_some(k.as_str())
 }
 
+/// #7496: the slot points (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm) of `entry`, every slot's row as a
+/// creator's place gives them (`replica::kinds::defined::slots_of`, numbered in the entry's order), when the entry
+/// holds a thing in a slot at a point; `None` otherwise, so an entry of seats alone gets none. A body slot's row is
+/// written too: a step-high one is what keeps the ground under the thing open (`sim::ground::scene::under_slots`), and
+/// an own-kind thing's seats are read from its entry, not from these rows (`import_eden::slots_on`).
+pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
+    entry
+        .get("slots")
+        .and_then(Json::obj)?
+        .iter()
+        .any(|(_, s)| {
+            s.get("admits").and_then(Json::str) == Some("thing") && s.get("at_mm").is_some()
+        })
+        .then(|| replica::kinds::defined::slots_of(entry))
+        .flatten()
+}
+
 /// A lift's way, found: none for a straight way, else the poses of one that turns the load, or its refusal.
 pub type Way = R<Option<Vec<turn::Ends>>>;
 
@@ -1368,7 +1385,12 @@ impl Engine {
     /// are resolved by their exact full kind first; boot definitions follow the existing adoption policy. Existing
     /// F_SOLIDS (including explicit empty geometry) always wins. Publish these with their prepared map, before a
     /// body observes a new resting placement, and before the first body intent at startup.
-    pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+    ///
+    /// #7496: so do a thing's slot points (F_SLOTS), where it has none and its entry holds things in slots at a point
+    /// ([`thing_slot_rows`]): a thing seeded before its entry had them (Eden's washing lines) holds what hangs on it
+    /// where its entry says, as one a creator places does (`crate::buildsafe`). Like the solids, they are given at
+    /// start and again at every take, seating and lift (`Clock::parts_out`), to any node in the world still without.
+    pub fn resting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         let structure = sim::structure::Structure::from_entries(&self.entries);
         // The kinds the world's history defines: a start-written definition admits its kind whether or not these
@@ -1378,7 +1400,11 @@ impl Engine {
             .map(|(_, full, _)| full)
             .collect();
         for (id, node) in tree.to_state().nodes {
-            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
+            let (has_solids, has_slots) = (
+                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
+                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
+            );
+            if has_solids && has_slots {
                 continue;
             }
             let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
@@ -1395,29 +1421,40 @@ impl Engine {
                 })
             });
             let Some(entry) = entry else { continue };
-            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
-                .map_err(|detail| refusal("part.geometry", detail))?
-            else {
-                continue;
-            };
+            let mut sets = Vec::new();
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
-            if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
-                || tree
+            if !has_solids
+                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                    .map_err(|detail| refusal("part.geometry", detail))?
+                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
+                && !tree
                     .handle(id)
                     .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
             {
+                sets.push((sim::ground::scene::F_SOLIDS, solids));
+            }
+            if !has_slots
+                && import_eden::entry_name(node.kind.as_str(), &node.fields)
+                    == plain(node.kind.as_str())
+                && let Some(rows) = thing_slot_rows(entry)
+            {
+                sets.push((sim::ground::scene::F_SLOTS, rows));
+            }
+            if sets.is_empty() {
                 continue;
             }
             effects.push(crate::carrier::entry(
                 tree,
                 id,
-                vec![replica::effects::Change::Set {
-                    node: id,
-                    field: sim::ground::scene::F_SOLIDS,
-                    to: solids,
-                    by: None,
-                }],
+                sets.into_iter()
+                    .map(|(field, to)| replica::effects::Change::Set {
+                        node: id,
+                        field,
+                        to,
+                        by: None,
+                    })
+                    .collect(),
                 now,
                 Cause::World,
                 Actor::World,
@@ -2512,7 +2549,7 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
-                    let reach = slots.reach_of(front).min(slots.reach_of(back));
+                    let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
                     let bodies: &Controller = c;
@@ -2579,11 +2616,11 @@ impl Engine {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
                             Some((lies, bodies.build(b)?))
                         },
-                        clear: &|t, a, b| {
+                        clear: &|t, a, b, r| {
                             seated
                                 .get_or_init(|| fixed_seated(t, loads, ground).ok())
                                 .as_ref()
-                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
+                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b, r))
                         },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
@@ -2760,7 +2797,7 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.reach_of(front).min(slots.reach_of(back)),
+                        slots.shared_reach(&[front, back]),
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
@@ -4494,7 +4531,13 @@ impl Engine {
             && s.setting_in()
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            s.due(tr, &self.activities, &mut self.mint, now);
+            // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
+            let radius = |b: Id| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+                    .radius_mm()
+            };
+            s.due(tr, &self.activities, &mut self.mint, now, &radius);
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
@@ -5716,7 +5759,7 @@ impl Engine {
             (f, k),
             ground,
             false,
-            slots.reach_of(front).min(slots.reach_of(back)),
+            slots.shared_reach(&[front, back]),
             crew.as_ref(),
         )?;
         Ok((load, "part:take"))
@@ -7433,6 +7476,19 @@ impl Engine {
         }
     }
 
+    /// Whether `body` takes part in a live activity now (#7427): a member of one, or a holder in the holds one keeps on
+    /// its node ([`holds_on`]), between moves too. A change to its build waits until it has left.
+    pub fn takes_part(&self, live: &Tree, body: Id) -> bool {
+        self.activities
+            .memberships()
+            .any(|(_, _, m)| m.iter().any(|m| m.body == body))
+            || self
+                .activities
+                .ids()
+                .into_iter()
+                .any(|a| holds_on(live, a).is_some_and(|h| h.holds.iter().any(|h| h.body == body)))
+    }
+
     /// Whether `body` is a member of `activity` now.
     fn member(&self, activity: Id, body: Id) -> bool {
         self.activities
@@ -7504,8 +7560,23 @@ impl Engine {
             .filter(|k| k.ground == node && !k.lowering() && !k.lifting())?;
         let (at, turn) = carry.track.last().map(|(_, p, q)| (*p, *q))?;
         let members = self.activities.members(a)?;
-        let feet = stands(c, body).ok()?.1;
-        let to = Vec3::new(goal.x - (feet.x - at.x), at.y, goal.z - (feet.z - at.z));
+        // #7315: each end's place where the walk ends is measured from the carry's own span about the walker's goal, as
+        // its keepers' places are ([`crew_place`]), and the crew's node from those places as the carry holds it
+        // ([`Carry::node_at`], off its carriers' middle after a take, #6152), never from where the walker and the ends
+        // stand now: after a walk that took them beyond, they stand beyond already, and the next walk in would put the
+        // node, and every place and hold judged from it, that much off.
+        let (fe, be) = carry.ends().ok()??;
+        let heading = [fe[0] - be[0], fe[1] - be[1]];
+        if heading == [0, 0] {
+            return None;
+        }
+        let leader = members.iter().position(|m| m.body == body)?;
+        let lead = crew_place(carry, leader, body, 0)?;
+        let place_of = |k: usize, e: &crate::assembly::Carrier| -> Option<Vec3> {
+            let own = crew_place(carry, k, e.body, 0)?;
+            let d = on_plan([own[0] - lead[0], own[1] - lead[1]], heading);
+            Some(Vec3::new(goal.x + d[0], e.feet.y, goal.z + d[1]))
+        };
         let holds = holds_on(live, a)?;
         let carriers = self.reaches_of(live, c, slots, a, &holds);
         let ends = [members.first()?.body, members.get(1)?.body]
@@ -7513,10 +7584,17 @@ impl Engine {
         let [Some(front), Some(back)] = ends else {
             return None;
         };
+        let to = {
+            let n = carry
+                .node_at(place_of(0, &front)?, place_of(1, &back)?)
+                .ok()?
+                .0;
+            Vec3::new(n.x, at.y, n.z)
+        };
         // Each end at its place where the walk ends, and the point `least` or more beyond it (within a step of
         // `least`) whose straight way from where it stands is ground and from which it reaches its hold.
-        let beyond = |e: &crate::assembly::Carrier, least: i64| -> Option<(i64, Vec3)> {
-            let place = Vec3::new(e.feet.x - at.x + to.x, e.feet.y, e.feet.z - at.z + to.z);
+        let beyond = |k: usize, e: &crate::assembly::Carrier, least: i64| -> Option<(i64, Vec3)> {
+            let place = place_of(k, e)?;
             // Its straight way, as a set-in's carrier's is judged (a way bent round a body's room bends the node), over
             // its last [`BEYOND_NEAR`]: what it passes farther back is the walk's own way round.
             let ground = |p: Vec3| {
@@ -7539,7 +7617,7 @@ impl Engine {
             let p = crate::assembly::step_beyond(&moved, (to, turn), place, &far)?;
             Some((apart(place, p), p))
         };
-        let (mut f, mut k) = (beyond(&front, 0)?, beyond(&back, 0)?);
+        let (mut f, mut k) = (beyond(0, &front, 0)?, beyond(1, &back, 0)?);
         if (f.0, k.0) == (0, 0) {
             return None;
         }
@@ -7552,7 +7630,7 @@ impl Engine {
                     .then_some(Vec3::new(own.x, goal.y, own.z));
             }
             let least = f.0.max(k.0);
-            (f, k) = (beyond(&front, least)?, beyond(&back, least)?);
+            (f, k) = (beyond(0, &front, least)?, beyond(1, &back, least)?);
         }
         None
     }
@@ -8002,15 +8080,7 @@ impl Engine {
             // ahead, the back half behind, each side where it stood at the lift or take.
             let members = self.activities.members(*a).unwrap_or(&[]);
             // #7181: both ends stand `out` beyond their places, by the walk's end ([`Led::out`]).
-            let from_middle = |k: usize, body: Id, out: i64| match k {
-                0 => Some([carry.span / 2 + out, 0]),
-                1 => Some([-carry.span / 2 - out, 0]),
-                _ => carry
-                    .sides
-                    .iter()
-                    .find(|(s, _)| *s == body)
-                    .map(|(_, p)| *p),
-            };
+            let from_middle = |k: usize, body: Id, out: i64| crew_place(carry, k, body, out);
             let lead = |out: i64| {
                 members
                     .iter()
@@ -8664,6 +8734,22 @@ fn goal_ends(carry: &Carry, led: &Led, front: Id, now: Ends) -> Option<(Ends, bo
         ([at[0] + v[0], at[1] + v[1]], at)
     };
     Some((ends, leads))
+}
+
+/// Member `k`'s place in carry `carry` (`body`, the `k`th of its members), `[along, across]` from its middle in its
+/// frame, µm: the front (`k` 0) half its span ahead and the back (1) half behind, each `out` beyond ([`Led::out`]), and
+/// each side where it stood at the lift or take; None for a member with no place. The one rule both a crew walk's goal
+/// ([`Engine::crew_walk_goal`]) and its keepers' places ([`Engine::carry_follows`]) measure an end's place by (#7315).
+fn crew_place(carry: &Carry, k: usize, body: Id, out: i64) -> Option<[i64; 2]> {
+    match k {
+        0 => Some([carry.span / 2 + out, 0]),
+        1 => Some([-carry.span / 2 - out, 0]),
+        _ => carry
+            .sides
+            .iter()
+            .find(|(s, _)| *s == body)
+            .map(|(_, p)| *p),
+    }
 }
 
 /// The span between a led carry's ends on its leader's walk, µm: its span at the lift or take, and both ends beyond

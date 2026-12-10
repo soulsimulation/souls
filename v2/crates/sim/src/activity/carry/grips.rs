@@ -3,8 +3,8 @@
 //!
 //! - **The rule** ([`assign`]): the load's two outermost grips along its own long axis are its ends' (as
 //!   [`Load::of`] has them), the back taking the one nearer the carry's back as the load is held in its slot, the front
-//!   the other; each of its grips between them ([`INNER`] at most) goes to the side carrier standing nearest it along
-//!   the load, in join order, each taking the free one nearest it (E202, [`super::pair_sides`], as the lift checks it),
+//!   the other; each of its grips between them ([`INNER`] at most) goes to a side carrier, the sides in order along the
+//!   load with the grips in order along it (E202, #7604, [`super::pair_sides`], as the lift checks it),
 //!   so a side beside a grip holds that grip whichever end the opener took. A load lifted the other way round ([`Load::reversed`]) or taken turned as it
 //!   lay is read as it is held, so its back carrier holds the grip at its back.
 //! - **Kept, not renumbered.** The holds are written on the carry's activity node ([`F_GRIPS`]) and said to its
@@ -473,8 +473,8 @@ pub fn assign(
         })
     };
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
-    // E202 (#5424): each side holds the free grip between the ends it stands nearest along the carry, ties to the lower
-    // number in the load's own order (`super::pair_sides`, as the lift checks it), not the k-th to join the k-th grip.
+    // E202 (#5424, #7604): the sides hold the grips between the ends in order along the carry (`super::pair_sides`, as
+    // the lift checks it), not the k-th to join the k-th grip.
     let along: Vec<i64> = inner.iter().map(|g| x(g.at)).collect::<R<_>>()?;
     let stood: Vec<i64> = sides.iter().map(|(_, p)| p[0]).collect();
     for ((body, place), k) in sides.iter().zip(super::pair_sides(&along, &stood)) {
@@ -832,5 +832,73 @@ mod tests {
         let v = Value::Map(holds.fields(id(8)).unwrap());
         assert_eq!(Holds::read(&v), Some(holds.clone()));
         assert_eq!(holds.of(id(4)).map(|h| h.grip.as_str()), Some("grip_r"));
+    }
+
+    /// #7604: a crew of six whose front and back stand off the load's middle by more than half the pitch between its
+    /// middle grips, its four sides each beside its own grip: every side takes that grip, at the lift's check and in
+    /// who holds which, whichever way the crew stands off and in either join order. On a rack beam (grips 400 mm
+    /// apart, the crew 350 mm off, as in #7580's refused take) and on a timber bundle (1 m apart, 600 mm off), from
+    /// their entries' grips alone. A side that stands out of reach of its grip is refused by name, with its grip.
+    #[test]
+    fn sides_take_their_own_grips_with_the_crew_off_the_middle() {
+        use crate::activity::carry::{Carry, GRIP_REACH};
+        for (kind, off) in [("rack_beam", 350_000), ("timber_bundle", 600_000)] {
+            let e = entry("construction", kind);
+            let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+            assert_eq!(load.most(), 6, "{kind}");
+            let [b, f] = load.places();
+            // Each side beside its own grip ([`Load::side_places`]: the k-th beside the k-th between the ends).
+            let beside: Vec<(Id, [i64; 2])> = load
+                .side_places()
+                .into_iter()
+                .enumerate()
+                .map(|(k, p)| (id(k as u64 + 3), p))
+                .collect();
+            let own: Vec<&str> = g[1..g.len() - 1].iter().map(|g| g.name.as_str()).collect();
+            for shift in [-off, off] {
+                for order in [[0, 1, 2, 3], [3, 1, 0, 2]] {
+                    let sides: Vec<(Id, [i64; 2])> = order.iter().map(|k| beside[*k]).collect();
+                    let (fr, bk) = ([f + shift, 0], [b + shift, 0]);
+                    let check = load.check_sides(
+                        6,
+                        fr,
+                        bk,
+                        [0, 0],
+                        Some([load.half_length, 0]),
+                        &sides,
+                        &g,
+                    );
+                    assert!(check.is_ok(), "{kind} {shift} {order:?}: {check:?}");
+                    let (f3, b3) = (Vec3::new(fr[0], 0, 0), Vec3::new(bk[0], 0, 0));
+                    let places: Vec<(Id, [i64; 2])> = sides
+                        .iter()
+                        .map(|(who, p)| (*who, Carry::place_of(f3, b3, Vec3::new(p[0], 0, p[1]))))
+                        .collect();
+                    let h = assign(&g, &load, load.held().unwrap(), id(1), id(2), &places).unwrap();
+                    let want: Vec<&str> = order.iter().map(|k| own[*k]).collect();
+                    assert_eq!(names(&h)[2..], want[..], "{kind} {shift} {order:?}");
+                }
+            }
+            // Out of reach of its grip, a side is refused by name, with the grip it holds.
+            let mut far = beside.clone();
+            far[3].1[1] += far[3].1[1].signum() * GRIP_REACH;
+            let r = load
+                .check_sides(
+                    6,
+                    [f - off, 0],
+                    [b - off, 0],
+                    [0, 0],
+                    Some([load.half_length, 0]),
+                    &far,
+                    &g,
+                )
+                .unwrap_err();
+            assert_eq!(r.name, "carry-grip-out-of-reach", "{kind}");
+            assert!(
+                r.detail.contains(&replica::world_model::show(id(6))) && r.detail.contains(own[3]),
+                "{kind}: {}",
+                r.detail
+            );
+        }
     }
 }

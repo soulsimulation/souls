@@ -95,6 +95,16 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
+   #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only
+   fail. The move names it, checks the fence again just before each world's deploy, does not upgrade its gateway or ask
+   it here, and `news` does not wait for it.
+   A world that does not serve before the move (#7527: its socket, asked as the canary watch asks it, does not answer
+   within 10 s) is dead on any build: 0.164's move deployed one, and the old build did not serve it either. It is left
+   as it is, never deployed, its gateway not upgraded or asked here, named in the move's output, the step summary (a
+   warning) and `news`' output as `left as it is: not serving before the move`, and `news` announces the release
+   without it. A world that served before the move and fails after it still stops the release. A dead canary refuses
+   the move (`release.canary-not-serving`); name another.
    **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or

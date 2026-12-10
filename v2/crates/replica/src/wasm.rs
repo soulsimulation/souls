@@ -1349,7 +1349,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     .ok_or_else(|| ("edit.node-missing", format!("{} is not here", id_text(id)))),
             }
         };
-        let admits = |parent: &str, child: &str, slot: Option<u64>| -> Result<(), Why> {
+        let admits = |(parent, at): (&str, Ref),
+                      (child, of): (&str, Ref),
+                      slot: Option<u64>|
+         -> Result<(), Why> {
             let Some(kinds) = &kinds else { return Ok(()) };
             let (Some(pk), Some(ck)) = (kinds.get(parent), kinds.get(child)) else {
                 let d = format!("{} or {}", plain(parent), plain(child));
@@ -1363,9 +1366,11 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 return Ok(());
             }
             let d = format!(
-                "{} does not admit {} (slot {slot:?})",
+                "{} ({}) does not admit {} ({}) (slot {slot:?})",
                 plain(parent),
-                plain(child)
+                ref_text(at),
+                plain(child),
+                ref_text(of)
             );
             Err(("edit.child-not-admitted", d))
         };
@@ -1423,14 +1428,14 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         return Err(("", d.full));
                     }
                     let (pk, _) = named(*parent)?;
-                    admits(&pk, kind.as_str(), at.slot)
+                    admits((&pk, *parent), (kind.as_str(), Ref::New(*name)), at.slot)
                 }
                 Op::Move { node, at } => {
                     let (k, parent) = named(*node)?;
                     let parent =
                         parent.ok_or(("edit.root", "the zone's root does not move".to_owned()))?;
                     let (pk, _) = named(parent)?;
-                    admits(&pk, &k, at.slot)
+                    admits((&pk, parent), (&k, *node), at.slot)
                 }
                 Op::Set { node, field, to } => {
                     if *field == crate::edit::DOOR_GEOMETRY {

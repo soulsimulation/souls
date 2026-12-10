@@ -5,7 +5,12 @@
     "drawing-layout.cpu.mjs",
     "eat-pose.cpu.mjs",
     "eden-expansion-slices.cpu.mjs",
+    "humanoid-garments.cpu.mjs",
+    "humanoid-hair-long.cpu.mjs",
+    "humanoid-hair-tone.cpu.mjs",
+    "humanoid-hair.cpu.mjs",
     "humanoid-kit.cpu.mjs",
+    "humanoid-portrait-pose.cpu.mjs",
     "shore-bank-backdrop.cpu.mjs",
     "world-eden-interiors.cpu.mjs",
     "world-eden-realism.cpu.mjs",
@@ -20,6 +25,7 @@
     "boot-failure.browser.mjs",
     "dialogue-dock.browser.mjs",
     "public-soul-record.browser.mjs",
+    "top-bar-still.browser.mjs",
     "world-navigation.browser.mjs"
   ],
   "unrun": {}

@@ -544,14 +544,21 @@ pub(crate) fn actor_of_key(key: &Value) -> Option<Actor> {
 }
 
 /// What the view tier's hub needs to keep a hiding place's contents to their audience in its streams (#3915): which
-/// nodes are closed containers and which things are in one, from the world as built and then the log.
+/// nodes are closed containers, and each node's parent, from the world as built and then the log. A node is in a
+/// closed container when one is above it, at any depth (#7471): a thing a hidden Soul holds, a bag's contents put in a
+/// stump. What leaves one, with everything under it, is seen as usual again. The same rule as the sync copy's and the
+/// public state's ([`Closed::hidden`]).
 #[derive(Default)]
 pub struct Inside {
     kinds: BTreeSet<String>,
     containers: BTreeSet<Id>,
-    inside: BTreeSet<Id>,
-    /// Transfers into a closed container, and the node each moves: their arrivals are kept to the same readers.
-    transfers: BTreeMap<Id, Id>,
+    /// Each node's parent, and each parent's children (for a removal's subtree), as the log has them: the frame of a
+    /// create's pose, and of a transfer's leave (a reparent keeps its parent).
+    parent: BTreeMap<Id, Id>,
+    children: BTreeMap<Id, BTreeSet<Id>>,
+    /// Each transfer in flight, the node it moves and the parent it left: its arrival is kept to the same readers when
+    /// it lands in a closed container, a returned one goes back where it was, and a settled one is gone from here.
+    transfers: BTreeMap<Id, (Id, Option<Id>)>,
 }
 
 impl Inside {
@@ -562,27 +569,83 @@ impl Inside {
         }
     }
 
-    fn holds(&self, node: Id) -> bool {
-        self.containers.contains(&node) || self.inside.contains(&node)
+    /// How many nodes are between `node` (counted) and the closed container above it; `None` when none is.
+    fn depth(&self, node: Id) -> Option<usize> {
+        let mut at = node;
+        // A parent chain is the tree's, so it ends; the bound only guards against a log that loops.
+        for n in 1..=4096 {
+            let p = *self.parent.get(&at)?;
+            if self.containers.contains(&p) {
+                return Some(n);
+            }
+            at = p;
+        }
+        None
     }
 
-    /// The closed containers of a world as built, and everything under them.
+    /// Adds `node` and each node above it below the closed container that holds it, nearest first, to `about`;
+    /// whether a closed container is above it. Nothing is gathered for a node in the open.
+    fn under(&self, node: Id, about: &mut Vec<Id>) -> bool {
+        let Some(n) = self.depth(node) else {
+            return false;
+        };
+        let mut at = node;
+        about.push(at);
+        for _ in 1..n {
+            at = self.parent[&at];
+            about.push(at);
+        }
+        true
+    }
+
+    fn set_parent(&mut self, node: Id, parent: Option<Id>) {
+        if let Some(old) = self.parent.remove(&node)
+            && let Some(c) = self.children.get_mut(&old)
+        {
+            c.remove(&node);
+            if c.is_empty() {
+                self.children.remove(&old);
+            }
+        }
+        if let Some(p) = parent {
+            self.parent.insert(node, p);
+            self.children.entry(p).or_default().insert(node);
+        }
+    }
+
+    /// Lets go of `node` and everything under it.
+    fn forget(&mut self, node: Id) {
+        let mut todo = vec![node];
+        while let Some(n) = todo.pop() {
+            todo.extend(self.children.remove(&n).into_iter().flatten());
+            if let Some(p) = self.parent.remove(&n)
+                && let Some(c) = self.children.get_mut(&p)
+            {
+                c.remove(&n);
+                if c.is_empty() {
+                    self.children.remove(&p);
+                }
+            }
+            self.containers.remove(&n);
+        }
+    }
+
+    /// The closed containers of a world as built, and every node's parent.
     pub fn seed(&mut self, tree: &Tree) {
         if self.kinds.is_empty() {
             return;
         }
-        let mut todo = vec![(tree.root(), false)];
-        while let Some((h, under)) = todo.pop() {
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
             let Some(n) = tree.node(h) else { continue };
-            if under {
-                self.inside.insert(n.id());
-            }
-            let container = self.kinds.contains(plain(n.kind().as_str()));
-            if container {
+            if self.kinds.contains(plain(n.kind().as_str())) {
                 self.containers.insert(n.id());
             }
             for &c in tree.children(h).unwrap_or_default() {
-                todo.push((c, under || container));
+                if let Some(child) = tree.node(c) {
+                    self.set_parent(child.id(), Some(n.id()));
+                }
+                todo.push(c);
             }
         }
     }
@@ -593,9 +656,10 @@ impl Inside {
         self.apply_about(e).is_some()
     }
 
-    /// [`Inside::apply`], naming the nodes in a closed container the entry moves or touches (`None`: none). A body
-    /// among them is its own Soul's to be told of as well as the actor's (#7375): the world's hand-off of a Soul's body
-    /// into a closed thing's place is the world's entry, not the Soul's.
+    /// [`Inside::apply`], naming the nodes in a closed container the entry moves or touches, each with the nodes above
+    /// it below the container (`None`: none). A body among them is its own Soul's to be told of as well as the actor's
+    /// (#7375): the world's hand-off of a Soul's body into a closed thing's place is the world's entry, not the Soul's,
+    /// and a thing it holds there is kept to the same readers as the body (#7471).
     pub fn apply_about(&mut self, e: &replica::effects::Effect) -> Option<Vec<Id>> {
         if self.kinds.is_empty() {
             return None;
@@ -605,38 +669,7 @@ impl Inside {
         match &e.body {
             Body::Changes(cs) => {
                 for c in cs {
-                    match &c.change {
-                        Change::Create {
-                            node, kind, pose, ..
-                        } => {
-                            if self.kinds.contains(plain(kind.as_str())) {
-                                self.containers.insert(*node);
-                            }
-                            if self.holds(pose.frame.node) {
-                                self.inside.insert(*node);
-                                about.push(*node);
-                                hit = true;
-                            }
-                        }
-                        Change::Remove { node } => {
-                            if self.inside.remove(node) {
-                                about.push(*node);
-                                hit = true;
-                            }
-                            self.containers.remove(node);
-                        }
-                        Change::Reparent { node, .. } | Change::Set { node, .. }
-                            if self.inside.contains(node) =>
-                        {
-                            about.push(*node);
-                            hit = true;
-                        }
-                        Change::Motion(m) if self.inside.contains(&m.node) => {
-                            about.push(m.node);
-                            hit = true;
-                        }
-                        _ => {}
-                    }
+                    hit |= self.change(&c.change, &mut about);
                 }
             }
             Body::Transfer(TransferRec::Leave {
@@ -645,29 +678,62 @@ impl Inside {
                 pose,
                 ..
             }) => {
-                if self.holds(pose.frame.node) {
-                    self.inside.insert(*node);
-                    self.transfers.insert(*transfer, *node);
-                    about.push(*node);
-                    hit = true;
-                } else {
-                    // Taken out: from here on it is seen as usual.
-                    self.inside.remove(node);
+                // Into a closed container: kept to the same readers. Taken out, with what it holds: from here on it is
+                // seen as usual, unless it comes back (a return).
+                let from = self.parent.get(node).copied();
+                self.set_parent(*node, Some(pose.frame.node));
+                self.transfers.insert(*transfer, (*node, from));
+                hit |= self.under(*node, &mut about);
+            }
+            Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
+                // From this log's leave, or from another zone with its subtree as creates (root first).
+                if let Some((node, _)) = self.transfers.remove(transfer) {
+                    hit |= self.under(node, &mut about);
+                }
+                for c in carried {
+                    hit |= self.change(&c.change, &mut about);
                 }
             }
-            Body::Transfer(
-                TransferRec::Arrive { transfer, .. }
-                | TransferRec::Settle { transfer }
-                | TransferRec::Return { transfer, .. },
-            ) => {
-                if let Some(node) = self.transfers.remove(transfer) {
-                    about.push(node);
-                    hit = true;
+            Body::Transfer(TransferRec::Settle { transfer }) => {
+                // The other zone has it: the subtree is gone from here.
+                if let Some((node, _)) = self.transfers.remove(transfer) {
+                    hit |= self.under(node, &mut about);
+                    self.forget(node);
+                }
+            }
+            Body::Transfer(TransferRec::Return { transfer, .. }) => {
+                // The arrive was refused: the subtree is back where it was, in a closed container if it left one.
+                if let Some((node, from)) = self.transfers.remove(transfer) {
+                    self.set_parent(node, from);
+                    hit |= self.under(node, &mut about);
                 }
             }
             _ => {}
         }
         hit.then_some(about)
+    }
+
+    /// Follows one change: whether it touches a node in a closed container, whose chain it adds to `about`.
+    fn change(&mut self, c: &Change, about: &mut Vec<Id>) -> bool {
+        match c {
+            Change::Create {
+                node, kind, pose, ..
+            } => {
+                if self.kinds.contains(plain(kind.as_str())) {
+                    self.containers.insert(*node);
+                }
+                self.set_parent(*node, Some(pose.frame.node));
+                self.under(*node, about)
+            }
+            Change::Remove { node } => {
+                let hit = self.under(*node, about);
+                self.forget(*node);
+                hit
+            }
+            Change::Reparent { node, .. } | Change::Set { node, .. } => self.under(*node, about),
+            Change::Motion(m) => self.under(m.node, about),
+            _ => false,
+        }
     }
 }
 
@@ -893,5 +959,73 @@ mod tests {
             None,
             "nothing hidden touched"
         );
+    }
+
+    #[test]
+    /// #7471: a subtree that arrives from another zone into a closed container (its creates carried) is hidden at any
+    /// depth; one that leaves for another zone and settles there is let go of, with everything under it.
+    fn an_arrival_from_another_zone_is_hidden_and_a_settled_one_let_go() {
+        let id = |n| Id::new(Scope([0x71; 16]), n).unwrap();
+        let (room, crate_, bag, ring) = (id(1), id(2), id(3), id(4));
+        let entry_json = replica::rules::json::parse(
+            r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+        )
+        .unwrap();
+        let mut inside = Inside::new(&Closed::of(&[("souls:crate".to_owned(), entry_json)]));
+        let create = |node: Id, kind: &str, parent: Id| ChangeRec {
+            change: Change::Create {
+                node,
+                kind: Name::new(kind).unwrap(),
+                pose: pose(parent, None),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        };
+        assert_eq!(
+            inside.apply_about(&changes(room, vec![create(crate_, BOX, room).change])),
+            None
+        );
+        let arrive = entry(
+            crate_,
+            Body::Transfer(TransferRec::Arrive {
+                transfer: id(9),
+                carried: vec![create(bag, THING, crate_), create(ring, THING, bag)],
+            }),
+        );
+        assert_eq!(inside.apply_about(&arrive), Some(vec![bag, ring, bag]));
+        let set = |node| {
+            changes(
+                node,
+                vec![Change::Set {
+                    node,
+                    field: 40,
+                    to: Value::Uint(1),
+                    by: None,
+                }],
+            )
+        };
+        assert_eq!(inside.apply_about(&set(ring)), Some(vec![ring, bag]));
+        // The bag leaves for another zone and settles there: nothing of it is kept.
+        let h = header();
+        let leave = entry(
+            bag,
+            Body::Transfer(TransferRec::Leave {
+                transfer: id(10),
+                node: bag,
+                lineage: h.lineage,
+                zone: id(50),
+                pose: pose(id(51), None),
+            }),
+        );
+        assert_eq!(inside.apply_about(&leave), None, "taken out: seen as usual");
+        let settle = entry(
+            bag,
+            Body::Transfer(TransferRec::Settle { transfer: id(10) }),
+        );
+        assert_eq!(inside.apply_about(&settle), None);
+        assert!(!inside.parent.contains_key(&bag) && !inside.parent.contains_key(&ring));
+        assert!(!inside.children.contains_key(&bag) && !inside.children.contains_key(&id(51)));
+        assert!(inside.transfers.is_empty());
     }
 }

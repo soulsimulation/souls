@@ -5,6 +5,75 @@ second (N) one world carried, the viewers (Q) it served, each limit's measured v
 Why and how to measure is in [scaling](scaling.md). These are measurements of one build on one machine. They are not
 promises.
 
+## Main `679121d8f`, 9 Dec 2026: the agent ladder on the current build (#6528), two repeats, not quiet
+
+**Build:** main `679121d8f` (after the allocator, #6166, and the join machinery), release build, Eden's facts exported
+with Eden's map; the bench at `abbad672b` (#7459: `rung.sh`'s `RELAY=1` and the driver's entries under a world's
+path). **Machine:** the shared build machine (Threadripper 3960X, 24 cores, 48 threads, 125 GB). **Placement:** the
+world (worldd, gatewayd, the viewers' origin, and the relay in its rung) on threads 8–15, the driver on 16–19, 100
+stream readers (`VIEWERS=100`) on 20–23; the world's folder on the machine's shared data disk. **Load:** `ladder.sh`'s
+rung at 100, 300 and 500 agents, `every4`, even and uneven, 600 s a rung, a fresh world each, two repeats, and the
+300-agent rung through the agents' relay in each repeat. Fake minds.
+
+**Not quiet.** Other lanes' builds and test batteries ran through both repeats: the load average was 4.6 to 48 before
+the first repeat's rungs and 15 to 111 during the second's (median of each rung 15 to 71), and the world's threads were
+not alone on their cores or its disk. The timings measure that machine, not the engine; the bars are scored as posted.
+Two more rungs put the world's folder in memory (`WORLD_ROOT=/dev/shm`) to take the disk out.
+
+| Rung (agents, arm) | load before (during, median / most) | intents/s | receipt p50 / p95 ms | viewer delay p50 / p95 ms | readers' latency p50 / p95 ms | ticks on time | longest tick ms | planner / clock cores | held MB, min 2 → 10 (median of the minute) | in use MB, min 2 → 10 | stuck (all dances) | log sync p99 ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **Repeat 1** | | | | | | | | | | | | |
+| 100 even | 4.6 | 24.9 | 37 / 100 | 516 / 742 | 170 / 280 | 99.72 % | 232 | 0.05 / 0.07 | 452 → 503 (**+11.3 %**) | 377 → 414 | 0 | 49 |
+| 100 uneven | 6.1 | 25.0 | 95 / **1147** | 548 / **2182** | 270 / 1740 | 99.95 % | 367 | <0.05 / 0.06 | 493 → 511 (+3.7 %) | 390 → 407 | 1 | 1835 |
+| 300 even | 47.8 | 74.8 | 62 / **1589** | 509 / **2943** | 260 / 2470 | 99.74 % | 705 | 0.29 / 0.17 | 624 → 1000 (**+60.3 %**) | 524 → 886 | 0 | 3146 |
+| 300 even, through the relay | 7.4 | 74.8 | 60 / **3912** | 574 / **14916** | 240 / 2390 | 99.87 % | 358 | 0.25 / 0.17 | 562 → 596 (+6.0 %) | 464 → 462 | 0 | 8389 |
+| 300 uneven | 33.0 | 74.9 | **250** / **2590** | 733 / **18247** | 450 / 18330 | 99.57 % | 577 | 0.25 / 0.14 | 477 → 661 (**+38.6 %**) | 397 → 563 | 1 | 3670 |
+| 500 even | 14.9 | 125.0 | **881** / **2297** | 1686 / **9572** | 1400 / 9550 | 99.58 % | 925 | 0.39 / 0.28 | 751 → 897 (**+19.4 %**) | 637 → 782 | 0 | 3146 |
+| 500 uneven | 32.0 | 124.7 | 52 / **510** | 541 / 1203 | 220 / 380 | 99.35 % | 736 | 0.44 / 0.26 | 610 → 602 (−1.3 %) | 519 → 476 | 3 | 8389 |
+| **Repeat 2** | | | | | | | | | | | | |
+| 100 even | 1.6 (71 / 111) | 24.9 | **765** / **2047** | 2419 / **46543** | 2310 / 46760 | 99.86 % | 169 | 0.04 / 0.06 | 477 → 615 (**+28.9 %**) | 404 → 542 | 0 | 3146 |
+| 100 uneven | 21.4 (21 / 63) | 25.0 | 85 / **1457** | 518 / **3004** | 240 / 2530 | 99.95 % | 221 | 0.03 / 0.06 | 470 → 487 (+3.6 %) | 392 → 403 | 1 | 2621 |
+| 300 even | 22.5 (16 / 32) | 74.8 | 48 / **656** | 432 / 1282 | 210 / 890 | 99.85 % | 305 | 0.26 / 0.17 | 622 → 991 (**+59.3 %**) | 528 → 877 | 0 | 1311 |
+| 300 even, through the relay | 45.0 (34 / 87) | 74.8 | **1350** / **2967** | 4273 / **13928** | 4010 / 13760 | 99.75 % | 374 | 0.26 / 0.17 | 593 → 736 (**+24.1 %**) | 506 → 644 | 0 | 3670 |
+| 300 uneven | 25.7 (15 / 24) | 74.9 | 55 / **1458** | 468 / **2922** | 230 / 2560 | 99.71 % | 545 | 0.26 / 0.15 | 481 → 631 (**+31.2 %**) | 391 → 514 | 1 | 2621 |
+| 500 even | 18.2 (31 / 80) | 125.0 | **430** / **3157** | 1001 / **15662** | 520 / 15230 | **98.60 %** | 918 | 0.40 / 0.31 | 778 → 1022 (**+31.4 %**) | 664 → 891 | 0 | 7340 |
+| 500 uneven | 47.3 (30 / 58) | 124.7 | **653** / **1894** | 1305 / **3630** | 920 / 3680 | 99.04 % | 767 | 0.41 / 0.24 | 560 → 593 (+5.9 %) | 463 → 462 | 3 | 2621 |
+| **The world's folder in memory** | | | | | | | | | | | | |
+| 300 even | 13.3 (13 / 43) | 74.8 | 42 / 127 | 496 / 778 | 190 / 300 | 99.25 % | 748 | 0.27 / 0.19 | 621 → 825 (**+32.9 %**) | 520 → 729 | 0 | 2 |
+| 300 uneven | 11.4 (13 / 23) | 74.9 | 40 / 114 | 513 / 740 | 180 / 300 | 99.68 % | 715 | 0.25 / 0.15 | 477 → 653 (**+36.9 %**) | 391 → 560 | 1 | 2 |
+
+Receipt is send → accepted (the durable answer); viewer delay is send → first visible move on the public stream, as in
+the runs below; readers' latency is the 100 readers' own. Bold misses a bar. Every act intended was sent (100 %), no
+socket closed, no reader dropped. Memory is the world's `health.json` (`memory.held_bytes`, `memory.in_use_bytes`),
+the median of the samples in minutes 2 and 10 of the load window (held memory swings 10 % within 5 s under this
+load); the first repeat's memory is read the same way here, which moves its 100 even from +9.7 to +11.3 %. Longest
+tick is each fresh world's own (`health.final.json`).
+
+**What held.** The clock: ticks on time 98.60–99.95 % (one miss, 500 even in the second repeat, at a load of up to 80),
+with no thread near a core (the world at most 1.0 of a core in all, the planner at most 0.44, the clock 0.31). Every act
+was taken and answered; 500 agents run. The agents' relay: 300 sockets for ten minutes at 0.013–0.014 of a core and
+75–78 MB in both repeats; its rungs' receipt (p50 60 against 62 ms direct in the first, 1,350 in the second at a load
+of 45) follows the disk and the load, so the hop's own cost is below this machine's noise.
+
+**Gave way first, on this machine: the world's log sync on the shared disk.** Its p99 was 49 ms in the one rung with
+the load under 5, and 1.3 to 8.4 s in every other rung on the disk. The receipt waits on it and the stream writer falls
+behind it (up to 90 s), and the receipt and viewer-delay misses follow it rung by rung, not the agent count. With the
+world's folder in memory, at the same load and placement, 300 agents meet every timing bar in both arms: receipt p50
+42 and 40 ms, p95 127 and 114 ms; viewer delay p95 778 and 740 ms; readers' p95 300 ms; log sync p99 2 ms.
+
+**Memory grows at 300, with or without the disk.** Held memory rose 24 to 60 % from minute 2 to minute 10 in every
+300-agent rung but the first relay rung (+6 %), the folder in memory included (+33 and +37 %), so it is not memory held while the log waits. At 300
+even, both repeats follow one curve minute by minute (held 512, 624, 595, 558, 544, 549, 611, 729, 867, 1000, 1109 MB
+in the first; 509, 622, 596, 561, 544, 557, 620, 728, 869, 991, 1090 in the second): the load's own content, not the
+machine. Ten minutes cannot say whether it levels off. 500 even (+19, +31 %) and 100 even (+11, +29 %) miss too.
+
+**Stuck.** Every Soul counted stuck (1 and 3 on the uneven arms) was dancing: the body kind's `dance` lasts up to
+3,600 s in place, and the driver's rule counts an act unanswered for 60 s with its Soul still as stuck. No Soul was
+stuck. The rule's fault is #7479.
+
+**Not measured here:** a quiet machine. The timing bars on a disk of the world's own (the in-memory rungs stand in for
+one); 100 and 500 agents with the folder in memory.
+
 ## Worlds per machine, 0.15x on production (#6526)
 
 **Status:** the reading is not taken yet. The look (`v2/tools/ops/watch/look.mjs`) carries each world's numbers from

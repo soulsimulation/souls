@@ -1,0 +1,95 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:ladder (#7454): climb its line of holds, its steps, to sit on its top.",
+  "cases": [
+    {
+      "name": "ladder_climb_then_another",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:ladder"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "climb",
+            "args": {}
+          },
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "t1",
+                  "slot": "top"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:climbed_up",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "climb",
+            "args": {
+              "place": "top"
+            }
+          },
+          "receipt": "rc2",
+          "expect": {
+            "verdict": "no",
+            "reason": "slot_taken",
+            "need": 0,
+            "fix": null
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:ladder",
+          "slots": {
+            "top": [
+              "b1"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -21,6 +21,10 @@
 //             covers it, one page per variant opens live with Follow on the subject, as a viewer goes back on the
 //             time panel's bar to just before the scene, plays it at x1, and is cut on the same ticks. scene.json `past` has the range and how far
 //             apart in time and space the subject's places are in the history the page plays (`samples`).
+// --hand      (#5389) the viewer's hand at fixed times on the scene's clock, on every variant's page at once:
+//             `<s>:drag:<dx>,<dy>;<s>:wheel:<dy>` (reel.mjs `parseHand`), e.g. `8:drag:-160,0;20:wheel:600`.
+// --viewport  `desktop` (1280x720) or `phone`, in place of the scene's shape.
+// --fps       the cut's frames a second (default 25); e.g. 60 keeps every frame a page drew at 60.
 // --software  record with SwiftShader instead of the machine's GPU.
 // --gpu       the GPU Chromium draws with: on macOS the ANGLE backend (`metal`, `gl`), on Linux an EGL device's render
 //             node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, `vulkan`). The take names the renderer the
@@ -56,7 +60,7 @@ import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
 import { pairCreator } from '../playtest/rack-bay/rack-bay.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
-import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseHand, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
@@ -159,8 +163,8 @@ async function setupStep(step, ctx, poll = true) {
 
 /** Opens one take per variant (take.mjs); `takesReady` waits until every one is capturing. `$a` to `$f` in a variant's
  *  query are that seat's Soul id (#6508: `mine=mine=$d`). */
-function openTakes({ scene, variants, page, follow, dir, software, gpu, souls = {}, seek = null }) {
-  const viewport = scene.shape === 'portrait' ? 'phone' : 'desktop', hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
+function openTakes({ scene, variants, page, follow, dir, software, gpu, souls = {}, seek = null, shape = null }) {
+  const viewport = shape ?? (scene.shape === 'portrait' ? 'phone' : 'desktop'), hour = loadCatalogue().conventions.light[scene.light] ?? '13:00';
   return variants.map((v) => {
     const query = v.query.replace(/\$([a-f])\b/g, (m, k) => { if (!souls[k]) throw new StageError(`variant ${v.name}: no seat ${k}`); return souls[k]; });
     const url = variantUrl(page, { query: [query, `hour=${hour}`, 'camera-log=1'].filter(Boolean).join('&') }, follow);
@@ -243,7 +247,7 @@ export async function stopWorld(world) {
 }
 
 /** Stages and films one scene on a running world. → its record (also written to <dir>/scene.json) */
-export async function runScene(scene, { cat, world, variants, out, labels, software = false, gpu = null, past = false, say = (s) => console.error(s) }) {
+export async function runScene(scene, { cat, world, variants, out, labels, software = false, gpu = null, past = false, hand = [], viewport = null, fps = 25, say = (s) => console.error(s) }) {
   const dir = resolve(out, scene.id), t0 = Date.now();
   for (const d of ['aligned']) rmSync(join(dir, d), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -307,7 +311,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     // the pages open (a minute or more on a busy machine) while the setup places the Souls
     const follow = scene.camera?.mode === 'follow' ? seats[scene.camera.subject].soul : null;
     const souls = Object.fromEntries(scene.souls.map((id) => [id, seats[id].soul]));
-    takes = openTakes({ scene, variants: past ? [] : variants, page: world.old.page, follow, dir, software, gpu, souls });
+    takes = openTakes({ scene, variants: past ? [] : variants, page: world.old.page, follow, dir, software, gpu, souls, shape: viewport });
     const opened = takesReady(takes, log).then(() => Date.now());
     opened.catch(() => {});
     for (const step of before) await setupStep(step, sctx);
@@ -333,6 +337,8 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     log(`staged; ${scene.length_s} s on the clock`);
     const endMs = startMs + scene.length_s * 1000;
     const playing = playSteps(scene, ctx, { startMs, endMs });
+    // (#5389: the viewer's hand, on every page at once, at its time on the scene's clock)
+    const hands = (async () => { for (const h of hand) { await sleep(Math.max(0, startMs + h.at * 1000 - Date.now())); if (Date.now() >= endMs) return; ctx.log({ hand: h, at: +((Date.now() - startMs) / 1000).toFixed(2) }); await Promise.all(takes.map((t) => t.hand(h).catch((e) => ctx.log({ hand: h, error: String(e.message ?? e) })))); } })();
     const startTick = takes[0] ? await takes[0].tick() : null;
     await sleep(Math.max(0, endMs - Date.now()));
     for (const id of scene.souls) ctx.log({ who: id, words: ['stop'], answer: await seats[id].cli('stop') });
@@ -342,7 +348,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     while (endTick !== null && Date.now() - w0 < scene.length_s * 1000 && (await Promise.all(takes.map((t) => t.tick()))).some((k) => k === null || k < endTick)) await sleep(500);
     record.timings.catchUpS = +((Date.now() - w0) / 1000).toFixed(1);
     record.timings.closeS = await endTakes(takes, startMs);
-    await Promise.race([playing, sleep(5000)]);
+    await Promise.race([Promise.all([playing, hands]), sleep(5000)]);
     if (past) {
       // #5365: the same range again, from the world's history: each page lands on a moment link and plays it at x1
       const fromUs = startMs * 1000, toUs = endMs * 1000, p0 = Date.now();
@@ -375,7 +381,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
     save();
   }
   const c0 = Date.now();
-  if (record.staged) cut(scene, record, takes, dir, labels, log);
+  if (record.staged) cut(scene, record, takes, dir, labels, log, fps);
   record.timings.cutS = +((Date.now() - c0) / 1000).toFixed(1);
   if (record.staged && scene.camera.mode === 'broadcast') yardstick(scene, record, takes, dir, log);
   record.timings.totalS = +((Date.now() - t0) / 1000).toFixed(1);
@@ -397,7 +403,7 @@ function yardstick(scene, record, takes, dir, log) {
 
 /** Picks every take's frames by the world tick each showed (its camera log) and joins the takes left to right with
  *  their labels. The single-offset cut on the page's tick attribute (`alignTakes`) is kept beside it for comparison. */
-function cut(scene, record, takes, dir, labels, log) {
+function cut(scene, record, takes, dir, labels, log, fps = 25) {
   try {
     const got = takes.map((t) => {
       if (!t.meta?.frames.length) throw Error(`the ${t.variant.name} take captured no frames${t.error ? ` (${t.error.slice(0, 200)})` : ''}`);
@@ -415,7 +421,7 @@ function cut(scene, record, takes, dir, labels, log) {
     record.takes = got.map(({ name, url, size, gl, software, gpu, faults: f, frames, rows, dropped, ticks }) => ({ name, url, size, gl, software, gpu, faults: faults(f), frames: frames.length, logRows: rows.length, dropped, tickRows: ticks.length, fps: drawnFps(rows, during) }));
     record.lowFps = record.takes.filter((t) => !(t.fps.medianFps >= LOW_FPS)).map((t) => t.name);
     log(`drawn: ${record.takes.map((t) => `${t.name} ${t.fps.medianFps} fps median, ${t.fps.p5Fps} 5th percentile, ${t.gl}`).join('; ')}${record.lowFps.length ? ` — UNDER ${LOW_FPS} FPS: ${record.lowFps.join(', ')}` : ''}`);
-    const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s });
+    const a = alignFrames(got, { startEpochMs: record.startMs, lengthS: scene.length_s, fps });
     record.align = { startTick: a.startTick, lengthS: a.lengthS, residual: a.residual, residualOneOffset: a.residualOneOffset, behindWorld: a.behindWorld, takes: a.takes.map(({ pick: _p, ...t }) => t) };
     try { record.align.oneOffset = alignTakes(got, { startEpochMs: record.startMs, lengthS: scene.length_s }).drift; } catch { /* comparison only */ }
     if (a.residual && a.residual.maxS > DRIFT_LIMIT_S) { record.driftOverLimit = true; log(`residual ${a.residual.maxS} s is over ${DRIFT_LIMIT_S} s (longest stall ${Math.max(...a.takes.map((t) => t.stallS))} s)`); }
@@ -425,8 +431,8 @@ function cut(scene, record, takes, dir, labels, log) {
     const describe = (file, names) => sidecar(file, reelClipFields(scene, { startMs: record.startMs, startTick: a.startTick }, names.map(variantOf)), { warn: log });
     const cuts = a.takes.map((t) => {
       const list = join(dir, `${t.name}.frames`, 'aligned.ffconcat'), f = join(dir, 'aligned', `${t.name}.mp4`);
-      writeFileSync(list, pickList(t.pick));
-      ffmpeg(pickArgs(list, f));
+      writeFileSync(list, pickList(t.pick, fps));
+      ffmpeg(pickArgs(list, f, fps));
       describe(f, [t.name]);
       return f;
     });
@@ -444,7 +450,7 @@ function parse(argv) {
     const k = argv[i];
     if (k === '--software') o.software = true;
     else if (k === '--past') o.past = true;
-    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part', '--gpu'].includes(k)) o[k.slice(2)] = argv[++i];
+    else if (['--scene', '--set', '--variants', '--out', '--port', '--jobs', '--part', '--gpu', '--hand', '--viewport', '--fps'].includes(k)) o[k.slice(2)] = argv[++i];
     else throw Error(`unknown argument ${k}`);
   }
   return o;
@@ -484,7 +490,7 @@ if (isMain(import.meta.url)) {
       for (let next; (next = queue.shift());) {
         const [i, [name, list]] = next;
         mkdirSync(join(out, '_worlds', name), { recursive: true });
-        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : []), ...(o.past ? ['--past'] : []), ...(o.gpu ? ['--gpu', o.gpu] : [])],
+        const child = spawn(process.execPath, [process.argv[1], '--scene', list.map((s) => s.id).join(','), '--variants', o.variants ?? 'old,new', '--out', out, '--port', String(port + 20 * slot), '--part', name, ...(o.software ? ['--software'] : []), ...(o.past ? ['--past'] : []), ...(o.gpu ? ['--gpu', o.gpu] : []), ...(o.hand ? ['--hand', o.hand] : []), ...(o.viewport ? ['--viewport', o.viewport] : []), ...(o.fps ? ['--fps', o.fps] : [])],
           { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, V2_BIN: bin } });
         const end = async () => { child.kill('SIGTERM'); };
         running.add(end);
@@ -508,11 +514,11 @@ if (isMain(import.meta.url)) {
       report.worlds.push(row);
       for (const scene of list) {
         console.error(`== ${scene.n} ${scene.id} (${scene.world})`);
-        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past });
+        let r = await runScene(scene, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past, hand: parseHand(o.hand), viewport: o.viewport ?? null, fps: Number(o.fps ?? 25) });
         if (!r.staged && scene.fallback && world.old) {
           console.error(`${scene.id}: ${r.reason}; trying its fallback`);
           const { note: _note, ...fields } = scene.fallback;
-          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past })), fallback: true, firstReason: r.reason };
+          r = { ...(await runScene({ ...scene, ...fields }, { cat, world, variants, out, labels, software: o.software, gpu: o.gpu, past: o.past, hand: parseHand(o.hand), viewport: o.viewport ?? null, fps: Number(o.fps ?? 25) })), fallback: true, firstReason: r.reason };
           writeFileSync(join(out, scene.id, 'scene.json'), JSON.stringify(r, null, 1));
         }
         const { commands: _c, ...brief } = r;

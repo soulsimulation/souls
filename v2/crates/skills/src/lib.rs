@@ -10,6 +10,8 @@ pub mod close;
 pub mod form_runner;
 /// The three standing orders (B7, #2726).
 pub mod orders;
+/// Once round a held point: the legs of a move that goes round its contact (#7374).
+pub mod round;
 /// N7's walk through the host (T9b #3120).
 pub mod route;
 pub mod scan;

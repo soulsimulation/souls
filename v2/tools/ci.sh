@@ -534,6 +534,8 @@ quick() {
     d=$(dirname "$f")
     while [[ $d != . && ! -f $d/Cargo.toml ]]; do d=$(dirname "$d"); done
     [[ $d != . ]] || continue
+    # A crate with its own workspace (a hatch's module) is not one of v2's packages.
+    ! grep -q '^\[workspace\]' "$d/Cargo.toml" || continue
     name=$(sed -n 's/^name *= *"\(.*\)"$/\1/p' "$d/Cargo.toml" | head -n1)
     [[ -n $name && $seen != *" $name "* ]] || continue
     seen+="$name "; args+=(-p "$name")

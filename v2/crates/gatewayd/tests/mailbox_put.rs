@@ -3,7 +3,6 @@
 //! next [`mailbox::POLL`], so the agent's socket is given it within milliseconds. In-process gateway, a stand-in world
 //! that answers nothing, a stand-in directory that holds the one message put.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,7 +39,7 @@ async fn silent_world(listener: UnixListener) {
 }
 
 async fn start(tokens: Tokens) -> (Arc<Gateway>, String) {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-7156-put.sock");
+    let path = std::env::temp_dir().join(format!("gw-7156-put-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     tokio::spawn(silent_world(UnixListener::bind(&path).unwrap()));
     let log: Log = Arc::new(|_: &str| {});

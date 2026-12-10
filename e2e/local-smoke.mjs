@@ -304,6 +304,22 @@ export async function run(a) {
     summary.timings.worldCreateMs = Date.now() - t1;
     summary.world.slug = made.slug; summary.world.engine = made.engine; summary.world.engineWorld = stack.world.world;
     check(s, 'expect-api', made.engine === 'new' && made.slug === WORLD.slug, `POST /__sim/worlds as ${SOUL.owner} → ${made.slug} on the ${made.engine} engine (${summary.timings.worldCreateMs} ms)`);
+    write();
+    const making = s;   // the Soul's pairing below is step 2's
+
+    // #7530: a world with no Souls kept the camera on Broadcast for 4 s, then took it to Free by itself
+    s = start('Open the world before any Soul is in it and give no input for 10 s: the camera stays on Broadcast');
+    const quiet = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    try {
+      const p = await quiet.newPage();
+      await p.goto(`${base}/w/${made.slug}/`, { waitUntil: 'domcontentloaded' });
+      await p.waitForSelector('.viewer-camera-chip .camera-main:not([disabled])', { timeout: a.timeoutSeconds * 1000 });
+      const modes = [];
+      for (let i = 0; i < 10; i++) { await sleep(1000); modes.push(await p.evaluate(() => document.querySelector('.viewer-camera-chip')?.getAttribute('data-camera') ?? 'none')); }
+      check(s, 'expect', modes.every((m) => m === 'broadcast'), `the camera each second for 10 s with no input: ${modes.join(' ')}`);
+    } finally { await quiet.close(); }
+    s = making;
+
     const t2 = Date.now();
     seat = await pairSeat({ world: stack.world, dir: join(data, 'seats'), label: SOUL.label, owner: SOUL.owner, name: SOUL.name, pkg });
     const joined = await seat.join({ ms: a.timeoutSeconds * 1000 });

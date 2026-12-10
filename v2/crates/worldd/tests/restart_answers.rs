@@ -585,9 +585,10 @@ async fn run(tag: &str, starts: bool, every: Option<&str>, late_link: bool) {
     let out = PathBuf::from(std::env::var("RESTART_OUT").expect("RESTART_OUT, a folder"));
     let d = out.join(tag);
     std::fs::create_dir(&d).expect("a new folder of this run's own");
-    // A Unix socket's path is short, so it is in the run's folder only when that fits.
-    let sock = d.join("s");
-    assert!(sock.as_os_str().len() < 100, "the socket's path is short");
+    // #7515: a Unix socket's path is short, so it is in a short folder of its own in the system's temporary folder.
+    let sock_dir = std::env::temp_dir().join(format!("souls-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&sock_dir).expect("a folder for the run's sockets");
+    let sock = sock_dir.join("s");
     let (facts, dir, ids) = seed(&d);
     let served = serve(&dir, &sock, every);
     served.line("listening ", 180);
