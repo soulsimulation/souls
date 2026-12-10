@@ -57,7 +57,8 @@ for n in yard camp; do
   cp -R "$tpl/$n" "$D/before-$n"
 done
 old=$(pin "$lib/worldd")
-printf '{"format":"souls/placement/1","build":"%s","worldsRoot":"%s","templates":"%s","library":"%s"}\n' "$old" "$data/worlds" "$tpl" "$lib" > "$etc/placement.json"
+# "sleep": true (#6586): this machine's new worlds sleep from their first quiet spell; the release's pin keeps it.
+printf '{"format":"souls/placement/1","build":"%s","worldsRoot":"%s","templates":"%s","library":"%s","sleep":true}\n' "$old" "$data/worlds" "$tpl" "$lib" > "$etc/placement.json"
 
 # The release, staged as `stage` leaves it: its worldd by hash, its publish-template and ops/ in its record.
 h=$(pin "$t/worldd")
@@ -96,6 +97,7 @@ bash "$release" placement "$sha" run | tee "$D/run.txt" || true
 [ "$(pin "$lib/worldd")" = "$h" ] && grep -q '# the previous worldd' "$lib/.worldd.prev" && ok "the library's worldd is the release's, the previous beside it" || no "worldd"
 grep -q "\"build\":\"$h\"" "$etc/placement.json" && ok "the pin is the release's worldd" || no "pin"
 cmp -s "$repo/v2/tools/ops/units/souls-host.service" "$D/systemd/souls-host.service" && ok "the host agent's unit is the release's" || no "the host agent's unit"
+grep -q '"sleep":true' "$etc/placement.json" && ok "the machine's \"sleep\": true is kept with the new pin (#6586)" || no "sleep setting lost"
 cmp -s "$repo/v2/tools/ops/place-created-world.mjs" "$lib/ops/place-created-world.mjs" && [ -f "$lib/.ops.prev/place-created-world.mjs" ] &&
   ok "ops/ is the release's, the previous beside it" || no "ops"
 [ "$(ls -A "$tpl" | tr '\n' ' ')" = ".aside camp yard " ] && [ ! -e "$lib/.templates.next" ] && ok "the catalogue holds the two templates and .aside, nothing stray" || no "catalogue: $(ls -A "$tpl")"

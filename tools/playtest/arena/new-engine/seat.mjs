@@ -54,8 +54,9 @@ function runNode(args, { env, cwd, timeoutMs = 120_000, onText } = {}) {
 
 /** Pairs one Soul: pair.mjs asks, the test person `owner` (default `label`) approves, the token comes back into the
  *  seat's home. `name`: the Soul's name, saved by its owner on the directory (`/v1/account/souls/profile`), which the
- *  world gives its body (the page's name tag, its search). */
-export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000 }) {
+ *  world gives its body (the page's name tag, its search).
+ *  `approve(code)`: how the owner approves instead of the directory's dev approval (the smoke clicks the page's card). */
+export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000, approve = null }) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(label ?? '')) throw new Error('label: lowercase letters, digits, dashes');
   const folder = resolve(dir, label), home = join(folder, '.souls'), log = join(folder, 'commands.jsonl');
   mkdirSync(folder, { recursive: true });
@@ -66,9 +67,12 @@ export async function pairSeat({ world, dir, label, owner = label, name = null, 
   const until = Date.now() + approveMs;
   while (!asked && Date.now() < until) await sleep(50);
   if (!asked) throw new Error(`${label}: no pairing code in ${approveMs / 1000} s`);
-  const approve = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code: asked.code, confirm: true, test_person: owner }) });
-  if (approve.status !== 200) throw new Error(`${label}: the owner's approval answered ${approve.status}`);
+  if (approve) await approve(asked.code);   // the owner approves some other way (a page's card): resolves once done
+  else {
+    const approved = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: asked.code, confirm: true, test_person: owner }) });
+    if (approved.status !== 200) throw new Error(`${label}: the owner's approval answered ${approved.status}`);
+  }
   const done = await asking;
   const said = lastJson(done.out);
   if (done.code !== 0 || !said?.ok) throw new Error(`${label}: pairing failed: ${done.out.slice(-300)} ${done.err.slice(-300)}`);
