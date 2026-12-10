@@ -352,6 +352,8 @@ export class WorldDirector {
   private lastCut = -Infinity;
   /** #7069: the last cut Broadcast showed on screen (`noteCut`), whatever path made it. */
   private screenCut = -Infinity;
+  /** #6883: the last fresh framing the programme glided to (`noteFresh`). */
+  private freshAt = -Infinity;
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
    *  before the camera may move. It stays a candidate for PAIR_LINGER s after it ends (the two are still face to face). */
   private pairs = new Map<string, { c: SubjectChoice; until: number }>();
@@ -378,7 +380,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
@@ -391,6 +393,9 @@ export class WorldDirector {
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
   noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); this.screenCut = Math.max(this.screenCut, now); }
+  /** #6883: the programme moved the shot on screen to a clearly different framing at `now` (its fresh beat: a glide
+   *  within one scene, not a cut, #5771). The framing changed, so the HOLD_LIMIT count starts again; MIN_CUT does not. */
+  noteFresh(now: number) { this.freshAt = Math.max(this.freshAt, now); }
 
   private normalizeTalk(all: SubjectChoice[]) {
     const circles = all.filter(c => c.key.startsWith('talk:'));
@@ -776,7 +781,7 @@ export class WorldDirector {
       if (other || !happening(curNow)) { this.cooling.set(cur.key, now + COOLDOWN); if (!other && input.landmarks.length && !this.viewHeld(now)) return this.landmark(input, now, false); } // (#6511: not while views wait)
       else this.since = now - (cur.phase === 'conversing' ? CONVERSATION_MIN_HOLD : MIN_HOLD);
     }
-    if (this.cast && cur?.kind === 'subjects' && now - this.lastCut >= HOLD_LIMIT) {
+    if (this.cast && cur?.kind === 'subjects' && now - Math.max(this.lastCut, this.freshAt) >= HOLD_LIMIT) {
       // #5708: no cut on screen for HOLD_LIMIT seconds: another subject (none of these Souls), else a town view; with
       // neither, it stays (the planner's fresh angles are then the only change)
       // (#7069: while views wait for their turn (#6511), any other Soul: the limit holds)
