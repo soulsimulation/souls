@@ -1562,9 +1562,9 @@ async fn hold(var: &str) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "drives a world another process runs: the C6 clip"]
 async fn c6_clip_four_souls_carry_the_6_m_upright_on_a_running_world() {
-    let Ok(file) = std::env::var("C6_WORLD") else {
-        return;
-    };
+    // Run by hand with the variable set; without it the test fails rather than passing having checked nothing (#7684).
+    let file =
+        std::env::var("C6_WORLD").expect("C6_WORLD names the running world (see the doc above)");
     let w = json::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
     let text = |k: &str| w.get(k).and_then(json::Value::str).unwrap().to_owned();
     let facts = std::fs::read_to_string(text("facts")).unwrap();
