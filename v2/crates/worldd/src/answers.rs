@@ -527,6 +527,37 @@ pub struct Restart {
     /// Log records read back (the input records included) and the parts of them applied to the tree.
     pub read: u64,
     pub applied: u64,
+    /// #5911: pending set-down rows the restart could not trust, each set aside by name (`setdown-answer`) while the
+    /// world starts: a local fault is contained, never a world that cannot start.
+    pub set_aside: Vec<String>,
+}
+
+/// #5911: a pending set-down row a restart cannot trust is named and set aside; the world starts.
+fn set_aside(restart: &mut Restart, r: R<()>) {
+    if let Err(e) = r {
+        eprintln!("worldd: {}: {}; that row is set aside", e.name, e.detail);
+        restart.set_aside.push(e.detail);
+    }
+}
+
+/// Each row of a pending set-down list, read alone: a bad row is set aside, the others kept.
+fn read_each_setdown(restart: &mut Restart, value: &Value) -> Vec<SetDownAnswer> {
+    let Value::Array(rows) = value else {
+        set_aside(
+            restart,
+            Err(setdown_answer_error("pending identities are not a list")),
+        );
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| match SetDownAnswer::read(row) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                set_aside(restart, Err(e));
+                None
+            }
+        })
+        .collect()
 }
 
 /// One actor's kept answers in a carry: its bytes, its last sequence, and its kept (sequence, answer frame) pairs.
@@ -613,23 +644,6 @@ impl SetDownAnswer {
         context.key = key.clone();
         Ok(context)
     }
-}
-
-fn read_setdown_answers(rows: &[Value]) -> R<Vec<SetDownAnswer>> {
-    let mut ids = BTreeSet::new();
-    let mut requests = BTreeSet::new();
-    rows.iter()
-        .map(|row| {
-            let context = SetDownAnswer::read(row)?;
-            if !ids.insert(context.id) || !requests.insert((context.key.clone(), context.sequence))
-            {
-                return Err(setdown_answer_error(
-                    "duplicate accepted intent or authenticated user sequence",
-                ));
-            }
-            Ok(context)
-        })
-        .collect()
 }
 
 fn add_setdown_answer(
@@ -738,6 +752,8 @@ struct Carry {
     away: Option<Value>,
     /// Accepted set-down identities that have no terminal answer in this checkpoint's prefix, field 9.
     pending_setdowns: Vec<SetDownAnswer>,
+    /// Field 9's rows that did not read, set aside by name at the restart ([`set_aside`]).
+    pending_unread: Vec<Refusal>,
 }
 
 impl Carry {
@@ -763,6 +779,7 @@ impl Carry {
             wind_since: None,
             away: None,
             pending_setdowns: Vec::new(),
+            pending_unread: Vec::new(),
         }
     }
 
@@ -928,7 +945,12 @@ impl Carry {
             Some(a @ Value::Map(_)) => Some(a.clone()),
             Some(_) => return Err(bad("the carry's field 8 is not a map".into())),
         };
-        c.pending_setdowns = read_setdown_answers(rows(&m, 9)?)?;
+        for row in rows(&m, 9)? {
+            match SetDownAnswer::read(row) {
+                Ok(context) => c.pending_setdowns.push(context),
+                Err(e) => c.pending_unread.push(e),
+            }
+        }
         Ok(Some(c))
     }
 }
@@ -8907,8 +8929,17 @@ pub fn start<S: Storage + 'static>(
                     sequences.restore(&actor, last_seq, kept);
                 }
                 next_intent = c.next_intent.max(1);
+                for e in c.pending_unread {
+                    set_aside(&mut restart, Err(e));
+                }
                 for context in c.pending_setdowns {
-                    add_setdown_answer(&mut pending_setdowns, context, cfg.lineage, next_intent)?;
+                    let added = add_setdown_answer(
+                        &mut pending_setdowns,
+                        context,
+                        cfg.lineage,
+                        next_intent,
+                    );
+                    set_aside(&mut restart, added);
                 }
                 placed = c.placed;
                 held = c.held;
@@ -8973,11 +9004,10 @@ pub fn start<S: Storage + 'static>(
         }
         restart.applied += 1;
         if let Some(value) = part.rest.get(&PENDING_SETDOWNS) {
-            let Value::Array(rows) = value else {
-                return Err(setdown_answer_error("pending identities are not a list"));
-            };
-            for context in read_setdown_answers(rows)? {
-                add_setdown_answer(&mut pending_setdowns, context, cfg.lineage, next_intent)?;
+            for context in read_each_setdown(&mut restart, value) {
+                let added =
+                    add_setdown_answer(&mut pending_setdowns, context, cfg.lineage, next_intent);
+                set_aside(&mut restart, added);
             }
         }
         receipts.index(&part.effects);
@@ -9034,7 +9064,8 @@ pub fn start<S: Storage + 'static>(
         };
         for row in rows {
             let Value::Map(m) = row else { continue };
-            retire_setdown_answer(&mut pending_setdowns, m)?;
+            let retired = retire_setdown_answer(&mut pending_setdowns, m);
+            set_aside(&mut restart, retired);
             if let (Some(Value::Bytes(key)), Some(Value::Uint(seq)), Some(Value::Bytes(frame))) =
                 (m.get(&1), m.get(&2), m.get(&4))
             {
@@ -9048,14 +9079,19 @@ pub fn start<S: Storage + 'static>(
             }
         }
     }
-    if pending_setdowns
-        .values()
-        .any(|p| matches!(sequences.seen(&p.key, p.sequence), Seen::Kept(_)))
-    {
-        return Err(setdown_answer_error(
-            "a pending identity already has a saved terminal answer",
-        ));
-    }
+    // One already answered keeps its saved answer: it is set aside, never answered twice.
+    pending_setdowns.retain(|_, p| {
+        let kept = matches!(sequences.seen(&p.key, p.sequence), Seen::Kept(_));
+        if kept {
+            set_aside(
+                &mut restart,
+                Err(setdown_answer_error(
+                    "a pending identity already has a saved terminal answer",
+                )),
+            );
+        }
+        !kept
+    });
     // Active starts are carried by the checkpoint; later starts/ends have just replayed above.
     let order_parts = if order_records.is_empty() {
         Vec::new()
@@ -13896,6 +13932,7 @@ mod standing_order_carry_tests {
             wind_since: Some(7),
             away: Some(crate::away::Away::default().to_value()),
             pending_setdowns: Vec::new(),
+            pending_unread: Vec::new(),
         };
         let bytes = carry.to_bytes();
         assert_eq!(

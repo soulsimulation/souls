@@ -186,7 +186,16 @@ fn pending_checkpoint(f: &Fixture, dir: &std::path::Path) {
     checkpoints.wait().unwrap();
 }
 
-fn scratch() -> PathBuf {
+/// A scratch folder removed when the test ends, passed or not.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch() -> Scratch {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.local/5911/replay")
@@ -196,37 +205,7 @@ fn scratch() -> PathBuf {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-#[test]
-fn accepted_expired_setdown_is_interrupted_once_even_after_a_second_early_reopen() {
-    let f = Fixture::new();
-    let mem = store(&[f.input(f.id), f.accepted()]);
-    for _ in 0..2 {
-        f.open(mem.clone(), f.cfg()).unwrap().stop();
-    }
-    let world = f.open(mem.clone(), f.cfg()).unwrap();
-    let frame = f.retry(&world);
-    assert_eq!(reason(&frame), "act.interrupted");
-    assert_eq!(f.retry(&world), frame);
-    world.stop();
-    let world = f.open(mem.clone(), f.cfg()).unwrap();
-    assert_eq!(f.retry(&world), frame);
-    world.stop();
-    let rows = recover(&mem.0.lock().unwrap().bytes)
-        .unwrap()
-        .records
-        .into_iter()
-        .filter(|r| !sim::recorder::is_input(r))
-        .map(|r| Part::read(&r).unwrap())
-        .flat_map(|p| match p.rest.get(&ANSWERED) {
-            Some(Value::Array(rows)) => rows.clone(),
-            _ => Vec::new(),
-        })
-        .filter(|r| matches!(r, Value::Map(m) if m.get(&3)==Some(&f.id.to_value())))
-        .count();
-    assert_eq!(rows, 1);
+    Scratch(dir)
 }
 
 #[test]
@@ -255,7 +234,8 @@ fn pending_checkpoint_and_suffix_terminal_retain_the_exact_answer() {
             records.push(f.terminal(&expected));
         }
         let mem = store(&records);
-        let dir = scratch();
+        let held = scratch();
+        let dir = held.0.clone();
         pending_checkpoint(&f, &dir);
         let mut cfg = f.cfg();
         cfg.checkpoints = Some((dir.clone(), u64::MAX));
@@ -336,13 +316,12 @@ fn malformed_and_conflicting_pending_identity_is_visible() {
         vec![f.row.clone(), Value::Array(duplicate_key)],
     ] {
         let mem = store(&[f.input(f.id), f.part(&[(PENDING, Value::Array(rows))])]);
-        match f.open(mem, f.cfg()) {
-            Err(e) => assert_eq!(e.name, "setdown-answer"),
-            Ok(world) => {
-                world.stop();
-                panic!("malformed or conflicting acceptance identity must refuse startup");
-            }
-        }
+        // Contained (AGENTS.md): the world starts, and the row it cannot trust is named and set aside.
+        let world = f
+            .open(mem, f.cfg())
+            .expect("a bad pending row never stops the world");
+        assert!(!world.restart.set_aside.is_empty(), "the bad row is named");
+        world.stop();
     }
 }
 
@@ -428,13 +407,21 @@ fn a_terminal_in_the_acceptance_part_wins_and_conflicting_terminal_metadata_refu
             f.accepted(),
             f.part(&[(ANSWERED, Value::Array(vec![Value::Map(row)]))]),
         ]);
-        match f.open(mem, f.cfg()) {
-            Err(e) => assert_eq!(e.name, "setdown-answer"),
-            Ok(world) => {
-                world.stop();
-                panic!("a conflicting terminal cannot retire accepted authority");
-            }
-        }
+        // A conflicting terminal cannot retire accepted authority: it is named and set aside while the world starts,
+        // and the request is still answered once: by its saved answer, or `act.interrupted`.
+        let world = f
+            .open(mem, f.cfg())
+            .expect("a conflicting row never stops the world");
+        assert!(
+            !world.restart.set_aside.is_empty(),
+            "the conflicting row is named"
+        );
+        assert_eq!(
+            f.retry(&world),
+            f.retry(&world),
+            "answered once, the same each time"
+        );
+        world.stop();
     }
 }
 
@@ -442,7 +429,8 @@ fn a_terminal_in_the_acceptance_part_wins_and_conflicting_terminal_metadata_refu
 fn retry_waits_for_terminal_sync_and_a_second_crash_keeps_pending_checkpoint_authority() {
     let f = Fixture::new();
     let mem = store(&[f.input(f.id), f.accepted()]);
-    let dir = scratch();
+    let held = scratch();
+    let dir = held.0.clone();
     let mut cfg = f.cfg();
     cfg.checkpoints = Some((dir.clone(), 1));
     let (halt, halted) = channel();

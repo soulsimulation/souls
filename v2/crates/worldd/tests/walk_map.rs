@@ -1,4 +1,4 @@
-//! #5735 B2–B7: parts' live walk maps, safe landings, and unchanged restart positions (#7128: a crew's lift and
+//! #5735 B2–B7, and B8 (#5911: a set-down cut off by a restart): parts' live walk maps, safe landings, and unchanged restart positions (#7128: a crew's lift and
 //! landing are written with the walkers' maps). These tests use fresh synthetic worlds and read every body row,
 //! including parts with no effects. B1 is `creator_geometry`'s start-up walk (#7101); the own-member landing pause
 //! comes with the member leave (rack cut 2l).
@@ -514,4 +514,159 @@ fn b7_a_crate_uses_the_same_obstacle_and_landing_rules() {
     landing(false, false);
     landing(false, true);
     landing(true, true);
+}
+
+/// The set-down rows of the log's tick parts (field 7, #5911): each `[intent id, actor key, actor, sequence]`.
+fn accepted_setdowns(w: &Seeded) -> Vec<(Id, Vec<u8>, u64)> {
+    logged_all(w)
+        .iter()
+        .filter_map(|p| match p.rest.get(&7) {
+            Some(Value::Array(rows)) => Some(rows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| match row {
+            Value::Array(r) => match r.as_slice() {
+                [id, Value::Bytes(key), _, Value::Uint(seq)] => {
+                    Some((replica::effects::read_id(id).ok()?, key.clone(), *seq))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every tick part of the log, with no effects too (an acceptance part may have none).
+fn logged_all(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect()
+}
+
+/// The answer frames the log holds for intent `id` (field 3 of its ANSWERED rows), decoded.
+fn answers_for(w: &Seeded, id: Id) -> Vec<Vec<u8>> {
+    logged_all(w)
+        .iter()
+        .filter_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => Some(rows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| match row {
+            Value::Map(m) if m.get(&3) == Some(&id.to_value()) => match m.get(&4) {
+                Some(Value::Bytes(f)) => Some(f.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A Soul as an intent's actor (field 1), as intake keys it.
+fn soul_actor(soul: Id) -> Value {
+    Value::Map(BTreeMap::from([(1, Value::Uint(1)), (2, soul.to_value())]))
+}
+
+#[test]
+fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_identity() {
+    // #5911 through intake: both carriers ask to set the crate down, and the world is stopped as soon as the log holds
+    // the tick that took the follower's (field 7), about a second before the lowering ends and its final answer.
+    // A stop that came too late (the final answer already logged) is tried again on a fresh world.
+    let (mut c, crew, sequences) = (0..3)
+        .find_map(|_| {
+            let mut c = Case::new("b8");
+            let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+            c.carry(Vec3::new(4 * M, 0, 0));
+            let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+            c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+            c.hands[0].send_to("carry:set-down", Some(crew), BTreeMap::new());
+            let key = encode(&soul_actor(c.w.souls[1])).unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let id = loop {
+                let taken = accepted_setdowns(&c.w)
+                    .into_iter()
+                    .find(|(_, k, seq)| *k == key && *seq == sequences[1] + 1);
+                if let Some((id, ..)) = taken {
+                    break id;
+                }
+                assert!(
+                    Instant::now() < end,
+                    "the world never recorded the set-down it took"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            c.process.take();
+            c.hands.clear();
+            answers_for(&c.w, id)
+                .is_empty()
+                .then_some((c, crew, sequences))
+        })
+        .expect("a stop before the set-down's final answer, in one of three tries");
+    let keys: Vec<Vec<u8>> = (0..2)
+        .map(|i| encode(&soul_actor(c.w.souls[i])).unwrap())
+        .collect();
+    let accepted = accepted_setdowns(&c.w);
+    let mine = |hand: usize| {
+        accepted
+            .iter()
+            .find(|(_, k, seq)| *k == keys[hand] && *seq == sequences[hand] + 1)
+            .map(|(id, ..)| *id)
+    };
+    let first = mine(1).expect("the tick that took the set-down recorded its intent id in field 7");
+    let open: Vec<Id> = accepted
+        .iter()
+        .map(|(id, ..)| *id)
+        .filter(|id| answers_for(&c.w, *id).is_empty())
+        .collect();
+    assert!(open.contains(&first), "stopped before its final answer");
+    let second = mine(0).expect("the leader's set-down is recorded by its own identity too");
+    assert_ne!(second, first, "the second Soul keeps its own intent id");
+    c.restart();
+    c.restart();
+    for id in &open {
+        let frames = answers_for(&c.w, *id);
+        assert_eq!(frames.len(), 1, "answered exactly once over two restarts");
+        let got = read_answer(&decode(&frames[0]).unwrap().value);
+        assert_eq!(got.kind, 2, "never answered done: {got:?}");
+        assert!(got.why.contains("act.interrupted"), "{got:?}");
+    }
+    for (hand, id) in [(1, first), (0, second)] {
+        let frames = answers_for(&c.w, id);
+        let Value::Map(f) = decode(&frames[0]).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(
+            a.get(&1),
+            Some(&soul_actor(c.w.souls[hand])),
+            "its own actor"
+        );
+        assert_eq!(
+            a.get(&2),
+            Some(&Value::Uint(sequences[hand] + 1)),
+            "its own sequence"
+        );
+    }
+    // A retry of the same request gets the same frame, and the log no second answer.
+    c.hands[1].sequence = sequences[1];
+    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    let again = socket_end(&mut c.hands[1].s);
+    let kept = read_answer(&decode(&answers_for(&c.w, first)[0]).unwrap().value);
+    assert_eq!(
+        (again.kind, again.why),
+        (kept.kind, kept.why),
+        "a retry gets the same answer"
+    );
+    assert_eq!(
+        answers_for(&c.w, first).len(),
+        1,
+        "a retry writes no second answer"
+    );
 }
