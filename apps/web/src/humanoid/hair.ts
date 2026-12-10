@@ -103,7 +103,7 @@ export type HairFit = {
 /** What compose.ts knows of the frame (kit.json frames[frame]) and the top part. */
 export type HairRig = {bones: HairFit['bones']; joints: HairFit['joints']; back: number};
 /** A second recipe table (hair-long.ts) and its piece builder; its styles may name a hairline and a fringe of this file. The
- *  builder is given the cap and fringe already made for the style (empty under a hat), to fit its pieces around them. */
+ *  builder is given the cap already made for the style (empty under a hat), to fit its pieces around it. */
 export type HairTable = {styles: Readonly<Record<string, {hairline?: HairlineName; fringe?: FringeName; texture?: HairTexture}>>; pieces: (id: string, fit: HairFit, cap: THREE.BufferGeometry[]) => THREE.BufferGeometry[]};
 
 const HAIR_SLOT = SLOTS.indexOf('hair'), SKIN_SLOT = SLOTS.indexOf('skin'), ROLE_HAIR = 6, ROUGH = 0.58;
@@ -307,8 +307,10 @@ export function hairPieces(style: string, look: Pick<Look, 'hat'> & {hairTexture
   const pieces: THREE.BufferGeometry[] = [];
   if (own) pieces.push(...capPiece(own.cap, f));
   else if (other!.hairline) pieces.push(...capPiece({thick: 0.012, top: 0.008, jag: 0.008}, f));
+  // the second table fits its pieces to the cap alone: a fringe stands off the forehead and would push a fall's front out
+  const cap = pieces.slice();
   if (recipe.fringe) pieces.push(...fringePiece(recipe.fringe, own ? own.cap.thick : 0.012, f));
-  if (other) pieces.push(...extra!.pieces(style, f, pieces.slice()));
+  if (other) pieces.push(...extra!.pieces(style, f, cap));
   for (const g of pieces) if (g.attributes.hinfo.getX(0) === HAIR_SLOT) applyTexture(g, f.texture.id, f.seed);
   return pieces;
 }

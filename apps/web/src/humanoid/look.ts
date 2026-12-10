@@ -377,8 +377,8 @@ export function paletteOf(look: Look, legacy?: Partial<Record<Slot, readonly num
     accent: lin(look.accent), gear: lin(look.gear), gearDark: lin(look.gear).map(v => v * 0.35), lens: lin('#16191d'), spare: lin(look.accessory), // 'spare' (unused by every kit part) carries the accessory colour
     beard: lin(look.beard), hair2: lin(look.hair2)};
   if (look.preset !== 'none' && legacy) { for (const [k, v] of Object.entries(legacy)) if (v) c[k as Slot] = v; if (look.beard === look.hair1) c.beard = c.hair; if (look.hair2 === look.hair1) c.hair2 = c.hair; }
-  // stubble is skin showing through short hair: a light shadow, the skin mixed 30 % of the way toward the beard colour
-  if (look.facialHair === 'stubble') c.beard = c.skin.map((v, i) => v * 0.7 + c.beard[i] * 0.3);
+  // stubble is skin showing through short hair: a light shadow, the skin mixed about halfway toward the beard colour
+  if (look.facialHair === 'stubble') c.beard = c.skin.map((v, i) => v * 0.48 + c.beard[i] * 0.52);
   const palette = new Float32Array(SLOTS.length * 3);
   SLOTS.forEach((s, i) => palette.set(c[s], i * 3));
   return {palette, pattern: PATTERN_ID[look.pattern] + 16 * PATTERN_ID[look.bottomPattern ?? 'plain']};

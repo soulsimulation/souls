@@ -82,7 +82,10 @@ export type BodyFit = {bones: {head: number; neck: number; chest: number}; neckY
 export type Rim = {y: number; cz: number; radius: (phi: number) => number;
   /** Above the rim: the distance from the rim's centre (0, y, cz) to the head's outer surface along unit `dir`, when the
    *  rim was measured from geometry (`rimFromHead`); otherwise the skull is an ellipsoid through the rim and the fit's top. */
-  surface?: (dir: THREE.Vector3) => number | null};
+  surface?: (dir: THREE.Vector3) => number | null;
+  /** Below the rim, down to the chin: the head's own radius at angle phi and height y, plus a gap (measured rims only), so
+   *  a fall can lie along the cheek and jaw instead of hanging straight from the widest point (the ears) like pigtails. */
+  hug?: (phi: number, y: number) => number | null};
 
 const HAIR = SLOTS.indexOf('hair'), ROLE_HAIR = 6, ROUGH = 0.8;
 /** hinfo w flag: dropped under a hat (compose.ts HIDE_UNDER_HAT). */
@@ -121,7 +124,16 @@ export function rimFromHead(fit: HeadFit, y: number, head: THREE.BufferGeometry[
   // only hair (the cap) counts above the rim: the brow, nose and ears are not the skull
   for (const g of head) { const P = g.attributes.position, H = g.getAttribute('hinfo'); for (let i = 0; i < P.count; i++) { if (P.getY(i) < y - 0.02 || (H && H.getX(i) !== HAIR)) continue; d.set(P.getX(i), P.getY(i) - y, P.getZ(i) - fit.cz); const l = d.length(); if (l < 1e-6) continue; d.divideScalar(l); dirs.push(d.x, d.y, d.z); dist.push(l); } }
   const surface = (dir: THREE.Vector3) => { let best = -1; for (let i = 0; i < dist.length; i++) { const c = dirs[i * 3] * dir.x + dirs[i * 3 + 1] * dir.y + dirs[i * 3 + 2] * dir.z; if (c > cos) best = Math.max(best, dist[i] * c); } return best > 0 ? best + gap : null; };
-  return {y, cz: fit.cz, surface, radius: phi => { const f = ((phi / (Math.PI * 2)) * n - 0.5 + n) % n, a = Math.floor(f), t = f - a; return lerp(sm[a % n], sm[(a + 1) % n], t); }};
+  // the head's radius below the rim, per 10° sector and 2 cm band down to the chin (the face part only: skin, ears, jaw)
+  const BAND = 0.02, nb = Math.max(1, Math.ceil((y - (fit.eye[1] - 0.125)) / BAND)), hr = new Float64Array(n * nb);
+  if (head[0]) { const P = head[0].attributes.position, H = head[0].getAttribute('hinfo');
+    for (let i = 0; i < P.count; i++) { const py = P.getY(i), b = Math.floor((y - py) / BAND); if (b < 0 || b >= nb || (H && H.getX(i) === HAIR)) continue;
+      const x = P.getX(i), z = P.getZ(i) - fit.cz, s = Math.floor(((Math.atan2(x, z) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * n) % n;
+      hr[s * nb + b] = Math.max(hr[s * nb + b], Math.hypot(x, z)); } }
+  const hug = (phi: number, py: number) => { const s0 = Math.floor(((phi % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * n) % n, b0 = Math.min(nb - 1, Math.max(0, Math.floor((y - py) / BAND)));
+    let best = 0; for (let ds = -1; ds <= 1; ds++) for (let db = -1; db <= 1; db++) { const b = b0 + db; if (b >= 0 && b < nb) best = Math.max(best, hr[((s0 + ds + n) % n) * nb + b]); }
+    return best > 0 ? best + gap + 0.004 : null; };
+  return {y, cz: fit.cz, surface, hug, radius: phi => { const f = ((phi / (Math.PI * 2)) * n - 0.5 + n) % n, a = Math.floor(f), t = f - a; return lerp(sm[a % n], sm[(a + 1) % n], t); }};
 }
 export const rimPoint = (rim: Rim, phi: number, scale = 1) => { const r = rim.radius(phi) * scale; return new THREE.Vector3(Math.sin(phi) * r, rim.y, rim.cz + Math.cos(phi) * r); };
 /** The height at which hair of a given length ends, on this head and frame. */
@@ -155,6 +167,9 @@ export function backLimit(y: number, body: BodyFit) {
 function hang(rim: Rim, phi: number, y: number, body: BodyFit, flare: number, volume: number, wave: number): THREE.Vector3 {
   const shoulderTop = body.neckY + 0.015, drop = rim.y - Math.max(y, shoulderTop - 0.04);
   let r = rim.radius(phi) * volume * (1 + flare * Math.max(0, drop));
+  // along the face: no further out than the head at this height (down to the chin), widening gently below it
+  const chinY = rim.y - 0.155, h = rim.hug?.(phi, Math.max(y, chinY));
+  if (h) r = Math.min(r, h * volume * (1 + flare * 0.7 * Math.max(0, chinY - y)) + (r - rim.radius(phi) * volume) * 0.25);
   if (wave) r += wave * Math.sin((rim.y - y) / 0.055 * Math.PI + phi * 2.3) * smooth(rim.y, rim.y - 0.06, y);
   const p = new THREE.Vector3(Math.sin(phi) * r, y, rim.cz + Math.cos(phi) * r);
   const below = smooth(shoulderTop, shoulderTop - 0.08, y);
@@ -256,9 +271,12 @@ export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit)
     const hit = rim.surface?.(d.clone().normalize()), s = hit ? hit / d.length() : 1 / Math.hypot(h / rh, d.y / ry);
     return vert(centre.clone().add(d.multiplyScalar(s * (1 + 0.04 * (volume - 1)) + (hit ? 0.004 / d.length() : 0.02))), body, brim);
   };
+  // the rows nearest the rim lean out toward the fall's top row (it covers the ears, wider than the skull above them),
+  // so the hair slopes from the skull over the ears instead of leaving a ledge at the rim that reads as a tuft
+  const ease = (v: V, j: number, t: number) => vert(v.p.clone().lerp(rows[0][j].p, (1 - t) ** 2), body, brim);
   if (part === 'none') {
     const n = 3, rise = Math.min(0.065, ry * 0.6);
-    for (let i = n; i >= 1; i--) { const t = i / n; above.push(phis.map(phi => { const a = rimPoint(rim, phi, 1).sub(centre), b = new THREE.Vector3(Math.sin(phi) * a.length() * 0.85, rise, Math.cos(phi) * a.length() * 0.85); return onSkull(a.multiplyScalar(1 - t).add(b.multiplyScalar(t))); })); }
+    for (let i = n; i >= 1; i--) { const t = i / n; above.push(phis.map(phi => { const a = rimPoint(rim, phi, 1).sub(centre), b = new THREE.Vector3(Math.sin(phi) * a.length() * 0.85, rise, Math.cos(phi) * a.length() * 0.85); return onSkull(a.multiplyScalar(1 - t).add(b.multiplyScalar(t))); }).map((v, j) => ease(v, j, t))); }
   } else {
     const px = part === 'side' ? 0.045 : 0, n = 6, hairlineY = fit.eye[1] + 0.085;
     const partPoint = (phi: number) => {
@@ -271,7 +289,7 @@ export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit)
     };
     for (let i = n; i >= 1; i--) {
       const t = i / n;
-      above.push(phis.map(phi => { const a = rimPoint(rim, phi, 1).sub(centre), b = partPoint(phi).sub(centre); return onSkull(a.multiplyScalar(1 - t).add(b.multiplyScalar(t))); }));
+      above.push(phis.map(phi => { const a = rimPoint(rim, phi, 1).sub(centre), b = partPoint(phi).sub(centre); return onSkull(a.multiplyScalar(1 - t).add(b.multiplyScalar(t))); }).map((v, j) => ease(v, j, t)));
     }
     // the part line itself is a seam between the two halves: split the columns at the back (phi = π)
   }

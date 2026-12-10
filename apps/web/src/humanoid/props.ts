@@ -282,7 +282,7 @@ export function facialHairLayers(kind: Look['facialHair'], face: THREE.BufferGeo
   const beard = (p: THREE.Vector3) => lower(p) && p.z > front - 0.05 && !lips(p); // leaves the lips
   const chin = chinOf(face, fit).y;
   // stubble: the jaw, chin and upper lip only, below the nose and the cheekbones (a light shadow, not a mask)
-  const stubble = (p: THREE.Vector3) => beard(p) && p.y < ey - 0.078 && (Math.abs(p.x) < 0.034 || p.y < ey - 0.105);
+  const stubble = (p: THREE.Vector3) => beard(p) && (p.y < ey - 0.095 || (Math.abs(p.x) < 0.04 && p.y < ey - 0.07));
   const chinstrap = (p: THREE.Vector3) => beard(p) && (p.y < chin + 0.045 || Math.abs(p.x) > 0.058);
   const chops = (p: THREE.Vector3) => p.y < ey - 0.01 && p.y > chin + 0.02 && Math.abs(p.x) > 0.06 && p.z > front - 0.06;
   const region = {stubble, goatee, vandyke, chinstrap, muttonchops: chops, beard}[kind as string];
