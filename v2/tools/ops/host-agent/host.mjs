@@ -2,7 +2,8 @@
 // souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
 // It does, for one machine, the seven things the directory does today on its own disk, and nothing else:
 //
-//   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn
+//   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn; the
+//             answer names the request's last refusal (`last_refused`) until a run of it succeeds
 //   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
 //   tokens    write one world's `tokens` and `tokens.souls`, whole, renamed into place, answered after the folder's sync
 //   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
@@ -54,6 +55,15 @@ const loopback = address => /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(address) || ad
 /** An address a private network uses (RFC 1918, shared 100.64/10) or loopback: the only kind this listens on. */
 export const privateAddress = a => loopback(a) || /^10\./.test(a) || /^192\.168\./.test(a)
   || /^172\.(1[6-9]|2\d|3[01])\./.test(a) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a);
+
+/** The name a failed request's asker is shown: the step's refusal (`archive-stop-pending`, the leading name of
+ * `placement-command-failed: ...`), else the system's error code (`request-failed-enoent`), never a message's text,
+ * which may hold a path or a command's output. */
+export function refusalName(error) {
+  const named = /^([a-z][a-z0-9-]{1,63})(?::|$)/.exec(String(error?.message ?? ''))?.[1];
+  if (named) return named;
+  return typeof error?.code === 'string' && /^E[A-Z0-9]{1,30}$/.test(error.code) ? `request-failed-${error.code.toLowerCase()}` : 'request-failed';
+}
 
 /** Bytes a child prints, bounded in time and size. */
 function output(program, args, { most = BODY, within = SEND_MS, ...options } = {}) {
@@ -153,6 +163,9 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
   // each click today), and the placement finds its own receipt when asked twice.
   let chain = Promise.resolve();
   const waiting = new Map();
+  // Each request's last refusal, by name, until a run of it succeeds: the next ask of it is answered with that name
+  // (#7507), so its asker sees which step stopped it instead of a bare `pending`. One entry per request that failed.
+  const refused = new Map();
   const worldFolder = async world => {
     if (typeof world !== 'string' || !WORLD.test(world)) refuse('host-world-invalid');
     const folder = join(config.worldsRoot, 'worlds', world);
@@ -164,15 +177,21 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
   const answer = {
     async request({ request }) {
       if (typeof request !== 'string' || !REQUEST.test(request)) refuse('host-request-invalid');
+      const last = refused.get(request);
       if (!waiting.has(request)) {
         const job = chain.then(async () => {
-          try { if (!await archive(config, request, archiveOptions)) await place(config, request, placeOptions); }
-          catch (error) { log(`host: request ${request} refused (${error?.message ?? error})`); }
-          finally { waiting.delete(request); }
+          try {
+            if (!await archive(config, request, archiveOptions)) await place(config, request, placeOptions);
+            refused.delete(request);
+          } catch (error) {
+            log(`host: request ${request} refused (${error?.message ?? error})`);
+            refused.set(request, refusalName(error));
+          } finally { waiting.delete(request); }
         });
         waiting.set(request, job); chain = job;
       }
-      return { request, accepted: true };
+      // Not `refused`: that key makes the directory's client take the whole call as refused (host.rs `http`).
+      return last ? { request, accepted: true, last_refused: last } : { request, accepted: true };
     },
     // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
     // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.

@@ -1091,6 +1091,42 @@ fn w17_current_creator_confirmation_archive_restore_and_reservations_survive_rel
 }
 
 #[test]
+fn archive_enqueue_names_the_host_agents_last_refusal() {
+    // #7507: the host agent answers a request whose last run was refused with that step's name; the directory gives
+    // it to the asker, and a bare acceptance is still pending.
+    let host = |answer: Json| {
+        let call: crate::host::Call = Arc::new(move |_, _, _, _| Ok(answer.clone()));
+        crate::host::Hosts::new("here", vec![("here".into(), true)], call)
+    };
+    let request = "a".repeat(64);
+    let accepted = host(json!({"request": request, "accepted": true}));
+    assert_eq!(
+        archive::enqueue(Some(&accepted), None, &request).unwrap(),
+        None
+    );
+    let stopped =
+        host(json!({"request": request, "accepted": true, "last_refused": "archive-stop-pending"}));
+    assert_eq!(
+        archive::enqueue(Some(&stopped), None, &request)
+            .unwrap()
+            .as_deref(),
+        Some("archive-stop-pending")
+    );
+    let odd =
+        host(json!({"request": request, "accepted": true, "last_refused": "/a path: and words"}));
+    assert_eq!(
+        archive::enqueue(Some(&odd), None, &request)
+            .unwrap()
+            .as_deref(),
+        Some("archive-refused")
+    );
+    assert_eq!(
+        archive::enqueue(None, None, &request).unwrap_err().name,
+        "archive-unavailable"
+    );
+}
+
+#[test]
 fn w17_archive_revalidates_creator_inside_the_conditional_write() {
     use std::sync::atomic::AtomicBool;
     struct Raced<'a> {
