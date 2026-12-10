@@ -88,7 +88,8 @@ export function Connect({ url, grant = null, state }: { url: string; grant?: str
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
   const copy = async () => { if (await copyText(line)) setCopied(true); else setManual(true); };
   return <section className="gm-connect" data-connect="1" aria-labelledby="gm-connect-h">
-    <h3 id="gm-connect-h"><i className="gm-connect-dot" aria-hidden="true" />Connect your agent to God mode
+    {/* #7516: while the world checks the sign-in, a neutral heading: nothing is known to be wrong yet */}
+    <h3 id="gm-connect-h">{state === 'checking' ? 'Your agent\u2019s line' : <><i className="gm-connect-dot" aria-hidden="true" />Connect your agent to God mode</>}
       <span className={'gm-state ' + state} data-gateway-state={state} role="status">{STATE_WORD[state]}</span></h3>
     <ol className="gm-steps">
       <li className={state === 'connecting' ? 'done' : 'now'}>Give your agent this line:</li>

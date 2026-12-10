@@ -16,7 +16,7 @@ import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
-import { godHint, hintAccount, hintedOwner, keepGodGrant, keptGodGrant } from './god-ui/god-early.ts';
+import { forgetGodGrant, godHint, hintAccount, hintedOwner, keepGodGrant, keptGodGrant } from './god-ui/god-early.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
@@ -88,7 +88,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [naming, setNaming] = useState(false);
   const [devName, setDevName] = useState('');
   const wasAuthed = useRef(false);
-  useEffect(() => { if (wasAuthed.current && !session.authed) G.forgetToken(); wasAuthed.current = session.authed; }, [session.authed]);
+  useEffect(() => { if (wasAuthed.current && !session.authed) { G.forgetToken(); forgetGodGrant(); } wasAuthed.current = session.authed; }, [session.authed]);
 
   const refresh = useCallback(async () => { const s = await G.getStatus(); if (s) setStatus(s); }, []);
   useEffect(() => G.watchStatus(setStatus), []);
@@ -245,7 +245,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // The world's answer then fills it in, or closes it (GodButton) when this person is not its owner.
   if (god.open && !owner && hintedOwner(godHint(), session)) {
     const grant = keptGodGrant(godHint());
-    return <>{approvalModal}{ghostBar}{null}<OwnerGod loading connectUrl={grant ? G.creatorGuide('') : null} grant={grant} paired={false} tools={null} forsake={null} /></>;
+    return <>{approvalModal}{ghostBar}<OwnerGod key="god-mode" loading connectUrl={grant ? G.creatorGuide('') : null} grant={grant} paired={false} tools={null} forsake={null} /></>;
   }
   if (!status) return <>{approvalModal}{ghostBar}</>;
   const name = launcher?.world.name ?? status.name;
@@ -361,7 +361,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {approvalModal}
     {ghostBar}
     {build && v2 && !god.open && <Suspense fallback={null}><BuildBar creator={v2} start={build} onClose={endBuild} /></Suspense>}
-      {god.open && <OwnerGod banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
+      {god.open && <OwnerGod key="god-mode" banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
         edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} /></Suspense> : null}
         forsake={v2 ? <Suspense fallback={null}><V2ForsakeWorld name={name} /></Suspense> : <ForsakeWorld name={name} />} />}
   </>;

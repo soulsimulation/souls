@@ -9,7 +9,7 @@ const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: str
 Object.assign(globalThis, { localStorage: storage, sessionStorage: storage,
   location: { origin: 'https://soul.example', pathname: '/w/hamlet/', search: '', hash: '', href: 'https://soul.example/w/hamlet/' } });
 const { GodButton } = await import('./GodButton.tsx');
-const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint, keepGodGrant, keptGodGrant, dropGodHint } = await import('./god-early.ts');
+const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint, keepGodGrant, keptGodGrant, dropGodHint, forgetGodGrant, asksExchangeFirst } = await import('./god-early.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { publishSession } = await import('../auth-session.ts');
 
@@ -98,6 +98,27 @@ test('#7516: God opened before the world answers shows God Mode at once: the kep
   assert.doesNotMatch(early, /data-forsake-open|data-god-tools/, 'nothing that needs the world\'s answer');
   const first = renderToStaticMarkup(<OwnerGod loading connectUrl={null} grant={null} paired={false} tools={null} forsake={null} />);
   assert.match(first, /data-god-loading="1"[^>]*>Loading God Mode/, 'no line kept yet: what is loading, in place');
+  assert.doesNotMatch(early, /gm-connect-dot|Connect your agent/, 'a neutral heading while it checks');
+  assert.match(early, /Your agent\u2019s line/);
   dropGodHint();
   assert.equal(keptGodGrant('acct_god'), null, 'dropped with the hint');
+  keepGodGrant('acct_god', GRANT);
+  forgetGodGrant();
+  assert.equal(keptGodGrant('acct_god'), null, 'dropped on sign-out');
+});
+
+test('#7516 review: another account gets no kept line, and the exchange is asked first only for the hint\'s own account', () => {
+  const GRANT = `creator-${'ef'.repeat(16)}-2`;
+  keepGodGrant('acct_god', GRANT);
+  const other = keptGodGrant('acct_other');
+  assert.equal(other, null);
+  const shown = renderToStaticMarkup(<OwnerGod loading connectUrl={other ? 'https://soul.example/w/hamlet/creator.md' : null} grant={other} paired={false} tools={null} forsake={null} />);
+  assert.doesNotMatch(shown, /data-connect-line|creator-/, 'nothing of the kept line for another account');
+  const signedIn = (scope: string) => ({ ready: true, authed: true, scope, label: null });
+  assert.equal(asksExchangeFirst('acct_god', signedIn('acct_god')), true, 'the hint\'s own account: the exchange at once');
+  assert.equal(asksExchangeFirst('acct_god', signedIn('acct_other')), false, 'any other account: the directory\'s view first (mayCreate)');
+  assert.equal(asksExchangeFirst(null, signedIn('acct_god')), false, 'no hint: the view first');
+  assert.equal(asksExchangeFirst('acct_god', { ready: false, authed: false, scope: null, label: null }), false, 'not signed in yet: nothing asked early');
+  assert.equal(asksExchangeFirst('acct_god', { ready: true, authed: false, scope: null, label: null }), false, 'signed out');
+  dropGodHint();
 });

@@ -43,7 +43,11 @@ export function dropGodHint() { try { localStorage.removeItem(KEY); localStorage
 /** #7516: the creator grant the world last gave this browser's owner (its agent's line), kept with the hint's account,
  *  so God Mode opened before the world answers again shows the line at once. Pairing with it still asks the owner. */
 const GRANT = 'sim.godGrant:' + worldKey;
+export function forgetGodGrant() { try { localStorage.removeItem(GRANT); } catch { /* storage disabled */ } }
 export function keepGodGrant(account: string, grant: string) { try { const v = JSON.stringify({ account, grant }); if (localStorage.getItem(GRANT) !== v) localStorage.setItem(GRANT, v); } catch { /* storage disabled */ } }
+/** #7516: whether the creator socket may ask the world's exchange without the directory's view first: only for the
+ *  hint's own signed-in account (anyone else is checked against the view, as before). */
+export const asksExchangeFirst = (hint: string | null, s: HintSession): boolean => s.ready && s.authed && hintedOwner(hint, s);
 export function keptGodGrant(account: string | null): string | null {
   try { const k = JSON.parse(localStorage.getItem(GRANT) ?? 'null') as { account?: unknown; grant?: unknown } | null; return account && k?.account === account && typeof k.grant === 'string' ? k.grant : null; } catch { return null; }
 }
