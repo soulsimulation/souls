@@ -250,8 +250,39 @@ pub struct LooseStair {
 /// patch. Each is returned with the index in `bs` of the building that owns it. A step over open ground, or over
 /// nothing a body can stand on, joins nothing.
 pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
-    (0..bs.len())
-        .flat_map(|i| steps_from(bs, i).into_iter().map(move |l| (i, l)))
+    floor_joins_on(bs, 1)
+}
+
+/// [`floor_joins`] on at most `threads` threads (#7650: half a second of a world's start on one): each building's
+/// steps are found on their own, thread `t` taking every `threads`th building from the `t`th, and put back in the
+/// buildings' order, so the same joins in the same order on any number.
+pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
+    let threads = crate::ground::fan_out(threads, bs.len());
+    if threads <= 1 {
+        return (0..bs.len())
+            .flat_map(|i| steps_from(bs, i).into_iter().map(move |l| (i, l)))
+            .collect();
+    }
+    let mut found: Vec<(usize, Vec<Link>)> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..threads)
+            .map(|t| {
+                s.spawn(move || {
+                    (t..bs.len())
+                        .step_by(threads)
+                        .map(|i| (i, steps_from(bs, i)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    found
+        .into_iter()
+        .flat_map(|(i, ls)| ls.into_iter().map(move |l| (i, l)))
         .collect()
 }
 

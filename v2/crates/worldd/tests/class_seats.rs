@@ -37,6 +37,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Pose, Support};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
+use sim::slots::PlaceAt;
 use worldd::answers;
 
 mod world_child;
@@ -108,8 +109,33 @@ type Rise = (String, u64, Option<(i64, i64)>);
 /// Each seat of the party scene as `worldd serve` registers it (the thing's facts id and the slot), and whether a body
 /// of `size` rises from it (`sim::slots::rise_point` on the class's ground): where it would stand, mm, or `None`.
 fn rises(size: Size) -> Vec<Rise> {
+    let (town, places, names) = places_in(&party_facts(), size);
+    let body = Id::new(Scope([0xc1; 16]), 1).unwrap();
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    places
+        .iter()
+        .map(|p| {
+            let floor = town.surfaces_for(size).and_then(|s| s.get(&p.floor));
+            let at = floor
+                .and_then(|f| sim::slots::rise_point(f, p, body, build, &|_| false).ok())
+                .flatten()
+                .map(|q| (q.x / 1000, q.z / 1000));
+            (names[&p.thing].clone(), p.place.slot, at)
+        })
+        .collect()
+}
+
+/// The town of the scene `text` prepared for `size`, its seats as `worldd serve` registers them, and each thing's
+/// facts id.
+fn places_in(
+    text: &str,
+    size: Size,
+) -> (sim::walk::town::Town, Vec<PlaceAt>, BTreeMap<Id, String>) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let text = party_facts();
+    let text = text.to_owned();
     let mut found = Vec::new();
     entries(Path::new(&format!("{root}/content/kinds")), &mut found);
     let _ = import_eden::clear_stand_points(&import_eden::load(&text).unwrap(), &mut found);
@@ -130,22 +156,7 @@ fn rises(size: Size) -> Vec<Rise> {
     .unwrap();
     town.prepare_classes([Size::Standard, size]).unwrap();
     let (places, ..) = worldd::places::register(&mut town, &found);
-    let body = Id::new(Scope([0xc1; 16]), 1).unwrap();
-    let build = Build {
-        size,
-        ..Build::STANDARD
-    };
-    places
-        .iter()
-        .map(|p| {
-            let floor = town.surfaces_for(size).and_then(|s| s.get(&p.floor));
-            let at = floor
-                .and_then(|f| sim::slots::rise_point(f, p, body, build, &|_| false).ok())
-                .flatten()
-                .map(|q| (q.x / 1000, q.z / 1000));
-            (names[&p.thing].clone(), p.place.slot, at)
-        })
-        .collect()
+    (town, places, names)
 }
 
 /// #7671: the published place classes agree with the planner's own answer on the party scene. For every place and every
@@ -357,7 +368,15 @@ impl Drop for Served {
 
 /// `worldd seed` from the facts `text` with the kind library as entries, one Soul born at `at` (`x,z` m), and a
 /// catalogue of one preset of `class`, then `worldd serve`: the server, its socket's path and the Soul's body.
-fn serve(d: &Path, text: &str, at: &str, class: &str, height: i64) -> (Served, PathBuf, Id) {
+/// A served world of the scene `text` with `souls` Souls at `at`, bodies of `class` worn on request: the first Soul.
+fn serve(
+    d: &Path,
+    text: &str,
+    at: &str,
+    class: &str,
+    height: i64,
+    souls: u32,
+) -> (Served, PathBuf, Id) {
     let path = d.join("facts.json");
     std::fs::write(&path, text).unwrap();
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
@@ -368,7 +387,7 @@ fn serve(d: &Path, text: &str, at: &str, class: &str, height: i64) -> (Served, P
         .arg("--dir")
         .arg(&dir)
         .args(["--entries", &format!("{root}/content/kinds")])
-        .args(["--souls", "1", "--at", at])
+        .args(["--souls", &souls.to_string(), "--at", at])
         .output()
         .expect("seed runs");
     assert!(
@@ -495,7 +514,7 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
     let text = party_facts();
     let im = import_eden::load(&text).expect("the scene loads");
     let d = scratch(&format!("c6607{}", &class[..2]));
-    let (served, socket, body) = serve(&d, &text, "-5,-1", class, height);
+    let (served, socket, body) = serve(&d, &text, "-5,-1", class, height, 1);
     let lineage = im.nodes["world"].scope();
     let mut s = connect(&socket);
     let to = BTreeMap::from([(
@@ -555,7 +574,7 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
         )
         .map_err(|e| format!("never at the open point: {e}"))?;
         // #6607's first criterion: it stops within the reach a standard body's walk gets (`skills::route::AT_GOAL`).
-        let (pose, _) = last_row(&d.join("w"), |_| true)?;
+        let (_, pose, _) = last_row(&d.join("w"), |_| true)?;
         let (dx, dz) = (pose.position.x + 5_000_000, pose.position.z - 4_500_000);
         let off =
             (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
@@ -576,7 +595,7 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
             BTreeMap::new(),
         )?;
         // Seated: its last row is held in a seat, sitting.
-        last_row(&d.join("w"), |(pose, stance)| {
+        last_row(&d.join("w"), |(_, pose, stance)| {
             pose.support == Support::Slot && *stance == Some(Stance::Sit)
         })
         .map_err(|e| format!("joined, but not seated: {e}"))?;
@@ -597,17 +616,17 @@ fn joins(class: &str, height: i64) -> Result<(), String> {
     out
 }
 
-/// The one body's last row in the served world's log under `dir`, once `ok` holds of it (within 10 s): its pose and
-/// its stance in a seat. Its words when no row holds.
-fn last_row(
-    dir: &Path,
-    ok: impl Fn(&(Pose, Option<Stance>)) -> bool,
-) -> Result<(Pose, Option<Stance>), String> {
+/// A body's row in the log: the body, its pose and its stance in a seat.
+type Row = (Id, Pose, Option<Stance>);
+
+/// The latest of the bodies' last rows in the served world's log under `dir` that `ok` holds of (within 10 s). The
+/// last rows when none holds.
+fn last_row(dir: &Path, ok: impl Fn(&Row) -> bool) -> Result<Row, String> {
     let end = Instant::now() + Duration::from_secs(10);
-    let mut last = None;
     loop {
         let bytes = std::fs::read(dir.join("log")).map_err(|e| e.to_string())?;
         let parts = sim::log::recover(&bytes).map_err(|e| format!("{e:?}"))?;
+        let mut last: Vec<Row> = Vec::new();
         for r in parts
             .records
             .into_iter()
@@ -617,16 +636,19 @@ fn last_row(
                 continue;
             };
             if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-                for (_, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    last = Some((pose, stance));
+                for row in rows.iter().filter_map(worldd::bodies::read_row) {
+                    last.retain(|r| r.0 != row.0);
+                    last.push(row);
                 }
             }
         }
-        match last.take() {
-            Some(row) if ok(&row) => return Ok(row),
-            row if Instant::now() >= end => return Err(format!("its last row: {row:?}")),
-            _ => std::thread::sleep(Duration::from_millis(100)),
+        if let Some(row) = last.iter().rev().find(|r| ok(r)) {
+            return Ok(*row);
         }
+        if Instant::now() >= end {
+            return Err(format!("the last rows: {last:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -654,4 +676,166 @@ fn a_guest_of_every_class_joins_and_leaves_the_party() {
         }
     }
     assert!(wrong.is_empty(), "guests not seated:\n{}", wrong.join("\n"));
+}
+
+/// #7665: the party scene with a slab behind the west bench. The bench keeps its seats and loses its own solids, and the
+/// table is one slab just behind those seats (x 1.46 m to 1.34 m west, z 1.92 m to 4.08 m). A large body's ground is
+/// cut its own clearance round the slab: the seats' points lie in that cut, so no straight line from a seat's point
+/// reaches the floor (nor does a climb out), while the floor in front holds a large body at each seat's stand point,
+/// on its exit, 0.58 m from the seat's point.
+fn nook_facts() -> String {
+    let text = party_facts();
+    let table = r#""pose":[0,0,3000,0],"world":[0,0,3000,0],"scale_ppm":1000000,"name":"party-table","entry":"eden:party","solids":[[-390,-1140,30,30,0,-1,714,0,0],[390,-1140,30,30,0,-1,714,0,0],[-390,1140,30,30,0,-1,714,0,0],[390,1140,30,30,0,-1,714,0,0],[0,0,60,1080,0,-1,714,0,0],[-390,1140,6,6,0,755,1755,0,0],[390,1140,6,6,0,755,1655,0,0],[390,-1140,6,6,0,755,1755,0,0]]"#;
+    let slab = r#""pose":[-1400,0,3000,0],"world":[-1400,0,3000,0],"scale_ppm":1000000,"name":"party-table","entry":"eden:party","solids":[[0,0,60,1080,0,-1,714,0,0]]"#;
+    let bench = r#""solids":[[-720,0,20,235,0,15,425,0,0],[720,0,20,235,0,15,425,0,0],[-720,-218,30,52,0,369,625,0,0],[-720,-262,30,52,0,615,871,0,0],[720,-218,30,52,0,369,625,0,0],[720,-262,30,52,0,615,871,0,0]],"slots":"#;
+    assert_eq!(text.matches(table).count(), 1, "the party table");
+    assert_eq!(text.matches(bench).count(), 2, "the two benches");
+    text.replacen(table, slab, 1)
+        .replacen(bench, r#""solids":[],"slots":"#, 1)
+}
+
+/// A walk of `who`'s on the ground to (`x`, `z`) µm, as `eden:walk` takes it.
+fn walk_to(
+    s: &mut UnixStream,
+    lineage: Scope,
+    ground: Id,
+    who: Id,
+    n: u64,
+    x: i64,
+    z: i64,
+) -> Result<(), String> {
+    let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(0), int(z)]))]);
+    act(s, lineage, who, n, "eden:walk", Some(ground), to)
+}
+
+/// #7665 (#7647's served case): in [`nook_facts`]'s scene a large guest joins the party and is seated, admitted
+/// for a point on its seat's exit. A second Soul walks onto that exit, 250 mm out from that point, so every point on the
+/// exit within the large body's bound is taken. The guest leaves: its rise is accepted, it stands beside the exit, within
+/// its bound of the stand point and clear of the other Soul, and a walk away is accepted. Before (#7647): the rise
+/// refused `off-surface`, and the walk away refused `resource-held`, seated for good.
+#[test]
+fn a_large_guest_whose_way_out_is_taken_rises_beside_it_and_walks_away() {
+    let text = nook_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch("c7665");
+    let (served, socket, soul) = serve(&d, &text, "-5,-1", "large", 2_500, 2);
+    let other = Id::new(soul.scope(), 2).unwrap();
+    let lineage = im.nodes["world"].scope();
+    let ground = im.nodes["ground"];
+    let dir = d.join("w");
+    let mut s = connect(&socket);
+    let out = (|| {
+        walk_to(&mut s, lineage, ground, soul, 1, -5_000_000, 1_000_000)
+            .map_err(|e| format!("never at its start: {e}"))?;
+        let words = BTreeMap::from([(worldd::words::WORDS, Value::Bytes(b"large".to_vec()))]);
+        let mut worn = Err(String::new());
+        for n in 0..10 {
+            std::thread::sleep(Duration::from_secs(1));
+            worn = act(
+                &mut s,
+                lineage,
+                soul,
+                2 + n,
+                skills::wear::VERB,
+                None,
+                BTreeMap::from([(1, Value::Map(words.clone()))]),
+            );
+            if !worn
+                .as_ref()
+                .is_err_and(|e| e.starts_with("body-change-stale"))
+            {
+                break;
+            }
+        }
+        worn.map_err(|e| format!("never in its body: {e}"))?;
+        act(
+            &mut s,
+            lineage,
+            soul,
+            20,
+            "eden:join_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
+        )?;
+        let (body, seated, _) = last_row(&dir, |(_, pose, stance)| {
+            pose.support == Support::Slot && *stance == Some(Stance::Sit)
+        })
+        .map_err(|e| format!("joined, but not seated: {e}"))?;
+        // Its seat's exit point for a large body, as the sit admitted it, and 250 mm on along the exit.
+        let (town, places, names) = places_in(&text, Size::Large);
+        let build = Build {
+            size: Size::Large,
+            ..Build::STANDARD
+        };
+        let p = places
+            .iter()
+            .find(|p| p.thing == seated.frame.node && Some(p.place.slot) == seated.frame.slot)
+            .ok_or("seated in no registered seat")?;
+        let floor = &town.surfaces_for(Size::Large).unwrap()[&p.floor];
+        let (e, on_exit) = sim::slots::rise_point_by(floor, p, body, build, &|_| false)
+            .unwrap()
+            .ok_or("no rise point")?;
+        if !on_exit {
+            return Err(format!("admitted for a point off its exit: {e:?}"));
+        }
+        let stand = p.stand().unwrap();
+        let (dx, dz) = (stand.x - p.point.x, stand.z - p.point.z);
+        let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+        let q = (e.x + dx * 250_000 / len, e.z + dz * 250_000 / len);
+        println!(
+            "SEAT {} slot {} | exit {:?} | the other to {q:?}",
+            names[&p.thing],
+            p.place.slot,
+            (e.x, e.z)
+        );
+        walk_to(&mut s, lineage, ground, other, 1, q.0, q.1)
+            .map_err(|e| format!("the other never there: {e}"))?;
+        let near_q = |p: &Pose| {
+            (i128::from(p.position.x - q.0).pow(2) + i128::from(p.position.z - q.1).pow(2)).isqrt()
+                < 1_000_000
+        };
+        let (_, there, _) = last_row(&dir, |(b, pose, _)| *b != body && near_q(pose))?;
+        let o = there.position;
+        println!("OTHER at {:?}", (o.x, o.z));
+        if let Err(e) = act(
+            &mut s,
+            lineage,
+            soul,
+            21,
+            "eden:leave_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
+        ) {
+            let away = walk_to(&mut s, lineage, ground, soul, 22, -5_000_000, -1_000_000);
+            return Err(format!(
+                "seated, but never rose: {e}; a walk away then: {away:?}"
+            ));
+        }
+        let (_, stood, _) = last_row(&dir, |(b, pose, _)| {
+            *b == body && pose.support != Support::Slot
+        })
+        .map_err(|e| format!("rose, but not standing: {e}"))?;
+        let b = stood.position;
+        let from_stand =
+            (i128::from(b.x - stand.x).pow(2) + i128::from(b.z - stand.z).pow(2)).isqrt() as i64;
+        let from_other =
+            (i128::from(b.x - o.x).pow(2) + i128::from(b.z - o.z).pow(2)).isqrt() as i64;
+        println!(
+            "ROSE to {:?}: {from_stand} µm from the stand point, {from_other} µm from the other",
+            (b.x, b.z)
+        );
+        if from_stand > sim::slots::rise_bound(build) {
+            return Err(format!("stood {from_stand} µm from the stand point"));
+        }
+        if from_other < sim::controller::LANDING_ROOM {
+            return Err(format!("stood {from_other} µm from the other"));
+        }
+        walk_to(&mut s, lineage, ground, soul, 22, -5_000_000, -1_000_000)
+            .map_err(|e| format!("rose, but never walked away: {e}"))
+    })();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    if let Err(e) = out {
+        panic!("{e}");
+    }
 }

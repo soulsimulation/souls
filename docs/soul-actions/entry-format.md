@@ -126,7 +126,12 @@ its last row off the link has it.
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
 (`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
 
-`howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. The served v2 client has no
+`howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
+act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form
+takes, or one of a choice's values; a thing, a slot or words stay the agent's (#7615). The every-act sweep
+(`tools/client-eval/every-act.mjs`) sets up each act from these facts alone: a Soul per required role, the steps in order,
+each by the Soul its form's `who` names, and a step's values; an act they leave unset is listed "not set up" with the
+missing fact. The served v2 client has no
 `how` command and does not automatically execute these chains or create waits and wakes from them. Agents use `look`
 or `find <words>` to discover actual things, then `inspect <id>` for their current offers, argument descriptions and
 act strings. Send a chosen offer with `act <offered-act> [<argument-id> ...] --wait`, or use
