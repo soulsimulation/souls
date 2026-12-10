@@ -146,12 +146,16 @@ impl Raising {
         let h = self.geo.holds(self.r)?;
         Ok([
             Carrier {
+                // A raise publishes its contacts with its hold in #7757; until then, its middle.
+                hands: None,
                 body: self.lifter,
                 feet: lifter,
                 reach: self.reach,
                 grip: h[0],
             },
             Carrier {
+                // A raise publishes its contacts with its hold in #7757; until then, its middle.
+                hands: None,
                 body: self.footer,
                 feet: footer,
                 reach: self.reach,
