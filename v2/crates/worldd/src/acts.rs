@@ -2710,8 +2710,13 @@ fn ranked_things(
     // parent's origin, not where it is).
     let mut holders = BTreeSet::new();
     if here {
+        // the floor each stands on (its frame: a thing whose slot holds the act's node is no frame and stays) and
+        // every node above that frame, to the root
         for from in [body, node] {
-            let mut up = parent(from);
+            let Ok((frame, _)) = replica::select::standing(tree, from) else {
+                continue;
+            };
+            let mut up = Some(frame);
             for _ in 0..64 {
                 let Some(p) = up else { break };
                 holders.insert(p);
