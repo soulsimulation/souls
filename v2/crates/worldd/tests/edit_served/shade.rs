@@ -1179,7 +1179,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
         for (k, b) in bodies.iter().enumerate() {
             println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
         }
-        println!("the cloth's crew walks in, {what}: {:?}", set_downs(&w));
+        println!("the cloth's crew walks in, {what}: {got:?}, set down {:?}", set_downs(&w));
         done(got, what);
         for k in [0, 1] {
             still(&w, w.souls[k]);
