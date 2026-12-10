@@ -9,7 +9,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {CLIP_FADE} from './clip-library.ts';
 import {PIANO_FADE} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
-import {seatTransition} from './seat-transition.ts';
+import {RISE_LEAN, seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
 import {recordedGame} from './recorded-games.ts';
 import {projectPlatformFrame} from './recorded-platforms.ts';
@@ -779,7 +779,8 @@ export class TakePeople {
       const r = seatMoveRecOf(value); if (r && !newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
     }
     for (const r of newest.values()) {
-      if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(r.land)]); }
+      // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (takes.ts glideOf)
+      if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(Math.min(r.land, r.contact + Math.round(RISE_LEAN * 1e6)))]); }
       // a sit cut before its contact glides back for as long as it had run (D1b)
       else if (r.cut !== undefined && r.cut < r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }
       else if (r.contact > r.start) out.push([tick(r.start), tick(r.contact)]);
