@@ -137,3 +137,24 @@ test('#5389: a gesture asks a turn and a change of ground distance; a tilt asks 
   assert.ok(near(handOf(at(0), at(30)).daz, Math.PI / 6) && near(handOf(at(170), at(-160)).daz, Math.PI / 6));
   assert.ok(Math.abs(handOf(at(0), at(30)).ddist) < 1e-9);
 });
+
+test("#7588: a walking Soul is filmed on the world's clock as the page plays it: where the page's clock stands at a part's end, so does the camera", () => {
+  // a walk along +x at 1.4 m/s; the page's clock stands 0.15 s at the end of every half-second part (the next part
+  // late), then runs double to catch up: what a busy machine's page does once or twice a second
+  const chunks = [walk(0, 1000, 2)];
+  const shown = (i: number) => { const t = i / 60, part = Math.floor(t / 0.5), u = t - part * 0.5; return part * 0.5 + (u < 0.15 ? 0 : ((u - 0.15) * 0.5) / 0.35); };
+  const nf = new NewFollow(), camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000), target = new THREE.Vector3();
+  camera.position.set(-6, 3, 4);
+  let glide = 0, moved = 0;
+  for (let i = 0; i < 20 * 60; i++) {
+    const tick = 20 + shown(i) / 0.05, x = tick * 0.05 * 1.4, before = camera.position.clone();
+    assert.ok(nf.frame({ id: A, entities: { [A]: { p: [x, 0, 0], yaw: 0 } }, chunks, tick, dt: 0.05, step: 1 / 60, fov: 50, aspect: 16 / 9, roots: [], past: false, camera, target }));
+    if (i < 2 * 60) continue;
+    const d = camera.position.distanceTo(before);
+    if (shown(i) === shown(i - 1)) glide = Math.max(glide, d); else moved = Math.max(moved, d);
+  }
+  // (on the frames' own clock it glided on while the Soul stood, 30 mm a frame, and was caught up again: the reel's
+  // jump at each part's end)
+  assert.ok(glide < 1e-6, `while the Soul stands the camera stands (it moved ${(glide * 1000).toFixed(1)} mm in a frame)`);
+  assert.ok(moved > 0.01, 'and it moves with the Soul');
+});
