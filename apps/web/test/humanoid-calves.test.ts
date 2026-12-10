@@ -21,7 +21,8 @@ function covered(gs:THREE.BufferGeometry[],centre:THREE.Vector3,side:number){
   if(vs.every(v=>v.y<centre.y)||vs.every(v=>v.y>centre.y))continue;const points:THREE.Vector3[]=[];
   for(let i=0;i<3;i++){const a=vs[i],b=vs[(i+1)%3];if((a.y<centre.y)!==(b.y<centre.y))points.push(a.clone().lerp(b,(centre.y-a.y)/(b.y-a.y)));}
   if(points.length!==2||points.some(p=>p.x*side<0))continue;
-  const [a,b]=points.map(p=>p.sub(centre));if(Math.max(a.length(),b.length())>.14||Math.min(a.length(),b.length())<.001)continue;
+  // 16 cm (was 14): weight 1 now fills the legs, so the swat trousers' knee pads reach past 14 cm; the side test still drops the other leg
+  const [a,b]=points.map(p=>p.sub(centre));if(Math.max(a.length(),b.length())>.16||Math.min(a.length(),b.length())<.001)continue;
   let start=Math.atan2(a.z,a.x),end=Math.atan2(b.z,b.x);if(start<0)start+=Math.PI*2;if(end<0)end+=Math.PI*2;if(end<start)[start,end]=[end,start];
   if(end-start>Math.PI){intervals.push([0,start],[end,Math.PI*2]);}else intervals.push([start,end]);
  }

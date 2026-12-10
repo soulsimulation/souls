@@ -10,10 +10,11 @@ const {HumanoidKit}=await import('../src/humanoid/compose.ts');const {humanoidPo
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const sha=b=>createHash('sha256').update(b).digest('hex'),ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const TODAY={
- casual:{portrait:'52aeb7e7a3efb43032afddc24fb7a06dea2212a021a173cb8f9d1e3d927b2c63',full:'08a2d90f17519a9f3f9063d153444cbbdbd6e8eaf541a185ebe8c89014cc3b89',side:'f2b3c03625f1706d341fd78c7bbba873c532f86744dee722dfa1ffedf7f9ae78'},
- // casual side moved on purpose: the kit's `short` lost its false ponytail (hair.ts KIT_HAIR_TRIM); portrait and full keep their bytes
- punk:{portrait:'1c210415f06ed4d65b028cd6e55652bf3ce0c4d11c5f4fc233f1e8a901ad631d',full:'5987d318f609667e8c3f3289d1a228261a73e3624f089bd4cb3679a94c9845c8',side:'e251b65d589d1adbe1ffe94d42ef3239347011bb0e356d78582c741f6ac6b8a0'},
- woman:{portrait:'ae683065f015eb4151eb8142f82c500e499edec799c87c9e6cbc88d2174b4ea5',full:'65d6172b7201f4845e1768b39e5b743dc1cd0ddb06dbf8ff7ce5e9da8ddf2a10',side:'586cd6681445114a6b766efae53e9a8f61e441b0750f4f3e93cd78eea5da4ce7'},
+ // all moved on purpose in the looks fix round: weight 1 now fills the limbs (compose.ts), the default `short` hair lost its
+ // false ponytail (hair.ts KIT_HAIR_TRIM) and the beard was rebuilt (beard.ts)
+ casual:{portrait:'65ce5f4b05cf908eb8520a78f62c16e409dab19d30dd0c4afe53aa6fb1ce1f8d',full:'66f2f9f67420e97415c3d0921336d424b0f4a5b7c1bd490bf3674b332f937dce',side:'69fab7b6fde84288d221619039467912571b63329e358edf3be280dd41ab7782'},
+ punk:{portrait:'34670ea10a2a366e5105a27d1283655e78ea58daab5cd27cd08563822ce5dea8',full:'ffd7987dc9e517a2d3e95468fbc8de2abcecb75ffdd76198025abb5758f4b876',side:'6a8da61c74bf887f2a1a8f19a40dcf1ee3ec47fc2efdbe77b507435fab0ee047'},
+ woman:{portrait:'cc8a0c2e3d9a587e30eea6bd3cd39fb05b9148666159bd041042a8a65a89525a',full:'5786a2e74a70ae791c8a78b597fe02ae1aa0226d8a5f351ffdeb1cb1fef27003',side:'b3d691f3e21deb3aefba7fef12dc0bd63b0a4b65937c74a33de7742961123e71'},
 };
 for(const [preset,views] of Object.entries(TODAY))for(const [view,hash] of Object.entries(views)){
  const plain=sha(await humanoidPortraitPNG(kit,{preset},256,view)),zero=sha(await humanoidPortraitPNG(kit,{preset},256,view,'',{yaw:0}));
