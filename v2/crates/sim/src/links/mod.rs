@@ -493,6 +493,13 @@ fn own_part(on: &dyn Fn((i32, i32), [i64; 2]) -> bool, (sq, m): &SquareMeet) -> 
 /// height (Eden's pond jetty, a deck 200 mm up, between the outer ends of the kerb's two gates, #3187) is never
 /// spanned: the end's middle is where a crossing starts or lands, so it must lie on the ground.
 fn joined(ms: &[&Meet], node: Id) -> Option<End> {
+    runs(ms, node).into_iter().next()
+}
+
+/// Every unbroken stretch of the meets in `ms` (on one line), on `node`'s patch, as [`joined`] reads them: the longest
+/// first (the first along the line on a tie), then the rest in order along it. An opening split by what stands in it
+/// (a post halving an arch) has a stretch each side of it (#7543).
+fn runs(ms: &[&Meet], node: Id) -> Vec<End> {
     let pts: Vec<[i32; 3]> = ms.iter().flat_map(|m| [m.a, m.b]).collect();
     let d2 = |p: [i32; 3], q: [i32; 3]| sq(i64::from(p[0] - q[0])) + sq(i64::from(p[2] - q[2]));
     let mut far: Option<([i32; 3], [i32; 3])> = None;
@@ -503,7 +510,9 @@ fn joined(ms: &[&Meet], node: Id) -> Option<End> {
             }
         }
     }
-    let (o, f) = far?;
+    let Some((o, f)) = far else {
+        return Vec::new();
+    };
     // Each meet as a span along the line from `o` to `f`, in mm (the projection of its ends).
     let (dx, dz) = (i64::from(f[0] - o[0]), i64::from(f[2] - o[2]));
     let len = (sq(dx) + sq(dz)).isqrt().max(1) as i64;
@@ -532,12 +541,17 @@ fn joined(ms: &[&Meet], node: Id) -> Option<End> {
             _ => runs.push(s),
         }
     }
-    let r = runs.iter().rev().max_by_key(|r| r.1 - r.0).copied()?;
-    Some(End {
-        floor: node,
-        a: um(r.2),
-        b: um(r.3),
-    })
+    let Some(longest) = runs.iter().rev().max_by_key(|r| r.1 - r.0).copied() else {
+        return Vec::new();
+    };
+    std::iter::once(longest)
+        .chain(runs.into_iter().filter(|r| *r != longest))
+        .map(|r| End {
+            floor: node,
+            a: um(r.2),
+            b: um(r.3),
+        })
+        .collect()
 }
 
 fn int(v: &Value) -> Option<i64> {
@@ -834,7 +848,28 @@ impl Building {
                         .filter(|(_, m)| m.link == id && m.side == s)
                         .filter_map(|sm| own_part(o.on, sm))
                         .collect();
-                    if let Some(mut e) = joined(&gm.iter().collect::<Vec<_>>(), o.ground) {
+                    let stretches = runs(&gm.iter().collect::<Vec<_>>(), o.ground);
+                        eprintln!(
+                            "DBG gm all {:?}",
+                            o.meets
+                                .iter()
+                                .filter(|(_, m)| m.link == id && m.side == s)
+                                .map(|(q, m)| (q, m.piece, m.a, m.b))
+                                .collect::<Vec<_>>()
+                        );
+                        eprintln!(
+                            "DBG gm kept {:?}",
+                            gm.iter().map(|m| (m.a, m.b)).collect::<Vec<_>>()
+                        );
+                        eprintln!(
+                            "DBG floor {:?}",
+                            ms.iter()
+                                .map(|m| (m.side, m.piece, m.a, m.b))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    if let Some(&longest) = stretches.first() {
+                        let mut e = longest;
                         // Only the parts of the two ends that face each other across the doorway are its ends
                         // (#7512): the floor's patch and the ground's squares are cut apart, and a wide opening may
                         // keep one end's west part and the other's east. A line between those runs along the
@@ -849,18 +884,38 @@ impl Building {
                                 b: um(m.b),
                             };
                             let on = ms.iter().filter(|m| m.side == fs);
-                            let faced = std::iter::once(first)
+                            let floor_ends: Vec<End> = std::iter::once(first)
                                 .chain(
                                     on.clone()
                                         .filter(|m| on_patch(patch, end(m).middle(), MEET_ON))
                                         .map(end),
                                 )
                                 .chain(on.map(end))
-                                .find_map(|f| {
-                                    let (fa, fb) =
-                                        (o.place.point(f.a).ok()?, o.place.point(f.b).ok()?);
-                                    Some((f, facing([fa, fb], [e.a, e.b])?))
-                                });
+                                .collect();
+                            // The ground keeps every stretch of its side (#7543): an opening split by a post may
+                            // have its floor end on one half and the ground's longest stretch on the other, and the
+                            // half both reach is still crossed straight. The first floor end that faces any of them
+                            // (on the patch first), with the stretch it shares the widest span with (the longest
+                            // stretch first on a tie).
+                            let faced = floor_ends.iter().find_map(|&f| {
+                                let (fa, fb) = (o.place.point(f.a).ok()?, o.place.point(f.b).ok()?);
+                                let span = |c: [[i64; 2]; 2]| {
+                                    let (p, q) = (part(fa, fb, c[0][0]), part(fa, fb, c[0][1]));
+                                    sq(q.x - p.x) + sq(q.z - p.z)
+                                };
+                                let (g, cut) = stretches
+                                    .iter()
+                                    .filter_map(|g| Some((*g, facing([fa, fb], [g.a, g.b])?)))
+                                    .fold(
+                                        None,
+                                        |best: Option<(End, [[i64; 2]; 2])>, c| match best {
+                                            Some(b) if span(b.1) >= span(c.1) => Some(b),
+                                            _ => Some(c),
+                                        },
+                                    )?;
+                                e = g;
+                                Some((f, cut))
+                            });
                             match faced {
                                 Some((f, [pf, pg])) => {
                                     ends[1 - k] = Some(End {

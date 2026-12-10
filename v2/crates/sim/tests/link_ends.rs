@@ -1,10 +1,12 @@
 //! A doorway's ends are only the parts that face each other across it (#7512), on the pavilion's own entry
 //! (`content/kinds/places/pavilion.json`) standing alone on an open square, read with the open ground square and
 //! turned half round at another place, as built and with one more post on its deck inside the west half of its south
-//! arch (which its middle post halves). The cut keeps one segment of each side of the arch: the deck's and the
-//! ground's may be its two halves. Then the crossing ran diagonally along the arch, past its middle post (1.9 m along
-//! it, turned); now it is `link-ends-apart`. Every crossing that is kept runs straight through the arch, its two
-//! ends' middles within the slack along it. `cargo test -p sim --release --test link_ends`.
+//! arch (which its middle post halves). The deck's end and the ground's longest stretch may be the arch's two halves
+//! (turned, as built): before #7512 the crossing then ran diagonally along the arch, past its middle post; with #7512
+//! alone the whole arch was `link-ends-apart`. The ground keeps every stretch of its side (#7543), so the half both
+//! ends reach is crossed straight: in every case the arch keeps a crossing, its two points within the slack along it
+//! and on one half, never across the middle post; with the extra post, on the east half.
+//! `cargo test -p sim --release --test link_ends`.
 
 mod common;
 
@@ -176,31 +178,37 @@ fn skew(l: &Link) -> i64 {
     (l.line[l.line.len() - 1].x - l.line[0].x).abs()
 }
 
+/// Half the width (µm) of the arch's middle post, as the cut leaves it: the arch's two halves start this far either
+/// side of its middle (the pavilion's frame).
+const POST_HALF: i64 = 461_000;
+
 #[test]
-fn no_crossing_runs_along_a_doorway_square_or_turned() {
-    let mut apart = 0;
+fn the_arch_keeps_a_straight_crossing_on_one_half_square_or_turned() {
     for (name, at, yaw) in [("square", [0, 0], 0), ("turned", [6_000, -4_000], 180_000)] {
         for post in [false, true] {
             let (t, ground, pavilion) = world(at, yaw, post);
             let l = south(&t, ground, pavilion);
             println!(
-                "#7512 {name}, post {post}: ends {:?}, line {:?}, blocked {:?}",
+                "#7543 {name}, post {post}: ends {:?}, line {:?}, blocked {:?}",
                 l.ends, l.line, l.blocked
             );
-            match l.blocked {
-                None => assert!(
-                    skew(&l) <= 50_000,
-                    "{name}, post {post}: straight through, not {} µm along it",
-                    skew(&l)
-                ),
-                Some(why) => {
-                    assert_eq!(why, "link-ends-apart", "{name}, post {post}");
-                    assert!(l.line.is_empty(), "{name}, post {post}: no crossing");
-                    apart += 1;
-                }
+            assert_eq!(
+                l.blocked, None,
+                "{name}, post {post}: the half both ends reach is crossed"
+            );
+            assert!(
+                skew(&l) <= 50_000,
+                "{name}, post {post}: straight through, not {} µm along it",
+                skew(&l)
+            );
+            let (x0, x1) = (l.line[0].x, l.line[l.line.len() - 1].x);
+            assert!(
+                x0.abs() >= POST_HALF && x1.abs() >= POST_HALF && x0.signum() == x1.signum(),
+                "{name}, post {post}: on one half, never past the middle post ({x0}, {x1})"
+            );
+            if post {
+                assert!(x0 > 0, "{name}: the extra post shuts the west half");
             }
         }
     }
-    // Square, the deck's and the ground's segments are the same half; turned as built, they are the two halves.
-    assert!(apart >= 1, "the turned arch's ends part");
 }
