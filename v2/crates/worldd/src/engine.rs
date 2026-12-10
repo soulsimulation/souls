@@ -7611,7 +7611,8 @@ impl Engine {
             // way is: beside what it passes, as far beyond as it already is, until a later walk from open ground.
             let clear = |out: i64| {
                 [(0, &front), (1, &back)].into_iter().all(|(n, e)| {
-                    place_at(n, e, out).is_some_and(|p| way_is_ground(c, town, node, e.body, e.feet, p))
+                    place_at(n, e, out)
+                        .is_some_and(|p| way_is_ground(c, town, node, e.body, e.feet, p))
                 })
             };
             let out = [0, from / 2, from]
@@ -8108,9 +8109,10 @@ impl Engine {
                 if m.body == led.front {
                     continue;
                 }
-                let (Some(at), Some(at0)) =
-                    (from_middle(k, m.body, led.out), from_middle(k, m.body, led.out_from))
-                else {
+                let (Some(at), Some(at0)) = (
+                    from_middle(k, m.body, led.out),
+                    from_middle(k, m.body, led.out_from),
+                ) else {
                     continue;
                 };
                 let place = [at[0] - lead[0], at[1] - lead[1]];
