@@ -215,6 +215,9 @@ pub struct Route {
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
     crowd: u32,
+    /// Ticks in all, on this route, a walk that may end short only near its goal was kept farther off by the crowd
+    /// (#7497), counted apart from [`Route::crowd`] so the guard's [`HOLD`] near the goal keeps its own count.
+    kept: u32,
     /// How near its last leg's end the walk is done, µm: [`AT_GOAL`], or [`AT_SPOT`] for a form's walk right before a
     /// move, which ends on the stand point its move is reached from, not up to [`AT_GOAL`] short of it on the side
     /// it came from (0.135 E20). Held by the guard within [`AT_GOAL`] of its goal for [`HOLD`] ticks (a body standing
@@ -261,6 +264,7 @@ impl Route {
             short: false,
             landed: None,
             crowd: 0,
+            kept: 0,
             arrive: AT_GOAL,
             short_within: CROWDED,
         }
@@ -561,7 +565,7 @@ impl Skill for Route {
         // A new route from the world (N10's reroute): walked from its first leg.
         if let Some((n, legs)) = route_of(host.field(body, F_ROUTE), self.route) {
             (self.route, self.legs, self.leg) = (n, legs, 0);
-            (self.crossing, self.last, self.crowd) = (None, None, 0);
+            (self.crossing, self.last, self.crowd, self.kept) = (None, None, 0, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
             // walker near it reads it every tick) does not copy the legs (#3213).
             let taken = Value::Array(vec![Value::Uint(n), Value::Array(Vec::new())]);
@@ -988,7 +992,7 @@ impl Skill for Route {
                     && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < gap
             })
         {
-            self.crowd += 1;
+            self.kept += 1;
         }
         if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
@@ -1013,7 +1017,7 @@ impl Skill for Route {
                 held && (!self.spot || taken() || {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
-                }) && (!far || self.crowd >= CROWD_TICKS);
+                }) && (!far || self.kept >= CROWD_TICKS);
             // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
             // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
             // beside the stand point is not nearer the goal, so the rule above never ends it.
