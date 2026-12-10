@@ -610,7 +610,7 @@ pure: no I/O, no clock, no randomness, no float, the same bytes in Node, the bro
 say those), and a kind with more than four. It prints the number of hatches in the kit, and marks an entry that names one
 `waiting_for_engine` for the old engine. Engine v2 runs it: `worldd seed --entries` ships every `.wasm` beside the
 entries into the world's `hatches/`, loaded by its hash; the chess table's module is `content/kinds/games/chess_move.wasm`,
-built from `v2/crates/sim/tests/hatch/chess-move` (#7333). Cases for the two known uses are data
+whose source and build script are `v2/crates/sim/tests/hatch/chess-move` (#7333). Cases for the two known uses are data
 (`tools/entry/cases/hatch.json`).
 
 ### A slot's arrangement (`arrange`, #6479)
