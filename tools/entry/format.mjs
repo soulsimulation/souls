@@ -146,6 +146,8 @@ export function parseEntry(text) {
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
 /** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
 const GRIP_CLEAR_MM = 150;
+/** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
+const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
 
 /** The distance from point `q` to the segment `a` to `b`, mm. */
 function segmentDistance(q, a, b) {
@@ -250,6 +252,9 @@ export function validateEntry(entry) {
       const feet = [points[s.stand]?.at_mm, ...(Array.isArray(s.holds_mm) ? s.holds_mm : []), s.at_mm].filter(isPt);
       const clear = (q) => feet.every((a, i) => i === 0 || segmentDistance(q, feet[i - 1], a) >= GRIP_CLEAR_MM);
       if (!ok || !s.grips_mm.every(clear)) err(`${p}.grips_mm`, `a line of holds' grips only: points the hands hold, each [x, y, z] in whole millimetres, at least ${GRIP_CLEAR_MM} mm from the line the feet take (the stand point, each hold, the slot's point)`);
+      // and reached: some point the feet take is 600 to 1400 mm below it and within 500 mm across (`kind.grip-out-of-reach`)
+      const reached = (q) => feet.some(f => q[1] - f[1] >= GRIP_BAND_MM[0] && q[1] - f[1] <= GRIP_BAND_MM[1] && Math.hypot(q[0] - f[0], q[2] - f[2]) <= GRIP_REACH_MM);
+      if (ok && s.grips_mm.every(clear) && !s.grips_mm.every(reached)) err(`${p}.grips_mm`, `out of reach: each grip ${GRIP_BAND_MM[0]} to ${GRIP_BAND_MM[1]} mm above a point the feet take (the stand point, each hold, the slot's point) and within ${GRIP_REACH_MM} mm across of it`);
     }
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }

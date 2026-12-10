@@ -601,6 +601,14 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
     assert_eq!(band(1_750, 0), (600_000, 1_400_000));
     assert_eq!(band(1_000, 0), (342_857, 800_000));
     assert_eq!(band(1_000, 300), (600_000, 1_400_000));
+    // the entry check's band for a grip's reach is the standard body's (#7525)
+    assert_eq!(
+        replica::kinds::defined::GRIP_BAND_MM,
+        (
+            crate::slots::holds::HAND_OVER_FEET / 1000,
+            crate::slots::holds::ARM_OVER_FEET / 1000
+        )
+    );
 }
 
 /// Each hand's hold at times before `before` µs, from `line`'s contacts: what each hand holds then, in order.

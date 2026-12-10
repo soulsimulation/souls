@@ -124,12 +124,15 @@ test('#7525: a line may name grips the hands hold, clear of the line the feet ta
   const bunk = load('content/kinds/rest/bunk.json');
   const rungs = [[805, 300, 450], [805, 700, 450], [805, 1100, 450]];
   // the upper berth's guard rail, 300 mm over the mattress along its open edge
-  const ok = copy(bunk); ok.slots.upper.holds_mm = rungs; ok.slots.upper.grips_mm = [[350, 1730, 150], [350, 1730, -400]];
+  const ok = copy(bunk); ok.slots.upper.holds_mm = rungs; ok.slots.upper.grips_mm = [[600, 1730, 250]];
   assert.deepEqual(F.validateEntry(ok), []);
   for (const grips of [[[805, 1100, 450]], [[805, 900, 450]], [[80, 1430, 0]], [[805, 100, 550]], [[350, 1730.5, 150]]]) {
     const bad = copy(bunk); bad.slots.upper.holds_mm = rungs; bad.slots.upper.grips_mm = grips;
     refused(bad, 'slots.upper.grips_mm', 'the line the feet take');
   }
+  // along the berth's far edge: no rung it is held from within an arm's reach across
+  const far = copy(bunk); far.slots.upper.holds_mm = rungs; far.slots.upper.grips_mm = [[0, 1730, -400]];
+  refused(far, 'slots.upper.grips_mm', 'out of reach');
   const none = copy(bunk); none.slots.upper.grips_mm = [[350, 1730, 150]];
   refused(none, 'slots.upper.grips_mm', "a line of holds' grips only");
 });

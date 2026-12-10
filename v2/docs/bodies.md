@@ -310,7 +310,8 @@ the rise hands it onto the floor's frame at its place and carries it back down t
 rate. A cut climb comes back down the holds below it. A line may name **grips** (`grips_mm`, #7525): points only the
 hands hold, never stood on or passed through (a ladder's rails above its top rung, a bunk's guard rail). Each lies on
 the thing and at least 150 mm from the line the feet take (the stand point, each hold, the place); a nearer one is in
-the body's path and refused `kind.grip-in-path`. Each climb's move record carries field 11, the line (each hold's
+the body's path and refused `kind.grip-in-path`. Each is reached: some point the feet take is 600 to 1400 mm below it
+(a standard body's hand band) and within 500 mm across of it, else it is refused `kind.grip-out-of-reach`. Each climb's move record carries field 11, the line (each hold's
 point, then each grip's, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each
 hold as the feet reach it, never a grip; a hand on the highest free hold or grip in its band over the feet, 600 to
 1400 mm for the standard 1.75 m body and scaled by height (#7502), two hands sharing a grip when no free point is in

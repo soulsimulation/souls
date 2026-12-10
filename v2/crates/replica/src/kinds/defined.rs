@@ -26,6 +26,8 @@
 //!   (`grips_mm`, #7525) on a place with no holds;
 //! - `kind.grip-in-path`: a grip of such a line (a point only the hands hold) outside the bounds, or within
 //!   [`GRIP_CLEAR_MM`] of the line the feet take (the stand point, each hold, the place): the body passes through it;
+//! - `kind.grip-out-of-reach`: such a grip farther across than [`GRIP_REACH_MM`] from every point the feet take that
+//!   it is in a standard body's hand band above ([`GRIP_BAND_MM`]), or above none: no hand on the line reaches it;
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -857,6 +859,27 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                          each hold, the place); a grip is held, never stood on or passed through"
                     ));
                 }
+                // Reached from a point the feet take that it is in the hand band above, across no farther than an arm.
+                let (low, high) = GRIP_BAND_MM;
+                let across = |f: &[i64; 3]| {
+                    let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
+                    d(q[0], f[0]) + d(q[2], f[2])
+                };
+                let reach = i128::from(GRIP_REACH_MM) * i128::from(GRIP_REACH_MM);
+                if !feet
+                    .iter()
+                    .any(|f| (low..=high).contains(&(q[1] - f[1])) && across(f) <= reach)
+                {
+                    return Err((
+                        "kind.grip-out-of-reach",
+                        format!(
+                            "{} row {k} {p:?} mm: no point the feet take (the stand point, each hold, the place) is \
+                             {low} to {high} mm below it and within {GRIP_REACH_MM} mm across; a hand on the line \
+                             never reaches it",
+                            what("grips_mm")
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -866,6 +889,14 @@ fn places_within(entry: &Json) -> Result<(), Why> {
 /// How near the line a body's feet take (its stand point, each hold, its place) a grip may not be, mm (#7525): a foot
 /// beside the line's point and its width. Nearer, the body steps on it or passes through it.
 pub const GRIP_CLEAR_MM: i64 = 150;
+
+/// How far across (in plan, from the point its feet are on) a standard body's hand reaches a grip, mm (#7525): an arm
+/// held out ahead, from a ladder's rung to its rails or a bunk's guard rail.
+pub const GRIP_REACH_MM: i64 = 500;
+
+/// How far above its feet a standard body's hand holds, mm: `sim::slots::holds::HAND_OVER_FEET` to `ARM_OVER_FEET`
+/// (#7502), which a grip is reached within.
+pub const GRIP_BAND_MM: (i64, i64) = (600, 1400);
 
 /// Whether `q` is less than `most` from the segment `a` to `b`, all mm: exactly, in whole numbers.
 fn near_segment(q: [i64; 3], a: [i64; 3], b: [i64; 3], most: i64) -> bool {
@@ -1844,10 +1875,18 @@ mod tests {
                 .map_err(|e| e.0)
         };
         let rungs = r#", "holds_mm": [[0, 300, 400], [0, 700, 400], [0, 1100, 400]]"#;
-        // the guard rail: two points along the berth's edge, 300 mm over the mattress
+        // the guard rail at the berth's edge over the ladder, 300 mm over the mattress
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 150]]"#), Ok(()));
+        // along the edge, 800 mm across from the rungs it is held from: out of an arm's reach
         assert_eq!(
-            bunk(rungs, r#", "grips_mm": [[0, 1730, 150], [0, 1730, -400]]"#),
-            Ok(())
+            bunk(rungs, r#", "grips_mm": [[0, 1730, -400]]"#),
+            Err("kind.grip-out-of-reach")
+        );
+        // 500 mm across from the top rung, the most a hand reaches; 501, refused
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 900]]"#), Ok(()));
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, 901]]"#),
+            Err("kind.grip-out-of-reach")
         );
         assert_eq!(bunk(rungs, ""), Ok(()), "no grips: as before");
         for (grips, why) in [
