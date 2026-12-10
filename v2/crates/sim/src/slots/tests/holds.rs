@@ -452,7 +452,7 @@ fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
     assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
 }
 
-/// #7502: at every contact of `line`, each hand's point is in `reach` of the feet (the hold the newest leg took, else
+/// #7502: at every contact of `line`, each hand's hold is in `reach` of the feet (the hold the newest leg took, else
 /// `from`, where the body began): never at or below them.
 fn hands_in_reach(line: &replica::moves::HoldLine, from: i64, reach: HandReach, what: &str) {
     let mut feet = from;
@@ -462,10 +462,15 @@ fn hands_in_reach(line: &replica::moves::HoldLine, from: i64, reach: HandReach, 
         match (c.limb.as_str(), y) {
             (l, Some(y)) if l.starts_with("souls:leg") => feet = y,
             (l, Some(y)) if l.starts_with("souls:hand") => {
+                let k = c.hold.unwrap_or(0) as usize;
+                assert!(
+                    k + 1 < line.line.len(),
+                    "{what}: {l} holds a hold, not the place"
+                );
                 held += 1;
                 assert!(
                     reach.reaches(feet, y),
-                    "{what}: {l} on a point {} mm over the feet at {} µs (reach {reach:?})",
+                    "{what}: {l} on a hold {} mm over the feet at {} µs (reach {reach:?})",
                     (y - feet) / 1000,
                     c.at
                 );
