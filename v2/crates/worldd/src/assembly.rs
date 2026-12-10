@@ -433,8 +433,28 @@ pub struct Carrier {
     pub feet: Vec3,
     pub reach: i64,
     pub grip: Vec3,
-    /// Both contact points in the same frame, when published. Admission checks each, not just their middle.
+    /// Both contact points in the same frame, when its grip's entry authors them ([`authored_hands`]). Admission
+    /// checks each, not just their middle.
     pub hands: Option<[Vec3; 2]>,
+}
+
+/// Whether hold `h`'s two hands are its grip's authored pair (`hand_offsets_mm`, #7755). Only an authored pair is
+/// judged hand by hand ([`Carrier::hands`]); default contacts, 0.1 m either side along the load, are judged at their
+/// middle, as the load's own places are made (`Load::reach`, `Load::hold_along`), so a crew at them is not refused.
+pub fn authored_hands(grips: &[Grip], h: &grips::Hold) -> bool {
+    let Some([a, b]) = grips
+        .iter()
+        .find(|g| g.name == h.grip)
+        .and_then(|g| g.hand_offsets)
+    else {
+        return false;
+    };
+    let [p, q] = h.hands;
+    let (d, o) = (
+        [q.x - p.x, q.y - p.y, q.z - p.z],
+        [b.x - a.x, b.y - a.y, b.z - a.z],
+    );
+    d == o || d == o.map(|v| -v)
 }
 
 /// `part.grip-out-of-reach`, naming the first of `carriers` that would not reach where it holds the part with the crew's
@@ -1407,8 +1427,12 @@ impl Crew<'_> {
                     .map(|p| Vec3::new(held.0.x + p.x, held.0.y + p.y, held.0.z + p.z))
                     .map_err(pose)
             };
+            let hands = match authored_hands(self.grips, h) {
+                true => Some([contact(h.hands[0])?, contact(h.hands[1])?]),
+                false => None,
+            };
             out.push(Carrier {
-                hands: Some([contact(h.hands[0])?, contact(h.hands[1])?]),
+                hands,
                 body: s.body,
                 feet: s.feet,
                 reach: s.reach,

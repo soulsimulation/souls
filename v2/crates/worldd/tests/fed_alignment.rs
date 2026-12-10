@@ -40,10 +40,10 @@ fn recorded() -> (Load, Vec<Carrier>, Pose, Pose, Fixed, sim::mover::Surface) {
         },
         sides: &[],
     };
-    // This rotates both published hand contacts into the crew frame, retaining the held-slot turn.
+    // The sheet's grips author no hand pair, so its carriers are judged at their holds' middles (#7755).
     let carriers = crew.carriers(held).unwrap();
     assert_eq!(carriers.len(), 2);
-    assert!(carriers.iter().all(|c| c.hands.is_some()));
+    assert!(carriers.iter().all(|c| c.hands.is_none()));
     let from = (
         Vec3::new(62_627_207, 1_050_500, -23_434_732),
         Quat::new(1_073_706_310, 0, -8_732_898, 0).unwrap(),

@@ -208,7 +208,8 @@ vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum t
 must convert to signed micrometres without overflow. A malformed pair or a pair on a point whose role is not `grip`
 is refused. The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
 preserves the old point bytes and fallback contacts. These authored offsets govern lying carry grips; the existing
-standing and raise contacts keep their own geometry. Both actual hand endpoints must pass reach admission.
+standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
+wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
 The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
 (lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends), `souls:raise` and
 `souls:lower` (a raise's track), `souls:held` (seated or raised, its crew still holding it: a frame in its bay) and
