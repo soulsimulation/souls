@@ -6,15 +6,20 @@
 //!   stands on ([`sim::walk::town::View::on_floor`]), as the planner carries a form's walk. A step that walks to a
 //!   thing argument, a slot or an area, or one before a `sit` or `lie`, is not judged here: its place is the seat's
 //!   ([`crate::places`]) or is known only when the act names it. A thing on a course (a ride) moves, and is not judged.
+//! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
+//!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
 //!   point ([`skills::form_runner::REACH`], `Host::stand_near`), or the point is on no floor a body walks.
 //!   `not-reached`: there are such places, but every one is sealed off from the main ground (`View::sealed`: the walk
 //!   map's `may_reach` from the world's entry, one lookup, no route search).
 //! - **Who reads it.** `worldd serve` writes it beside the entries as [`FILE`] (`souls-no-reach/1`), which
 //!   `gatewayd --entries` serves after them: a client leaves those offers out, or shows each with its reason. The
-//!   world's act reads the same fact ([`crate::acts::Acts::no_reach`]): such a form on such a thing is refused by the
-//!   reason's name before any walk, never `souls:no-way` after one.
-//! - **Once.** It is the world as it starts: a thing moved or made since keeps the start's answer, or has none.
+//!   world's act reads the same fact ([`crate::acts::Acts::no_reach`]): such a form on such a thing, asked by a
+//!   standard body, is refused by the reason's name before any walk, never `souls:no-way` after one.
+//! - **Once.** It is the world as it starts. A thing made since has no answer; a thing moved since (another parent
+//!   or place than when it was judged) is not refused by it, though its served record stays until the next start.
+//!   Solids moved round a thing that stays are not seen until then.
+//! - **Not judged:** a form in stages (`stages`), which is safe (its walks end as they did).
 //!
 //! No kind is named here; what a kind's forms walk to, its entry says.
 
@@ -35,11 +40,14 @@ pub const NO_PLACE: &str = "no-place-to-stand";
 /// Places within reach, none joined to the main ground.
 pub const NOT_REACHED: &str = "not-reached";
 
-/// One form of one thing whose walk point no body reaches: the point's name and why.
+/// One form of one thing whose walk point no body reaches: the point's name, why, and where the thing was when it was
+/// judged (its parent and place).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Use {
     pub point: String,
     pub why: &'static str,
+    pub parent: Option<Id>,
+    pub place: Option<replica::tree::Place>,
 }
 
 /// The forms of the world's things whose walk point no body reaches, by thing and form.
@@ -72,9 +80,10 @@ impl NoReach {
         }
         let view = town.view();
         let reach = skills::form_runner::REACH;
-        let mut uses = BTreeMap::new();
+        let mut uses = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         for (thing, form, point, at) in walks {
-            if uses.contains_key(&(thing, form.clone())) {
+            if !seen.insert((thing, form.clone())) {
                 continue;
             }
             let why = match view.on_floor(thing, at) {
@@ -88,10 +97,36 @@ impl NoReach {
                 },
             };
             if let Some(why) = why {
-                uses.insert((thing, form), Use { point, why });
+                uses.push((thing, form, point, why));
             }
         }
-        NoReach { uses }
+        let mut out = NoReach::default();
+        for (thing, form, point, why) in uses {
+            out.insert(&town.tree, thing, &form, &point, why);
+        }
+        out
+    }
+
+    /// Lists form `form` of `thing` as one whose walk point `point` no body reaches, for `why`, where `tree` has the
+    /// thing now.
+    pub fn insert(
+        &mut self,
+        tree: &replica::tree::Tree,
+        thing: Id,
+        form: &str,
+        point: &str,
+        why: &'static str,
+    ) {
+        let n = tree.handle(thing).and_then(|h| tree.node(h));
+        self.uses.insert(
+            (thing, form.to_owned()),
+            Use {
+                point: point.to_owned(),
+                why,
+                parent: n.as_ref().and_then(|n| n.parent()),
+                place: n.as_ref().and_then(|n| n.place()),
+            },
+        );
     }
 
     /// Why form `form` of `thing` is not reached, if it is one.
@@ -99,14 +134,18 @@ impl NoReach {
         self.uses.get(&(thing, form.to_owned()))
     }
 
-    /// The refusal of form `form` on `thing` when its walk point is one no body reaches: by the reason's name, with
-    /// the point and the thing.
-    pub fn refusal(&self, thing: Id, form: &str) -> Option<Refusal> {
+    /// The refusal of form `form` on `thing` when its walk point is one no body reaches and the thing is where it was
+    /// judged (`tree` as it is now): by the reason's name, with the point and the thing.
+    pub fn refusal(&self, tree: &replica::tree::Tree, thing: Id, form: &str) -> Option<Refusal> {
         let u = self.get(thing, form)?;
+        let n = tree.node(tree.handle(thing)?)?;
+        if n.parent() != u.parent || n.place() != u.place {
+            return None;
+        }
         Some(Refusal {
             name: u.why,
             detail: format!(
-                "{form} walks to {} of {}: {}",
+                "{form} walks to {} of {}: {} (for a standard body)",
                 u.point,
                 id_text(thing),
                 match u.why {
@@ -129,6 +168,7 @@ impl NoReach {
         let s = |v: &str| Json::Str(v.to_owned());
         Json::Obj(vec![
             ("format".into(), s(FORMAT)),
+            ("body".into(), s("standard")),
             (
                 "uses".into(),
                 Json::Arr(
@@ -227,10 +267,15 @@ mod tests {
             Use {
                 point: "stand".into(),
                 why: NO_PLACE,
+                parent: None,
+                place: None,
             },
         );
         let text = n.to_json().to_json();
-        assert!(text.contains(r#""format":"souls-no-reach/1""#), "{text}");
+        assert!(
+            text.contains(r#""format":"souls-no-reach/1","body":"standard""#),
+            "{text}"
+        );
         assert!(
             text.contains(&format!(
                 r#"{{"thing":"{}-7","form":"open","point":"stand","why":"no-place-to-stand"}}"#,
@@ -238,9 +283,7 @@ mod tests {
             )),
             "{text}"
         );
-        let r = n.refusal(thing, "open").unwrap();
-        assert_eq!(r.name, NO_PLACE);
-        assert!(n.refusal(thing, "close").is_none());
+        assert!(n.get(thing, "close").is_none());
         assert_eq!(n.counts(), (1, 1, 0));
     }
 }

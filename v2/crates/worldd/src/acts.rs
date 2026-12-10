@@ -3429,14 +3429,14 @@ impl Acts {
         self.forms = forms;
     }
 
-    /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
-    /// of the row at the top of its pile.
     /// The forms whose walk point no body reaches, as the world's start worked them out (#7365): the same fact the
     /// gateway serves its clients (`no-reach.json`).
     pub fn no_reach(&mut self, no_reach: Arc<crate::no_reach::NoReach>) {
         self.no_reach = no_reach;
     }
 
+    /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
+    /// of the row at the top of its pile.
     pub fn stocks(&mut self, stocks: Arc<sim::forms::Stocks>) {
         self.forms.stocks(Arc::clone(&stocks));
         self.stocks = stocks;
@@ -4159,9 +4159,16 @@ impl Acts {
                 }
             }
             // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
-            // refused by that reason's name before any walk, never `souls:no-way` after one.
-            if !self.forms.known(intent.id)
-                && let Some(e) = self.no_reach.refusal(*node, form)
+            // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
+            // it was judged.
+            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            let standard = bodies
+                .as_deref()
+                .and_then(|b| b.runner.controller.build(body))
+                .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
+            if standard
+                && !self.forms.known(intent.id)
+                && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {
                 first.get_or_insert(e);
                 continue;

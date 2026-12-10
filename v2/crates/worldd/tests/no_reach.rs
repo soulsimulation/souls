@@ -158,7 +158,7 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
     );
     // Nothing else of the scene: every other thing's walk points are reached.
     assert_eq!(no_reach.counts(), (1, 1, 0), "{listed:?}");
-    let r = no_reach.refusal(table, "walk_far_off").unwrap();
+    let r = no_reach.refusal(&town.tree, table, "walk_far_off").unwrap();
     assert_eq!(r.name, "no-place-to-stand");
     println!("{}: {}", names[&table], r.detail);
 }
