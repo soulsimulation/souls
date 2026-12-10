@@ -5,6 +5,53 @@ second (N) one world carried, the viewers (Q) it served, each limit's measured v
 Why and how to measure is in [scaling](scaling.md). These are measurements of one build on one machine. They are not
 promises.
 
+## Main `679121d8f`, 9 Dec 2026: the agent ladder on the current build (#6528), a functional pass, not quiet
+
+**Build:** main `679121d8f` (after the allocator, #6166, and the join machinery), release build, Eden's facts exported
+with Eden's map; the bench at `abbad672b` (#7459: `rung.sh`'s `RELAY=1` and the driver's entries under a world's
+path). **Machine:** the shared build machine (Threadripper 3960X, 24 cores, 48 threads, 125 GB). **Placement:** the
+world (worldd, gatewayd, the viewers' origin, and the relay in its rung) on threads 8–15, the driver on 16–19, 100
+stream readers (`VIEWERS=100`) on 20–23; the world's folder on the machine's shared data disk. **Load:** `ladder.sh`'s
+rung at 100, 300 and 500 agents, `every4`, even and uneven, 600 s a rung, a fresh world each; one repeat (the second
+is in #6528's thread if it finished). Fake minds.
+
+**Not quiet.** Other lanes' builds and test batteries ran throughout: the load average before the rungs was 4.6 to 48,
+and the world's threads were not alone on their cores or its disk. The timings below measure that machine, not the
+engine; the bars are scored as posted, and a quiet re-run decides them.
+
+| Rung (agents, arm) | load before | intents/s | receipt p50 / p95 ms | viewer delay p50 / p95 ms | readers' latency p50 / p95 ms | ticks on time | longest tick ms | planner / clock cores | held MB, min 2 → 10 (median of the minute) | in use MB, min 2 → 10 | stuck (all dances) | log sync p99 ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 100 even | 4.6 | 24.9 | 37 / 100 | 516 / 742 | 170 / 280 | 99.72 % | 232 | 0.05 / 0.07 | 473 → 519 (+9.7 %) | 379 → 422 | 0 | 49 |
+| 100 uneven | 6.1 | 25.0 | 95 / **1147** | 548 / **2182** | 270 / 1740 | 99.95 % | 367 | <0.05 / 0.06 | 493 → 509 (+3.2 %) | 399 → 412 | 1 | 1835 |
+| 300 even | 47.8 | 74.8 | 62 / **1589** | 509 / **2943** | 260 / 2470 | 99.74 % | 705 | 0.29 / 0.17 | 624 → 1078 (**+72.8 %**) | 473 → 940 | 0 | 3146 |
+| 300 even, through the relay | 7.4 | 74.8 | 60 / **3912** | 574 / **14916** | 240 / 2390 | 99.87 % | 358 | 0.25 / 0.17 | 562 → 610 (+8.4 %) | 455 → 486 | 0 | 8389 |
+| 300 uneven | 33.0 | 74.9 | **250** / **2590** | 733 / **18247** | 450 / 18330 | 99.57 % | 577 | 0.25 / 0.14 | 524 → 717 (**+36.8 %**) | 417 → 609 | 1 | 3670 |
+| 500 even | 14.9 | 125.0 | **881** / **2297** | 1686 / **9572** | 1400 / 9550 | 99.58 % | 635 | 0.39 / 0.28 | 904 → 1050 (**+16.2 %**) | 748 → 883 | 0 | 3146 |
+| 500 uneven | 32.0 | 124.7 | 52 / **510** | 541 / 1203 | 220 / 380 | 99.35 % | 736 | 0.44 / 0.26 | 671 → 638 (−4.9 %) | 559 → 479 | 3 | 8389 |
+
+Receipt is send → accepted (the durable answer); viewer delay is send → first visible move on the public stream, as in
+the runs below; readers' latency is the 100 readers' own. Bold misses a bar. Every act intended was sent (100 %), no
+socket closed, no reader dropped. The bar's memory reading at two single samples (minutes 2 and 10) gives +28.4,
++4.9, +66.2, +1.9, +43.1, +27.1 and −4.9 %; held memory swings 10 % within 5 s under this load, so the table gives the
+median of each minute.
+
+**What held.** The clock: ticks on time 99.35–99.95 % at every rung, with no thread near a core (the world 0.20–0.97
+of a core in all, the planner at most 0.44, the clock 0.28). Every act was taken and answered; 500 agents run. The
+agents' relay: 300 sockets for ten minutes at 0.014 of a core and 75 MB, receipt p50 60 ms against 62 ms direct.
+
+**Gave way first, on this machine: the world's log sync on the shared disk.** Its p99 was 49 ms in the one rung with
+the load under 5, and 1.8 to 8.4 s in every other. The receipt waits on it, the stream writer falls behind it (up to
+34 s), and the receipt and viewer-delay misses follow it rung by rung, not the agent count: 500 uneven met more bars
+than 300 even. In-use memory rose with it (300 even: 473 to 940 MB while 2.7 MB of log waited). Whether the engine
+holds that memory for a slow disk, or grows on its own, the quiet re-run decides.
+
+**Stuck.** Every Soul counted stuck (1, 1 and 3 on the uneven arms) was dancing: the body kind's `dance` lasts up to
+3,600 s in place, and the driver's rule counts an act unanswered for 60 s with its Soul still as stuck. No Soul was
+stuck. The rule's fault is #7479.
+
+**Not measured here:** the relay's own cost in receipt p95 (the disk's noise is larger than the hop); a second repeat
+on a quiet machine.
+
 ## Worlds per machine, 0.15x on production (#6526)
 
 **Status:** the reading is not taken yet. The look (`v2/tools/ops/watch/look.mjs`) carries each world's numbers from
