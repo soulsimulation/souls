@@ -195,6 +195,8 @@ pub struct Route {
     /// Sent to a point (N9): its route, once given, ends at its own standing spot.
     spot: bool,
     crossing: Option<Crossing>,
+    /// Its ask to cross was made with no turns on the link (a wide link, free then), #7664.
+    asked_free: bool,
     /// The mark last set on the body.
     waiting: Option<(Id, i64)>,
     /// Last tick's position, guarded step and turn tried, for a step the mover cut at an edge.
@@ -285,6 +287,7 @@ impl Route {
             route: 0,
             spot: false,
             crossing: None,
+            asked_free: false,
             waiting: None,
             last: None,
             room: ROOM,
@@ -683,13 +686,16 @@ impl Skill for Route {
                     return Progress::Going;
                 }
                 (Crossing::Asked, false) => {
-                    // Asked and not carried, and the link now taken in turns without its leave (#7664: another was
-                    // let in from the far end in the tick it asked, the world holding this one back): it drops its
-                    // ask and waits its turn as one short of the end does, out of the mouth.
-                    let held = leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
-                        s.fields.contains_key(&F_TURNS)
-                            && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok()) != Some(body)
-                    });
+                    // Asked with no turns on the link and not carried, and the link now taken in turns without its
+                    // leave (#7664: another was let in from the far end in the tick it asked, the world holding this
+                    // one back): it drops its ask and waits its turn as one short of the end does, out of the mouth.
+                    // An ask made under the link's turns keeps asking (its grant is the link's to take back).
+                    let held = self.asked_free
+                        && leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
+                            s.fields.contains_key(&F_TURNS)
+                                && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                    != Some(body)
+                        });
                     if held {
                         self.crossing = None;
                     } else {
@@ -959,6 +965,7 @@ impl Skill for Route {
                 walk(host, [0, 0]);
                 host.cross(link, self.speed);
                 self.crossing = Some(Crossing::Asked);
+                self.asked_free = !narrow;
                 return Progress::Going;
             }
             // A walk to its spot asked nearer than AT_SPOT (#7475) is done there too once its last step took it no
