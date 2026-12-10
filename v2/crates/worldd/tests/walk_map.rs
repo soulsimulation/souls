@@ -152,17 +152,100 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
 struct Case {
     w: Seeded,
     process: Option<Served>,
+    /// On the test clock (#6999): what runs its ticks while the test waits as on the wall clock ([`Ticking`]).
+    ticking: Option<Ticking>,
+    clocked: bool,
     socket: PathBuf,
     hands: Vec<Hand>,
     nodes: BTreeMap<String, Id>,
 }
 
+/// Asks a world on the test clock (`<socket>.clock`, #6999) to run to tick `to` once it has been handed `sent` intents
+/// (`to` = `i64::MIN` runs none): the tick it stands at, and the intents it has been handed.
+fn clock_ask(clock: &mut UnixStream, to: i64, sent: u64) -> (i64, u64) {
+    let mut ask = to.to_be_bytes().to_vec();
+    ask.extend(sent.to_be_bytes());
+    clock.write_all(&ask).unwrap();
+    let (mut b8, mut state, mut b4) = ([0u8; 8], [0u8; 32], [0u8; 4]);
+    clock.read_exact(&mut b8).unwrap();
+    let tick = i64::from_be_bytes(b8);
+    clock.read_exact(&mut state).unwrap();
+    clock.read_exact(&mut b8).unwrap();
+    let handed = u64::from_be_bytes(b8);
+    clock.read_exact(&mut b4).unwrap();
+    for _ in 0..u32::from_be_bytes(b4) {
+        clock.read_exact(&mut b4).unwrap();
+        let mut frame = vec![0u8; u32::from_be_bytes(b4) as usize];
+        clock.read_exact(&mut frame).unwrap();
+    }
+    (tick, handed)
+}
+
+/// Runs a world on the test clock one tick at a time, on its own thread, until stopped: the case's walks and waits
+/// go on as on the wall clock, and a test stops it to run the ticks it names itself.
+struct Ticking {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<UnixStream>>,
+}
+
+impl Ticking {
+    fn start(socket: &Path) -> Self {
+        let mut clock = connect_socket(&socket.with_extension("clock"));
+        clock
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let (mut tick, _) = clock_ask(&mut clock, i64::MIN, 0);
+            while !stopped.load(std::sync::atomic::Ordering::Acquire) {
+                tick = clock_ask(&mut clock, tick + 1, 0).0;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            clock
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stops the ticks: none runs after this returns, until the test asks on the clock it gets back.
+    fn stop(mut self) -> UnixStream {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        self.thread.take().unwrap().join().unwrap()
+    }
+}
+
+/// A world served on the test clock when `clocked`, else on the wall clock.
+fn serve_clocked(w: &Seeded, socket: &Path, clocked: bool) -> Served {
+    if clocked {
+        serve_env(w, socket, None, &[("WORLDD_TEST_CLOCK", "1")])
+    } else {
+        serve_with(w, socket, None)
+    }
+}
+
 impl Case {
+    /// On the test clock: stops its [`Ticking`] and hands back the clock, for the test to name the ticks that run.
+    fn stop_ticking(&mut self) -> Option<UnixStream> {
+        self.ticking.take().map(Ticking::stop)
+    }
+
     fn new(tag: &str) -> Self {
         Self::with_solids(tag, true)
     }
 
     fn with_solids(tag: &str, recorded_solids: bool) -> Self {
+        Self::served(tag, recorded_solids, false)
+    }
+
+    /// A case served on the test clock, its ticks run by a [`Ticking`] until a test stops it ([`Case::stop_ticking`]).
+    fn clocked(tag: &str) -> Self {
+        Self::served(tag, true, true)
+    }
+
+    fn served(tag: &str, recorded_solids: bool, clocked: bool) -> Self {
         let d = scratch(tag);
         let text = facts(&d, recorded_solids);
         let nodes = import_eden::load(&text)
@@ -173,12 +256,15 @@ impl Case {
         let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
-        let process = serve_with(&w, &socket, None);
+        let process = serve_clocked(&w, &socket, clocked);
         process.line("listening ", 120);
+        let ticking = clocked.then(|| Ticking::start(&socket));
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
             w,
             process: Some(process),
+            ticking,
+            clocked,
             socket,
             hands,
             nodes,
@@ -279,10 +365,13 @@ impl Case {
 
     fn restart(&mut self) {
         self.hands.clear();
+        self.stop_ticking();
+        let clocked = self.clocked;
         self.process.take();
-        let process = serve_with(&self.w, &self.socket, None);
+        let process = serve_clocked(&self.w, &self.socket, clocked);
         process.line("listening ", 120);
         self.process = Some(process);
+        self.ticking = clocked.then(|| Ticking::start(&self.socket));
         self.hands = self
             .w
             .souls
@@ -574,39 +663,40 @@ fn soul_actor(soul: Id) -> Value {
 
 #[test]
 fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_identity() {
-    // #5911 through intake: both carriers ask to set the crate down, and the world is stopped as soon as the log holds
-    // the tick that took the follower's (field 7), about a second before the lowering ends and its final answer.
-    // A stop that came too late (the final answer already logged) is tried again on a fresh world.
-    let (mut c, crew, sequences) = (0..3)
-        .find_map(|_| {
-            let mut c = Case::new("b8");
-            let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-            c.carry(Vec3::new(4 * M, 0, 0));
-            let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
-            c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
-            c.hands[0].send_to("carry:set-down", Some(crew), BTreeMap::new());
-            let key = encode(&soul_actor(c.w.souls[1])).unwrap();
-            let end = Instant::now() + Duration::from_secs(10);
-            let id = loop {
-                let taken = accepted_setdowns(&c.w)
-                    .into_iter()
-                    .find(|(_, k, seq)| *k == key && *seq == sequences[1] + 1);
-                if let Some((id, ..)) = taken {
-                    break id;
-                }
-                assert!(
-                    Instant::now() < end,
-                    "the world never recorded the set-down it took"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            };
-            c.process.take();
-            c.hands.clear();
-            answers_for(&c.w, id)
-                .is_empty()
-                .then_some((c, crew, sequences))
-        })
-        .expect("a stop before the set-down's final answer, in one of three tries");
+    // #5911 through intake, on the test clock: both carriers ask to set the crate down, and the world is stopped on
+    // the tick whose record holds the follower's acceptance (field 7), long before the lowering ends: no tick runs
+    // after it, so the stop always comes before the final answer.
+    let mut c = Case::clocked("b8");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+    let mut clock = c.stop_ticking().expect("served on the test clock");
+    let (mut tick, handed) = clock_ask(&mut clock, i64::MIN, 0);
+    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    c.hands[0].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    let key = encode(&soul_actor(c.w.souls[1])).unwrap();
+    let taken = |c: &Case| {
+        accepted_setdowns(&c.w)
+            .into_iter()
+            .any(|(_, k, seq)| k == key && seq == sequences[1] + 1)
+    };
+    // Each run waits until the world has both intents and its tick is on the disk.
+    for _ in 0..3 {
+        if taken(&c) {
+            break;
+        }
+        tick = clock_ask(&mut clock, tick + 1, handed + 2).0;
+    }
+    assert!(
+        taken(&c),
+        "the tick that took the set-down recorded it in field 7"
+    );
+    drop(clock);
+    c.process.take();
+    c.hands.clear();
+    // Only the stop needs the test clock. A restart on it does not reach "listening" today, so the restarts run on
+    // the wall clock.
+    c.clocked = false;
     let keys: Vec<Vec<u8>> = (0..2)
         .map(|i| encode(&soul_actor(c.w.souls[i])).unwrap())
         .collect();

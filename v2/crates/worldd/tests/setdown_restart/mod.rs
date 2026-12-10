@@ -209,6 +209,34 @@ fn scratch() -> Scratch {
 }
 
 #[test]
+fn accepted_expired_setdown_is_interrupted_once_even_after_a_second_early_reopen() {
+    // Two opens stopped before any tick: the third answers it once (b8 covers the served path).
+    let f = Fixture::new();
+    let mem = store(&[f.input(f.id), f.accepted()]);
+    for _ in 0..2 {
+        f.open(mem.clone(), f.cfg()).unwrap().stop();
+    }
+    let world = f.open(mem.clone(), f.cfg()).unwrap();
+    let frame = f.retry(&world);
+    assert_eq!(reason(&frame), "act.interrupted");
+    assert_eq!(f.retry(&world), frame);
+    world.stop();
+    let rows = recover(&mem.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| Part::read(&r).unwrap())
+        .flat_map(|p| match p.rest.get(&ANSWERED) {
+            Some(Value::Array(rows)) => rows.clone(),
+            _ => Vec::new(),
+        })
+        .filter(|r| matches!(r, Value::Map(m) if m.get(&3)==Some(&f.id.to_value())))
+        .count();
+    assert_eq!(rows, 1);
+}
+
+#[test]
 fn pending_checkpoint_and_suffix_terminal_retain_the_exact_answer() {
     for ended in [false, true] {
         let f = Fixture::new();
