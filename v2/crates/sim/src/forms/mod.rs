@@ -1955,9 +1955,7 @@ impl Forms {
             })
         {
             let own = running.and_then(|old| self.runs.get(&old));
-            let into = |s: Option<&Step>, fr: &FormRun| {
-                matches!(s, Some(Step::Sit { on, .. }) if on.unwrap_or(fr.node) == node)
-            };
+            let into = |s: Option<&Step>, fr: &FormRun| matches!(s, Some(Step::Sit { on, .. }) if on.unwrap_or(fr.node) == node);
             let entering = own.is_some_and(|fr| match fr.runner.step() {
                 Some(Step::WalkTo { .. }) => into(fr.runner.next_step(), fr),
                 s => into(s, fr),

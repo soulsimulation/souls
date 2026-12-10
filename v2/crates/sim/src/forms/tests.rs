@@ -4893,6 +4893,8 @@ fn i7494_a_leave_while_walking_into_the_place_stops_the_walk() {
             on: None,
         },
     ];
+    // her walk's way is still being planned: she is on her way in for as long as the test needs
+    b.snap.defer_walk = true;
     let walk = b.steps(bea, bench, entering, intent(bea, 0), Limits::default());
     let Ok(Asked::Started(walk)) = walk else {
         panic!("started: {walk:?}")
