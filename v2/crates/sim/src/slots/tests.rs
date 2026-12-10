@@ -2207,7 +2207,11 @@ fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     let p = landing(&mut w, b);
     run_near(&mut w, i64::MAX);
     let me = w.c.body(b).unwrap();
-    assert_ne!(me.pose.support, Support::Slot, "out of its slot, on the floor");
+    assert_ne!(
+        me.pose.support,
+        Support::Slot,
+        "out of its slot, on the floor"
+    );
     assert_eq!(w.slots.holder(w.chair), None, "let go");
     assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
     for o in crowd {
