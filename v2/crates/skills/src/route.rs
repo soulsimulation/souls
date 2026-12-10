@@ -238,9 +238,6 @@ pub struct Route {
     kept_off: Vec<Id>,
     /// Ticks, since it last stood outside every room at rest, it would have come to rest inside one (#7557).
     cramped: u32,
-    /// Inside a room at rest where it may end: how near its goal it was when it last came nearer, and the ticks since
-    /// (#7637). Held there no nearer for [`DETOUR_AFTER`] ticks, it walks out and ends there.
-    pressed: Option<(i64, u32)>,
     /// Its way round is a walk out of a room at rest (#7557): walked until it is out, however near its point.
     out: bool,
     /// The goal it last walked out of a room at rest near, and how many times (#7557): at most [`WALKS_OUT`] each, a
@@ -309,7 +306,6 @@ impl Route {
             short: false,
             kept_off: Vec::new(),
             cramped: 0,
-            pressed: None,
             out: false,
             walked_out: None,
             backs: None,
@@ -1236,17 +1232,6 @@ impl Skill for Route {
         }
         // #7557: where it would come to rest (done at its goal, or ended short), inside a room at rest.
         let mut to_rest = at_goal && inside;
-        // #7637: held inside a room at rest where it may end, getting no nearer its goal, by anything (a body still
-        // walking beside it, a thing in its way): it would be stopped there (the world ends a walk that makes no
-        // progress, `walk.blocked`). It walks out first, as at its goal, and ends there.
-        self.pressed = match self.pressed {
-            Some((g, k)) if inside && gap + AT_DETOUR >= g => Some((g, k + 1)),
-            _ if inside => Some((gap, 0)),
-            _ => None,
-        };
-        if self.pressed.is_some_and(|(_, k)| k >= DETOUR_AFTER) {
-            to_rest = true;
-        }
         if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let stride = self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
