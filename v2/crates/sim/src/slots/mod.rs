@@ -3246,21 +3246,68 @@ impl Slots {
         now: Micros,
         step_off: bool,
     ) -> R<HandOff> {
-        self.down.remove(&body);
-        self.on_line.remove(&body);
+        self.stand_spaced(c, at, floors, body, driver, now, step_off, false)?
+            .ok_or_else(|| Refusal {
+                name: "body-missing",
+                detail: show(body),
+            })
+    }
+
+    /// Whether `body`, held standing in a place of a thing, has a way out now by [`Slots::stand`]'s own search (the
+    /// stand point, the nearest clear point out, a climb out), asked without moving anything (#7472): its refusal
+    /// (`off-surface`, naming a body standing where it would rise) when every exit spot is taken by bodies or solids.
+    /// `Ok` for a body held in no place, or seated: their rise is as before.
+    pub fn way_out(
+        &mut self,
+        c: &mut Controller,
+        floors: &dyn crate::mover::Floors,
+        body: Id,
+        now: Micros,
+    ) -> R<()> {
+        let Some(&key) = self.by_body.get(&body) else {
+            return Ok(());
+        };
+        let Some(hold) = self.held.get(&key).copied() else {
+            return Ok(());
+        };
+        if hold.stance != Stance::Stand || !matches!(hold.state, State::Seated(_)) {
+            return Ok(());
+        }
+        let Some(at) = self.places.get(&seat_of(key)).cloned() else {
+            return Ok(());
+        };
+        self.stand_spaced(c, &at, floors, body, 0, now, true, true)
+            .map(|_| ())
+    }
+
+    /// [`Slots::stand`]'s search as a crowd relaxes it (#7469): the classes' distance apart first, then at most two
+    /// standard bodies' distance, then [`crate::controller::LANDING_ROOM`]. With `ask`, only whether it would hand the
+    /// body out (#7472): `Ok(None)` before anything is moved, and its refusal where it would refuse.
+    #[allow(clippy::too_many_arguments)]
+    fn stand_spaced(
+        &mut self,
+        c: &mut Controller,
+        at: &PlaceAt,
+        floors: &dyn crate::mover::Floors,
+        body: Id,
+        driver: Driver,
+        now: Micros,
+        step_off: bool,
+        ask: bool,
+    ) -> R<Option<HandOff>> {
         let standard = Size::Standard.apart_mm(Size::Standard) * 1000;
-        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, None);
+        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, None);
         for most in [standard, crate::controller::LANDING_ROOM] {
             if !matches!(&r, Err(e) if e.name == "off-surface") {
                 break;
             }
-            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, Some(most));
+            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, Some(most));
         }
         r
     }
 
     /// [`Slots::stand`], keeping the classes' distance apart from the bodies near, at most `most` µm when given
-    /// (#7469).
+    /// (#7469); with `ask`, only whether it would (#7472).
     #[allow(clippy::too_many_arguments)]
     fn stand_keeping(
         &mut self,
@@ -3271,8 +3318,14 @@ impl Slots {
         driver: Driver,
         now: Micros,
         step_off: bool,
+        ask: bool,
         most: Option<i64>,
-    ) -> R<HandOff> {
+    ) -> R<Option<HandOff>> {
+        // A dry run (`ask`) moves and forgets nothing.
+        if !ask {
+            self.down.remove(&body);
+            self.on_line.remove(&body);
+        }
         let build = c.build(body).ok_or_else(|| Refusal {
             name: "body-missing",
             detail: show(body),
@@ -3453,18 +3506,24 @@ impl Slots {
             // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
             // height kept, and carried down through each hold to where it stands at the foot, never set down at once.
             if !self.holds_of(at.thing, at.place.slot).is_empty() {
+                if ask {
+                    return Ok(None);
+                }
                 let mut from = placed;
                 from.pose.position = here.point;
                 let h = c.stand(body, driver, from, now)?;
                 let down = self.climb_down(c, at, body, here.point, placed.pose.position, now)?;
                 self.down.insert(body, down);
-                return Ok(h);
+                return Ok(Some(h));
             }
             let (dx, dz) = (
                 i128::from(placed.pose.position.x - here.point.x),
                 i128::from(placed.pose.position.z - here.point.z),
             );
             let way = clear.way_out(placed.pose.position);
+            if ask && (way || (!stood && on_exit)) {
+                return Ok(None);
+            }
             if stood && way {
                 let mut from = placed;
                 from.pose.position = here.point;
@@ -3474,7 +3533,7 @@ impl Slots {
                     body,
                     step_down_track(at.floor, here.point, edge, placed.pose.position),
                 )?;
-                return Ok(h);
+                return Ok(Some(h));
             }
             // A body that stood, with no way out along its step, is never put at the stand point at once: it climbs
             // out below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to
@@ -3484,7 +3543,7 @@ impl Slots {
                 if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
                     let h = c.stand(body, driver, placed, now)?;
                     self.face_seat(c, at, body, driver)?;
-                    return Ok(h);
+                    return Ok(Some(h));
                 }
                 let mut from = placed;
                 from.pose.position.x = here.point.x;
@@ -3501,7 +3560,7 @@ impl Slots {
                         land: Some(at.floor),
                     },
                 )?;
-                return Ok(h);
+                return Ok(Some(h));
             }
         }
         let own = self
@@ -3539,6 +3598,9 @@ impl Slots {
             );
         };
         let landed = floor.place_built(body, frame, to, at.facing, build)?;
+        if ask {
+            return Ok(None);
+        }
         let mut placed = landed;
         placed.pose.position.x = here.point.x;
         placed.pose.position.z = here.point.z;
@@ -3574,7 +3636,7 @@ impl Slots {
             to: landed.pose.position,
             at: now,
         });
-        Ok(h)
+        Ok(Some(h))
     }
 }
 

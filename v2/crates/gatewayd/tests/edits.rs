@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -201,7 +200,7 @@ async fn g1b_a_creators_socket_places_moves_and_removes_and_others_are_refused()
     .unwrap();
 
     // Its end of the gateway's local socket, as `worldd gateway-link` serves it.
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-g1b-edits.sock");
+    let path = std::env::temp_dir().join(format!("gw-g1b-edits-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
@@ -379,7 +378,7 @@ async fn a_creators_page_and_agent_edit_in_turn_each_answered_on_its_own_socket(
         cfg,
     )
     .unwrap();
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-5006-together.sock");
+    let path = std::env::temp_dir().join(format!("gw-5006-together-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();

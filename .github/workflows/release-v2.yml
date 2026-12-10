@@ -375,6 +375,10 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/move.txt"
           { echo '```'; cat "$RUNNER_TEMP/move.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # #7527: a world left as it is, not serving before the move, is said loudly, at the top of the summary too
+          grep -o 'move: [^ ]* left as it is: not serving before the move' "$RUNNER_TEMP/move.txt" | while read -r line; do
+            echo "::warning::$line"; echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
+          done || true
           exit $status
       # New world on this build (#5047, #5051): every template of the catalogue republished by this release's
       # publish-template and dry-run forked by its worldd; a real release then puts its worldd and ops/ in the library,

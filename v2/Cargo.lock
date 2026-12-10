@@ -282,6 +282,7 @@ name = "directoryd"
 version = "0.0.0"
 dependencies = [
  "assets",
+ "listen",
  "machines",
  "replica",
  "ring",
@@ -402,6 +403,7 @@ dependencies = [
  "axum",
  "futures-util",
  "getrandom 0.3.4",
+ "listen",
  "machines",
  "miniz_oxide 0.8.9",
  "replica",
@@ -678,6 +680,10 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "listen"
+version = "0.0.0"
 
 [[package]]
 name = "lock_api"

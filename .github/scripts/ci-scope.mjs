@@ -236,11 +236,12 @@ export function repoTestImports(t, read = (f) => readFileSync(join(ROOT, f), 'ut
 const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(/\.mjs$/, '.test.mjs')) || REPO_TESTS.some(t => repoTestImports(t).includes(f));
 /** `unscoped` (#6362): the changed files that no job a run of `event` does checks: no qualify job (heavy legs left to the
  * daily run do not count), not the smoke and not the repo job's tests. ci-ok prints them, and fails when there are
- * some and no qualify job or smoke ran. No diff means a full run: nothing is unscoped. */
-export function unscopedFiles(files, event) {
+ * some and no qualify job or smoke ran. No diff means a full run: nothing is unscoped. A file the diff deletes
+ * (`deleted`, from `deletedFiles`) has nothing left to check, so it is never unscoped. */
+export function unscopedFiles(files, event, deleted = []) {
   if (!files?.length) return [];
   const checked = f => smokeFor([f]) || repoChecks(f) || lightOnly(fullOnly(jobsFor([f]).include, event), event).include.length > 0;
-  return files.filter(f => !UNCHECKED.test(f) && !checked(f));
+  return files.filter(f => !UNCHECKED.test(f) && !deleted.includes(f) && !checked(f));
 }
 
 /** Whether a run may do heavy work. Only pull_request runs are windowed, and only a draft's window is closed: every push to
@@ -393,6 +394,13 @@ export function changedFiles(base, head = 'HEAD', git = (...a) => execFileSync('
   catch { return null; }
 }
 
+/** The files the diff deletes (found on PR 7163): nothing is left of them to check, so `unscopedFiles` leaves them out. */
+export function deletedFiles(base, head = 'HEAD', git = (...a) => execFileSync('git', a, { encoding: 'utf8' })) {
+  if (!base || ZERO.test(base)) return [];
+  try { return git('diff', '--name-only', '--diff-filter=D', `${base}...${head}`).split('\n').filter(Boolean); }
+  catch { return []; }
+}
+
 async function main(argv) {
   const opt = k => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv[0] === 'group') {
@@ -411,7 +419,7 @@ async function main(argv) {
     : opt('--files') !== undefined ? opt('--files').split(',').filter(Boolean) : changedFiles(opt('--base'), opt('--head'));
   const full = FULL_EVENTS.includes(event) ? jobsFor(null, `${event} runs check everything`) : jobsFor(files);
   const win = windowFor({ event, draft: opt('--draft') === 'true' });
-  const unscoped = unscopedFiles(files, event);
+  const unscoped = unscopedFiles(files, event, opt('--files') !== undefined ? [] : deletedFiles(opt('--base'), opt('--head')));
   const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
   const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why };

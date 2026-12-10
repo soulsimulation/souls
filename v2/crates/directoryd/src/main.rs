@@ -71,7 +71,8 @@ fn main() {
     let private = config
         .private
         .as_ref()
-        .map(|p| match TcpListener::bind(p.listen) {
+        // #7520: an address not up yet at boot is bound once it is (`listen`); any other failure refuses, as before.
+        .map(|p| match listen::first(p.listen) {
             Ok(l) => (l, p.machines.clone()),
             Err(e) => {
                 eprintln!(
@@ -148,10 +149,5 @@ fn main() {
     }
     let addr = listener.local_addr().expect("a bound address");
     println!("listening on {addr}");
-    if let Some((l, _)) = &private
-        && let Ok(at) = l.local_addr()
-    {
-        println!("listening on {at} for the listed machines");
-    }
     run_on(listener, private, app);
 }

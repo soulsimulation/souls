@@ -58,7 +58,8 @@
 //! by an intent of its own: a retired Soul's [`LEAVE`], a Soul whose saved words differ from its body's a
 //! [`DESCRIBE`]. They go the way any intent goes, under a key of their own ([`notice_key`]) so they never take a
 //! sequence of the Soul's agent, and are answered on the event's reply. A retired Soul is never born again: its intent
-//! is refused `soul-retired`.
+//! is refused `soul-retired`. A Soul the file gives a look (#7561, paired with one) is born wearing it; a body already
+//! born is never changed by it.
 //!
 //! **Sync by hash** (R5b, #3164): a frame with key 20 is R5's sync request (`replica::sync::wire`), not an intent.
 //! The [`Door`] hands it to the sync thread (`crate::syncs`, C16 #3450), never to the clock thread: it answers from
@@ -920,6 +921,7 @@ pub struct Wearing {
     pub catalogue: skills::wear::Catalogue,
     pub born: BTreeMap<Id, [u8; 32]>,
     /// A look each of these Souls' bodies is born wearing on the default body (`skills::wear::LOOK`): births.json's.
+    /// A Soul paired with a look has the directory's first (#7561, `Clock::paired_looks`).
     pub looks: BTreeMap<Id, Vec<u8>>,
 }
 
@@ -1644,6 +1646,9 @@ struct Clock {
     /// with it at the next tick.
     directory: Option<(Directory, Reply)>,
     told: BTreeSet<Id>,
+    /// The look each Soul paired with one is born wearing (#7561): the directory's file's `look` lines, as last read.
+    /// Read only at a birth, so a Soul already born is left as it is.
+    paired_looks: BTreeMap<Id, Vec<u8>>,
     /// #3784: the gateway connections told of the Souls' wind-down words, and the words they were last told (an
     /// embodied Soul that is idle, a zombie or asleep; none is awake).
     states_to: Vec<Reply>,
@@ -2160,6 +2165,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+/// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
+pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -4538,7 +4545,10 @@ impl Clock {
                     {
                         fields.insert(skills::wear::BODY, Value::Bytes(hash.to_vec()));
                     } else if *node == x.body
-                        && let Some(look) = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul))
+                        && let Some(look) = self
+                            .paired_looks
+                            .get(&x.soul)
+                            .or_else(|| self.wear.as_ref().and_then(|w| w.looks.get(&x.soul)))
                     {
                         fields.insert(skills::wear::LOOK, Value::Bytes(look.clone()));
                     }
@@ -6335,6 +6345,16 @@ impl Clock {
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
+            self.form_started(id, run, now);
+        }
+        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
+        // what is in the way, and its act is due by its intent's expiry.
+        for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_OUT_BLOCKED, None, now);
             self.form_started(id, run, now);
         }
     }
@@ -9117,6 +9137,7 @@ pub fn start<S: Storage + 'static>(
         worn: Vec::new(),
         directory: None,
         told: BTreeSet::new(),
+        paired_looks: BTreeMap::new(),
         states_to: Vec::new(),
         states: BTreeMap::new(),
         loose,
@@ -9292,6 +9313,8 @@ pub fn start<S: Storage + 'static>(
                     Event::Directory(d) => {
                         let (d, reply) = *d;
                         c.told.extend(d.souls());
+                        // #7561: the look a newly paired Soul's body is born wearing, when it is not born yet
+                        c.paired_looks = d.looks.clone();
                         c.directory = Some((d, reply));
                     }
                     Event::States(r) => {

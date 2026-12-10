@@ -1582,6 +1582,52 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             }
         }
         close(off_since, end, &mut m);
+        // #7512: `CROWD_GATE_TRACE=<seed>:<body>` prints that body's orders and its rows round its first stretch off its
+        // class's ground (a probe; nothing measured reads it).
+        if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some(&format!("{seed}:{k}")) {
+            for o in orders.iter().filter(|o| o.body == k) {
+                println!(
+                    "trace {seed}:{k} order {:?} to {} sent {} answered {:?}",
+                    o.verb, o.place, o.sent, o.answered
+                );
+            }
+            let first = m.off_first.filter(|f| f.0 == k).map(|f| f.1);
+            // The frames it stood in while off its class's ground: each one's kind and parent's kind.
+            let frames: BTreeSet<Id> = rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 && r.tick <= t0 + 160))
+                .map(|r| r.frame)
+                .collect();
+            for f in frames {
+                let tree = &check.tree;
+                let node = tree.handle(f).and_then(|h| tree.node(h));
+                let parent = node
+                    .as_ref()
+                    .and_then(|n| n.parent())
+                    .and_then(|p| tree.handle(p))
+                    .and_then(|h| tree.node(h));
+                println!(
+                    "trace {seed}:{k} frame {:?}: kind {:?}, parent kind {:?}",
+                    f,
+                    node.as_ref().map(|n| n.kind().as_str().to_owned()),
+                    parent.map(|n| n.kind().as_str().to_owned())
+                );
+            }
+            for r in rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 - 200 && r.tick <= t0 + 160))
+            {
+                println!(
+                    "trace {seed}:{k} tick {} frame {:?} local ({}, {}, {}) seated {}",
+                    r.tick,
+                    r.frame,
+                    r.local.x / 1000,
+                    r.local.y / 1000,
+                    r.local.z / 1000,
+                    r.seated
+                );
+            }
+        }
     }
     m
 }
