@@ -2,12 +2,15 @@
 //! listens on this machine's listed private address too (`--machines <list> --machine <name>`), where machine 1's
 //! front and relay reach a world placed here (#6540's route). There it answers only a source the list names, read at
 //! each connection as the directory's private listener does (#6539): any other gets 403 at once, nothing read from it,
-//! and is closed. Loopback is unchanged.
+//! and is closed. Loopback is unchanged. An address that is not up yet at start is bound once it is, while loopback
+//! serves (#7520, [`serve_when_up`]); refused sources are counted and logged at most once a minute.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 
 /// The answer to a source the machines list does not name: written without reading anything, then closed.
 pub const NOT_LISTED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nConnection: close\r\n\r\nnot-a-listed-machine\n";
@@ -53,12 +56,76 @@ impl axum::serve::Listener for Listed {
                 return (stream, peer);
             }
             let _ = stream.try_write(NOT_LISTED);
+            static REFUSED: listen::Refused = listen::Refused::new();
+            if let Some(refused) = REFUSED.count(crate::unix_now()) {
+                eprintln!(
+                    "gatewayd: refused a connection from {}: not a listed machine ({refused} so far)",
+                    peer.ip()
+                );
+            }
         }
     }
 
     fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.inner.local_addr()
     }
+}
+
+/// Serves `app` on the machines' listener `at` (from [`listen::first`]) for the machines `machines` lists, until
+/// `closing` turns true. At once when its address was up at start, else from a thread that binds it with `bind` once it
+/// is up (#7520), saying so through `say`; the caller's own listener serves meanwhile.
+pub fn serve_when_up<B>(
+    at: listen::Private,
+    machines: PathBuf,
+    owner: u32,
+    app: axum::Router,
+    mut closing: watch::Receiver<bool>,
+    say: crate::Log,
+    bind: B,
+) -> JoinHandle<()>
+where
+    B: Fn(SocketAddr) -> std::io::Result<std::net::TcpListener> + Send + 'static,
+{
+    let (up, bound) = oneshot::channel();
+    listen::when_up_with(
+        at,
+        bind,
+        move |line| say(line),
+        move |l| {
+            let _ = up.send(l);
+        },
+    );
+    tokio::spawn(async move {
+        let l = tokio::select! {
+            l = bound => match l {
+                Ok(l) => l,
+                Err(_) => return,
+            },
+            _ = closing.wait_for(|c| *c) => return,
+        };
+        let inner = match l
+            .set_nonblocking(true)
+            .and_then(|()| TcpListener::from_std(l))
+        {
+            Ok(inner) => inner,
+            Err(e) => {
+                eprintln!("gatewayd: the machines' listener: {e}");
+                return;
+            }
+        };
+        if let Ok(at) = inner.local_addr() {
+            println!("listening on {at} for the listed machines");
+        }
+        let stopped = async move {
+            let _ = closing.wait_for(|c| *c).await;
+        };
+        if let Err(e) = axum::serve(Listed::owned_by(inner, machines, owner), app)
+            .with_graceful_shutdown(stopped)
+            .await
+        {
+            eprintln!("gatewayd: the machines' listener: {e}");
+        }
+    })
 }
 
 #[cfg(test)]
@@ -118,6 +185,75 @@ mod tests {
             answer.starts_with("HTTP/1.1 200") && answer.ends_with("the gateway"),
             "{answer}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #7520: a machines' address that is not up at start (here four binds refused as not up yet) does not stop the
+    /// gateway: the call returns at once, the address is bound once it is up and serves the listed machines there.
+    #[tokio::test]
+    async fn t7520_a_machines_address_that_comes_up_late_is_served_once_it_is() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Mutex};
+        let dir = std::env::temp_dir().join(format!("gatewayd-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let list = dir.join("me.json");
+        std::fs::write(
+            &list,
+            r#"{"schema": "souls/machines/1", "machines": {"m1": {"address": "127.0.0.1"}}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // a free port, closed again: nothing listens there until the fifth bind
+        let at = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let tries = Arc::new(AtomicU64::new(0));
+        let bind = {
+            let tries = tries.clone();
+            move |a: SocketAddr| {
+                if tries.fetch_add(1, Ordering::SeqCst) < 4 {
+                    Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable))
+                } else {
+                    std::net::TcpListener::bind(a)
+                }
+            }
+        };
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        let say: crate::Log = {
+            let said = said.clone();
+            Arc::new(move |line| said.lock().unwrap().push(line.to_string()))
+        };
+        let first = listen::first_with(at, &bind).unwrap();
+        assert!(matches!(first, listen::Private::Later(_)));
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "the gateway" }));
+        let (closing, closed) = watch::channel(false);
+        let served = serve_when_up(first, list, me, app, closed, say, bind);
+        assert!(
+            TcpStream::connect(at).await.is_err(),
+            "nothing listens before the address is up"
+        );
+        let mut answer = String::new();
+        for _ in 0..100 {
+            if TcpStream::connect(at).await.is_ok() {
+                answer = get(at).await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && answer.ends_with("the gateway"),
+            "{answer}"
+        );
+        assert_eq!(tries.load(Ordering::SeqCst), 5);
+        let said = said.lock().unwrap().join("\n");
+        assert!(
+            said.contains("is not up yet") && said.contains("is up after 5 tries"),
+            "{said}"
+        );
+        closing.send_replace(true);
+        let _ = tokio::time::timeout(Duration::from_secs(5), served).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
