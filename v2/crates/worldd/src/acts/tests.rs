@@ -2670,8 +2670,8 @@ fn a_walks_move_is_measured_against_its_gait_once_a_second() {
     assert_eq!(walk.measure(&b, 1_500_000), None, "once a second at most");
     let s = walk.measure(&b, 2_000_000).expect("a second on");
     assert_eq!((s.node, s.moved, s.could), (ground, 700_000, 1_400_000));
-    // Its moved distance never counts above its gait's.
-    stand(&mut b, -10_000_000);
+    // Its moved distance never counts above its gait's: 1.7 m back the other way in a second.
+    stand(&mut b, -21_000_000);
     let s = walk.measure(&b, 3_000_000).expect("another second on");
     assert_eq!((s.moved, s.could), (1_400_000, 1_400_000));
 }
