@@ -9,6 +9,7 @@ mod common;
 use common::{humanoid, id, stand, walk};
 use replica::bodies::{Class, SkillShape, Want};
 use replica::encode::Name;
+use replica::host::Progress;
 use replica::ids::Id;
 use replica::pose::{Frame, Vec3};
 use sim::host::Runner;
@@ -460,7 +461,7 @@ fn i7664_two_reaching_a_doorways_two_ends_together_keep_two_rooms_apart() {
         )
     };
     let into = |m: i64| toward(inner, inside, m);
-    let mut nearest = Vec::new();
+    let (mut nearest, mut ends) = (Vec::new(), Vec::new());
     for lead in [-400_000, -150_000, 0, 50_000, 175_000, 325_000] {
         let (mut t, _) = common::town(b"souls/crossers-test/1");
         let mut c = Runner::new(TICK);
@@ -486,7 +487,18 @@ fn i7664_two_reaching_a_doorways_two_ends_together_keep_two_rooms_apart() {
         }
         println!("#7664 doorway, the one inside {lead} µm further in: nearest {near:?} (µm, tick)");
         nearest.push((lead, near));
+        // Each walk arrives, or ends by a name the world publishes, within the ticks: a frozen walker fails.
+        ends.push((
+            lead,
+            [id(1), id(2)].map(|w| c.ended.get(&w).map(|e| e.1.clone())),
+        ));
     }
+    assert!(
+        ends.iter().all(|(_, e)| e
+            .iter()
+            .all(|p| matches!(p, Some(Progress::Done | Progress::Failed(_))))),
+        "both walks arrive or end by name: {ends:?}"
+    );
     assert!(
         nearest
             .iter()

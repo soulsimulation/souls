@@ -1603,7 +1603,7 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         .find(|l| l.link.is_some())
         .expect("the stair")
         .to;
-    let mut nearest = Vec::new();
+    let (mut nearest, mut ends) = (Vec::new(), Vec::new());
     for lead in [-20_000, -10_000, 0, 10_000, 20_000] {
         let (mut t, _) = town();
         let mut c = Runner::new(TICK);
@@ -1642,7 +1642,19 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
             arrived(&c, id(2))
         );
         nearest.push((lead, near));
+        // Each walk arrives, or ends by a name the world publishes, within the ticks: a frozen walker fails.
+        ends.push((
+            lead,
+            [id(1), id(2)].map(|w| c.ended.get(&w).map(|e| e.1.clone())),
+        ));
     }
+    assert!(
+        ends.iter().all(|(_, e)| e.iter().all(|p| matches!(
+            p,
+            Some(replica::host::Progress::Done | replica::host::Progress::Failed(_))
+        ))),
+        "both walks arrive or end by name: {ends:?}"
+    );
     assert!(
         nearest
             .iter()

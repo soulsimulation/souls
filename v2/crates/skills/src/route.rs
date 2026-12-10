@@ -335,6 +335,23 @@ fn name(t: &str) -> Name {
     Name::new(t).unwrap_or_else(|| unreachable!("a fixed name"))
 }
 
+/// Whether a body is being carried across `link` toward its end `end` (#7664), still on its way there: it shows the
+/// link's id ([`F_CROSSING`], the world's fact on a carried body), its velocity points at `end`, and it is more than
+/// two rooms from it. A link's line is one track, so one about to cross toward it, or standing in its mouth, would
+/// meet it: it keeps out of the mouth until that one has landed.
+fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
+    let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
+        return false;
+    };
+    near.iter().any(|n| {
+        host.field(n.id, F_CROSSING).and_then(|v| read_id(&v).ok()) == Some(link)
+            && i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
+                + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
+                > 0
+            && len([end.x - n.position.x, end.z - n.position.z]) > 2 * ROOM
+    })
+}
+
 fn len(v: [i64; 2]) -> i64 {
     let (x, z) = (i128::from(v[0]), i128::from(v[1]));
     i64::try_from((x * x + z * z).isqrt()).unwrap_or(i64::MAX)
@@ -690,12 +707,16 @@ impl Skill for Route {
                     // leave (#7664: another was let in from the far end in the tick it asked, the world holding this
                     // one back): it drops its ask and waits its turn as one short of the end does, out of the mouth.
                     // An ask made under the link's turns keeps asking (its grant is the link's to take back).
-                    let held = self.asked_free
-                        && leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
-                            s.fields.contains_key(&F_TURNS)
-                                && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
-                                    != Some(body)
-                        });
+                    // One carried across the link toward it holds it back too, under a grant or not (#7664: the world
+                    // begins no crossing toward one coming): it waits out of the mouth until that one lands.
+                    let toward = leg.link.is_some_and(|l| coming(&*host, l, leg.to));
+                    let held = toward
+                        || self.asked_free
+                            && leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
+                                s.fields.contains_key(&F_TURNS)
+                                    && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                        != Some(body)
+                            });
                     if held {
                         self.crossing = None;
                     } else {
@@ -725,7 +746,12 @@ impl Skill for Route {
             ),
             _ => (false, false),
         };
-        let wait = narrow && !granted;
+        // A walker near its link's end that one is carried across toward waits out of the mouth, granted or not
+        // (#7664): it would stand where that one lands.
+        let wait = narrow && !granted
+            || leg
+                .link
+                .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to));
         // A body a level above or below (on a stair over it) is not in its way (#4215).
         let near: Vec<Near> = match host.ask(&Ask::Near { radius: RANGE }) {
             Some(Answer::Near(n)) => n
