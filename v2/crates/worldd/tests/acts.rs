@@ -1904,6 +1904,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
+#[path = "acts/shipped_hatch.rs"]
+mod shipped_hatch;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 

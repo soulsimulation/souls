@@ -3603,7 +3603,13 @@ pub fn may(
     let holds = parent == Some(body) || (!carried && drives(tree, body, node, entry));
     let (ends, seen) = match (&who, &thing) {
         (Who::Link(t), Some(n)) => {
-            let ty = audience::link_type(n.kind().as_str(), t);
+            // Named by the entry's kind, as its link effect names it: a thing that borrows an entry (#7333) holds the
+            // links that entry's forms made.
+            let kind = entry
+                .get("kind")
+                .and_then(replica::rules::json::Value::str)
+                .unwrap_or(n.kind().as_str());
+            let ty = audience::link_type(kind, t);
             let links: Vec<_> = tree
                 .links_at(node)
                 .iter()
