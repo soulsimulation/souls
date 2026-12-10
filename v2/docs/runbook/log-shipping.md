@@ -69,9 +69,14 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   That piece is always one landed by the claim that wrote the pointer's checkpoint: the one holding the record, or the
   one ending at it. A takeover that has landed none yet leaves the pointer in force, so a world lost again before its
   first piece is restored from what it was restored from (#7660); it writes that pointer again at once under its own
-  epoch, which changes its ETag, so a fenced writer still running cannot replace it. A rebuild reads the
-  directory record, the pointer, one checkpoint and the pieces from the one holding its record, never a world's whole
-  life.
+  epoch, which changes its ETag, so a fenced writer still running cannot replace it. A pointer written under an
+  epoch below any takeover's whose checkpoint holds a record at or past that takeover's `from` is a fenced writer's
+  (one it created after a takeover that opened with none, or put before the takeover opened), and stays so for every
+  takeover after: `fetch` skips it and reads from record 0, no takeover adopts it, and a takeover's first checkpoint
+  replaces it. That checkpoint, at or past the takeover's own `from`, replaces any pointer written under a lower epoch
+  that moved under it, fenced or not (#7696). A rebuild reads the directory record, the pointer, one checkpoint and
+  the pieces from the one holding its record, not a world's whole life, except after a skipped pointer: then it reads
+  every piece from record 0 until the takeover's first checkpoint replaces it.
 - **Two gauges** (`Mark::gauges`): seconds the oldest record not yet off the machine has waited, and its acts.
 - **The bucket is private.** Pieces, checkpoints and the pointer sit beside V3's packed objects
   ([archive.md](../archive.md)) in the same bucket and are never served.

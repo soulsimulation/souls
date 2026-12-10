@@ -3486,6 +3486,22 @@ impl Acts {
         self.no_reach = no_reach;
     }
 
+    /// #7681: the no-reach listing of each thing of `changed` made again from the place-classes fact as the edit
+    /// checker judged it again (whether no class can take any place of it, [`crate::no_reach::NoReach::thing_places`]),
+    /// and swapped in whole: nothing is judged here.
+    pub fn places_again(&mut self, tree: &Tree, changed: &[(Id, bool)]) {
+        let mut next = (*self.no_reach).clone();
+        for (thing, none) in changed {
+            let Some(n) = tree.handle(*thing).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            if let Some(entry) = entry_in(&self.kinds, tree, &n) {
+                next.thing_places(tree, &entry, *thing, *none);
+            }
+        }
+        self.no_reach = Arc::new(next);
+    }
+
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
     /// of the row at the top of its pile.
     pub fn stocks(&mut self, stocks: Arc<sim::forms::Stocks>) {
@@ -3585,9 +3601,8 @@ impl Acts {
                     };
                     if standing && p.most() > 1 {
                         shared.entry((node, slot)).or_default().push((body, step));
-                    } else if let Ok(stand) = p.stand() {
-                        let y = p.point.y - p.place.height;
-                        sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
+                    } else if let Ok(end) = p.walk_end() {
+                        sit_walks.insert(body, (step, p.floor, end));
                     }
                 }
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
@@ -3599,7 +3614,7 @@ impl Acts {
                     ) else {
                         continue;
                     };
-                    let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
+                    let Ok(stand) = p.walk_end() else {
                         continue;
                     };
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
@@ -3621,7 +3636,11 @@ impl Acts {
                         if let Ok(d) = p.facing.rotate(p.spot(k)) {
                             sit_walks.insert(
                                 body,
-                                (step, p.floor, Vec3::new(stand.x + d.x, y, stand.z + d.z)),
+                                (
+                                    step,
+                                    p.floor,
+                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+                                ),
                             );
                         }
                     }
@@ -4212,12 +4231,13 @@ impl Acts {
             // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
             // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
             // it was judged.
-            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            // The fact is judged for a standard body: a body of another class is left to its own walk, unless the
+            // listing is proved for every class (#7681: read off the place-classes fact).
             let standard = bodies
                 .as_deref()
                 .and_then(|b| b.runner.controller.build(body))
                 .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
-            if standard
+            if (standard || self.no_reach.all_classes(*node, form))
                 && !self.forms.known(intent.id)
                 && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {

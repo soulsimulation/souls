@@ -640,7 +640,7 @@ pub fn carry_past(
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
             // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) => {
+            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
@@ -682,8 +682,12 @@ pub fn carry_past(
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
-            // where it lands ([`Controller::land_along`]).
-            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
+            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
+            // one begun this tick too (#6719, #7664: its line is one track).
+            Ok(Some(t))
+                if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
+                    && !controller.oncoming(body, &t) =>
+            {
                 let lands = links.lands_on(body);
                 let ends = along_end(links, &b, link, &t);
                 let r = controller
@@ -698,7 +702,8 @@ pub fn carry_past(
                 }
                 r
             }
-            // A shut door being opened, or a body standing where it would land (#4215): it stands and asks again.
+            // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
+            // link the other way (#6719): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
