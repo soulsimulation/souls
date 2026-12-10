@@ -15,7 +15,10 @@
 # full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
 # not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
 # runs share one concurrency group, `ci-main`, where a newer push cancels an older one still running; the daily run has
-# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window).
+# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
+# late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
+# as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
+# on main started in the 20 hours before it, so the battery still runs about once a day.
 name: ci
 on:
   pull_request:
@@ -25,6 +28,8 @@ on:
     branches: [main]
   schedule:
     - cron: '23 6 * * *'
+    - cron: '23 12 * * *'
+    - cron: '23 18 * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -48,7 +53,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
+      # write: a scheduled run cancels itself when the day's full run has already started (below)
+      actions: write
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
       any: ${{ steps.scope.outputs.any }}
@@ -63,6 +69,23 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
+      # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
+      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      - name: One full run a day
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
+            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
+          if [ -n "$earlier" ]; then
+            echo "run $earlier on main is today's full run; this scheduled run stands down"
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 120
+            echo "::error::the cancel did not take"; exit 1
+          fi
       # A requested run queues behind any run already in its concurrency group; if that one passed at this head, the
       # heavy work is done (never re-run a passing check on the same tree). A requested run reads only requested runs:
       # a pull_request run's pass covers no heavy leg (ci-scope.mjs lightOnly).
@@ -295,7 +318,10 @@ jobs:
           # (contents: read on it) is what reads it.
           # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient); #7360: so
           # does worldd-nightly's step-out, which runs the pinned release's carry code.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
+          # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
+          # `history`) read the pinned client too, not v2/client/src.
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in

@@ -3537,6 +3537,39 @@ impl Clock {
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (mut r, checked) in std::mem::take(&mut self.seated) {
+            // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
+            // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
+            if r.step == crate::assembly::Step::Probe {
+                let mut checked = checked;
+                let answer = match &mut checked {
+                    Ok(Some(pm)) => {
+                        kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                        let verdict = self.bodies.as_ref().map_or(Ok(()), |b| {
+                            let mut bodies =
+                                buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                            bodies.retain(|w| !pm.holders.contains(&w.body));
+                            crate::setdown::part_verdict(&pm.guard.judge(&bodies))
+                        });
+                        match verdict {
+                            Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
+                            _ => Some(Ok(())),
+                        }
+                    }
+                    Ok(None) => Some(Ok(())),
+                    Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies.clone())),
+                    // With no checker, nothing is judged off the clock: its own guard judges it as it lands.
+                    Err(_) if self.edits.is_none() => Some(Ok(())),
+                    // Not judged (its maps late, or the ground not yet read after a start): asked again.
+                    Err(e) => {
+                        eprintln!("worldd: carry.landing-unjudged: {}", e.reason.name);
+                        None
+                    }
+                };
+                if let Some(e) = self.engine.as_mut() {
+                    e.probe_answered(&r, answer, now);
+                }
+                continue;
+            }
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
             let mut checked = checked;
@@ -7594,6 +7627,9 @@ impl Clock {
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
+            && self.seated.is_empty()
+            && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
@@ -8959,6 +8995,8 @@ pub fn start<S: Storage + 'static>(
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
+    // #7353: the checker's thread judges a load's landing off the clock before it goes down.
+    let judges = edits.is_some();
     let build = move || Clock {
         replica: world,
         structure,
@@ -9034,6 +9072,7 @@ pub fn start<S: Storage + 'static>(
                     .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
+                    .with_judges(judges)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),

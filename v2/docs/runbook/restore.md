@@ -29,7 +29,8 @@ Two commands, one for each kind of world:
 enough) and claims nothing:
 
 1. **Fetch** as below (the directory record, the pointer, one checkpoint, the pieces after it), under the world's store
-   generation (`--generation`, else the support folder's `generation` file).
+   generation (`--generation`, else the support folder's `generation` file, else the label the world's own stores
+   last shipped: #6752).
 2. **Check** the checkpoint as a served world's start reads it (its hashes and its seed), and that it names its place in
    the log at or before its record (the log's durable place when it was sealed, which may trail it: #7041).
 3. **Write** `checkpoints/ckpt-<record>` and `log` in the shape the compactor leaves: the header, a hole to the place

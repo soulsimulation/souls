@@ -8,5 +8,6 @@ pub mod backup;
 pub mod directory;
 pub mod durable;
 pub mod host;
+pub mod machines;
 pub mod pairing;
 pub mod worlds;

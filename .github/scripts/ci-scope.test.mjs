@@ -91,6 +91,7 @@ test('A3: the release tools, v2\'s release and proxy tools and the release workf
   for (const f of ['tools/release/post-check.mjs', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/proxy/routes.mjs', 'tools/ci/setup-runners.sh',
     '.github/workflows/release.yml', '.github/workflows/release-v2.yml', 'tools/kit/pack.mjs', '.github/workflows/kit.yml']) assert.ok(names([f]).includes('ops-tools'), f);
   assert.deepEqual(outputsFor(['tools/release/post-check.mjs']).matrix.map(j => j.name), ['ops-tools']);
+  for (const f of ['v2/tools/ops/install.sh', 'v2/tools/ops/units/souls-mcp.service']) assert.ok(names([f]).includes('ops-tools'), f);   // the connector (0.159)
   for (const f of ['tools/releases/x.mjs', 'v2/tools/ops/other/x.sh', 'apps/web/src/main.ts']) assert.ok(!names([f]).includes('ops-tools'), f);
   // the case block runs every test file under the paths that select it
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
@@ -223,8 +224,9 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
 });
 
 test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; the pick-up\'s own files add it', () => {
-  assert.deepEqual(names(['v2/client/release.json']), ['pickup']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']), ['pickup']);
+  // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup']);
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
@@ -311,13 +313,13 @@ test('affected paths: a changelog fragment beside code selects nothing itself; b
 });
 test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  // rust leg: the origin tests import the client and the page; sim leg: the hatch step; wasm leg: tools/facts
+  // rust leg: the origin tests import the pinned client and the page; sim leg: the hatch step; wasm leg: tools/facts
   assert.match(ci, /if on sim; then tests_sim; wasm_pkg; hatch; fi/);
-  assert.match(ci, /client\/src\/hatch\/\*\.test\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
+  assert.match(ci, /node web\/src\/hatch\/hatch\.node\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
   const origin = readFileSync(fileURLToPath(new URL('../../v2/tools/origin/origin.test.mjs', import.meta.url)), 'utf8');
-  assert.match(origin, /\.\.\/\.\.\/client\/src\//); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
+  assert.match(origin, /\.\.\/\.\.\/client\/test\/compat\/pinned\/source\.mjs/); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
   const facts = readFileSync(fileURLToPath(new URL('../../v2/tools/facts/history.mjs', import.meta.url)), 'utf8');
-  assert.match(facts, /client\/src\/history\//);
+  assert.match(facts, /client\/test\/compat\/pinned\/source\.mjs/);   // #7364: the pinned client's history
   assert.equal(V2_PATHS.worldd.test('v2/client/src/x.mjs') || V2_PATHS.wasm.test('v2/web/src/x.ts'), false);
 });
 

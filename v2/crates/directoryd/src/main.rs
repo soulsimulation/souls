@@ -2,7 +2,7 @@
 //! `listening on <address>` once it serves, and refuses to start, with a line saying why, on what [`start::parse`]
 //! refuses. It ships its stores to the offsite bucket (O20b, #3523: [`directoryd::backup::run`]).
 
-use directoryd::accounts::serve::{App, key_digest, now, run};
+use directoryd::accounts::serve::{App, key_digest, now, run_on};
 use directoryd::accounts::session::{Jwks, Verifier};
 use directoryd::accounts::start;
 use directoryd::accounts::store::Store;
@@ -67,6 +67,20 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // #6539: this machine's listed address too, answering only the listed machines.
+    let private = config
+        .private
+        .as_ref()
+        .map(|p| match TcpListener::bind(p.listen) {
+            Ok(l) => (l, p.machines.clone()),
+            Err(e) => {
+                eprintln!(
+                    "directoryd: refusing to start: cannot listen on {}: {e}",
+                    p.listen
+                );
+                std::process::exit(2);
+            }
+        });
     let mailbox_key = match config.mailbox_key.as_deref().map(std::fs::read_to_string) {
         None => None,
         Some(Ok(k)) if !k.trim().is_empty() => Some(key_digest(k.trim())),
@@ -134,5 +148,10 @@ fn main() {
     }
     let addr = listener.local_addr().expect("a bound address");
     println!("listening on {addr}");
-    run(listener, app);
+    if let Some((l, _)) = &private
+        && let Ok(at) = l.local_addr()
+    {
+        println!("listening on {at} for the listed machines");
+    }
+    run_on(listener, private, app);
 }

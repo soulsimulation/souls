@@ -1335,7 +1335,7 @@ impl Across<'_> {
                 };
                 // its point and velocity carried up from its node's frame and down into this one
                 let position = qn
-                    .rotate(b.pose.position)
+                    .rotate(near_point(controller, b))
                     .ok()
                     .and_then(|r| on.plus(r).ok())
                     .and_then(|t| t.minus(o).ok())
@@ -1354,8 +1354,24 @@ impl Across<'_> {
     }
 }
 
+/// Where body `b` is among the near, in the frame of the node the index holds it on: where it stands, or, held in a
+/// slot (seated), its place's point on the floor the index holds it at (#6995), at its own height. A seated body's
+/// position is in its slot's frame; read in the floor's it would put it at that frame's origin (#6185, #7406).
+fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
+    match (b.pose.support, controller.near().body(b.id)) {
+        (replica::pose::Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
+        _ => b.pose.position,
+    }
+}
+
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
-fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius: i64) -> Vec<Near> {
+pub(crate) fn near_bodies(
+    controller: &Controller,
+    body: Id,
+    node: Id,
+    p: [i64; 2],
+    radius: i64,
+) -> Vec<Near> {
     let found = controller.near().bodies_within(node, p, radius);
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
@@ -1364,9 +1380,11 @@ fn near_bodies(controller: &Controller, body: Id, node: Id, p: [i64; 2], radius:
             continue;
         }
         if let Some(b) = controller.body(id) {
+            // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
+            // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
             out.push(Near {
                 id: b.id,
-                position: b.pose.position,
+                position: near_point(controller, b),
                 velocity: b.linear,
             });
         }

@@ -52,9 +52,11 @@
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
-#                                  plan lists per world which entries change or are added, and which is refused and why,
-#                                  changing nothing; stage writes them as <world>/entries.next, never entries/ itself.
-#                                  A refused world, a fork (its boot pins its entries) and a world with none keep theirs
+#                                  plan lists per world which entries change or are added, which is kept (its change
+#                                  would not fit the world's state; the rest still go, #7412) and which world is refused
+#                                  and why, changing nothing; stage writes them as <world>/entries.next, never entries/.
+#                                  A refused world and a world with none keep theirs; a fork (its boot pins its entries)
+#                                  takes added kinds only
 #   bodies worlds <page.tar> [<world>...]   the page's body catalogue (assets/bodies/bodies.json) into each world's
 #                                  folder (every world when none is named) that has none, or whose own it admits
 #                                  every body of; a fork keeps its own (its boot pins it). worldd reads it at start
@@ -409,7 +411,7 @@ entries_world() {
   fi
   out=$("$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
-  grep -E '^(entries|refused|worldd entries)' <<< "$out" || true
+  grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
   [ "$s" = 0 ] || [ "$s" = 3 ] || echo "entries: $w: not upgraded: worldd entries $act exited $s"
   return "$s"
 }
@@ -905,11 +907,11 @@ mcp_move() {
 }
 
 # The front door (#6558). frontdoor <proxy dir> <args...>: that folder's frontdoor-install.sh on its own file (SRC),
-# with this machine's Caddy folder and routes table (ETC there is Caddy's folder, not this file's $ETC).
+# with this machine's Caddy folder and routes table (ETC there is Caddy's folder; this file's $ETC is its SOULS_ETC, the gateways' files).
 frontdoor() {
   local d=$1
   shift
-  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE bash "$d/frontdoor-install.sh" "$@"
+  SRC=$d/soul-game-moved.caddy ETC=$CADDY_ETC ROUTES=$ROUTES_TABLE SOULS_ETC=$ETC bash "$d/frontdoor-install.sh" "$@"
 }
 # A front-door script's line with its addresses hidden: a run's log is public, the machine's names, addresses, ports and
 # proxy ranges are not. IPv4 and IPv6 addresses (with a port or a range); this machine's own names; a URL's host; a
