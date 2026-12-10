@@ -2,7 +2,9 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { HomeSoul } from './HomeSouls.tsx';
-const { grantOf, keepHomePortraits, portraitsToDraw } = await import('./home-portraits.ts');
+const { grantOf, keepHomePortraits, lookToDraw, portraitsToDraw } = await import('./home-portraits.ts');
+const { seededLookOf } = await import('../v2-engine/take-bodies.ts');
+const { soulIdOf } = await import('../v2-engine/bridge.ts');
 
 const at = [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }];
 const look = { family: 'humanoid' as const, params: { height: 1.8, hair: { style: 'bob' } } };
@@ -14,10 +16,19 @@ test('a new-engine Soul\'s grant from its home id; an old-engine Soul has none h
   assert.equal(grantOf(soul('s_x/../y-0')), null);
 });
 
-test('only a new-engine Soul with no photo and a look to draw is drawn', () => {
+test('every new-engine Soul with no photo is drawn, one with no look of its own too', () => {
   const souls = [soul('s_aa-1'), soul('s_aa-2', { photoUrl: 'data:image/png;base64,AAAA' }), soul('s_aa-3', { body: null }),
     soul('s_aa-4', { bornAt: 1000 })];
-  assert.deepEqual(portraitsToDraw(souls).map((s) => s.id), ['s_aa-1']);
+  assert.deepEqual(portraitsToDraw(souls).map((s) => s.id), ['s_aa-1', 's_aa-3']);
+});
+
+test('#7620: a Soul with no look is drawn in the seeded look the world page dresses it in, by the same id', () => {
+  const grant = 'soul-53db9cb75a8e6efed9b117fcac835ee3-0', id = soulIdOf(grant);
+  const seeded = (soulId: string) => seededLookOf(soulId).params as Record<string, unknown>;
+  // the world page: a Soul node with no body kind and no look of its own (bridge.ts) wears seededLookOf(soulIdOf(grant))
+  assert.deepEqual(lookToDraw(soul(id, { body: null }), seeded), seededLookOf(id).params);
+  assert.notDeepEqual(lookToDraw(soul(soulIdOf('soul-aa-1'), { body: null }), seeded), seededLookOf(id).params, 'another Soul, another face');
+  assert.deepEqual(lookToDraw(soul(id), seeded), look.params, 'its own look wins');
 });
 
 test('the first visit draws, shows and keeps a portrait; the second lists it as the photo and draws nothing', async () => {

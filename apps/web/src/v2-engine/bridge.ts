@@ -3,7 +3,7 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -695,10 +695,11 @@ export class V2Bridge {
       // The node's turn about +y as the old take's heading (the old model faces +x: heading = -rotation.y).
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
       // The look the v2 page gives it: its body kind's, else its own look (field 33, V3) drawn by the old page's look code,
-      // else the default person its id picks (on both pages alike).
-      const own = n.body ? null : lookBodyOf(n.look);
+      // else, for a Soul, the seeded look of its Soul id (#7620: the home's My Souls draws the same face), else the
+      // default person its id picks (on both pages alike).
+      const own = n.body ? null : lookBodyOf(n.look), seeded = n.body || own || !n.soul ? null : seededLookOf(soulIdOf(n.soul));
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
-      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own;
+      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
       out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });

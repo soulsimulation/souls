@@ -4,8 +4,8 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {V2Bridge} from './bridge.ts';
-import {entityWithLook,defaultLookOf} from './take-bodies.ts';
+import {V2Bridge,soulIdOf} from './bridge.ts';
+import {entityWithLook,defaultLookOf,seededLookOf} from './take-bodies.ts';
 import {sampleTake} from '../../../../mars/viewer/engine/take/replay.ts';
 import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
 import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
@@ -37,8 +37,12 @@ async function template(name:'casual'|'woman') {
   const load=async(file:string)=>{const bytes=await readFile(dir+'/'+file);return loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');};
   const wire=CHARACTER_WIRE[name],mesh=await load(wire.mesh),clips=await load(wire.clips);mesh.animations=clips.animations;return templateFromGltf(name,mesh);
 }
+/** #7620: the presenter is a Soul with no look of its own, so it wears its seeded look; the views draw that look on the
+ *  template under test. */
+const presenterTemplates=(source:Template)=>new Map([[String(seededLookOf(soulIdOf('fixture-presenter')).model),source]]);
 function player(f:ReturnType<typeof projection>,source:Template) {
-  const p=new TakePeople(f.takes[0]);p.setTemplates([source]);p.setWaterHistory(f.takes);
+  // #7620: the presenter, a Soul with no look of its own, wears its seeded look; drawn here on the template under test
+  const p=new TakePeople(f.takes[0]);p.setTemplates([source]);p.setBodyTemplates(presenterTemplates(source));p.setWaterHistory(f.takes);
   const views=(p as unknown as {humans:HumanViews}).humans,frames:SampledHuman[][]=[];
   const original=views.setFrame.bind(views);views.setFrame=(samples,...args)=>{frames.push(structuredClone(samples));return original(samples,...args);};
   const show=(seconds:number)=>{const t=f.takeAt(seconds);p.setTake(t);p.setWaterHistory(f.takes);p.show((T0/50_000-t.startTick)*.05+seconds,seconds);return frames.at(-1)!.find(x=>x.id===E)!;};
@@ -65,7 +69,7 @@ test('real bridge to TakePeople aims the recorded arm at the named target while 
       assert(Math.abs(sample.yaw+Math.PI/2)<.002,'declared slot/seat front remains authoritative');
       assert.equal(sample.pointAim?.hand,'left');assert.deepEqual(sample.pointAim?.at,[3,3,1]);
       const points=r.views.meshPoints(E,1),root=r.views.bodyObject(E)!.matrixWorld.toArray(),lengths=diag.arms.map(a=>a.len);
-      const plain=new HumanViews();plain.setTemplates([source]);
+      const plain=new HumanViews();plain.setTemplates([source]);plain.setBodyTemplates(presenterTemplates(source));
       try {plain.setFrame([{...sample,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
         const legs=(p:typeof points)=>p.filter(x=>x.part==='leg'||x.part==='foot');assert(maxDelta(legs(points),legs(plain.meshPoints(E,1)))<1e-5,'every indexed lower-body point stays unchanged');
         assert.deepEqual(root,plain.bodyObject(E)!.matrixWorld.toArray(),'no root movement or yaw');assert.deepEqual(lengths,plain.bones(E)[E].arms.map(a=>a.len),'fixed arm lengths');
@@ -115,12 +119,12 @@ test('point bearing yields to existing hand/held/paired/press owners',async()=>{
     for(const owner of [...controls,...controls.filter(owner=>!owner.activity).map(owner=>({...owner,activity:'idle'}))]){const skins=[];
       const sample=owner.activity==='idle'?r.show(1.9):base;
       // Legacy prop ownership is unknown, whereas the native present/empty cases remain explicit.
-      for(const enabled of [false,true]){const v=new HumanViews();v.setTemplates([source]);try{v.setFrame([{...sample,...owner,...(owner.prop&&!owner.heldEntries?{heldEntries:undefined}:{}),pointAim:enabled?sample.pointAim:undefined,pointAimTime:enabled?sample.pointAimTime:undefined,clipOrigin:undefined},
+      for(const enabled of [false,true]){const v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(presenterTemplates(source));try{v.setFrame([{...sample,...owner,...(owner.prop&&!owner.heldEntries?{heldEntries:undefined}:{}),pointAim:enabled?sample.pointAim:undefined,pointAimTime:enabled?sample.pointAimTime:undefined,clipOrigin:undefined},
         {id:'peer',p:[.62,0,4.35],yaw:Math.PI,walk:0,walkDist:0,activity:owner.partner?'handshake':'idle',...(owner.handHold?{handHold:{with:E,hand:'right',since:0},handGameTick:30,handGameDt:.05}:{})}],sample.pointAimTime!/1e6);v.render(1);skins.push(v.meshPoints(E,1));}finally{v.clear();}}
       assert(maxDelta(skins[0],skins[1])<1e-5,`existing owner keeps its exact full skin ${JSON.stringify(owner)} delta ${maxDelta(skins[0],skins[1])}`);
     }
     const emptySkins=[];
-    for(const prop of [undefined,'cup']){const v=new HumanViews();v.setTemplates([source]);try{v.setFrame([{...base,prop,nativeHands,heldEntries:{observedAt:T0,entries:[]},clipOrigin:undefined}],base.pointAimTime!/1e6);v.render(1);emptySkins.push(v.meshPoints(E,1));}finally{v.clear();}}
+    for(const prop of [undefined,'cup']){const v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(presenterTemplates(source));try{v.setFrame([{...base,prop,nativeHands,heldEntries:{observedAt:T0,entries:[]},clipOrigin:undefined}],base.pointAimTime!/1e6);v.render(1);emptySkins.push(v.meshPoints(E,1));}finally{v.clear();}}
     assert(maxDelta(emptySkins[0],emptySkins[1])<1e-5,'known-empty native ownership suppresses a stale generic prop instead of blocking the actual point');
   }finally{r.clear();setHumanGround(null);}
 });
@@ -129,7 +133,7 @@ type ArmBones={side:number;upper:THREE.Object3D;hand:THREE.Object3D};
 type ViewInternals={views:Map<string,{arms:ArmBones[];spine?:{head?:THREE.Object3D;torso?:THREE.Object3D}}>};
 /** Draws one sample alone and returns the pointing (left) arm's shoulder and wrist, world metres. */
 function pointArm(source:Template,sample:SampledHuman,at:number[]) {
-  const v=new HumanViews();v.setTemplates([source]);
+  const v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(presenterTemplates(source));
   try {v.setFrame([{...sample,pointAim:{...sample.pointAim!,at:at as [number,number,number]},clipOrigin:undefined}],sample.pointAimTime!/1e6);v.render(1);
     const arm=v.bones(E)[E].arms.find(a=>a.side==='left')!,view=(v as unknown as ViewInternals).views.get(E)!;
     const bones=view.arms.find(a=>a.upper.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(...arm.shoulder))<1e-3)!;
@@ -173,7 +177,7 @@ test('P5e D2: the pointing head turns toward the target with the arm, the chest 
       const full=r.show(1.6);assert(Math.abs(full.yaw-yaw)<.002,'fixture heading');
       if(!cut){const out=head(),chest=wrapAngle(out.torso-full.yaw);
         // the turn is read from the same frame drawn without the point: the rig's resting head is not exactly on the heading
-        const plain=new HumanViews();plain.setTemplates([source]);
+        const plain=new HumanViews();plain.setTemplates([source]);plain.setBodyTemplates(presenterTemplates(source));
         try {plain.setFrame([{...full,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
           const turned=wrapAngle(out.head-boneYaw((plain as unknown as ViewInternals).views.get(E)!.spine!.head!));
           assert(turned>=.9&&turned<=1.0,`head 0.9–1.0 rad right of where it faces without the point, at full extent, ${turned.toFixed(3)}`);
@@ -183,7 +187,7 @@ test('P5e D2: the pointing head turns toward the target with the arm, the chest 
       for(let t=.9;t<=2.9;t+=1/60){r.show(t);const y=head().head;if(last!==null)worst=Math.max(worst,Math.abs(wrapAngle(y-last)));last=y;}
       assert(worst<=.08,`head yaw changes at most 0.08 rad per 1/60 s through start, ${cut?'cut':'end'} and return, ${worst.toFixed(3)}`);
       const end=cut?1.5:1.8,back=r.show(end+.5),turnedBack=head().head;
-      const plain=new HumanViews();plain.setTemplates([source]);
+      const plain=new HumanViews();plain.setTemplates([source]);plain.setBodyTemplates(presenterTemplates(source));
       try {plain.setFrame([{...back,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],end+.5);plain.render(1);
         const rest=boneYaw((plain as unknown as ViewInternals).views.get(E)!.spine!.head!);
         assert(Math.abs(wrapAngle(turnedBack-rest))<.03,`head back within 0.03 rad 0.5 s after the end, ${wrapAngle(turnedBack-rest).toFixed(3)}`);
@@ -196,7 +200,7 @@ test('P5d: the world\'s right hand is the rig\'s right arm: facing +x, a right-h
   assert.equal((projection({limbs:['souls:hand-right','souls:eyes']}).at(1.2).state.pointAim as {hand?:string}|null)?.hand,'right','souls:hand-right reaches the page as the right hand');
   setHumanGround(()=>0);
   try {for(const name of ['casual','woman'] as const){const source=await template(name);for(const hand of ['right','left'] as const){
-    const v=new HumanViews();v.setTemplates([source]);
+    const v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(presenterTemplates(source));
     try {
       // facing +x (yaw 0), so its right is +z; the target is ahead and to that hand's side, at shoulder height
       v.setFrame([{id:E,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',pointAim:{target:'t',at:[1,hand==='right'?2:-2,1.2],hand,start:0,ends:[300_000,1_800_000]},pointAimTime:1_000_000}],1);v.render(1);

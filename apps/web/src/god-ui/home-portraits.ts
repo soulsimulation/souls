@@ -3,7 +3,9 @@
 // drawing is the world page's own (SoulAvatars.ts WorldSoulAvatars over the humanoid kit's rig, as HomeSoulBody.tsx
 // composes it), shown at once and kept by the directory (`POST /v1/account/souls/portrait`, as the world page keeps
 // one: portrait-keeper.ts). The next visit lists the kept portrait as the Soul's photo, so it is never drawn again.
-// A Soul with no look the home can draw keeps its initials until its owner's page in a world draws it.
+// #7620: a Soul with no look of its own is drawn in its seeded look (L4's appearanceFromSeed by its page id), the one
+// the world page dresses it in (v2-engine/take-bodies.ts seededLookOf), so both draw the same face; an imported Soul's
+// look is the one it was brought over with, which the directory lists. Initials stay only when the drawing fails.
 import type { HomeSoul } from './HomeSouls.tsx';
 import { portraitBody } from '../v2-engine/portrait-body.ts';
 
@@ -18,9 +20,15 @@ export function grantOf(soul: HomeSoul): string | null {
   return soul.bornAt === null && /^s_[0-9a-z]+-[0-9]+$/i.test(soul.id) ? `soul-${soul.id.slice(2)}` : null;
 }
 
-/** The Souls whose portrait the home draws now: new-engine Souls with no photo and a look to draw. */
+/** The Souls whose portrait the home draws now: new-engine Souls with no photo, in their look or their seeded one. */
 export function portraitsToDraw(souls: readonly HomeSoul[]): HomeSoul[] {
-  return souls.filter((s) => !s.photoUrl && !!s.body?.params && grantOf(s) !== null);
+  return souls.filter((s) => !s.photoUrl && grantOf(s) !== null);
+}
+
+/** The look a Soul's portrait is drawn in: the one it was paired or brought over with, else its seeded look (`seeded`,
+ *  by its page id, as the world page dresses a Soul with none). */
+export function lookToDraw(soul: HomeSoul, seeded: (id: string) => Record<string, unknown>): Record<string, unknown> {
+  return soul.body?.params ?? seeded(soul.id);
 }
 
 /** Draws each Soul `portraitsToDraw` names, one at a time, shows it (`show`) and keeps it (`keep`). */
@@ -35,7 +43,10 @@ export async function keepHomePortraits(souls: readonly HomeSoul[], draw: DrawPo
 
 /** The world page's portrait of a Soul's paired look, drawn by HomeSoulBody.tsx's chunk (the kit and rig it already
  *  carries for the modal), so the home's first load carries none of it. */
-export const drawWithKit: DrawPortrait = async (soul) => (soul.body?.params ? (await import('./HomeSoulBody.tsx')).homePortrait(soul.id, soul.body.params) : null);
+export const drawWithKit: DrawPortrait = async (soul) => {
+  const kit = await import('./HomeSoulBody.tsx');
+  return kit.homePortrait(soul.id, lookToDraw(soul, kit.seededLook));
+};
 
 /** Keeps a portrait through the site's front door as the signed-in person (`headers`, the home's own): a local
  *  `dev:<name>` sign-in as the directory's test person, as the world page's `accountPost` sends it. */

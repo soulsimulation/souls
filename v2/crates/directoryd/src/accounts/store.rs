@@ -293,7 +293,7 @@ impl Store {
     /// The looks of this account's imported Souls (#7598, #7620): each one's old body as the import kept it
     /// (`legacy_looks_v1`, eden-residents.mjs and keep-souls.mjs), by grant, as its humanoid look's params (JSON
     /// text). The world gets the same look only when the Soul's agent first joins (`births.json`), so this is where a
-    /// Soul that never joined has one. A body that is not a humanoid look with params is left out.
+    /// Soul that never joined has one. A body that is not a humanoid look with params, or too long to wear, is left out.
     pub fn imported_looks(
         &self,
         account: &str,
@@ -322,7 +322,11 @@ impl Store {
                 body.get("family").and_then(|f| f.as_str()),
                 params,
             ) {
-                out.insert(super::view::grant_text("soul", id), params.to_string());
+                // as births.json takes it (eden-residents.mjs `lookOf`): at most the bytes a worn look may take
+                let text = params.to_string();
+                if text.len() <= crate::pairing::souls::LOOK_MOST {
+                    out.insert(super::view::grant_text("soul", id), text);
+                }
             }
         }
         Ok(out)
