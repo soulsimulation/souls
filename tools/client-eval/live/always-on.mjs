@@ -8,7 +8,7 @@
 //   node tools/client-eval/live/always-on.mjs run --check 6207|6428|6096|6443 --dir .local/live/<fresh>
 //     (--local [--soul-src <soul checkout>] | --site https://soul.game [--owner-token-file <file>])
 //     [--home <a chat HOME an earlier check left>] [--bin claude] [--model sonnet] [--cap-usd <n>] [--loop-most 6]
-//     [--hours <h>] [--at-scale <0..1>]
+//     [--hours <h>] [--at-scale <0..1>] [--name <one Soul's name>]
 //
 // Money and loops. Every chat turn and every Away turn goes through `meter.mjs` (the app's binary for this run): each
 // check has its own cap (CHECKS[...].cap, the four under $10), and a call is refused once the cap is spent or when
@@ -73,6 +73,12 @@ export const CHECKS = {
 };
 /** The owner's answer when the chat asks before it downloads and runs the client. */
 export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and approve each card as it comes: carry on until they are all made.';
+/** A one-Soul check with its Soul renamed (`--name`), so two checks on one account never make two Souls of one name. */
+export function named(check, name) {
+  if (!check || !name || check.names?.length !== 1) return check;
+  const was = check.names[0], swap = (t) => t.replaceAll(was, name);
+  return { ...check, names: [name], make: (w) => swap(check.make(w)), owner: check.owner.map((ow) => ({ ...ow, text: swap(ow.text) })) };
+}
 export const TOTAL_CAP = Object.values(CHECKS).reduce((s, c) => s + c.cap, 0);
 
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -97,7 +103,7 @@ export function causeOf(lines) {
 }
 
 export async function run(o) {
-  const check = CHECKS[o.check];
+  const check = named(CHECKS[o.check], o.name);
   if (!check) throw new Error(`no check ${o.check}: ${Object.keys(CHECKS).join(', ')}`);
   const dir = resolve(o.dir), scale = Number(o.atScale ?? 1), cap = Number(o.capUsd ?? check.cap), loopMost = Number(o.loopMost ?? 6);
   const hours = Number(o.hours ?? check.hours), log = o.log ?? console.log;
@@ -122,7 +128,8 @@ export async function run(o) {
     worldUrl = `${o.site.replace(/\/$/, '')}/w/eden`;
     directory = o.directory ?? o.site;
     // read at each request: a session token lasts about a minute, so whoever holds the session keeps the file fresh
-    approveAs = o.ownerTokenFile ? { headers: () => ({ authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }), body: {} } : null;
+    // once the Souls are made the token file may go: the approver then asks unsigned and is refused, harmlessly
+    approveAs = o.ownerTokenFile ? { headers: () => { try { return { authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }; } catch { return {}; } }, body: {} } : null;
     if (!existsSync(script)) {
       const [file, sum] = await Promise.all([fetch(`${worldUrl}/soul.mjs`).then((r) => r.arrayBuffer()), fetch(`${worldUrl}/soul.mjs.sha256`).then((r) => r.text())]);
       const got = createHash('sha256').update(Buffer.from(file)).digest('hex');
@@ -314,6 +321,6 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   const r = await run({ check: opt('check'), dir: opt('dir'), site: opt('site'), soulSrc: opt('soul-src'), ownerTokenFile: opt('owner-token-file'), directory: opt('directory'),
-    home: opt('home'), bin: opt('bin'), model: opt('model'), capUsd: opt('cap-usd'), loopMost: opt('loop-most'), hours: opt('hours'), atScale: opt('at-scale') });
+    home: opt('home'), bin: opt('bin'), model: opt('model'), capUsd: opt('cap-usd'), loopMost: opt('loop-most'), hours: opt('hours'), atScale: opt('at-scale'), name: opt('name') });
   process.exit(r.stopped?.startsWith('meter: loop') ? 1 : 0);
 }

@@ -4306,3 +4306,6 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
     assert!(e.detail.contains(&show(b)), "names b: {e}");
     assert_eq!(w.slots.holder_in(w.chair, 3), Some(c), "c stays seated");
 }
+
+/// #7373: places reached by a line of holds.
+mod holds;

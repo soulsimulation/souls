@@ -1,9 +1,9 @@
 //! An agent's sync never runs on the clock thread (Engine v2 C16, #3450). A world of 30,000 items (C11's Eden-sized
 //! scope) answers a whole sync, then a change and a second sync, while it ticks at its own rate:
 //!
-//! - in the library (`answers::start`, the path `worldd gateway-link` and `worldd serve` share), no tick ends more
-//!   than 50 ms after it was due while a sync runs, in a release build (A2), read off K7's heartbeat; a debug build is
-//!   held to K7's default watchdog (500 ms with no tick), past which the process is ended;
+//! - in the library (`answers::start`, the path `worldd gateway-link` and `worldd serve` share), the clock never waits
+//!   on a sync (A2): with the sync thread held at the start of each sync, the world ends its ticks, counted off K7's
+//!   heartbeat, and the sync is then answered whole;
 //! - through `worldd gateway-link`'s socket with the default watchdog's soft limit made its hard one (a stall ends
 //!   the process), the process is still running after it. A debug
 //!   build widens the watchdog (`--watchdog-ms`): its start, which hashes the whole tree for C1's start state on the
@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -36,8 +36,6 @@ const LINEAGE: Scope = Scope([0x16; 16]);
 const ITEMS: usize = 30_000;
 /// K7's default watchdog, ms (`worldd`'s `watchdog::LIMIT_MS`).
 const WATCHDOG_MS: i64 = 500;
-/// The tick's length, µs (`Config::new`'s).
-const TICK_US: i64 = 50_000;
 
 /// A whole sync by frames alone (R5b): the place's hash, then every record it reaches, 64 to a request.
 fn sync_by(
@@ -124,53 +122,77 @@ fn sampled<T>(w: &World, f: impl FnOnce() -> T) -> (T, i64, i64) {
     (out, gap, ticks)
 }
 
+/// The ticks the world ends while the sync thread is held at the start of each sync (A2).
+const HELD_TICKS: i64 = 10;
+
+/// A2, in ticks: the clock never waits on the sync thread. The sync thread is held at the start of each sync (on its
+/// own clock, `Config::seal_clock`) until the world has ended [`HELD_TICKS`] more ticks; each sync is then answered
+/// whole. Were a tick to wait on a sync, no tick would end and the sync would never be answered. The longest time with
+/// no tick ending is printed (`C16_REPORT`), not held to a bar in seconds: on a loaded machine that measures the
+/// machine (#7470).
 #[test]
+#[allow(clippy::disallowed_methods)] // the test's seal clock starts at the machine's now, off the world's clock
 fn c16_a2_a_30000_record_sync_never_delays_a_tick() {
     let built = toggles::World::build(1, 50, ITEMS);
     let (body, thing) = built.pairs[0];
-    let w = answers::start(
-        built.replica,
-        toggles::rules(),
-        Mem::default(),
-        Config::new(LINEAGE, 1),
-    )
-    .expect("the world starts");
-    // Past the start (its state hash reads the whole tree) and its catch-up: the ticks measured are the sync's.
+    let mut cfg = Config::new(LINEAGE, 1);
+    // The sync thread's clock: the test's, moved on only where the test says (so its seals are paced by the test, not
+    // the machine), and held until the world's heartbeat reaches `until`.
+    let beat = Arc::new(std::sync::OnceLock::<Arc<sim::clock::Heartbeat>>::new());
+    let until = Arc::new(AtomicI64::new(i64::MIN));
+    let (start, passed) = (std::time::Instant::now(), Arc::new(AtomicU64::new(0)));
+    cfg.seal_clock = Some(Arc::new({
+        let (beat, until, passed) = (Arc::clone(&beat), Arc::clone(&until), Arc::clone(&passed));
+        move || {
+            while beat
+                .get()
+                .is_some_and(|b| b.read().0 < until.load(Ordering::SeqCst))
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            start + Duration::from_millis(passed.load(Ordering::SeqCst))
+        }
+    }));
+    let w = answers::start(built.replica, toggles::rules(), Mem::default(), cfg)
+        .expect("the world starts");
+    beat.set(Arc::clone(&w.beat)).unwrap();
+    // Past the start (its state hash reads the whole tree).
     while w.beat.read().0 < 0 {
         std::thread::sleep(Duration::from_millis(10));
     }
-    std::thread::sleep(Duration::from_millis(300));
     let door = w.door();
     let mut ask = |m: BTreeMap<u64, Value>| {
         let (reply, rx) = channel();
         assert!(door.arrive(encode(&Value::Map(m)).unwrap(), reply));
         map(&rx.recv_timeout(Duration::from_secs(60)).expect("an answer"))
     };
+    // A whole sync with the sync thread held at its start: the ticks the world ended during it.
+    let mut held_sync = |copy: &mut Copy| {
+        let from = w.beat.read().0;
+        until.store(from + HELD_TICKS, Ordering::SeqCst);
+        let (synced, gap, _) = sampled(&w, || sync_by(&mut ask, copy));
+        (synced, gap, w.beat.read().0 - from)
+    };
     let mut copy = Copy::default();
-    let (first, gap1, ticks1) = sampled(&w, || sync_by(&mut ask, &mut copy));
+    let (first, gap1, ticks1) = held_sync(&mut copy);
     assert!(first.held > ITEMS, "held {} records", first.held);
-    // A change, so the second sync's hashes are sealed again, on the sync thread. The tick that commits it is not
-    // measured: its time is the change's, not the sync's (K18's state hash, the PR's known limits).
+    // A change, so the second sync's hashes are sealed again, on the sync thread: the seal clock moved past
+    // `SEAL_EVERY`, so the copy takes it.
     let (reply, rx) = channel();
     assert!(w.door().arrive(toggle(body, thing), reply));
     rx.recv_timeout(Duration::from_secs(60)).expect("a receipt");
-    std::thread::sleep(Duration::from_millis(200));
-    let (again, gap2, ticks2) = sampled(&w, || sync_by(&mut ask, &mut copy));
+    passed.fetch_add(
+        u64::try_from(worldd::SEAL_EVERY.as_millis()).unwrap(),
+        Ordering::SeqCst,
+    );
+    let (again, gap2, ticks2) = held_sync(&mut copy);
     assert_eq!(again.changed, 1, "the change is seen");
     w.stop();
-    // A tick held more than 50 ms past when it was due leaves a gap over one tick and 50 ms. A debug build is held to
-    // K7's default watchdog.
-    let bar = if cfg!(debug_assertions) {
-        WATCHDOG_MS * 1000
-    } else {
-        TICK_US + 50_000
-    };
-    let (gap, ticks) = (gap1.max(gap2), ticks1 + ticks2);
     if std::env::var_os("C16_REPORT").is_some() {
         println!(
             "C16 A2 library: release {}, {ITEMS} items, records held {}, fetched {} then {} (sealed again off the \
-             clock), {ticks} ticks during the syncs, longest time with no tick ending {gap} us (first sync {gap1}, \
-             second {gap2}), bar {bar} us",
+             clock), {ticks1} then {ticks2} ticks ended during the syncs ({HELD_TICKS} each with the sync thread \
+             held), longest time with no tick ending {gap1} us then {gap2} us",
             !cfg!(debug_assertions),
             first.held,
             first.fetched,
@@ -178,10 +200,9 @@ fn c16_a2_a_30000_record_sync_never_delays_a_tick() {
         );
     }
     assert!(
-        ticks1 > 0 && ticks2 > 0,
-        "the world ticked during the syncs"
+        ticks1 >= HELD_TICKS && ticks2 >= HELD_TICKS,
+        "the world ended {ticks1} then {ticks2} ticks with the sync thread held"
     );
-    assert!(gap <= bar, "no tick ended for {gap} us (bar {bar} us)");
     assert_eq!(sim::commit::checks_on_clock(), 0, "no answer on the clock");
 }
 

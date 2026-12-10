@@ -280,6 +280,8 @@ pub fn from_content(text: &str) -> R<Move> {
         seated: matches!(m.get("seated"), Some(Json::Bool(true))),
         // #5729: done on the ground (push-ups, yoga), refused a body a slot holds standing
         ground: matches!(m.get("ground"), Some(Json::Bool(true))),
+        // #7243: made with what the hand holds (a toast raises what is held), given the hand that holds a thing
+        uses_held: matches!(m.get("uses_held"), Some(Json::Bool(true))),
     })
 }
 
