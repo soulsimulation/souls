@@ -719,9 +719,16 @@ impl Skill for Route {
             .collect();
         self.kept_off
             .retain(|id| rooms.iter().any(|(i, ..)| i == id));
+        // Never where a doorway's mouth is (one standing there would shut it, A2-2): there it passes as before.
         let ending = leg.link.is_none()
             && self.leg + 1 == self.legs.len()
-            && gap <= CROWDED.max(self.short_within);
+            && gap <= CROWDED.max(self.short_within)
+            && !self
+                .landed
+                .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
+        if !ending {
+            self.kept_off.clear();
+        }
         let inside = ending
             && rooms
                 .iter()
@@ -1108,38 +1115,6 @@ impl Skill for Route {
         );
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
-        // #7557: held, or at its goal, inside the room at rest of a body at rest near it, it does not stand there: each
-        // such body is kept off from now until it moves, and it walks out (a way round's leg, guarded as every step) to
-        // the nearest point outside every such room that a straight walk reaches clear of every body. It waits, and
-        // ends, only out there. Its walk out comes before a way round. Held inside such a room CROWD_TICKS ticks since
-        // it was last out (no such point, or none it gets to), its walk is refused by name (`walk.no-room-to-stand`),
-        // and the refusal moves it nowhere: it stands where it stands.
-        let stepping_out = inside
-            && (self.short || at_goal)
-            && !wait
-            && !shoulder
-            && self.giving.is_none()
-            && !self.out;
-        if stepping_out {
-            for (i, q, a) in &rooms {
-                if len([p.x - q.x, p.z - q.z]) < *a && !self.kept_off.contains(i) {
-                    self.kept_off.push(*i);
-                }
-            }
-            if let Some(s) = self.room_to_stand(host, p, &near, &rooms) {
-                (self.detour, self.exit, self.out) =
-                    (Some((s, self.leg, DETOUR_TICKS)), None, true);
-            }
-        }
-        if !inside {
-            self.cramped = 0;
-        } else if self.short || at_goal {
-            self.cramped += 1;
-            if self.cramped >= CROWD_TICKS {
-                walk(host, [0, 0]);
-                return Progress::Failed(name("walk.no-room-to-stand"));
-            }
-        }
         // Judged over a window of HOLD ticks: a walker that got under a quarter of its free way, while a lower id
         // is near it ahead, yields to that one (one behind does not hold it, and one standing does not go first).
         self.held += 1;
@@ -1195,12 +1170,9 @@ impl Skill for Route {
         {
             self.kept += 1;
         }
-        if last
-            && !in_mouth
-            && !inside
-            && gap <= CROWDED.max(self.short_within)
-            && len(step) * 4 < len(want)
-        {
+        // #7557: where it would come to rest (done at its goal, or ended short), inside a room at rest.
+        let mut to_rest = at_goal && inside;
+        if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let stride = self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // #7557: one it is kept off holds it from its room at rest, wherever it stands from the goal.
@@ -1248,7 +1220,9 @@ impl Skill for Route {
                     }
                     self.crowd >= HOLD
                 });
-            if held {
+            if held && inside {
+                to_rest = true;
+            } else if held {
                 // It says so on its body: the world names it in the walk's `done` (A2-4).
                 let _ = host.emit(
                     vec![Change::Set {
@@ -1261,6 +1235,40 @@ impl Skill for Route {
                 );
                 walk(host, [0, 0]);
                 return Progress::Done;
+            }
+        }
+        // #7557: it never comes to rest inside the room at rest of a body at rest near it. Each body whose room it is
+        // in is kept off from now until it moves (the guard keeps that whole room from it), and it walks out (a way
+        // round's leg, guarded as every step) to the nearest point outside every such room that a straight walk
+        // reaches as the guard lets it: it ends only out there. Each tick it would come to rest inside and is not
+        // given a way out here, it counts; at CROWD_TICKS since it was last outside (no way out, or none it gets
+        // along), its walk is refused by name (`walk.no-room-to-stand`), and the refusal moves it nowhere.
+        if !inside {
+            self.cramped = 0;
+        }
+        if to_rest && !wait {
+            for (i, q, a) in &rooms {
+                if len([p.x - q.x, p.z - q.z]) < *a && !self.kept_off.contains(i) {
+                    self.kept_off.push(*i);
+                }
+            }
+            let out = if self.out {
+                None
+            } else {
+                self.room_to_stand(host, p, &near, &rooms)
+            };
+            match out {
+                Some(s) => {
+                    (self.detour, self.exit, self.out) =
+                        (Some((s, self.leg, DETOUR_TICKS)), None, true);
+                }
+                None => {
+                    self.cramped += 1;
+                    if self.cramped >= CROWD_TICKS {
+                        walk(host, [0, 0]);
+                        return Progress::Failed(name("walk.no-room-to-stand"));
+                    }
+                }
             }
         }
         // Each body near: ticks in a row seen at rest (one standing, not one held for a moment).
@@ -1500,8 +1508,9 @@ impl Route {
     }
 
     /// The room at rest `n` keeps from this walker, µm (#7557): the two bodies' distance apart at rest, as the world
-    /// measures it (`Host::apart`, both classes' radii). Only for a body at rest that is not waiting its turn at a link
-    /// (a queue keeps its own spacing, #7359) and, on a walk to its own spot, not standing on its own (N9: spots are
+    /// measures it (`Host::apart`, both classes' radii). Only for a body standing (seen at rest [`STANDING`] ticks in a
+    /// row: one held still for a moment in a crowd that moves is not at rest) that is not waiting its turn at a link (a
+    /// queue keeps its own spacing, #7359) and, on a walk to its own spot, not standing on its own (N9: spots are
     /// granted apart); `None` when the world does not say.
     fn room_at_rest(&self, host: &dyn Host, n: &Near) -> Option<i64> {
         let still = n.velocity.x == 0 && n.velocity.z == 0;
