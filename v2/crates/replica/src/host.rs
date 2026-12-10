@@ -186,7 +186,8 @@ pub trait Host {
         0
     }
     /// How far apart this body's centre and `other`'s keep at rest, µm: the two classes' distance apart
-    /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say.
+    /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say, and for a body held in
+    /// a place (a seat, a bed), whose spacing its place keeps (#7557).
     fn apart(&self, _other: Id) -> Option<i64> {
         None
     }
