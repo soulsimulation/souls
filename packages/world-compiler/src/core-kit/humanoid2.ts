@@ -31,7 +31,7 @@ export const HUMANOID2_DEF: DefInput = { schema: 'def/1', name: 'core-humanoid',
       jewellery: { type: 'enum', values: ['none', 'earrings', 'necklace', 'both'], default: 'none' },
       // looks v2 body shape (proportions on the rig; the collider widens with the widest, clamped so every body fits a 0.9 m door)
       shoulders: { type: 'number', min: 0.88, max: 1.15, default: 1 }, chest: { type: 'number', min: 0.88, max: 1.2, default: 1 },
-      hips: { type: 'number', min: 0.88, max: 1.2, default: 1 }, weight: { type: 'number', min: 0.8, max: 1.3, default: 1 },
+      hips: { type: 'number', min: 0.88, max: 1.2, default: 1 }, weight: { type: 'number', min: 0.8, max: 1.6, default: 1 },
       headSize: { type: 'number', min: 0.94, max: 1.08, default: 1 },
       height: { type: 'number', min: 1.5, max: 2, default: 1.75 }, build: { type: 'number', min: 0.88, max: 1.1, default: 1 }, walkSpeed: { type: 'number', min: 0.9, max: 1.4, default: 1.35 },
       skin: { type: 'color', default: '#cead86' }, hair1: { type: 'color', default: '#492e18' }, brows: { type: 'color', default: '#3e3429' }, eyes: { type: 'color', default: '#31251c' },

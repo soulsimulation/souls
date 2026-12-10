@@ -6,7 +6,7 @@ import * as L from '../src/humanoid/look.ts';
 const range = (k: string) => { const f = L.HUMANOID_PARAMS[k] as {min: number; max: number; default: number}; return [f.min, f.max, f.default]; };
 test('ranges: height 1.50–2.00, thin to heavy, face shape; defaults are today\'s body', () => {
   // build, hips and weight maxima are the widest the 0.27 m width bound allows (humanoid-kit.cpu.mjs)
-  assert.deepEqual(range('height'), [1.5, 2, 1.75]); assert.deepEqual(range('weight'), [0.8, 1.3, 1]); assert.deepEqual(range('build'), [0.88, 1.1, 1]);
+  assert.deepEqual(range('height'), [1.5, 2, 1.75]); assert.deepEqual(range('weight'), [0.8, 1.6, 1]); // looks fix round: weight reaches obese (1.6) assert.deepEqual(range('build'), [0.88, 1.1, 1]);
   assert.deepEqual(range('shoulders'), [0.88, 1.15, 1]); assert.deepEqual(range('chest'), [0.88, 1.2, 1]); assert.deepEqual(range('hips'), [0.88, 1.2, 1]);
   assert.deepEqual(range('faceWidth'), [0.88, 1.12, 1]); assert.deepEqual(range('faceLength'), [0.9, 1.1, 1]); assert.deepEqual(range('jaw'), [0.85, 1.15, 1]);
   for (const k of L.FACE_KEYS) assert.ok((L.ADDED_KEYS as readonly string[]).includes(k), k + ' is dropped from the key at its default');

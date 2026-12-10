@@ -206,10 +206,10 @@ export const BODIES: Readonly<Record<string, Pick<Look, 'shoulders' | 'chest' | 
   slim: {shoulders: 0.95, chest: 0.93, hips: 0.94, weight: 0.86, build: 0.94},
   average: {shoulders: 1, chest: 1, hips: 1, weight: 1, build: 1},
   athletic: {shoulders: 1.1, chest: 1.1, hips: 0.97, weight: 0.95, build: 1.05},
-  curvy: {shoulders: 0.97, chest: 1.12, hips: 1.18, weight: 1.06, build: 1},
-  stocky: {shoulders: 1.1, chest: 1.1, hips: 1.05, weight: 1.12, build: 1.08},
-  soft: {shoulders: 1, chest: 1.06, hips: 1.08, weight: 1.18, build: 1.02},
-  heavy: {shoulders: 1.06, chest: 1.15, hips: 1.15, weight: 1.3, build: 1.06},
+  curvy: {shoulders: 0.97, chest: 1.12, hips: 1.18, weight: 1.1, build: 1},
+  stocky: {shoulders: 1.1, chest: 1.1, hips: 1.05, weight: 1.2, build: 1.08},
+  soft: {shoulders: 1, chest: 1.06, hips: 1.08, weight: 1.3, build: 1.02},
+  heavy: {shoulders: 1.06, chest: 1.15, hips: 1.15, weight: 1.5, build: 1.06},
 });
 /** An edit's `body` key expanded into its five numbers (explicit keys of the same edit win). */
 export function expandBody(edits: unknown): unknown {
