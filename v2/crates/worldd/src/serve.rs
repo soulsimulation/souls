@@ -4355,6 +4355,7 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
     // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
@@ -4641,6 +4642,10 @@ fn serve(args: &[String]) -> R<()> {
             }
             for (thing, course) in &given {
                 b.slots.give_course(*thing, course.clone());
+            }
+            // Each place a line of holds leads to is climbed to (#7373).
+            for (thing, slot, line) in &holds {
+                b.slots.set_holds(*thing, *slot, line.clone());
             }
             b
         });
