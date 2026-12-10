@@ -4,7 +4,7 @@
 use replica::ids::{FIXTURE_SCOPE_A, Id};
 use replica::world_model::{
     DEPTH_LIMIT, Draft, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, FIXTURES, Refusal, Viewer, World,
-    check, parse_kinds, parse_world, show,
+    check, parse_kinds, parse_world, show, take_revisions,
 };
 
 fn fixture(name: &str) -> &'static str {
@@ -262,4 +262,32 @@ fn a_slot_admits_by_category_read_from_the_childs_own_kind() {
         r.to_string()
             .contains("souls:body slot 1 does not admit souls:body")
     );
+}
+
+/// #7412: a world's kinds text lists a kind it takes at its own revision by both pins (`# souls-kind-taken <world pin>
+/// <pin>`); the world's pin, which its placed things hold, is then a kind of the copy with the text's rules, so a slot
+/// the new revision added admits what it names there. A line that is not two full pins of one name is refused; one
+/// naming no kind of the text changes nothing.
+#[test]
+fn a_kind_taken_at_the_worlds_revision_is_known_by_the_worlds_pin() {
+    let text = "{1: \"eden:camp_linen\", 2: \"thing\"}\n{1: \"eden:laundry_line\", 2: \"thing\", 6: {1: [\"eden:camp_linen\"]}}\n";
+    let mut kinds = parse_kinds(text).unwrap();
+    let ours = kinds
+        .keys()
+        .find(|k| k.starts_with("eden:laundry_line@"))
+        .unwrap()
+        .clone();
+    let theirs = format!("eden:laundry_line@1220{}", "ab".repeat(32));
+    assert!(!kinds.contains_key(&theirs), "the world's pin is no kind line");
+    take_revisions(&format!("{text}# souls-kind-taken {theirs} {ours}\n"), &mut kinds).unwrap();
+    assert_eq!(kinds[&theirs], kinds[&ours]);
+    assert!(kinds[&theirs].slots[&1].contains("eden:camp_linen"));
+    let other = format!("eden:drying_line@1220{}", "cd".repeat(32));
+    assert!(take_revisions(&format!("# souls-kind-taken {other} {ours}\n"), &mut kinds).is_err());
+    assert!(take_revisions("# souls-kind-taken eden:laundry_line\n", &mut kinds).is_err());
+    let none = format!("eden:laundry_line@1220{}", "ef".repeat(32));
+    take_revisions(&format!("# souls-kind-taken {none} {theirs}x\n"), &mut kinds).unwrap_err();
+    let before = kinds.len();
+    take_revisions(&format!("# souls-kind-taken {none} eden:laundry_line@1220{}\n", "01".repeat(32)), &mut kinds).unwrap();
+    assert_eq!(kinds.len(), before, "a line naming no kind of the text changes nothing");
 }
