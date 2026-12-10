@@ -96,6 +96,11 @@ pub const KEEP: i64 = 400_000;
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
 pub const AT_SPOT: i64 = 50_000;
+/// A walk that takes its place in a shape reaches its granted spot within this, µm (#7475, [`Route::spot_within`]):
+/// its last step, never longer than what is left, lands on the spot unless something holds it, so where a member
+/// stands does not hang on where its steps happened to fall. Within [`AT_SPOT`], two members whose places keep 1.5 m
+/// ended up to 10 cm nearer, by the length of each one's walk.
+pub const ON_SPOT: i64 = 10_000;
 /// Within this of its granted standing spot, µm, no body pushes a walker (N9).
 pub const CALM: i64 = 1_000_000;
 /// A body's own space, µm: its personal radius, until the body def carries one (#4215). No step ends within two of
@@ -213,6 +218,9 @@ pub struct Route {
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
+    /// How near its granted spot a walk to one is done, µm: [`AT_SPOT`], or [`ON_SPOT`] for a walk taking its place in
+    /// a shape (#7475). Held short of it by the guard, it ends short as any walk does ([`F_SHORT`]).
+    pub spot_within: i64,
     /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
     /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
     /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
@@ -251,6 +259,7 @@ impl Route {
             landed: None,
             crowd: 0,
             arrive: AT_GOAL,
+            spot_within: AT_SPOT,
             short_within: CROWDED,
         }
     }
@@ -738,7 +747,13 @@ impl Skill for Route {
                 self.crossing = Some(Crossing::Asked);
                 return Progress::Going;
             }
-            None if gap <= if self.spot { AT_SPOT } else { self.arrive } => {
+            None if gap
+                <= if self.spot {
+                    self.spot_within
+                } else {
+                    self.arrive
+                } =>
+            {
                 walk(host, [0, 0]);
                 return Progress::Done;
             }
@@ -966,11 +981,17 @@ impl Skill for Route {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
                 });
-            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
-            // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
-            // beside the stand point is not nearer the goal, so the rule above never ends it.
+            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20), or nearer its spot than
+            // AT_SPOT (one taking its place in a shape, #7475), that the guard holds within that of its goal for HOLD
+            // ticks in all is as near as it gets: a body standing just past or beside the stand point is not nearer
+            // the goal, so the rule above never ends it.
+            let nearer = if self.spot {
+                self.spot_within < AT_SPOT && gap <= AT_SPOT
+            } else {
+                self.arrive < AT_GOAL && gap <= AT_GOAL
+            };
             let held = held
-                || (!self.spot && self.arrive < AT_GOAL && gap <= AT_GOAL && {
+                || (nearer && {
                     self.crowd += 1;
                     self.crowd >= HOLD
                 });
