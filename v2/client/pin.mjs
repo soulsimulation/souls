@@ -82,9 +82,23 @@ export function checkProtocol(pin, protocol = worldProtocol()) {
   }
 }
 
-const download = (r, to) => {
-  const g = spawnSync('gh', ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'], { encoding: 'utf8' });
-  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
+/** How long one `gh release download` may take, and how many tries a fetch gets, before it is refused. */
+export const DOWNLOAD_TIMEOUT_MS = 120_000, DOWNLOAD_TRIES = 2;
+
+/**
+ * The release file from the `soul` release, by `gh` (GH_TOKEN, when set, authenticates it; without one the anonymous
+ * rate limit applies). Each try is bounded by `timeout` ms; a failed or timed-out try is tried once more, then refused
+ * `pin.unreachable` with the last try's reason, never left hanging.
+ */
+export const download = (r, to, { run = spawnSync, timeout = DOWNLOAD_TIMEOUT_MS, tries = DOWNLOAD_TRIES } = {}) => {
+  const args = ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'];
+  let why = '';
+  for (let i = 1; i <= tries; i++) {
+    const g = run('gh', args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
+    if (!g.error && g.status === 0) return;
+    why = g.error?.code === 'ETIMEDOUT' ? `no answer in ${timeout / 1000} s` : (g.error?.message ?? g.stderr ?? '').trim();
+  }
+  refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY} (${tries} tries${process.env.GH_TOKEN ? '' : ', no GH_TOKEN'}): ${why}`);
 };
 
 /**
