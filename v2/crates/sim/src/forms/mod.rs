@@ -390,6 +390,8 @@ struct FormRun {
     round: Option<(replica::moves::Round, i64)>,
     /// Its move's round is going: `walk` is the move's own driver, which the move's end releases.
     rounding: bool,
+    /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
+    round_held: Option<Id>,
 }
 
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
@@ -2162,6 +2164,7 @@ impl Forms {
                 uses_held,
                 round: None,
                 rounding: false,
+                round_held: None,
             },
         );
         self.by_body.insert(body, run);
@@ -3164,6 +3167,7 @@ impl Forms {
         let body = fr.body;
         fr.walk = Some(driver);
         fr.rounding = true;
+        fr.round_held = Some(rec.target);
         self.marks.push(WalkMarks::Began(body));
         self.walks.push(Run {
             body,
@@ -3404,7 +3408,7 @@ impl Forms {
                 // Blocked (#7569): its words name what is in the way and where, as a stalled walk's do (the thing it
                 // holds is never that), so the act's answer says what to move from or round.
                 if how.as_str() == ROUND_BLOCKED {
-                    let held = fr.node;
+                    let held = fr.round_held.take().unwrap_or(fr.node);
                     let words = w.controller.body(body).map(|b| {
                         let here = [b.pose.position.x, b.pose.position.z];
                         let what = crate::walk::stall::blocker_but(
@@ -3413,10 +3417,15 @@ impl Forms {
                             here,
                             &[held],
                         );
-                        format!(
-                            "in the way: {what}; stopped at {}",
-                            crate::walk::stall::at(here)
-                        )
+                        // (the edge's words already say where)
+                        if what.starts_with("the edge") {
+                            format!("in the way: {what}")
+                        } else {
+                            format!(
+                                "in the way: {what}; stopped at {}",
+                                crate::walk::stall::at(here)
+                            )
+                        }
                     });
                     if let Some(detail) = words {
                         self.refused(

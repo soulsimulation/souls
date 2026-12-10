@@ -56,7 +56,7 @@ export const RULES = {
   already_linked: 'the thing already has who the act would add (someone in the bed)',
   not_linked: 'the act needs someone in a part first (a player for white)',
   slot_taken: 'the place the act needs is taken',
-  'round-blocked': 'going round a held point, something is in the way (a thing, an edge, someone), named with where the Soul stopped (#7569)',
+  'round-blocked': 'going round a held point, something is in the way: the nearest thing, with its id and distance, or the edge of the ground, with where the Soul stopped (#7569)',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
 };
 

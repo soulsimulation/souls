@@ -5028,8 +5028,8 @@ fn i7569_a_blocked_round_names_what_is_in_its_way() {
     assert_eq!(e.how.as_str(), "round-blocked", "{e:?}");
     let why = e.why.as_deref().unwrap_or("");
     assert!(
-        why.starts_with("in the way: the edge of the walked ground")
-            && why.contains("stopped at ("),
+        why.starts_with("in the way: the edge of the walked ground at (")
+            && !why.contains("stopped at"),
         "words: {why:?}"
     );
     b.clean();
