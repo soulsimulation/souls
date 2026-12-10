@@ -1639,6 +1639,36 @@ impl Controller {
         Some((&s.moved, s.track.as_ref().and_then(|t| t.link)))
     }
 
+    /// Whether another body is being carried across `track`'s link the other way (#6719, #7664): its carry lands on another
+    /// node than `track`'s, or on the same node more than [`LANDING_ROOM`] from where `track` lands. A link's line is
+    /// one track whatever its width, so two carried along it from its two ends would pass through each other: a
+    /// crossing waits rather than meet one coming. None for the world's own carry, which crosses no link.
+    pub fn oncoming(&self, body: Id, track: &Track) -> bool {
+        let Some(link) = track.link else {
+            return false;
+        };
+        let lands = |t: &Track| t.arrive.or_else(|| t.line.last().copied());
+        let room = i128::from(LANDING_ROOM).pow(2);
+        // Every carry under way, those begun earlier this tick too (#7664: not yet among the crossers, nor marked for the
+        // link's turns, which read the last tick).
+        self.bodies
+            .iter()
+            .filter(|(id, _)| **id != body)
+            .any(|(_, s)| {
+                s.track.as_ref().is_some_and(|t| {
+                    t.link == Some(link)
+                        && (t.to != track.to
+                            || match (lands(t), lands(track)) {
+                                (Some(p), Some(q)) => {
+                                    i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)
+                                        > room
+                                }
+                                _ => false,
+                            })
+                })
+            })
+    }
+
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
     /// `track` lands it (#4215): a crossing waits rather than land one body on another.
     pub fn landing_taken(

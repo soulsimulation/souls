@@ -112,9 +112,9 @@ fn edens_old_town_floors_and_sofa_are_walked_back_from_as_the_served_world_walks
         w.elsewhere,
         w.unreached
     );
-    // The tower's floor, the shop floor's four pieces and the sofa's three stand points: each walk in ends on its
-    // target's piece, and each walk back comes back.
-    assert_eq!(w.targets, 8, "{:?}", w.unreached);
+    // The tower's floor, the shop floor's four pieces and the sofa's five stand points (its three seats and, since
+    // #7264, its two arms): each walk in ends on its target's piece, and each walk back comes back.
+    assert_eq!(w.targets, 10, "{:?}", w.unreached);
     assert!(w.unreached.is_empty(), "{:?}", w.unreached);
     assert!(w.elsewhere.is_empty(), "{:?}", w.elsewhere);
     assert!(w.one_way.is_empty(), "{:?}", w.one_way);
