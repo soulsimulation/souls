@@ -4464,6 +4464,8 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    // The entries that name the places' slots in the place-classes fact, kept for the edits that judge it again.
+    let slot_names = kinds.clone();
     let served_kinds: Vec<_> = built
         .activities
         .iter()
@@ -4657,10 +4659,15 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
     cfg.no_reach = Arc::new(no_reach);
     // Which body classes each place to sit or lie takes (#7671), which the gateway hands out after the entries too.
-    let place_classes_path = dir.join(worldd::place_classes::FILE);
-    let tmp = place_classes_path.with_extension("json.tmp");
-    std::fs::write(&tmp, place_classes.to_json().to_json()).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &place_classes_path).map_err(io(&place_classes_path))?;
+    // Kept by the world, which judges the places a god's edit touches again and writes it again (#7688).
+    let place_classes = worldd::place_classes::Served {
+        fact: place_classes,
+        path: dir.join(worldd::place_classes::FILE),
+        kinds: slot_names,
+        dirty: false,
+    };
+    place_classes.write().map_err(io(&place_classes.path))?;
+    cfg.place_classes = Some(place_classes);
 
     let ground = built.ground;
     cfg.join = Some(Join {
