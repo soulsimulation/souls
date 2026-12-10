@@ -271,6 +271,7 @@ impl Seating {
     /// `reach` µm: `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a body stands where the part would
     /// be, N19; `walking`, the crew's carriers who will walk beside the part on its set-in track, are left out until the
     /// track ends, #5067), then B18's on the seating as it would be committed. Not a way out: G2 judges that at the commit.
+    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own radius).
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -282,6 +283,34 @@ impl Seating {
         target: &Target,
         reach: i64,
         walking: &[Id],
+    ) -> R<()> {
+        self.check_by(
+            tree,
+            acts,
+            mint,
+            activity,
+            part,
+            target,
+            reach,
+            walking,
+            &|_| HUMAN_RADIUS,
+        )
+    }
+
+    /// [`Seating::check`], each body judged by its own `radius` (mm) where the part would be (#7566: its size class's,
+    /// as the walkers' map cuts round it and the commit's guard judges it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_by(
+        &self,
+        tree: &Tree,
+        acts: &Activities,
+        mint: &mut Minter,
+        activity: Id,
+        part: Id,
+        target: &Target,
+        reach: i64,
+        walking: &[Id],
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
         if n < CREW {
@@ -327,7 +356,7 @@ impl Seating {
             to,
             place,
             turn,
-            HUMAN_RADIUS,
+            radius,
             &body,
             walking,
         );

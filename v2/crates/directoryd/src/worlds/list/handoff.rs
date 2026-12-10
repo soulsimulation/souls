@@ -3,7 +3,7 @@ use super::*;
 
 const OFFER_SECONDS: u64 = 7 * 24 * 3600;
 const OFFER: &str = "_handoff_offer";
-const PENDING: &str = "_handoff_pending";
+pub(super) const PENDING: &str = "_handoff_pending";
 const USED: &str = "_handoff_used";
 const GENERATION: &str = "_creator_generation";
 
@@ -118,8 +118,8 @@ pub(super) fn public_row(row: &mut Json) {
 impl<S: Store> Worlds<S> {
     /// Uncached and bound to the immutable name: used by the protected topology registry's internal reader.
     pub fn ownership(&self, world: &str) -> R<Ownership> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, rows) = read_rows(&inner.dir.store)?;
+        // #7591: read outside the list's lock.
+        let (_, rows) = read_rows(&self.reads)?;
         let row = rows
             .iter()
             .find(|r| r.get("name").and_then(Json::as_str) == Some(world))
@@ -127,7 +127,7 @@ impl<S: Store> Worlds<S> {
                 name: "world-missing",
                 detail: "world not found".into(),
             })?;
-        ownership(&inner.dir.store, row)
+        ownership(&self.reads, row)
     }
 
     pub fn offer_handoff(&self, world: &str, who: Id, to: Option<&str>, now: u64) -> R<Json> {

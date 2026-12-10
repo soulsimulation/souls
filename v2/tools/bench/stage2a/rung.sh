@@ -8,7 +8,8 @@
 # <world cpus> (taskset's list, e.g. 16-23) holds every world process (worldd, gatewayd, the origin); `all` leaves
 # them on every core. The driver runs on DRIVER_CPUS (default 40-47), apart from them. Needs: the release worldd,
 # gatewayd and driver in $CARGO_TARGET_DIR/release, node, and Eden's facts at $EDEN_FACTS (default
-# $FARM_DATA/eden-2026-current.facts.json). Fake minds only: no model runs, nothing leaves loopback.
+# $FARM_DATA/eden-2026-current.facts.json, else exported from this checkout into .local/import-eden). Fake minds
+# only: no model runs, nothing leaves loopback.
 # Prints the analyser's summary (analyze.mjs) and leaves the run in the out folder.
 #
 # VIEWERS=<m> (0.133 P3) adds m viewers on the world's public stream while the agents act (viewers.mjs; its arm is
@@ -16,11 +17,24 @@
 # (default $CARGO_TARGET_DIR/wasm-load/pkg). The rung's own processes are stopped by pid when it ends or is stopped,
 # and it refuses a folder under /var/lib/souls or /etc/souls (a served machine's worlds). TRACE=1 has the driver write
 # its trace (run/trace.txt), whose `sent`, `first`, `ack` and `end` lines time each act to its first answer and its end.
+# RELAY=1 (#6528) puts the agents' relay (tools/origin/agents.mjs) between the driver and gatewayd, on the world's cores,
+# as a created world's agents reach it: the driver dials the relay's `/w/<world>/v2/ws`. Its gauge (processor seconds,
+# resident memory, sockets) is written to relay.json every 5 s and its last line to relay.log.
 set -u
 N=$1 ARM=$2 RATE=$3 CPUS=$4 SECS=${5:-120}
 V2=$(cd "$(dirname "$0")/../../.." && pwd)
 B=${CARGO_TARGET_DIR:-$V2/target}/release
-FACTS=${EDEN_FACTS:-$FARM_DATA/eden-2026-current.facts.json}
+FACTS=${EDEN_FACTS:-${FARM_DATA:-/nonexistent}/eden-2026-current.facts.json}
+# #7479: with no facts there (a farm whose data folder lacks the file), Eden's facts are exported from this checkout
+# (v2/tools/import-eden/README.md), once, into its .local; with no workspace install to export them, a named refusal.
+if [ ! -f "$FACTS" ]; then
+  [ -n "${EDEN_FACTS:-}" ] && { echo "rung.sh: no Eden facts at EDEN_FACTS ($FACTS)" >&2; exit 2; }
+  FACTS=$V2/../.local/import-eden/eden-2026.facts.json
+  if [ ! -f "$FACTS" ]; then
+    [ -d "$V2/../node_modules" ] || { echo "rung.sh: no Eden facts: set EDEN_FACTS, or run \`pnpm install --frozen-lockfile\` in the checkout so they are exported (node v2/tools/import-eden/export/export.ts)" >&2; exit 2; }
+    (cd "$V2/.." && node v2/tools/import-eden/export/export.ts > /dev/null) || { echo "rung.sh: exporting Eden's facts failed (node v2/tools/import-eden/export/export.ts)" >&2; exit 2; }
+  fi
+fi
 DRIVER_CPUS=${DRIVER_CPUS:-40-47}
 D=${6:-${FARM_DATA:-$V2/../.local}/stage2a/$N-$ARM-$RATE-$CPUS}
 E=$(dirname "$D")/entries
@@ -37,8 +51,8 @@ rm -rf "$D" "$(dirname "$W")"; mkdir -p "$D/run" "$E" "$(dirname "$W")"
 pin() { if [ "$CPUS" = all ]; then exec "$@"; else exec taskset -c "$CPUS" "$@"; fi; }
 cat /proc/loadavg > "$D/loadavg.before"
 # Stopped or not, the rung's own processes end with it, by pid (never by name: other runs use the same programs).
-SP= VP= GP= OP= WP= TP= DP=
-stop_all() { for p in ${IP:-} $DP $SP $VP $GP $OP $TP $WP; do kill "$p" 2> /dev/null; done; [ -z "${INJ:-}" ] || rm -f "$INJ"; }
+SP= VP= GP= OP= WP= TP= DP= RP=
+stop_all() { for p in ${IP:-} $DP $SP $VP $RP $GP $OP $TP $WP; do kill "$p" 2> /dev/null; done; [ -z "${INJ:-}" ] || rm -f "$INJ"; }
 trap stop_all EXIT
 trap 'exit 143' INT TERM HUP
 echo "world folder: ${WORLD_ROOT:-run folder}" > "$D/world-root.txt"
@@ -84,6 +98,18 @@ STREAM=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")
 STREAM_URL="http://127.0.0.1:$OPORT/${STREAM#/}"
 [ "${STREAM_URL%/}" = "$STREAM_URL" ] && STREAM_URL="$STREAM_URL/"
 echo "rung $N $ARM $RATE cpus=$CPUS: world $WP gateway $GP ($ADDR) origin $OP ($STREAM_URL)"
+REMOTE=ws://$ADDR
+if [ "${RELAY:-0}" = 1 ]; then
+  # A route's stream is a public `/s/...` path; the agents never read it through the relay.
+  printf '{"schema":"souls/world-routes/1","worlds":{"ladder":{"gateway":"http://%s","stream":"%s","canonical":true}}}' \
+    "$ADDR" "/s/${STREAM#/}" > "$D/routes.json"
+  pin env SOULS_WORLD_ROUTES="$D/routes.json" SOULS_MACHINES="$D/no-machines.json" AGENTS_STATS="$D/relay.json" \
+    AGENTS_STATS_MS=5000 node "$V2/tools/origin/agents.mjs" 0 127.0.0.1 > "$D/relay.log" 2>&1 &
+  RP=$!
+  for _ in $(seq 1 60); do grep -q '^agents' "$D/relay.log" && break; sleep 1; done
+  REMOTE=ws://127.0.0.1:$(sed -n 's/^agents \([0-9]*\).*/\1/p' "$D/relay.log" | head -1)/w/ladder/v2/ws
+  echo "relay $RP ($REMOTE)"
+fi
 if [ "${VIEWERS:-0}" -gt 0 ]; then
   taskset -c "${VIEWER_CPUS:-$DRIVER_CPUS}" node "$V2/tools/bench/stage2a/viewers.mjs" "http://127.0.0.1:$OPORT/" "${STREAM_URL#*://*/}" \
     "${REPLICA_PKG:-$B/../wasm-load/pkg}" "$VIEWERS" "$ARM" "$SECS" "$D/win.txt" "$D" > "$D/viewers.log" 2>&1 &
@@ -109,7 +135,7 @@ SP=$!
 sleep 1
 date +%s > "$D/win.txt"
 taskset -c "$DRIVER_CPUS" "$B/driver" --schedule "$D/schedule.txt" --dir "$D/run" --tokens "$W/souls.tokens" \
-  --remote "ws://$ADDR" --speech --stream "$STREAM_URL" ${TRACE:+--trace "$D/run/trace.txt"} > "$D/driver.out" 2>&1 &
+  --remote "$REMOTE" --speech --stream "$STREAM_URL" ${TRACE:+--trace "$D/run/trace.txt"} > "$D/driver.out" 2>&1 &
 # In the background and waited for, so a stop's trap runs at once rather than after the driver's end.
 DP=$!
 if [ "${INJECT:-0}" -gt 0 ]; then inject & IP=$!; fi
@@ -120,6 +146,7 @@ date +%s >> "$D/win.txt"
 sleep 5
 kill "$SP" 2> /dev/null
 if [ -n "$VP" ]; then kill -TERM "$VP" 2> /dev/null; wait "$VP" 2> /dev/null; fi
+if [ -n "$RP" ]; then kill -TERM "$RP" 2> /dev/null; wait "$RP" 2> /dev/null; RP=; fi
 cp "$W/health.json" "$D/health.final.json" 2> /dev/null
 kill "$GP" "$OP" "$WP" 2> /dev/null
 wait "$GP" "$OP" $TP 2> /dev/null; while kill -0 "$WP" 2> /dev/null; do sleep 0.2; done

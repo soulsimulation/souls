@@ -141,6 +141,31 @@ test('#6539: a world on another machine is given the directory at its listed pri
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
+test('#7348: on a machine of a machines list of more than one, the gateway listens for the listed machines too',async()=>{
+  const f=await fixture();
+  try {
+    const script=join(import.meta.dirname,'place-world.sh');
+    const place=async(n,machines,machine)=>{
+      const root=join(f.dir,`install-${n}`);await mkdir(join(root,'etc/souls'),{recursive:true});
+      await writeFile(join(root,'etc/souls/machines.json'),JSON.stringify({schema:'souls/machines/1',machines}));
+      const env={...process.env,PLACE_ROOT:root,SOULS_MACHINES:''};if(machine)env.SOULS_MACHINE=machine;else delete env.SOULS_MACHINE;
+      const r=spawnSync('/bin/bash',[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,'--resume'],{env,encoding:'utf8'});
+      return {r,text:r.status===0?await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8'):''};
+    };
+    const two={m1:{address:'10.1.0.1',memory_bytes:1,accepts:false},m2:{address:'10.1.0.2',memory_bytes:1,accepts:true}};
+    const on=await place(1,two,'m2');
+    assert.equal(on.r.status,0,on.r.stderr);
+    assert.match(on.text,/ --inbox-dir \S+ --machines \/etc\/souls\/machines\.json --machine m2\n$/,'last, the list the unit reads and this machine');
+    assert.match(on.text,/^GATEWAYD_ARGS=--listen 127\.0\.0\.1:7500 /,'loopback stays');
+    const unnamed=await place(2,two,'');
+    assert.equal(unnamed.r.status,0,unnamed.r.stderr);assert.doesNotMatch(unnamed.text,/--machines/,'no SOULS_MACHINE: unchanged');
+    const alone=await place(3,{m1:two.m1},'m1');
+    assert.equal(alone.r.status,0,alone.r.stderr);assert.doesNotMatch(alone.text,/--machines/,'a list of one: unchanged');
+    const stranger=await place(4,two,'m9');
+    assert.notEqual(stranger.r.status,0);assert.match(stranger.r.stderr,/this machine \(SOULS_MACHINE\) is not in the machines list/);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
 test('public routing and private backup carry the same placed identity while preserving preview Eden',async()=>{
   const f=await fixture();
   try {

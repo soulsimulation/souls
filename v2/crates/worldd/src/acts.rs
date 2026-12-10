@@ -1978,6 +1978,34 @@ impl Reach for Sight<'_> {
             .is_some_and(|(f, _)| f == floor)
     }
 
+    /// #7374: where the point `point` of `target` lies from `body`'s feet on its floor (x and z), the point carried onto
+    /// that floor as [`Sight::to_thing`] carries it, and the body's edge (its build's radius, as `to_thing` measures
+    /// from): what a move that goes round its contact goes round. None for a body in a slot, or a point its thing's
+    /// entry does not declare.
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let (floor, a) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let at = sim::reach::um(
+            entry
+                .get("points")
+                .and_then(|ps| ps.get(point.as_str()))
+                .and_then(|p| p.get("at_mm")),
+        )?;
+        let p = self
+            .with_view(body, |view| {
+                self.carry(view, target, at, &|f| self.same_frame(f, floor))
+            })
+            .flatten()?
+            .1;
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        Some(([p.x - a.x, p.z - a.z], edge))
+    }
+
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
     /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
     /// its seat faces), `d` runs from the body to the target,
@@ -2288,6 +2316,9 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
+    /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
+    no_reach: Arc<crate::no_reach::NoReach>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -3271,6 +3302,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            no_reach: Arc::default(),
         }
     }
 
@@ -3616,6 +3648,12 @@ impl Acts {
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));
         self.forms = forms;
+    }
+
+    /// The forms whose walk point no body reaches, as the world's start worked them out (#7365): the same fact the
+    /// gateway serves its clients (`no-reach.json`).
+    pub fn no_reach(&mut self, no_reach: Arc<crate::no_reach::NoReach>) {
+        self.no_reach = no_reach;
     }
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
@@ -4341,6 +4379,21 @@ impl Acts {
                     continue;
                 }
             }
+            // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
+            // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
+            // it was judged.
+            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            let standard = bodies
+                .as_deref()
+                .and_then(|b| b.runner.controller.build(body))
+                .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
+            if standard
+                && !self.forms.known(intent.id)
+                && let Some(e) = self.no_reach.refusal(tree, *node, form)
+            {
+                first.get_or_insert(e);
+                continue;
+            }
             // A form's code hatch (F8, #3713) checks the act before any walk, and its answered fields are written
             // with the form's effects, in place of the form's own sets of those fields.
             let hatched = match self.hatch_sets(tree, *node, &entry, form, &all) {
@@ -4797,6 +4850,15 @@ impl Acts {
         std::mem::take(&mut self.forms.late)
             .into_iter()
             .filter_map(|run| Some((*self.runs.get(&run)?, run)))
+            .collect()
+    }
+
+    /// Runs that began to wait on a way out of a standing place since the last call (#7472), each with its intent and
+    /// the reason, `way-out-blocked` and its words.
+    pub fn waits(&mut self) -> Vec<(Id, sim::forms::RunId, String)> {
+        std::mem::take(&mut self.forms.waits)
+            .into_iter()
+            .filter_map(|(run, r)| Some((*self.runs.get(&run)?, run, r.detail)))
             .collect()
     }
 

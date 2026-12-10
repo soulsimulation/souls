@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { check, checkProtocol, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
+import { check, checkProtocol, download, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
 import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
@@ -250,4 +250,17 @@ catch (e) { console.log(JSON.stringify({ ok: false, code: e.code, message: e.mes
     assert.equal(sha(readFileSync(x.file)), r.pin.sha256);
   }
   assert.deepEqual(readdirSync(cache), [`soul-client-4.0.0-${r.pin.sha256}.tar`]);
+});
+
+test('a gh download that fails or times out is tried once more, then refused pin.unreachable, never left hanging', () => {
+  const r = { version: '1.2.3' }, calls = [];
+  const timedOut = (cmd, args, opts) => { calls.push(opts); return { error: Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT' }), status: null }; };
+  assert.throws(() => download(r, join(dir, 'never.tar'), { run: timedOut, timeout: 5000 }), (e) => e.code === 'pin.unreachable' && /2 tries/.test(e.message) && /no answer in 5 s/.test(e.message));
+  assert.equal(calls.length, 2);
+  assert(calls.every((o) => o.timeout === 5000 && o.killSignal === 'SIGKILL'), 'each try is bounded');
+  let n = 0;
+  const secondWorks = () => (++n === 1 ? { status: 1, stderr: 'HTTP 403: API rate limit exceeded' } : { status: 0, stderr: '' });
+  download(r, join(dir, 'second.tar'), { run: secondWorks });
+  assert.equal(n, 2);
+  assert.throws(() => download(r, join(dir, 'limited.tar'), { run: () => ({ status: 1, stderr: 'HTTP 403: API rate limit exceeded\n' }) }), /rate limit exceeded$/);
 });

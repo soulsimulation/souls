@@ -15,7 +15,7 @@ test('v1 looks keep their template keys and compact params', () => {
 });
 test('accessories validate, survive a preset, and describe themselves', () => {
   for (const [k, v] of [['facialHair', 'beard'], ['scarf', 'scarf'], ['gloves', 'gloves'], ['mask', 'cloth'], ['jewellery', 'both'], ['accessory', '#123456']] as const) assert.equal((L.checkLook({[k]: v}) as Record<string, unknown>)[k], v);
-  for (const bad of [{facialHair: 'stubble'}, {mask: 'gas'}, {jewellery: 'crown'}, {accessory: 'red'}]) assert.throws(() => L.checkLook(bad), L.LookError);
+  for (const bad of [{facialHair: 'bushy'}, {mask: 'gas'}, {jewellery: 'crown'}, {accessory: 'chartreuse'}]) assert.throws(() => L.checkLook(bad), L.LookError);
   const punk = L.editLook({preset: 'punk'}, {facialHair: 'beard', jewellery: 'earrings'});
   assert.equal(punk.preset, 'punk', 'an accessory keeps the classic preset'); assert.equal(punk.facialHair, 'beard');
   assert.deepEqual(L.compactLook(punk), {preset: 'punk', facialHair: 'beard', jewellery: 'earrings'});
@@ -35,14 +35,14 @@ test('outfit=<id> sets top, bottom, shoes and colours in one go; explicit keys w
 });
 test('a maximal look stays within the BODY-v1 params bound', () => {
   const max = L.resolveLook({...L.appearanceFromSeed(5), preset: 'none', facialHair: 'beard', scarf: 'scarf', gloves: 'gloves', mask: 'cloth', jewellery: 'both', accessory: '#123456', hat: 'cap', glasses: 'round', bag: 'satchel', pattern: 'checks', walkSpeed: 1.1, headSize: 1.04, height: 1.82, build: 1.05});
-  const body = L.lookBody(max); assert.ok(Object.keys(body.params).length <= 48);
+  const body = L.lookBody(max); assert.ok(Object.keys(body.params).length <= L.LOOK_KEYS_MOST);
   assert.ok(bodyV1Schema.safeParse(body).success, 'BODY-v1 accepts it');
 });
-test('seeded looks: v1 fields unchanged, v2 accessories drawn after them', () => {
+test('seeded looks: a pinned seed, v2 accessories drawn', () => {
   const s = L.appearanceFromSeed(42);
-  const v1 = {frame: 'fem', face: 'woman-formal', top: 'woman-suit', bottom: 'woman-punk', shoes: 'adventurer', glasses: 'square', bag: 'backpack', headSize: 0.99, height: 1.68, build: 0.99, skin: '#a8683f', hair1: '#c49a5f', top1: '#4b6b8a'};
-  for (const [k, v] of Object.entries(v1)) assert.equal((s as Record<string, unknown>)[k], v, k);
-  assert.equal(s.facialHair, 'none', 'fem frames are never seeded facial hair');
+  // #7546 redrew every seed in one pass over the new ranges (zero users, so earlier seeds were free to change)
+  const pinned = {frame: 'masc', face: 'beach', hair: 'receding', top: 'casual-hoodie', bottom: 'jeans', shoes: 'suit', skin: '#64391f', hair1: '#4f3320', height: 1.85, weight: 0.94, glasses: 'none'};
+  for (const [k, v] of Object.entries(pinned)) assert.equal((s as Record<string, unknown>)[k], v, k);
   const masc = Array.from({length: 200}, (_, i) => L.appearanceFromSeed(i)).filter(l => l.frame === 'masc');
   assert.ok(masc.some(l => l.facialHair !== 'none') && masc.some(l => l.facialHair === 'none'), 'some seeded men have facial hair');
 });

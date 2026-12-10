@@ -267,6 +267,20 @@ pub(crate) fn turn_free(c: &mut sim::controller::Controller, body: Id, facing: Q
     }
 }
 
+/// What a restart did with a body ([`crate::unstick::restarted`]): the body, how, by name, the node it is on now, where
+/// the log had it, where it is placed or lands, and the line of holds it comes down, if any (#7373).
+type Restarted = (
+    Id,
+    &'static str,
+    Id,
+    Vec3,
+    Vec3,
+    Option<replica::moves::HoldLine>,
+);
+
+/// How a restart names a body it found on a line of holds and carries down them (#7373).
+pub const RESUME_HOLDS: &str = "resume-holds";
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     pub runner: Runner,
@@ -368,7 +382,10 @@ pub struct Bodies {
     /// Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
-    restarts: Vec<(Id, &'static str, Id, Vec3, Vec3)>,
+    restarts: Vec<Restarted>,
+    /// The bodies a restart holds on a line of holds while its foot is taken or blocked (#7478), each brought down as
+    /// soon as the foot is clear ([`Bodies::down_when_clear`]).
+    pub on_holds: BTreeSet<Id>,
     /// The bodies found sunk after the last tick (#5916, [`sim::walk::town::BODY_SUNK`]): each named once when it
     /// becomes so, and counted in health ([`crate::measures::SUNK`]).
     sunk: BTreeSet<Id>,
@@ -670,6 +687,7 @@ impl Bodies {
             ),
             wind_log: Vec::new(),
             resumed: Vec::new(),
+            on_holds: BTreeSet::new(),
             restarts: Vec::new(),
             sunk: BTreeSet::new(),
             held_off: Vec::new(),
@@ -724,6 +742,7 @@ impl Bodies {
             .controller
             .commit_build(basis, moved, build, commit)?;
         self.town.set_class(basis.moved.id, build.size);
+        self.slots.admit(basis.moved.id, build);
         self.form_map = Arc::new(self.town.versions.clone());
         self.planned.keep_map(&self.form_map);
         // The reach answers already back stay (#6557): each is a straight distance between a body's spot and a
@@ -876,6 +895,30 @@ impl Bodies {
         self.runner.controller.add_built(family, body, build)?;
         self.wind.add(id, self.runner.now);
         self.town.set_class(body.id, build.size);
+        self.slots.admit(id, build);
+        Ok(())
+    }
+
+    /// Checks that `body` may take `build`, which differs from its admitted one only in height (#7427, a look's;
+    /// [`sim::controller::Controller::check_height`]), before the write that records it. A new height is refused
+    /// `body-change-in-use` while the body is busy, as a wear is ([`Bodies::wear_basis`]); the same height is not.
+    pub(crate) fn check_height(&self, body: Id, build: Build) -> R<()> {
+        self.runner.controller.check_height(body, build)?;
+        if self.height_changes(body, build) {
+            self.wear_basis(body)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `build` is not `body`'s admitted build: a look's write that changes its height.
+    pub(crate) fn height_changes(&self, body: Id, build: Build) -> bool {
+        self.runner.controller.build(body) != Some(build)
+    }
+
+    /// Admits `build`, checked by [`Bodies::check_height`]: the controller's and the seats' standing reach follow it.
+    pub(crate) fn admit_height(&mut self, body: Id, build: Build) -> R<()> {
+        self.runner.controller.admit_height(body, build)?;
+        self.slots.admit(body, build);
         Ok(())
     }
 
@@ -1287,7 +1330,7 @@ impl Bodies {
             to.z
         );
         self.resumed.push((body, how));
-        self.restarts.push((body, how, node, from, to));
+        self.restarts.push((body, how, node, from, to, None));
     }
 
     /// `moved`, a body a restart places on `floor` (not yet added), moved to the nearest point of that floor at least
@@ -1667,6 +1710,102 @@ impl Bodies {
     pub fn begin(&mut self, now: Micros) {
         self.runner.now = now;
         self.reseat_held(now);
+        self.down_the_holds(now);
+    }
+
+    /// Restart (#7373), with world time `now`: each body the restart carries on from where the log had it that is on a
+    /// place's line of holds (killed part-way up or down it) is carried down the holds below it to the foot instead,
+    /// never straight down through the thing, and its restart entry carries the line and each limb's contact on the
+    /// way (`resume-holds`), so the page draws it on the holds. Here, not as each body is added, since a start adds
+    /// the places and their lines after the bodies.
+    fn down_the_holds(&mut self, now: Micros) {
+        for r in &mut self.restarts {
+            let (body, how, node, _, to, holds) = r;
+            if !self.runner.controller.carried(*body) {
+                continue;
+            }
+            let named = match self.slots.resume_on_holds(
+                &mut self.runner.controller,
+                &self.town,
+                *body,
+                now,
+            ) {
+                Some(Ok(sim::slots::OnHolds::Down(line, land))) => {
+                    *node = land.on;
+                    *to = land.position;
+                    *holds = Some(line);
+                    RESUME_HOLDS
+                }
+                // #7478: its foot taken or blocked: held on the lowest hold, by name, until it is clear.
+                Some(Ok(sim::slots::OnHolds::Waits(line, on, why))) => {
+                    *to = on;
+                    *holds = Some(line);
+                    self.on_holds.insert(*body);
+                    why
+                }
+                Some(Err(e)) => {
+                    eprintln!(
+                        "worldd: restart: {} on a line of holds, carried on as it was: {}",
+                        replica::world_model::show(*body),
+                        e.name
+                    );
+                    continue;
+                }
+                None => continue,
+            };
+            eprintln!(
+                "worldd: restart: {} is on a line of holds: {named}",
+                replica::world_model::show(*body)
+            );
+            *how = named;
+            if let Some(said) = self.resumed.iter_mut().rev().find(|(b, _)| b == body) {
+                said.1 = named;
+            }
+        }
+    }
+
+    /// Each body a restart holds on a line of holds (#7478) whose foot is clear at `now` is carried down the holds to
+    /// it, and says so with the line and its contacts (`resume-holds`, written with the next step's entries).
+    fn down_when_clear(&mut self, now: Micros) {
+        for body in self.on_holds.clone() {
+            let c = &self.runner.controller;
+            // Gone, or moved off the hold some other way since: no longer the restart's to bring down.
+            if c.body(body).is_none() || !self.slots.held_on_line(c, body) {
+                self.on_holds.remove(&body);
+                continue;
+            }
+            if !self.slots.foot_clear(c, &self.town, body) {
+                continue;
+            }
+            let Some(from) = c.body(body).map(|b| b.pose.position) else {
+                continue;
+            };
+            self.on_holds.remove(&body);
+            match self
+                .slots
+                .resume_on_holds(&mut self.runner.controller, &self.town, body, now)
+            {
+                Some(Ok(sim::slots::OnHolds::Down(line, land))) => {
+                    self.restarts.push((
+                        body,
+                        RESUME_HOLDS,
+                        land.on,
+                        from,
+                        land.position,
+                        Some(line),
+                    ));
+                }
+                Some(Ok(sim::slots::OnHolds::Waits(..))) => {
+                    self.on_holds.insert(body);
+                }
+                Some(Err(e)) => eprintln!(
+                    "worldd: {} held on a line of holds, not brought down: {}",
+                    replica::world_model::show(body),
+                    e.name
+                ),
+                None => {}
+            }
+        }
     }
 
     /// Ask each candidate slot with its own identity. Both contacts use the stand point across x/z (C17/C19),
@@ -2554,13 +2693,23 @@ impl Bodies {
         let mut out = std::mem::take(&mut self.ended);
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
-        for (body, how, node, from, to) in std::mem::take(&mut self.restarts) {
-            self.wind_log
-                .push(crate::unstick::restarted(at, body, how, node, from, to));
+        for (body, how, node, from, to, holds) in std::mem::take(&mut self.restarts) {
+            self.wind_log.push(crate::unstick::restarted(
+                at,
+                body,
+                how,
+                node,
+                from,
+                to,
+                holds.as_ref(),
+            ));
         }
         while self.runner.now + self.runner.tick <= now {
             // The planner's answers to the last tick's wants (K18b): this tick reads them.
             self.take();
+            if !self.on_holds.is_empty() {
+                self.down_when_clear(self.runner.now);
+            }
             // The tick's order (K18, #3160): due timers first, at the tick's start, then the skills through the
             // host and the controller.
             let at = self.runner.now;
@@ -3028,6 +3177,7 @@ impl Bodies {
         );
         for b in &born {
             self.town.set_class(b.body, build_of(b.soul).size);
+            self.slots.admit(b.body, build_of(b.soul));
             // #5886: as `births` and `add_body` do; without it a body whose agent never acted after joining never wound down.
             self.wind.add(b.body, now);
         }
@@ -3054,6 +3204,7 @@ impl Bodies {
         for w in self.waiting.iter().filter(|w| w.body == r.body) {
             self.approach.remove(&w.id);
         }
+        self.slots.forget_build(r.body);
         self.logged.remove(&r.body);
         self.crossed.remove(&r.body);
         self.shown.remove(&r.body);
@@ -3271,7 +3422,9 @@ impl Bodies {
         self.runner.places_of([(id, activity)]);
         let goal = self.goal(body, node, Some(Vec3::new(to.x, 0, to.z)));
         self.replace(body);
-        let walk = Box::new(Route::sent(WALK, self.runner.tick));
+        let mut walk = Box::new(Route::sent(WALK, self.runner.tick));
+        // #7475: it ends on its place, not up to a spot's reach short of it.
+        walk.spot_within = skills::route::ON_SPOT;
         let r = goal.and_then(|g| self.runner.send(body, walk, g, id));
         if r.is_ok() {
             self.live.insert(body, (id, Live::Walk));
@@ -3287,7 +3440,7 @@ impl Bodies {
 
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
-    /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 5 cm only turns. A seated
+    /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 1 cm ([`skills::route::ON_SPOT`]) only turns. A seated
     /// member, or one no longer on `node`, is placed where it is. A walk to a place no longer in `todo` (its member
     /// left) ends.
     ///
@@ -3337,9 +3490,9 @@ impl Bodies {
                 continue;
             }
             let gap = flat(m.pose.position, to);
-            // Within a granted spot's reach of it (`AT_SPOT`, where any walk to it ends): a member farther walks, so
-            // two members end at most twice that off the distance their places keep (0.134 item 5).
-            let mut on = gap <= i128::from(skills::route::AT_SPOT);
+            // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
+            // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
+            let mut on = gap <= i128::from(skills::route::ON_SPOT);
             if let Some(&(id, goal)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 if live || self.waiting.iter().any(|w| w.id == id) {
@@ -4437,6 +4590,73 @@ mod taken_tests {
         assert!(
             off.iter().all(|d| *d <= 150_000),
             "off their places {off:?} µm"
+        );
+    }
+
+    /// #7427 review: a body's seat and carry reach is its own admitted build's, presets included: a short preset that
+    /// walks added beside a standard body reaches its own height's reach, a crew of both the least, and a look's new
+    /// height is admitted while the body stands free.
+    #[test]
+    fn each_body_is_judged_by_its_own_admitted_build() {
+        let (one, two) = (id(1), id(2));
+        let (mut town, ground) = crate::testbodies::town().expect("the test world");
+        town.prepare_classes([Size::Small]).expect("the class");
+        let short = Build {
+            size: Size::Small,
+            height_mm: 600,
+            hover_mm: 0,
+        };
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let place = |who: Id, x: i64, build: Build| {
+            town.surfaces_for(build.size).expect("its surfaces")[&ground]
+                .place_built(who, frame, Vec3::new(x, 0, 30 * M), Quat::IDENTITY, build)
+                .expect("placed")
+        };
+        let (a, b2) = (
+            place(one, -3 * M, Build::STANDARD),
+            place(two, 3 * M, short),
+        );
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body_built(humanoid(), a, Build::STANDARD)
+            .expect("added");
+        b.add_body_built(humanoid(), b2, short).expect("added");
+        let reach = sim::slots::standing_reach(short);
+        assert_eq!(b.slots.reach_of(one), sim::slots::STANDARD_REACH);
+        assert_eq!(b.slots.reach_of(two), reach);
+        assert_eq!(b.slots.shared_reach(&[one, two]), reach);
+        let look = Build {
+            height_mm: 1_500,
+            ..Build::STANDARD
+        };
+        b.check_height(one, look).expect("a free body's height");
+        b.admit_height(one, look).expect("admitted");
+        assert_eq!(b.slots.reach_of(one), sim::slots::standing_reach(look));
+        assert_eq!(
+            b.check_height(
+                two,
+                Build {
+                    height_mm: 700,
+                    ..short
+                }
+            )
+            .map(|_| ()),
+            Ok(()),
+            "a height on another class keeps that class"
+        );
+        assert_eq!(
+            b.check_height(
+                one,
+                Build {
+                    size: Size::Small,
+                    ..look
+                }
+            )
+            .unwrap_err()
+            .name,
+            "body-change-class"
         );
     }
 

@@ -229,7 +229,9 @@ writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', at('eden')],
 const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.caddy.before-moved'), // The script checks the front door over HTTPS, where curl negotiates HTTP/2 as it does against soul.game: the installed
   // site also answers on https://localhost:<tls> (Caddy's own local CA, trusted only by this run's curl)
   SITE: FRONT, SITE_LINE: `${FRONT}, https://localhost:${tls}`, FRONT: `https://localhost:${tls}`, CURL_CA: join(etc, 'data', 'pki', 'authorities', 'local', 'root.crt'), DIRECTORY: directory,
-  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload };
+  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload,
+  // the older names (souls-game.caddy) are not served by this scratch Caddy: frontdoor-install.test.mjs proves them
+  OLD_NAMES: '' };
 // asynchronous: the origin and the launcher stand-in answer from this process while the script runs
 const sh = (a, extra = {}) => new Promise((ok) => execFile('bash', [join(here, 'moved-install.sh'), a], { env: { ...env, ...extra } }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
 const crossed = await sh('install', { SRC: join(dir, 'crossed.caddy') });

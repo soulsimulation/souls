@@ -188,11 +188,14 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
    corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
    named (`resume-lifted`, from the height the log had to the one it stands at); a body off its floor over no seat it
-   could be climbing out of (inside a thing's boxes, as a load set down where it stood) is left where the log had it
-   and named (`resume-overlap`, #7129), held until its own next walk, which first walks it out at walking speed (the
-   ladder's last rung): a restart never moves a body to resolve an overlap; else seated again in the seat it was
+   could be climbing out of (inside a thing's boxes, as a load set down where it stood) is never moved by the restart:
+   it is left where the log had it and named (`resume-overlap`, #7129), held until its own next walk, which first
+   walks it out at walking speed (the ladder's last rung: to the nearest point it may stand on that is out of every
+   sealed pocket, at least a body's room from every other body and from where another walk-out or step aside is
+   going, by a straight line that leaves only the cut it stands in and never crosses ground it may stand on into
+   another; with none within 5 m it waits, held, and is asked again a second later, #7145); else, near a seat, seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
-   `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
+   `resume-seated-other`); else, still near a seat, placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
    taken it stands at the seat's stand point, or the nearest legal point to it (`resume-stood`). A body that cannot be
    placed on its own ground at all (its floor or seat gone, no legal point on it) is placed at the world's entry, where
@@ -301,9 +304,29 @@ and the world carries it to the stand point at walking speed and no faster up or
 steepest ground (`slots::step_down_track`, `slots::CLIMB_RATE`): at most 70 mm sideways and 35 mm up or down a tick.
 While its line is over the floor's cut (its thing's own boxes, the solids a thing is registered with) it keeps the
 slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
-With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
+With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`.
+A form's rise (#7472) asks that first without moving anything (`Slots::way_out`). With no way out, it does not start:
+the body stays held standing in its place. The run waits, named once on its receipt (`souls:way-out-blocked`; field 8
+says what is in the way). It is due by its intent's expiry, and steps out once a spot clears. A form that is not a
+leave waits the same way, and its act ends `act.timed-out` if no spot clears. A gateway rise is unchanged. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
-line through its drawn deck: steps or a ramp are content. Getting on is its mirror (#5695): a body handed in
+line through its drawn deck: steps or a ramp are content. A place reached by a line of holds (its slot's `holds_mm`, #7373: a stepladder's top, a bunk's upper berth) is
+climbed instead (`slots::holds`): the sit, lie or stand glides the body from where it stands through each hold in turn
+into its place, never straight across, the start-up long enough that no tick moves it more than 35 mm along the line;
+the rise hands it onto the floor's frame at its place and carries it back down the holds to its stand point at that
+rate. A cut climb comes back down the holds below it. Each climb's move record carries field 11, the line (each
+hold's point, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each hold as the
+feet reach it, a hand on the highest free hold in its band over the feet, 600 to 1400 mm for the standard 1.75 m body
+and scaled by height (#7502); a hand whose hold leaves the band moves to one in it, and lets go when no hold is in it,
+so near the top of a line the hands are free until a line has grip points of its own (#7525); `[at, limb]` lets go),
+so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
+it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
+never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
+as field 6. With the foot taken (another body within the pair's least distance of where it would land) or blocked (no
+floor there), it is never brought down into them (#7478): it is held on the line's lowest point clear of every other
+body (a hold, or the place while free), its entry named `holds-foot-taken` or `holds-foot-blocked` with the line and
+contacts, and it comes down the holds, `resume-holds` again, on the first tick the foot is clear. Getting on is its mirror (#5695): a body handed in
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
@@ -548,5 +571,13 @@ A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top,
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.
 It is written only by the Soul's own `life:look` (parameter 1: the params' bytes, one JSON object of at most 2 KiB), one
 `Change::Set` by the body answered with a receipt; refused `look.wears-body` while field32 holds a hash, `look.worn`
-when it already carries those bytes and `look.malformed` otherwise. The world does not read it; a page draws it over
-the default body, and a worn hash always wins.
+when it already carries those bytes and `look.malformed` otherwise. The world reads one field of it, `height` (#7427):
+metres as decimal digits to whole millimetres (no float parsing), clamped to 1500-2000, absent, malformed or not above
+zero meaning 1750. That height is the body's admitted build (the default class and hover), on the write, at a birth
+from `births.json` and on every restart, so its standing reach scales with it; a new height is refused
+`body-change-in-use` while the body is busy, as a wear is. The rest of the look is a costume a page draws over the
+default body. A worn hash always wins.
+
+Seat, carry, take and raise reach follow each body's own admitted build, presets included
+(`sim::slots::standing_reach`, `Slots::shared_reach`): a seat is refused `place-out-of-reach` above the sitter's
+reach, and a crew holds a part only where its shortest member reaches.

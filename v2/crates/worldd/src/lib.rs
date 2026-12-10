@@ -24,6 +24,7 @@ pub mod loose;
 pub mod measures;
 pub mod moves;
 pub mod needs;
+pub mod no_reach;
 pub mod orders;
 pub mod parts;
 pub mod places;

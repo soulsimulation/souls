@@ -682,6 +682,47 @@ pub fn check_on(
     Ok((g, v))
 }
 
+/// A part's guards and verdict by class ([`check_on_classes`]): the standard guard, each other class's guard, and the
+/// bodies it would bury.
+pub type ClassVerdict = (Guard, BTreeMap<Size, Guard>, Vec<Unsafe>);
+
+/// [`check_on`] with each body judged on its own class's map (#7230): `classes` names each body not of the standard
+/// class, and the guard of each class among `bodies` is made as [`guard_kept_classes`] makes it. Also gives the class
+/// guards, so a later verdict ([`judge_by_class`]) judges each body as this one did.
+pub fn check_on_classes(
+    before: &Tree,
+    header: &Header,
+    part: &Part,
+    bodies: &[Who],
+    known: &Known,
+    classes: &BTreeMap<Id, Size>,
+) -> Result<ClassVerdict, String> {
+    let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
+    let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
+    let v = judge_by_class(&g, &by_class, classes, bodies);
+    Ok((g, by_class, v))
+}
+
+/// The verdict for `bodies`, each on its own class's guard (#7230): `classes` names each body not of the standard
+/// class; one of a class with no guard in `by_class` (a class it took since) is judged on the standard guard.
+pub fn judge_by_class(
+    standard: &Guard,
+    by_class: &BTreeMap<Size, Guard>,
+    classes: &BTreeMap<Id, Size>,
+    bodies: &[Who],
+) -> Vec<Unsafe> {
+    bodies
+        .iter()
+        .flat_map(|w| {
+            let guard = classes
+                .get(&w.body)
+                .and_then(|s| by_class.get(s))
+                .unwrap_or(standard);
+            guard.judge(std::slice::from_ref(w))
+        })
+        .collect()
+}
+
 /// The rule in one call, for a change judged once: the guard, and its verdict for `bodies` as they stand on the copy.
 pub fn check(
     before: &Tree,

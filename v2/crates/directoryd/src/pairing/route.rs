@@ -1,8 +1,10 @@
 //! Pairing over HTTP (W2). Bodies are JSON both ways; the card is the one HTML page.
 //!
-//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?}`, or
+//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?,
+//!   look?}`, or
 //!   a creator's `{secret_hash, device, label, creator | soul, world, scope: "creator", force?}` (G7) →
-//!   `{code, link, interval, replaced}`. No sign-in: the daemon asks. With `replaces: <old secret>` (#6304 A3), that
+//!   `{code, link, interval, replaced}`, with `look: "kept"` or `look_refused: <name>` when it carried a look (#7561:
+//!   a new Soul's look params, one JSON object as text or as an object; a refused look never refuses the request). No sign-in: the daemon asks. With `replaces: <old secret>` (#6304 A3), that
 //!   same home's earlier request, if still pending, is refused `superseded` and its code is `replaced` (else null). A Soul of today's client (R18) is asked for as
 //!   `{…, former: "s_…", world, scope: "soul"}` in place of `soul` or `new`: the owner's approval pairs the Soul X11
 //!   brought over for that former id at that world (`imported_souls_v1`), only for the account that owns it, and
@@ -32,7 +34,8 @@
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
 //!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. A listed Soul's `portrait` (a `data:` URL, or null) is
 //!   the face its owner's world page drew of it, kept by `POST /v1/account/souls/portrait` `{soul, portrait:
-//!   <base64url>}`, signed in (#7074). The agent asks a retire with
+//!   <base64url>}`, signed in (#7074). Its `look` is the look it was paired with (#7561), the params object, or null:
+//!   the home draws the portrait from it when none is kept (#7598). The agent asks a retire with
 //!   `POST /v1/pair/retire` `{token}`, which changes nothing until the owner's retire or keep
 //!   (`POST /v1/account/souls/keep` `{soul}`, signed in, which clears the ask). The agent sets its Soul's profile
 //!   with `POST /v1/pair/profile` `{token, name?, description?, picture?}` (`picture: null` clears it), answered with
@@ -72,11 +75,17 @@ fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
     format!("data:image/{format};base64,{b}")
 }
 
-/// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs.
+/// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs, its look (#7561) as the
+/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept).
 fn listed(m: &Mine) -> Value {
+    let look = m
+        .look
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object);
     json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
            "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
-           "retire_asked": m.retire_asked})
+           "look": look, "retire_asked": m.retire_asked})
 }
 
 /// The signed-in account of a request, as W1 signs one in.
@@ -198,12 +207,19 @@ pub fn route(
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
-                        json(
-                            200,
-                            json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
-                               "interval": a.interval, "replaced": replaced}),
-                            "asked",
-                        )
+                        let mut answer = json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
+                               "interval": a.interval, "replaced": replaced});
+                        // #7561: a new Soul's look, kept for its birth; one refused is named here, and the request
+                        // stands (the Soul is born with its seeded look)
+                        match b.get("look") {
+                            Some(look) if new => match p.ask_look(&a.code, look) {
+                                Ok(()) => answer["look"] = json!("kept"),
+                                Err(e) => answer["look_refused"] = json!(e),
+                            },
+                            Some(_) => answer["look_refused"] = json!("look-new-souls-only"),
+                            None => {}
+                        }
+                        json(200, answer, "asked")
                     }
                 },
                 Err(e) => refuse(400, e),
@@ -470,7 +486,7 @@ pub fn route(
                 }
                 "/v1/account/souls/portrait" => {
                     match text(&b, "portrait").and_then(|t| from_b64url(&t)) {
-                        Some(file) => p.set_portrait(&account, &soul, &file),
+                        Some(file) => p.set_portrait(&app.store, &account, &soul, &file),
                         None => Err("portrait".into()),
                     }
                 }

@@ -1,0 +1,14 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the campfire at the fire circle in Woodland Campsite. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 1,
+  "with_uses": 1,
+  "bytes": 108
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5741","kind":"eden:campfire","at":[-140,0,-100],"node":"region-campsite-fire-circle","title":"stone-ring campfire","aliases":["fire","fire pit","fire circle","bonfire","region-campsite-fire-circle"],"uses":["tell stories","toast marshmallows","sing songs","meet in the evening"],"merge":true}
+ ]
+}

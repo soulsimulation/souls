@@ -11,7 +11,7 @@ test('the def is core/humanoid@2, extends @1, and the compiler defines it', () =
   const w = new WorldModel({constants: {extent: 1000, ground: 'land'}, seed: 'look'}); for (const d of CORE_KIT) w.defineDef(d, 'core', 0);
   const d = w.resolvedDef('core/humanoid@2')!; assert.ok(d, 'core/humanoid@2 resolves');
   assert.equal(d.components.body?.rig, 'humanoid', 'body component inherited unchanged from @1');
-  assert.equal(Object.keys(L.HUMANOID_PARAMS).length, 26 + L.V2_KEYS.length, 'v1 params + looks v2 additions'); assert.ok(Object.keys(L.HUMANOID_PARAMS).length <= 48);
+  assert.equal(Object.keys(L.HUMANOID_PARAMS).length, 26 + L.ADDED_KEYS.length + 2, 'v1 params + the added ones + beard and hair2 (keyed only when apart from hair1)'); assert.ok(Object.keys(L.HUMANOID_PARAMS).length <= L.LOOK_KEYS_MOST);
   for (const p of L.PRESETS) assert.deepEqual(L.checkLook(L.PRESET_LOOKS[p]), L.PRESET_LOOKS[p], p + ' preset fits the def');
 });
 test('appearanceFromSeed is stable, complete and varied', () => {
@@ -21,12 +21,24 @@ test('appearanceFromSeed is stable, complete and varied', () => {
   const looks = Array.from({length: 200}, (_, i) => L.appearanceFromSeed(i));
   for (const l of looks) assert.deepEqual(L.resolveLook(l), l, 'seeded looks are canonical');
   assert.ok(new Set(looks.map(L.lookKey)).size === 200, 'no two of 200 seeds collide');
+  const many = Array.from({length: 3000}, (_, i) => L.appearanceFromSeed(i));
   for (const k of ['frame', 'face', 'hair', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'bag', 'pattern'] as const) {
     // headgear faces (and those characters' hair: hoods, a moustache) are chosen, never seeded
-    const seen = new Set(looks.map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter(v => !(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v));
+    // hair (58 values, the long styles rare on masc) and clothes (costume parts seeded 4 % of the time, #7546) over 3000 seeds
+    const seen = new Set((['hair', 'top', 'bottom', 'shoes'].includes(k) ? many : looks).map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter(v => !(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v));
     assert.deepEqual([...seen].sort(), [...all].sort(), `every ${k} value appears`);
   }
   const fem = looks.filter(l => l.frame === 'fem').length; assert.ok(fem > 70 && fem < 130, `frames balanced (${fem}/200 fem)`);
+  const everyday = many.filter(l => ['shirt', 'tank', 'jacket', 'casual-hoodie', 'suit', 'beach', 'woman-formal', 'woman-suit', 'woman-punk'].includes(l.top)).length / many.length;
+  assert.ok(everyday > 0.8, `seeded tops are mostly everyday clothes (${everyday})`);
+});
+test('100 seeded looks: no two near-alike (#7546)', () => {
+  // the closest pair of seeds 1..100 still differs in at least 6 of these 19 salient features (6 at #7546)
+  const F = ['frame', 'hair', 'hairTexture', 'hair1', 'skin', 'facialHair', 'top', 'bottom', 'shoes', 'top1', 'bottom1', 'pattern', 'hat', 'glasses', 'skirt', 'legs', 'sleeves'] as const;
+  const looks = Array.from({length: 100}, (_, i) => L.appearanceFromSeed(i + 1));
+  const diff = (a: L.Look, b: L.Look) => F.filter(k => a[k] !== b[k]).length + +(Math.abs(a.height - b.height) > 0.06) + +(Math.abs(a.weight - b.weight) > 0.12);
+  let min = Infinity; for (let i = 0; i < looks.length; i++) for (let j = i + 1; j < looks.length; j++) min = Math.min(min, diff(looks[i], looks[j]));
+  assert.ok(min >= 6, `closest pair differs in ${min} features`);
 });
 test('keys: equal looks share a key; presets resolve exactly; compact round-trips', () => {
   assert.equal(L.lookKey({}), L.lookKey(L.resolveLook({})));
@@ -40,7 +52,7 @@ test('edits keep the rest; refusals name the field', () => {
   const e = L.editLook({preset: 'punk'}, {hair: 'bob'}); assert.equal(e.preset, 'none'); assert.equal(e.hair, 'bob'); assert.equal(e.top, 'jacket'); assert.equal(e.hair1, '#7c0f1f');
   assert.deepEqual(L.editLook(e, {preset: 'woman'}), L.resolveLook({preset: 'woman'}));
   assert.throws(() => L.checkLook({wings: 'big'}), /unknown field wings/); assert.throws(() => L.checkLook({skin: 'red'}), /#rrggbb/); assert.throws(() => L.checkLook({headSize: 1.3}), /> 1.08/);
-  assert.throws(() => L.checkLook({walkSpeed: 1.5}), /> 1.4/); assert.throws(() => L.checkLook({height: 1.4}), /< 1.65/); assert.throws(() => L.checkLook({build: 'broad'}), /number/);
+  assert.throws(() => L.checkLook({walkSpeed: 1.5}), /> 1.4/); assert.throws(() => L.checkLook({height: 1.4}), /< 1.5/); assert.throws(() => L.checkLook({build: 'broad'}), /number/);
 });
 test('body records fit BODY-v1 and requests behave', () => {
   const b = L.lookBody(L.appearanceFromSeed(5)); assert.ok(bodyV1Schema.safeParse(b).success);
@@ -76,7 +88,7 @@ test('size params: defaults are today\'s body; they combine with presets; edits 
   assert.equal(L.editLook(slow, {preset: 'casual', walkSpeed: 1.1}).walkSpeed, 1.1, 'unless the edit names sizes too');
   assert.equal(L.resolveLook({height: 1.8049}).height, 1.8, 'heights round to 1 cm'); assert.equal(L.resolveLook({headSize: 1.0512}).headSize, 1.05);
   const looks = Array.from({length: 400}, (_, i) => L.appearanceFromSeed(i)), hs = looks.map(l => l.height), bs = looks.map(l => l.build);
-  assert.ok(Math.min(...hs) >= 1.65 && Math.max(...hs) <= 1.85 && new Set(hs).size > 8, `seeded heights ${Math.min(...hs)}–${Math.max(...hs)}`);
+  assert.ok(Math.min(...hs) >= 1.5 && Math.max(...hs) <= 2 && new Set(hs).size > 20, `seeded heights ${Math.min(...hs)}–${Math.max(...hs)}`);
   assert.ok(Math.min(...bs) >= 0.97 && Math.max(...bs) <= 1.03, 'seeded builds stay subtle'); assert.ok(looks.every(l => l.walkSpeed === 1.35), 'seeds keep today\'s walking speed');
   const b = L.lookBody(tall); assert.ok(bodyV1Schema.safeParse(b).success); assert.equal(b.params.height, 1.85);
 });

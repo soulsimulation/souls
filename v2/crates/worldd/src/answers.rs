@@ -58,7 +58,8 @@
 //! by an intent of its own: a retired Soul's [`LEAVE`], a Soul whose saved words differ from its body's a
 //! [`DESCRIBE`]. They go the way any intent goes, under a key of their own ([`notice_key`]) so they never take a
 //! sequence of the Soul's agent, and are answered on the event's reply. A retired Soul is never born again: its intent
-//! is refused `soul-retired`.
+//! is refused `soul-retired`. A Soul the file gives a look (#7561, paired with one) is born wearing it; a body already
+//! born is never changed by it.
 //!
 //! **Sync by hash** (R5b, #3164): a frame with key 20 is R5's sync request (`replica::sync::wire`), not an intent.
 //! The [`Door`] hands it to the sync thread (`crate::syncs`, C16 #3450), never to the clock thread: it answers from
@@ -430,6 +431,12 @@ pub enum Event {
     },
     /// Holds the clock thread for this long: the stuck-thread run (O4 A4).
     Stall(Duration),
+    /// Holds the clock thread from when it says so on `held` until `release` is sent to or dropped: a stuck thread for
+    /// exactly as long as a test needs one, whatever the machine's speed (O4 A4, #7594).
+    Hold {
+        held: Sender<()>,
+        release: Receiver<()>,
+    },
     Stop,
 }
 
@@ -852,6 +859,9 @@ pub struct Config {
     /// The world's stock (#4837, [`crate::stock`]): its stocked containers, which a take from one reads, and its
     /// libraries' words by reference, served beside the records that hold them as public words are.
     pub stocks: Arc<sim::forms::Stocks>,
+    /// The forms of the world's things whose walk point no body reaches (#7365, [`crate::no_reach`]), which an act
+    /// reads as its clients do.
+    pub no_reach: Arc<crate::no_reach::NoReach>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
     pub closed: crate::closed::Closed,
@@ -917,6 +927,7 @@ pub struct Wearing {
     pub catalogue: skills::wear::Catalogue,
     pub born: BTreeMap<Id, [u8; 32]>,
     /// A look each of these Souls' bodies is born wearing on the default body (`skills::wear::LOOK`): births.json's.
+    /// A Soul paired with a look has the directory's first when it joins (#7561, `Clock::paired_looks`).
     pub looks: BTreeMap<Id, Vec<u8>>,
 }
 
@@ -934,6 +945,12 @@ pub struct Join {
 
 /// A Soul's join (C3): its first intent, whose words name its body.
 pub const JOIN: &str = "life:join";
+/// A join's look (#7565): the params its body is born wearing (field 33), checked as `life:look`'s parameter 1 is; a
+/// join whose parameter 3 is not a look is refused `look.malformed`. The world puts a paired Soul's look here (or
+/// births.json's) as it takes the join, so the join it records carries it and a replay of the recorded inputs births
+/// the same body; a replayed world has no directory to tell a recorded look from one sent. One a Soul sends itself is
+/// its own look at its join, as `life:look` would give it once born, and a paired look takes its place.
+pub const JOIN_LOOK: u64 = 3;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
 /// A Soul's saved words given to its body (W11b): a describe (V1b), its name parameter 1, its description 2.
@@ -1139,6 +1156,7 @@ impl Config {
             text: None,
             public_names: Arc::new(Default::default()),
             stocks: Arc::default(),
+            no_reach: Arc::default(),
             library_words: Arc::default(),
             closed: Default::default(),
             follow: None,
@@ -1642,6 +1660,10 @@ struct Clock {
     /// with it at the next tick.
     directory: Option<(Directory, Reply)>,
     told: BTreeSet<Id>,
+    /// The look each Soul paired with one is born wearing (#7561): the directory's file's `look` lines, as last read.
+    /// Read at a birth by a join, into the join the world records ([`JOIN_LOOK`]); a Soul born before its line came, or
+    /// by another first act, takes it as the directory's word instead ([`Clock::notices`], #7565).
+    paired_looks: BTreeMap<Id, Vec<u8>>,
     /// #3784: the gateway connections told of the Souls' wind-down words, and the words they were last told (an
     /// embodied Soul that is idle, a zombie or asleep; none is awake).
     states_to: Vec<Reply>,
@@ -1983,9 +2005,22 @@ pub struct PartMaps {
     /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
     maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
+    /// The guard of each body class among the bodies it was judged with (#7230): a body is judged on its own class's.
+    class_guards: BTreeMap<replica::kinds::sizes::Size, sim::edit::safety::Guard>,
     souls: Vec<sim::edit::safety::Who>,
     /// The bodies the guard does not judge: a lift's or landing's own carriers (#7128), [`crew_holders`].
     holders: BTreeSet<Id>,
+}
+
+impl PartMaps {
+    /// The guard's verdict on `bodies`, each on its own class's guard (#7230; `classes` as the controller has them now).
+    fn judge(
+        &self,
+        bodies: &[sim::edit::safety::Who],
+        classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
+    ) -> Vec<replica::edit::Unsafe> {
+        sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
+    }
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -2158,6 +2193,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+/// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
+pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -2226,6 +2263,14 @@ pub fn progress_of(frame: &[u8]) -> Option<(Vec<u8>, u64)> {
 
 /// The backstop refusal of an intent holding a text that is not a name (#3765).
 const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
+
+/// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
+fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
+    let look = parameters.get(&JOIN_LOOK)?;
+    skills::wear::look_params(&BTreeMap::from([(1, look.clone())]))
+        .ok()
+        .map(<[u8]>::to_vec)
+}
 
 /// An answered intent as its row logs it. The writer runs the reader's check (#3765): an intent holding a text that
 /// is not a name, which every intake refuses first, is logged as its encoded bytes, never as a text the log's reader
@@ -2615,6 +2660,14 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            // A join's look that is not one (#7565): refused by name, never dropped.
+            if intent.verb.as_str() == JOIN
+                && intent.parameters.contains_key(&JOIN_LOOK)
+                && join_look(&intent.parameters).is_none()
+            {
+                let a = self.refusal(actor, sequence, "look.malformed");
                 return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
             }
             if let Some(l) = self.life.as_mut() {
@@ -3409,7 +3462,7 @@ impl Clock {
                     &part_of(self.replica.header(), &effects)?,
                 )?;
                 let at = effects.last().map_or(0, |effect| effect.envelope.at);
-                engine.resting_solids(&tree, at)
+                engine.resting_geometry(&tree, at)
             })();
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
@@ -3550,7 +3603,7 @@ impl Clock {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            crate::setdown::part_verdict(&pm.guard.judge(&bodies))
+                            crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes()))
                         });
                         match verdict {
                             Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
@@ -3590,7 +3643,7 @@ impl Clock {
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                 bodies.retain(|w| !pm.holders.contains(&w.body));
-                if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
+                if let Err(e) = crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes())) {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }
@@ -3941,7 +3994,7 @@ impl Clock {
             };
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots)?;
+                    places.check(&b.slots, &b.runner.controller)?;
                 }
                 let current = self
                     .bodies
@@ -4057,6 +4110,20 @@ impl Clock {
                 skills::wear::Look::Worn => return Err("look.worn"),
                 skills::wear::Look::Write => {}
             }
+            // The world reads the look's height (#7427): the body's standing reach follows it from this write on.
+            let build = skills::wear::look_build(params);
+            if let Some(b) = &self.bodies {
+                b.check_height(body, build).map_err(|r| r.name)?;
+                // A new height never shrinks a body under a hold it keeps or a part it plays (leave is always accepted).
+                if b.height_changes(body, build)
+                    && self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| e.takes_part(tree, body))
+                {
+                    return Err("body-change-in-use");
+                }
+            }
             let id = Id::new(self.lineage, self.next_intent).ok_or("intent.ids-exhausted")?;
             let env = words::envelope(self.replica.version(), now, id, actor, body);
             let effect = Effect {
@@ -4072,6 +4139,10 @@ impl Clock {
                 rest: Rest::new(),
             };
             self.write_all(vec![effect]).map_err(|r| r.name)?;
+            if let Some(b) = &mut self.bodies {
+                // Checked above, on this same thread, before the write.
+                let _ = b.admit_height(body, build);
+            }
             Ok(id)
         })();
         let a = match written {
@@ -4120,9 +4191,7 @@ impl Clock {
             let body = self.body_of(intent)?;
             let record = wear_record(&self.replica, body)?;
             let w = self.wear.as_ref().ok_or("wear.off")?;
-            let old = w
-                .catalogue
-                .build_of(record.fields.get(&skills::wear::BODY))?;
+            let old = skills::wear::built(Some(&w.catalogue), &record.fields)?;
             let b = self.bodies.as_ref().ok_or("intent.no-body")?;
             let basis = b.wear_basis(body).map_err(|r| r.name)?;
             if basis.build != old {
@@ -4369,7 +4438,8 @@ impl Clock {
 
     /// The directory's word, at a tick's start after its births (W11b): each Soul told of since the last tick that has
     /// a body here is retired when the directory retired it, or given its saved words when its body's differ, by an
-    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone.
+    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone. A Soul
+    /// paired with a look whose body wears none yet (born before the line came) is given it by `life:look` (#7565).
     ///
     /// A body's words are compared as the store reads them, which is once they are on the disk (#4134): each Soul
     /// waits, a tick at a time, until the words queued when it was first put off (its own birth's name among them)
@@ -4395,62 +4465,109 @@ impl Clock {
             }
         }
         for soul in ready {
-            let (verb, parameters) = if d.retired.contains(&soul) {
-                (LEAVE, BTreeMap::new())
-            } else if let Some(w) = d.words.get(&soul) {
-                let said = |n: &Option<Vec<u8>>| {
-                    n.as_ref().map(|b| {
-                        Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
-                    })
-                };
-                let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
-                    .into_iter()
-                    .filter_map(|(k, v)| Some((k, v?)))
-                    .collect();
-                (DESCRIBE, p)
+            let mut told: Vec<(&str, BTreeMap<u64, Value>)> = Vec::new();
+            if d.retired.contains(&soul) {
+                told.push((LEAVE, BTreeMap::new()));
             } else {
-                continue;
-            };
-            let Some(verb) = Name::new(verb) else {
-                continue;
-            };
-            let mut intent = Intent {
-                actor: Actor::Soul(soul),
-                verb,
-                target: None,
-                parameters,
-                sequence: 0,
-                basis: self.version(),
-                expiry: now.saturating_add(self.deadline),
-                resources: Vec::new(),
-                fallbacks: Vec::new(),
-                replaces: None,
-                body: None,
-                reflex: false,
-            };
-            // Only a Soul with a body here (its link after a restart included); the directory never births one.
-            if self.unborn(&intent).is_some() {
-                continue;
+                if let Some(w) = d.words.get(&soul) {
+                    let said = |n: &Option<Vec<u8>>| {
+                        n.as_ref().map(|b| {
+                            Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
+                        })
+                    };
+                    let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
+                        .into_iter()
+                        .filter_map(|(k, v)| Some((k, v?)))
+                        .collect();
+                    told.push((DESCRIBE, p));
+                }
+                // #7565: a Soul born before its paired look came takes it now, once, by the change its own `life:look`
+                // makes; a body that wears a look or a preset already is left as it is.
+                if let Some(look) = d.looks.get(&soul) {
+                    told.push((
+                        skills::wear::LOOK_VERB,
+                        BTreeMap::from([(1, Value::Bytes(look.clone()))]),
+                    ));
+                }
             }
-            if intent.verb.as_str() == DESCRIBE {
-                let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+            for (verb, parameters) in told {
+                self.notice(soul, verb, parameters, &d, &reply, now);
+            }
+        }
+    }
+
+    /// One word of the directory's for `soul`, taken as an intent of its own under [`notice_key`]; passed over when
+    /// `soul` has no body here or its body already agrees.
+    fn notice(
+        &mut self,
+        soul: Id,
+        verb: &str,
+        parameters: BTreeMap<u64, Value>,
+        d: &Directory,
+        reply: &Reply,
+        now: Micros,
+    ) {
+        let Some(verb) = Name::new(verb) else {
+            return;
+        };
+        let mut intent = Intent {
+            actor: Actor::Soul(soul),
+            verb,
+            target: None,
+            parameters,
+            sequence: 0,
+            basis: self.version(),
+            expiry: now.saturating_add(self.deadline),
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        // Only a Soul with a body here (its link after a restart included); the directory never births one.
+        if self.unborn(&intent).is_some() {
+            return;
+        }
+        let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+        match intent.verb.as_str() {
+            DESCRIBE => {
                 if intent.parameters.is_empty()
                     || body.is_some_and(|b| self.says(b, &d.words[&soul]))
                 {
-                    continue;
+                    return;
                 }
             }
-            let key = notice_key(soul);
-            intent.sequence = self
-                .sequences
-                .kept()
-                .find(|(k, _, _)| *k == key.as_slice())
-                .map_or(1, |(_, last, _)| last + 1);
-            let Ok(bytes) = encode(&intent.to_value()) else {
-                continue;
-            };
-            self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
+            skills::wear::LOOK_VERB => {
+                // A body born by another first act than a join wears births.json's look for it, if any: the paired
+                // look takes its place, as at a join.
+                let births = self.wear.as_ref().and_then(|w| w.looks.get(&soul));
+                let tree = self.replica.tree();
+                let wears = body
+                    .and_then(|b| tree.handle(b).and_then(|h| tree.node(h)))
+                    .is_none_or(|n| {
+                        let look = n.fields().get(&skills::wear::LOOK);
+                        let from_births =
+                            births.is_some_and(|b| look == Some(&Value::Bytes(b.clone())));
+                        n.fields().contains_key(&skills::wear::BODY)
+                            || look == intent.parameters.get(&1)
+                            || (look.is_some() && !from_births)
+                    });
+                if wears {
+                    return;
+                }
+            }
+            _ => {}
         }
+        let key = notice_key(soul);
+        intent.sequence = self
+            .sequences
+            .kept()
+            .find(|(k, _, _)| *k == key.as_slice())
+            .map_or(1, |(_, last, _)| last + 1);
+        let Ok(bytes) = encode(&intent.to_value()) else {
+            return;
+        };
+        self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
     }
 
     /// Whether `body`'s public name and description already read as the saved words `w` (a word not saved agrees).
@@ -4623,7 +4740,18 @@ impl Clock {
                 let fresh = matches!(self.sequences.seen(&k, i.sequence), Seen::Fresh);
                 (i, k, fresh)
             }) {
-                Some((intent, key, true)) if !expired(intent.expiry, now) => {
+                Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
+                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
+                    // births.json's look for it.
+                    let paired = self.paired_looks.get(&x.soul);
+                    let births = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul));
+                    if let Some(look) =
+                        paired.or(births.filter(|_| !intent.parameters.contains_key(&JOIN_LOOK)))
+                    {
+                        intent
+                            .parameters
+                            .insert(JOIN_LOOK, Value::Bytes(look.clone()));
+                    }
                     let mut kept = Vec::new();
                     let value = words::keep(
                         intent.to_value(),
@@ -4635,8 +4763,15 @@ impl Clock {
                     if let (Ok(value), Some(id)) = (value, Id::new(self.lineage, self.next_intent))
                     {
                         self.next_intent += 1;
-                        if let Some(Change::Create { fields, .. }) = changes.first_mut() {
+                        if let Some(Change::Create { node, fields, .. }) = changes.first_mut() {
                             fields.extend(words::naming(&value));
+                            // A body that wears a preset by hash wears no look (`skills::wear::look`).
+                            if *node == x.body
+                                && !fields.contains_key(&skills::wear::BODY)
+                                && let Some(look) = join_look(&intent.parameters)
+                            {
+                                fields.insert(skills::wear::LOOK, Value::Bytes(look));
+                            }
                         }
                         cause = (Cause::Intent(id), intent.actor);
                         self.inputs.push(Input::Intent {
@@ -6338,6 +6473,16 @@ impl Clock {
         for (id, run) in self.forms.started_late() {
             self.form_started(id, run, now);
         }
+        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
+        // what is in the way, and its act is due by its intent's expiry.
+        for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_OUT_BLOCKED, None, now);
+            self.form_started(id, run, now);
+        }
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
@@ -7518,6 +7663,10 @@ impl Clock {
                 }
             }
             self.publisher.publish(parts.clone());
+            measures::FROZEN_KEPT.store(
+                self.publisher.counts().kept,
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);
@@ -8712,14 +8861,11 @@ pub fn start<S: Storage + 'static>(
             let node = world
                 .tree()
                 .node(world.tree().handle(body).expect("existing body"));
-            let worn = node
-                .as_ref()
-                .and_then(|n| n.fields().get(&skills::wear::BODY));
-            let build = match &cfg.wear {
-                Some(w) => w.catalogue.build_of(worn),
-                None if worn.is_none() => Ok(skills::wear::DEFAULT),
-                None => Err("body-unknown"),
-            }
+            // The preset its hash names, else its look's height (#7427), else the default body.
+            let build = skills::wear::built(
+                cfg.wear.as_ref().map(|w| &w.catalogue),
+                node.as_ref().map_or(&BTreeMap::new(), |n| n.fields()),
+            )
             .map_err(|name| Refusal {
                 name,
                 detail: "recorded body catalogue".into(),
@@ -8727,10 +8873,12 @@ pub fn start<S: Storage + 'static>(
             Ok((body, build))
         })
         .collect::<R<BTreeMap<_, _>>>()?;
+    // A world whose bodies are not class-aware takes recorded heights (a look's, #7427), never another class or hover.
+    let default = skills::wear::DEFAULT;
     if make_built.is_none()
         && recorded_builds
             .values()
-            .any(|build| *build != skills::wear::DEFAULT)
+            .any(|build| (build.size, build.hover_mm) != (default.size, default.hover_mm))
     {
         return Err(Refusal {
             name: "body-class-unprepared",
@@ -8832,6 +8980,13 @@ pub fn start<S: Storage + 'static>(
                             detail: "unknown recorded birth body".into(),
                         })
                 })
+                // A Soul born in a look on the default body is born at its look's height (#7427).
+                .chain(
+                    w.looks
+                        .iter()
+                        .filter(|(soul, _)| !w.born.contains_key(soul))
+                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
+                )
                 .collect::<R<BTreeMap<_, _>>>()
         })
         .transpose()?
@@ -8848,7 +9003,7 @@ pub fn start<S: Storage + 'static>(
                 engine_scope,
             )
             .with_loads(&engine_entries);
-            let mut effects = engine.resting_solids(world.tree(), body_start)?;
+            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }
@@ -9062,6 +9217,7 @@ pub fn start<S: Storage + 'static>(
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
+            acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
             acts
@@ -9118,6 +9274,7 @@ pub fn start<S: Storage + 'static>(
         worn: Vec::new(),
         directory: None,
         told: BTreeSet::new(),
+        paired_looks: BTreeMap::new(),
         states_to: Vec::new(),
         states: BTreeMap::new(),
         loose,
@@ -9165,7 +9322,19 @@ pub fn start<S: Storage + 'static>(
             }
             let made = match (make_built, make) {
                 (Some(make), _) => Some(make(&placed, &recorded_builds)),
-                (None, Some(make)) => Some(make(&placed)),
+                // The plain maker adds every body at the default build; each recorded height is admitted after.
+                (None, Some(make)) => Some(make(&placed).and_then(|mut b| {
+                    for (&body, &build) in &recorded_builds {
+                        if b.runner
+                            .controller
+                            .build(body)
+                            .is_some_and(|had| had != build)
+                        {
+                            b.admit_height(body, build)?;
+                        }
+                    }
+                    Ok(b)
+                })),
                 _ => None,
             };
             if let Some(made) = made {
@@ -9293,6 +9462,8 @@ pub fn start<S: Storage + 'static>(
                     Event::Directory(d) => {
                         let (d, reply) = *d;
                         c.told.extend(d.souls());
+                        // #7561: the look a newly paired Soul's body is born wearing, when it is not born yet
+                        c.paired_looks = d.looks.clone();
                         c.directory = Some((d, reply));
                     }
                     Event::States(r) => {
@@ -9310,6 +9481,10 @@ pub fn start<S: Storage + 'static>(
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
                     Event::Stall(d) => thread::sleep(d),
+                    Event::Hold { held, release } => {
+                        let _ = held.send(());
+                        let _ = release.recv();
+                    }
                     Event::RunTo { done, .. } => return Some(done),
                     Event::Stop => {}
                 }
@@ -9890,17 +10065,22 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    let (guard, v) = sim::edit::safety::check_on(
-                                        copy.tree(),
-                                        copy.header(),
-                                        &p,
-                                        &bodies,
-                                        &known,
-                                    )
-                                    .map_err(|e| Refusal {
-                                        name: "part.unsafe-check",
-                                        detail: e,
-                                    })?;
+                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    let (guard, class_guards, v) =
+                                        sim::edit::safety::check_on_classes(
+                                            copy.tree(),
+                                            copy.header(),
+                                            &p,
+                                            &bodies,
+                                            &known,
+                                            &snapshot.classes,
+                                        )
+                                        .map_err(|e| {
+                                            Refusal {
+                                                name: "part.unsafe-check",
+                                                detail: e,
+                                            }
+                                        })?;
                                     // The bodies in the way are kept by name: a landing waits for them (#7128).
                                     if let Err(error) = crate::setdown::part_verdict(&v) {
                                         unsafe_bodies = error.unsafe_bodies;
@@ -9946,6 +10126,7 @@ fn edit_checker(
                                     Ok(Some(PartMaps {
                                         maps,
                                         guard,
+                                        class_guards,
                                         souls,
                                         holders,
                                     }))
@@ -12546,8 +12727,14 @@ mod tests {
         let pairs = w.pairs.clone();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.health = Some(path.clone());
+        // #7594: an act's deadline is world time, and a held clock thread's catch-up runs world time on as fast as it
+        // can tick: an act opened then, held longer than its deadline, ends `act.timed-out` unless its check comes
+        // back within those few catch-up ticks, which a loaded machine's checker does not. Here an act may stay open
+        // until its intent expires, so how long the hold lasts on this machine has no bearing on its answer.
+        let open = 600_000_000;
+        cfg.deadline = open;
         let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
-        let later = now() + 600_000_000;
+        let later = now() + open;
         for s in 1..=20 {
             answer(&send(&world, &toggle(pairs[0].0, pairs[0].1, s, later)));
         }
@@ -12572,38 +12759,32 @@ mod tests {
             assert_eq!(queue(&h, q).0, 0, "queue {q} is empty at rest: {h}");
         }
 
-        // A4: the clock thread held for 12 s; the health file keeps coming every 2 s, its arrival waiting and ageing.
-        // Stuck is read from the file itself (the arrival still queued: only the clock thread takes it) and the
-        // writes are counted by its own `written`, so a starved reader misses none of them and sees no false gap.
+        // A4: the clock thread held until the test lets it go (#7594: by events, never a length of time, so no machine
+        // is too slow for it); the health file keeps coming every 2 s, its arrival waiting and ageing. Stuck is read
+        // from the file itself (the arrival still queued: only the clock thread takes it) and the writes are counted
+        // by its own `written`, so a starved reader misses none of them and sees no false gap.
+        let (held, is_held) = channel();
+        let (release, until) = channel();
         world
             .events
-            .send(Event::Stall(Duration::from_secs(12)))
+            .send(Event::Hold {
+                held,
+                release: until,
+            })
             .unwrap();
-        thread::sleep(Duration::from_millis(50));
+        is_held.recv().expect("the clock thread held");
         let rx = send(&world, &toggle(pairs[1].0, pairs[1].1, 1, later));
-        // (write, arrivals oldest µs) of each health file read while the arrival waits.
+        // (write, arrivals oldest µs) of each health file read while the arrival waits: three of them, then let go.
         let mut seen: Vec<(u64, u64)> = Vec::new();
-        health_until(
-            &path,
-            "the arrival taken once the clock thread is back",
-            |h| {
-                let (items, oldest) = queue(h, "arrivals");
-                if items == 0 {
-                    return !seen.is_empty();
-                }
-                if seen.last().is_none_or(|s| s.0 != written(h)) {
-                    seen.push((written(h), oldest));
-                }
-                false
-            },
-        );
+        health_until(&path, "three writes while the arrival waits", |h| {
+            let (items, oldest) = queue(h, "arrivals");
+            if items > 0 && seen.last().is_none_or(|s| s.0 != written(h)) {
+                seen.push((written(h), oldest));
+            }
+            seen.len() >= 3
+        });
         eprintln!(
             "o4 a4: health.json writes while the clock thread is held (write, arrivals oldest µs): {seen:?}"
-        );
-        let (first, last) = (seen[0], seen[seen.len() - 1]);
-        assert!(
-            last.0 - first.0 >= 2,
-            "written at least three times while stuck: {seen:?}"
         );
         let every = u64::try_from(measures::EVERY.as_micros()).unwrap();
         for pair in seen.windows(2) {
@@ -12612,11 +12793,14 @@ mod tests {
                 "every 2 s, the arrival older each time: {seen:?}"
             );
         }
-        assert!(last.1 >= 4_000_000, "{seen:?}");
-        assert_eq!(
-            read(&answer(&rx)).0,
-            1,
-            "answered once the clock thread is back"
+        assert!(seen[2].1 >= 2 * every, "{seen:?}");
+        release.send(()).unwrap();
+        let got = read(&answer(&rx));
+        assert_eq!(got.0, 1, "answered once the clock thread is back: {got:?}");
+        health_until(
+            &path,
+            "the arrival taken once the clock thread is back",
+            |h| queue(h, "arrivals").0 == 0,
         );
         world.stop();
         let _ = std::fs::remove_dir_all(&dir);

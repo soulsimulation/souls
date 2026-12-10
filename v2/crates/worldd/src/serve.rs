@@ -1076,6 +1076,21 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
             }
         })
         .collect();
+    // #7412: a thing's kind taken at the world's revision is listed by both pins, so a creator's copy, which keys the
+    // text's kind lines by this build's pins, checks a place in a thing that holds the world's pin as the world does
+    // (`replica::world_model::take_revisions`). Activities have their boot lines above.
+    for (ours, theirs) in renames {
+        if built
+            .rules
+            .kinds
+            .get(theirs)
+            .is_some_and(|k| k.owner != "activity")
+        {
+            built
+                .kinds_text
+                .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
+        }
+    }
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1178,7 +1193,7 @@ pub(crate) fn added_kinds(
     out
 }
 
-/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
 fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
@@ -1189,7 +1204,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         built.root.scope(),
     )
     .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -4340,6 +4355,17 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
+    // the acts.
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let (unreached, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
+        worldd::no_reach::NO_PLACE,
+        worldd::no_reach::NOT_REACHED
+    );
+    stamp("walk points judged");
+    let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
     // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
@@ -4593,6 +4619,12 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
     cfg.served_activities = Some((served_path, served_from));
+    // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
+    let no_reach_path = dir.join(worldd::no_reach::FILE);
+    let tmp = no_reach_path.with_extension("json.tmp");
+    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
+    cfg.no_reach = Arc::new(no_reach);
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -4626,6 +4658,10 @@ fn serve(args: &[String]) -> R<()> {
             }
             for (thing, course) in &given {
                 b.slots.give_course(*thing, course.clone());
+            }
+            // Each place a line of holds leads to is climbed to (#7373).
+            for (thing, slot, line) in &holds {
+                b.slots.set_holds(*thing, *slot, line.clone());
             }
             b
         });
@@ -5470,7 +5506,8 @@ mod tests {
                 continue;
             }
             assert_eq!(k.follows, None);
-            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way; the dance's eight in a ring.
+            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way. #7534: the dance's others stand in a
+            // ring sized by who joined, 1 m apart, facing its middle, in place of a list of eight.
             if mv == "hold_hand" {
                 let s: Vec<(Vec3, i64)> = k.roles.iter().flat_map(|r| r.stands.clone()).collect();
                 assert_eq!(
@@ -5482,11 +5519,24 @@ mod tests {
                 );
             }
             if mv == "dance" {
-                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 8);
+                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 0);
+                let ring = k.roles[1]
+                    .shape
+                    .as_ref()
+                    .expect("the dance's others in a shape");
+                assert!(
+                    matches!(ring.shape, replica::arrange::Shape::Ring)
+                        && ring.apart == Some(1_000_000)
+                        && matches!(ring.facing, replica::arrange::Facing::Centre),
+                    "a ring 1 m apart facing its middle: {ring:?}"
+                );
             }
-            // 0.134 T3: the dance takes up to eight, on the beat; each touch is a pair.
+            // 0.134 T3: the dance takes up to its links' 31 (#7534), on the beat; each touch is a pair.
             let dance = mv == "dance";
-            assert_eq!((k.most, k.beat), if dance { (8, true) } else { (2, false) });
+            assert_eq!(
+                (k.most, k.beat),
+                if dance { (31, true) } else { (2, false) }
+            );
             for r in &k.roles {
                 assert_eq!(
                     r.mv.as_ref().map(Name::as_str),
@@ -5542,7 +5592,8 @@ mod tests {
             hug.get("near_m").is_some() && hug.get("at").is_none(),
             "a hug is anywhere, within its reach"
         );
-        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(7)));
+        // #7534: its others stand in a ring sized by who joined, up to its link's 30.
+        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(30)));
         assert!(
             one("eden:dance_together").get("near_m").is_none(),
             "a dance checks no distance"
@@ -7976,6 +8027,47 @@ mod header_tests {
         let (mut b, _, _) = with_two_halls(built());
         adopt(&mut b, world, &BTreeMap::new());
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
+    /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
+    #[test]
+    fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
+        let mut b = built();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| b.rules.kinds.get(k).is_some_and(|r| r.owner == "thing"))
+            .expect("a thing kind");
+        let theirs = pin(plain(&ours), 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
+        adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
+        let line = format!("# souls-kind-taken {theirs} {ours}");
+        assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
+        // The cause: the text's kind lines alone give the copy no kind of the world's pin.
+        let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
+        replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+        assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
     #[test]
