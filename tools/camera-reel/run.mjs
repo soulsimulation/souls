@@ -60,7 +60,7 @@ import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.
 import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
 import { pairCreator } from '../playtest/rack-bay/rack-bay.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
-import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseHand, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, backIn, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseHand, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
 import { renderLabels } from './labels.mjs';
@@ -139,8 +139,15 @@ async function setupStep(step, ctx, poll = true) {
   const seat = ctx.seats[step.who];
   let words = substitute(step.cmd, ctx);
   let { answer, state } = await toEnd(seat, words, { ...ctx, poll });
-  // a ride away from its stop (`boarding-frame-away`) is asked again every 10 s until it is back or setup runs out
-  while (state === 'refused' && /boarding-frame-away/.test(answer?.code ?? answer?.reason ?? '') && Date.now() < ctx.until - 10_000) { await sleep(10_000); ({ answer, state } = await toEnd(seat, words, { ...ctx, poll })); }
+  // a ride away from its stop (`boarding-frame-away`) is asked again when its refusal says it is back (setup waits that
+  // long), else every 10 s until it is back or setup runs out
+  for (;;) {
+    if (state !== 'refused' || !/boarding-frame-away/.test(answer?.code ?? answer?.reason ?? '')) break;
+    const back = backIn(answer), wait = back === null ? 10_000 : (back + 2) * 1000;
+    if (back !== null) ctx.until = Math.max(ctx.until, Date.now() + wait + 30_000);
+    else if (Date.now() >= ctx.until - 10_000) break;
+    await sleep(wait); ({ answer, state } = await toEnd(seat, words, { ...ctx, poll }));
+  }
   const code = answer?.code ?? answer?.reason ?? '';
   if (state === 'refused' && /no-ground-there/.test(code) && words[1]?.startsWith('walk:')) {
     const m = nearestWalk(answer);
@@ -324,7 +331,7 @@ export async function runScene(scene, { cat, world, variants, out, labels, softw
         const answer = await setupStep(board, sctx, false), at = Date.now(), n = takeoffIn(answer);
         if (n === null) failStage(`boarding named no take-off ("takes off in N s"): ${JSON.stringify(answer?.aboard ?? answer).slice(0, 200)}`);
         if (n >= lead + 3) { startMs = at + (n - lead) * 1000; record.takeoff = { inS: n, leadS: lead }; break; }
-        if (Date.now() > until) failStage(`setup ran past setup_max_s waiting for a take-off at least ${lead + 3} s away`);
+        if (Date.now() > sctx.until) failStage(`setup ran past setup_max_s waiting for a take-off at least ${lead + 3} s away`);
         await toEnd(seats[board.who], ['act', 'rise', '--wait'], sctx);
         await sleep(10_000);
       }
