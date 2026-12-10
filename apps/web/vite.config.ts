@@ -160,6 +160,8 @@ function docsSite(): Plugin {
 // may not. Raise it only with the module table (PHASE_ONE_TABLE=1 pnpm --filter @souls/web build) and a line saying why.
 // 10 Dec 2026, #6852: down 148,340 (2,058,403 to 1,910,063 measured) when the hand helpers left the walking code.
 // 10 Dec 2026, #6854: the soundscape loads on the first gesture: 1,826,220 measured with #6852, rounded up (36 x 51,200).
+// 10 Dec 2026, #6855: the build sites load with the first site: 1,795,725 measured with #6852 and #6854, which still rounds
+// up to 36 x 51,200, so the ceiling stays.
 export const PHASE_ONE_CEILING = 1_843_200;
 type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
 export type PhaseModule = { id: string; bytes: number; file: string };
