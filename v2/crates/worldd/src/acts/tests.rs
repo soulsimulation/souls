@@ -1347,7 +1347,7 @@ fn a_thing_in_a_slot_finds_the_thing_that_holds_it() {
             }
             ("things", Json::Arr(a)) => {
                 a.push(replica::rules::json::parse(&format!(
-                    r#"{{"id":"dye_bench","def":"test-dye-bench@1","ref":"test-dye-bench@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"dye bench"}}"#
+                    r#"{{"id":"dye_bench","def":"test-dye-bench@1","ref":"test-dye-bench@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"dye bench","slots":[{{"n":0,"at":[0,800,0],"yaw":0}}]}}"#
                 )).unwrap());
                 a.push(replica::rules::json::parse(&format!(
                     r#"{{"id":"cloth","def":"test-cloth@1","ref":"test-cloth@1","parent":"dye_bench","slot":{{"n":0}},"pose":[0,800,0,0],"world":[{x},800,{z},0],"scale_ppm":1000000,"name":"cloth"}}"#
