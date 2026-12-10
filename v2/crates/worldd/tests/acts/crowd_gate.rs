@@ -994,8 +994,12 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
 
     // The walk away: every body to a point 5 to 10 m from where it stands that a walk of at most AWAY_WAY reaches, by
     // the town's own route search: on the open ground if it can, else on the floor it stands on (#7351). A point a
-    // straight line puts 5 m off but only a long way round reaches asks the Soul for more than "5 m away".
+    // straight line puts 5 m off but only a long way round reaches asks the Soul for more than "5 m away". Each point
+    // keeps the two classes' distance apart ([`Size::apart_mm`]) from the points the bodies before it were sent to,
+    // where one does (#7469: bodies standing in a column 0.7 m apart, each sent 5 m the same way, were sent to points
+    // nearer than a large body and its neighbour keep apart; the large one's walk ended short of its point).
     let here = here_all(&s);
+    let mut sent_to: Vec<(Id, Vec3, Size)> = Vec::new();
     let stands = here_rows(&s);
     let t_away = SCENE_TICKS + SETTLE_TICKS + 1;
     let mut away_from = Vec::new();
@@ -1018,13 +1022,25 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             .then(|| rings(local).map(move |p| (node, p)))
             .into_iter()
             .flatten();
-        let to = rings(ground_here)
+        let candidates: Vec<(Id, Vec3)> = rings(ground_here)
             .map(|p| (s.ground, p))
             .chain(on_floor)
-            .find(|&(on, p)| {
-                way_len(&mut check, &s.tree, s.ground, size, (node, local), on, p)
-                    .is_some_and(|w| w <= AWAY_WAY)
-            })
+            .collect();
+        let apart = |&(on, p): &(Id, Vec3)| {
+            sent_to
+                .iter()
+                .all(|&(o, q, z)| o != on || dist(p, q) >= size.apart_mm(z) * 1000)
+        };
+        let reaches = |check: &mut Town, &(on, p): &(Id, Vec3)| {
+            way_len(check, &s.tree, s.ground, size, (node, local), on, p)
+                .is_some_and(|w| w <= AWAY_WAY)
+        };
+        let to = candidates
+            .iter()
+            .filter(|c| apart(c))
+            .find(|c| reaches(&mut check, c))
+            .or_else(|| candidates.iter().find(|c| reaches(&mut check, c)))
+            .copied()
             // None a short walk reaches (or no route search from where it stands): the first point on the open
             // ground, as before, and the bar says how that walk ended.
             .or_else(|| {
@@ -1033,6 +1049,9 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     .map(|p| (s.ground, p))
             });
         drop(check);
+        if let Some((on, p)) = to {
+            sent_to.push((on, p, size));
+        }
         match to {
             Some((on, p)) => away_orders.push(Some(tx.send(
                 t_away,
