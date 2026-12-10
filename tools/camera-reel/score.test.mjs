@@ -191,7 +191,9 @@ test('the live yardstick scene: every event begun by one step of its first Soul,
   const scene = loadCatalogue().scenes.find((s) => s.id === 'broadcast-live-eden');
   assert.equal(scene.events.length, 7);
   for (const e of scene.events) {
-    const steps = scene.steps.filter((s) => s.event === e.name);
+    // (#7704: the ride is boarded as setup's last step, when the balloon is at its stop, and recording starts at its
+    // take-off: its step is setup's, at the scene's start)
+    const steps = [...scene.steps.filter((s) => s.event === e.name), ...scene.setup.filter((s) => s.event === e.name).map((s) => ({ ...s, t: 0 }))];
     assert.equal(steps.length, 1, e.name);
     assert.ok(e.souls.includes(steps[0].who) && e.souls.every((s) => scene.souls.includes(s)), e.name);
     assert.ok([1, 2].includes(e.tier) && e.from === steps[0].t && e.from < e.to && e.to <= scene.length_s, e.name);
