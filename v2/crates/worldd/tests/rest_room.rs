@@ -71,8 +71,9 @@ fn flat(a: Vec3, b: Vec3) -> i64 {
 }
 
 /// Sends each body standing at `starts` (mm, the ground) to `goal` (mm) on one tick, runs until every walk has ended
-/// and a second more; returns where each stands (µm) and how each walk ended.
-fn run(starts: &[[i64; 2]], goal: [i64; 2]) -> (Vec<Vec3>, Vec<Result<(), String>>) {
+/// and a second more; returns where each stands (µm), how each walk ended, and the least distance (µm) of two bodies
+/// both standing still a second or more at any tick (the crowd gate's bar 4: at rest, its walk ended or not).
+fn run(starts: &[[i64; 2]], goal: [i64; 2]) -> (Vec<Vec3>, Vec<Result<(), String>>, (i64, usize, usize)) {
     let (town, ground) = town();
     let frame = Frame {
         node: ground,
@@ -119,13 +120,30 @@ fn run(starts: &[[i64; 2]], goal: [i64; 2]) -> (Vec<Vec3>, Vec<Result<(), String
     let mut ended: BTreeMap<Id, Result<(), String>> = BTreeMap::new();
     let mut now = 0;
     let mut quiet = 0;
-    while now < 60_000_000 && quiet < 20 {
+    let n = starts.len();
+    let pos = |b: &Bodies, k: usize| b.runner.controller.body(id(1 + k as u64)).unwrap().pose.position;
+    let mut was: Vec<Vec3> = (0..n).map(|k| pos(&b, k)).collect();
+    let mut still = vec![0u32; n];
+    let mut least = (i64::MAX, 0, 0);
+    while now < 60_000_000 && quiet < 40 {
         now += TICK;
         let _ = b.start(Vec::new());
         for (i, how) in b.step(now) {
             ended.insert(i, how);
         }
-        if ended.len() == starts.len() {
+        for k in 0..n {
+            let q = pos(&b, k);
+            still[k] = if q == was[k] { still[k] + 1 } else { 0 };
+            was[k] = q;
+        }
+        for a in 0..n {
+            for c in a + 1..n {
+                if still[a] >= 20 && still[c] >= 20 {
+                    least = least.min((flat(was[a], was[c]), a, c));
+                }
+            }
+        }
+        if ended.len() == n {
             quiet += 1;
         }
     }
@@ -140,7 +158,25 @@ fn run(starts: &[[i64; 2]], goal: [i64; 2]) -> (Vec<Vec3>, Vec<Result<(), String
                 .position
         })
         .collect();
-    (at, ended.into_values().collect())
+    (at, ended.into_values().collect(), least)
+}
+
+#[test]
+fn probe_7557_cases() {
+    let cases: Vec<(&str, Vec<[i64; 2]>, [i64; 2])> = vec![
+        ("line", vec![[-3_000, 0], [-3_600, 0], [-4_200, 0]], [0, 0]),
+        ("abreast", vec![[-3_000, -600], [-3_000, 0], [-3_000, 600]], [0, 0]),
+        ("three sides", vec![[-3_000, 0], [2_000, 2_000], [2_000, -2_000]], [0, 0]),
+        ("abreast, goal behind", vec![[-600, 0], [0, 0], [600, 0]], [0, -3_000]),
+        ("line, goal behind", vec![[0, 0], [0, -600], [0, -1_200]], [0, 2_000]),
+        ("line toward, goal at the last", vec![[0, 0], [0, 600], [0, 1_200]], [0, 1_200]),
+        ("six from one side", vec![[-3_000, -900], [-3_000, -300], [-3_000, 300], [-3_000, 900], [-3_600, 0], [-3_600, 600]], [0, 0]),
+        ("eight round", vec![[-2_000, 0], [2_000, 0], [0, 2_000], [0, -2_000], [-1_400, -1_400], [1_400, 1_400], [-1_400, 1_400], [1_400, -1_400]], [0, 0]),
+    ];
+    for (name, starts, goal) in cases {
+        let (_, how, least) = run(&starts, goal);
+        println!("#7557 probe {name}: ended {how:?}, least at rest {} mm ({}, {})", least.0 / 1000, least.1, least.2);
+    }
 }
 
 /// Three bodies a step apart in a line, sent at once to one point 3 m ahead of the first: the ones behind are held
@@ -155,13 +191,7 @@ fn three_bodies_sent_to_one_point_at_once_rest_outside_each_others_room() {
     ];
     let goal = [0, 0];
     for (name, starts) in cases {
-        let (at, how) = run(&starts, goal);
-        let mut least = i64::MAX;
-        for a in 0..at.len() {
-            for c in a + 1..at.len() {
-                least = least.min(flat(at[a], at[c]));
-            }
-        }
+        let (at, how, (least, ..)) = run(&starts, goal);
         println!(
             "#7557 {name}: ended {how:?}, at {:?}, nearest pair {} mm",
             at.iter()
@@ -178,23 +208,3 @@ fn three_bodies_sent_to_one_point_at_once_rest_outside_each_others_room() {
     }
 }
 
-#[test]
-fn probe_7557_cases() {
-    let cases: Vec<(&str, Vec<[i64; 2]>, [i64; 2])> = vec![
-        ("line, goal 1 m ahead", vec![[-1_000, 0], [-1_600, 0], [-2_200, 0]], [0, 0]),
-        ("line, goal at the second", vec![[600, 0], [0, 0], [-600, 0]], [0, 0]),
-        ("abreast tight, goal 1 m", vec![[-1_000, -570], [-1_000, 0], [-1_000, 570]], [0, 0]),
-        ("six from one side", vec![[-3_000, -900], [-3_000, -300], [-3_000, 300], [-3_000, 900], [-3_600, 0], [-3_600, 600]], [0, 0]),
-        ("eight round", vec![[-2_000, 0], [2_000, 0], [0, 2_000], [0, -2_000], [-1_400, -1_400], [1_400, 1_400], [-1_400, 1_400], [1_400, -1_400]], [0, 0]),
-    ];
-    for (name, starts, goal) in cases {
-        let (at, how) = run(&starts, goal);
-        let mut least = (i64::MAX, 0, 0);
-        for a in 0..at.len() {
-            for c in a + 1..at.len() {
-                least = least.min((flat(at[a], at[c]), a, c));
-            }
-        }
-        println!("#7557 probe {name}: ended {how:?}, nearest pair {} mm ({}, {})", least.0 / 1000, least.1, least.2);
-    }
-}

@@ -1018,12 +1018,22 @@ impl Skill for Route {
                     && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED))
         };
         let squeeze = self.room + SLACK;
+        // #7557: near its goal, where a held walk ends as near as the crowd allows and rests, a body standing still
+        // that waits for nothing keeps the distance the two keep apart at rest (the world's, [`Host::apart`]), not two
+        // personal rooms: the walk is held, and ends, outside that body's room, never inside it.
+        let ends_here = goal.is_some() && gap <= self.short_within.max(BESIDE);
+        let apart = |n: &Near| {
+            (ends_here && n.velocity.x == 0 && n.velocity.z == 0 && mark_of(host, n.id).is_none())
+                .then(|| host.apart(n.id))
+                .flatten()
+                .map_or(room, |a| room.max(a + SLACK))
+        };
         let step = guard_by(
             [p.x, p.z],
             want,
             self.tick,
             &near,
-            |n| if squeezed(n) { squeeze } else { room },
+            |n| if squeezed(n) { squeeze } else { apart(n) },
             self.slide.map(|(t, _)| t),
         );
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
@@ -1065,13 +1075,14 @@ impl Skill for Route {
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
         if last && !in_mouth && gap <= self.short_within.max(BESIDE) && len(step) * 4 < len(want) {
-            let reach = room + self.speed * self.tick / 1_000_000;
+            let stride = self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
-            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
+            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9). Held by one
+            // the guard keeps it apart from (#7557), as by one it keeps two rooms from.
             let held = near.iter().any(|n| {
                 n.velocity.x == 0
                     && n.velocity.z == 0
-                    && dist(n) <= reach
+                    && dist(n) <= apart(n) + stride
                     && to_goal(n.position) < gap
                     && mark_of(host, n.id).is_none()
                     && !(self.spot && host.field(n.id, F_SETTLED).is_some())

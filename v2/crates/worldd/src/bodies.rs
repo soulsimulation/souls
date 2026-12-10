@@ -2972,6 +2972,32 @@ impl Bodies {
                     }
                     self.stopped_short.insert(id, (mm, crowd));
                 }
+                // #7557: a walk ended as near as the crowd allows never leaves its body at rest within another body's
+                // room. The walk's guard keeps a walker only two personal rooms off a body at rest (`skills::route`),
+                // nearer than the two keep apart at rest (`Size::apart_mm`). So the walker is stepped back out of every
+                // body's room as a walk refused `goal-unreachable` is (#5711), away from its goal, at walking speed and
+                // in a straight line on its own ground. A sit's or a use's walk is left where it is: the sit or the use
+                // moves it next.
+                if how.is_ok()
+                    && self.short.contains(&id)
+                    && !self.approach.contains_key(&id)
+                    && let Some(goal) = self
+                        .walked_to
+                        .get(&id)
+                        .and_then(|(_, p)| *p)
+                        .or_else(|| self.runner.granted.get(&body).copied())
+                {
+                    let thing = self.runner.thing_of(body);
+                    let _ = self.unstuck.ladder.step_back(
+                        &mut self.runner,
+                        &self.town,
+                        body,
+                        id,
+                        WALK,
+                        goal,
+                        thing,
+                    );
+                }
                 self.walked_again.remove(&id);
                 self.live.remove(&body);
                 // 0.133: its target goes however it ended; a done walk keeps how far from it it ended, for its end,
