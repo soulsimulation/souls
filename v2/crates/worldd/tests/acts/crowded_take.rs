@@ -59,7 +59,7 @@ fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
         })
         .unwrap();
     // The world run on a second at a time until the take's final answer, for at most 70 s.
-    let mut ended = None;
+    let (mut ended, mut progress) = (None, 0);
     for tick in (20..=1400).step_by(20) {
         let (done, ran) = std::sync::mpsc::channel();
         run.world
@@ -67,8 +67,10 @@ fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
             .send(answers::Event::RunTo { tick, done })
             .unwrap();
         ran.recv().unwrap();
-        if let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none()) {
-            ended = Some((tick, answer_in(&f).1));
+        let frames: Vec<_> = rx.try_iter().collect();
+        progress += frames.iter().filter(|f| answers::progress_of(f).is_some()).count();
+        if let Some(f) = frames.iter().find(|f| answers::progress_of(f).is_none()) {
+            ended = Some((tick, answer_in(f).1));
             break;
         }
     }
@@ -76,7 +78,7 @@ fn i7497_a_take_held_off_by_a_crowd_round_its_thing_ends_within_a_bound() {
     let (body, can) = (at(&r, w1()), at(&r, beyond_can()));
     let gap = (i128::from(body.x - can.x).pow(2) + i128::from(body.z - can.z).pow(2)).isqrt();
     println!(
-        "#7497 the take ended {ended:?}; the body {gap} um from the can; the can's parent {:?}",
+        "#7497 the take ended {ended:?} after {progress} progress answers; the body {gap} um from the can; the can's parent {:?}",
         parent(&r, beyond_can())
     );
     run.stop();
