@@ -81,8 +81,8 @@ pub const SUPPORT: [&str; 13] = [
 /// Folders of support beside [`SUPPORT`]'s, copied whole.
 const SUPPORT_DIRS: [&str; 1] = ["hatches"];
 
-/// The store, read only: a restore writes nothing to the bucket.
-struct ReadOnly<S>(S);
+/// The store, read only: a restore writes nothing to the bucket (`ops stores-restore` too).
+pub(crate) struct ReadOnly<S>(pub(crate) S);
 
 impl<S: Store> Store for ReadOnly<S> {
     fn get(&self, key: &str) -> R<Option<Object>> {
