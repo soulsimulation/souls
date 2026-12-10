@@ -500,7 +500,6 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
                 stands: Vec::new(),
-                shape: None,
                 within: None,
                 // The kind's defaults when its entry gives none (`replica::activity`'s 7 and 8): one member, turned
                 least: 1,
