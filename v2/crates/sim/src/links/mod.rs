@@ -29,7 +29,10 @@
 //!   where its passage meets the open ground's squares (N3's meets, joined into one segment), in the ground's frame.
 //!   An end's points are in the frame of its node; the line is in the building's frame, and [`Building::place`] is
 //!   the building's frame on the open ground. Read alone ([`Building::read`]), such a doorway has one end and is
-//!   `link-end-off-ground`. A doorway the open ground holds both ends of (a gate in a garden wall or a fence, whose
+//!   `link-end-off-ground`. Only the parts of its two ends that face each other across it are its ends (#7512): the
+//!   floor's patch and the ground's squares are cut apart, for each size, and a wide opening may keep its floor
+//!   end's west part and its ground end's east. Ends that share no span along it are `link-ends-apart`, never a line
+//!   along the opening over what cut both. A doorway the open ground holds both ends of (a gate in a garden wall or a fence, whose
 //!   thing has no floor) is a link of the open ground itself ([`Building::of_ground`]), in the ground's frame.
 //!
 //! - **Steps.** A low floor's open edge (a porch's front, N3's steps) is a [`Kind::Step`] read with the open ground:
@@ -646,6 +649,53 @@ fn up_rungs(mut line: Vec<Vec3>, rungs: Option<(Vec3, i64)>) -> Vec<Vec3> {
 }
 
 /// The unit (µm per metre) from `a` to `b` on the ground plane.
+/// How far (µm) two ends of a link may miss each other along it and still be crossed straight: half a cut's cell.
+const FACING_SLACK: i128 = 50_000;
+
+/// The parts of a link's two ends `p` and `q` (µm, one frame) that face each other across it (#7512): the span along
+/// `p`'s line that both reach, as each end's fractions (parts per million, from its `a`, in order). None when they
+/// share no span: a body going from one to the other would walk along the opening, not through it.
+fn facing(p: [Vec3; 2], q: [Vec3; 2]) -> Option<[[i64; 2]; 2]> {
+    let u = if p[0].x == p[1].x && p[0].z == p[1].z {
+        unit(q[0], q[1])
+    } else {
+        unit(p[0], p[1])
+    };
+    let along = |v: Vec3| {
+        (i128::from(v.x - p[0].x) * i128::from(u[0]) + i128::from(v.z - p[0].z) * i128::from(u[1]))
+            / 1_000_000
+    };
+    let (sp, sq) = ([along(p[0]), along(p[1])], [along(q[0]), along(q[1])]);
+    let lo = sp[0].min(sp[1]).max(sq[0].min(sq[1]));
+    let hi = sp[0].max(sp[1]).min(sq[0].max(sq[1]));
+    if lo > hi + FACING_SLACK {
+        return None;
+    }
+    let (lo, hi) = if lo > hi {
+        ((lo + hi) / 2, (lo + hi) / 2)
+    } else {
+        (lo, hi)
+    };
+    let at = |e: [i128; 2], v: i128| {
+        if e[0] == e[1] {
+            0
+        } else {
+            ((v - e[0]) * 1_000_000 / (e[1] - e[0])).clamp(0, 1_000_000) as i64
+        }
+    };
+    let cut = |e: [i128; 2]| {
+        let (f, g) = (at(e, lo), at(e, hi));
+        [f.min(g), f.max(g)]
+    };
+    Some([cut(sp), cut(sq)])
+}
+
+/// The point `f` parts per million of the way from `a` to `b`.
+fn part(a: Vec3, b: Vec3, f: i64) -> Vec3 {
+    let p = |a: i64, b: i64| a + ((i128::from(b - a) * i128::from(f)) / 1_000_000) as i64;
+    Vec3::new(p(a.x, b.x), p(a.y, b.y), p(a.z, b.z))
+}
+
 fn unit(a: Vec3, b: Vec3) -> [i64; 2] {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let l = (sq(dx) + sq(dz)).isqrt().max(1) as i64;
@@ -773,6 +823,7 @@ impl Building {
                 // top's edge (a path 40 mm up) has one corner on the top and one off it, and the mean of their heights
                 // is neither.
                 let mut ground_middle = None;
+                let mut apart = false;
                 if let Some(o) = to_ground
                     && let Some(k) = (0..2).find(|&k| ends[k].is_none())
                 {
@@ -783,7 +834,30 @@ impl Building {
                         .filter(|(_, m)| m.link == id && m.side == s)
                         .filter_map(|sm| own_part(o.on, sm))
                         .collect();
-                    if let Some(e) = joined(&gm.iter().collect::<Vec<_>>(), o.ground) {
+                    if let Some(mut e) = joined(&gm.iter().collect::<Vec<_>>(), o.ground) {
+                        // Only the parts of the two ends that face each other across the doorway are its ends
+                        // (#7512): the floor's patch and the ground's squares are cut apart, and a wide opening may
+                        // keep one end's west part and the other's east. A line between those runs along the
+                        // opening, over what cut both, not through it.
+                        if let Some(f) = ends[1 - k]
+                            && let (Ok(fa), Ok(fb)) = (o.place.point(f.a), o.place.point(f.b))
+                        {
+                            match facing([fa, fb], [e.a, e.b]) {
+                                Some([pf, pg]) => {
+                                    ends[1 - k] = Some(End {
+                                        a: part(f.a, f.b, pf[0]),
+                                        b: part(f.a, f.b, pf[1]),
+                                        ..f
+                                    });
+                                    e = End {
+                                        a: part(e.a, e.b, pg[0]),
+                                        b: part(e.a, e.b, pg[1]),
+                                        ..e
+                                    };
+                                }
+                                None => apart = true,
+                            }
+                        }
                         // At the height of the open ground beside the floor's end, in the ground's frame.
                         let y = ends[1 - k]
                             .and_then(|f| o.place.point(f.middle()).ok())
@@ -799,6 +873,8 @@ impl Building {
                 }
                 let blocked = if ends.iter().any(Option::is_none) {
                     Some("link-end-off-ground")
+                } else if apart {
+                    Some("link-ends-apart")
                 } else if width_left <= 0 || !through {
                     Some("link-too-narrow")
                 } else {
@@ -1248,5 +1324,35 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     Refusal {
         name,
         detail: detail.into(),
+    }
+}
+
+#[cfg(test)]
+mod facing_tests {
+    use super::*;
+
+    fn mm(x: i64, z: i64) -> Vec3 {
+        Vec3::new(x * 1000, 0, z * 1000)
+    }
+
+    /// #7512: an 11.6 m opening whose floor end kept its west part and whose ground end its east (event-60's large
+    /// class) shares no span: no crossing along it. Ends that face are kept whole; ends that overlap in part are cut
+    /// to the part they share.
+    #[test]
+    fn a_links_ends_are_the_parts_that_face_each_other() {
+        let floor = [mm(-5_169, 2_339), mm(-3_964, 2_339)];
+        let ground = [mm(4_761, 3_661), mm(5_169, 3_661)];
+        assert_eq!(facing(floor, ground), None);
+        let across = [mm(-5_339, 681), mm(-5_339, 2_169)];
+        let out = [mm(-6_661, 2_169), mm(-6_661, 681)];
+        assert_eq!(facing(across, out), Some([[0, 1_000_000], [0, 1_000_000]]));
+        let some = [mm(-1_000, 3_661), mm(500, 3_661)];
+        let [pf, pg] = facing([mm(-2_000, 2_339), mm(0, 2_339)], some).expect("a shared span");
+        assert_eq!(part(mm(-2_000, 2_339), mm(0, 2_339), pf[0]), mm(-1_000, 2_339));
+        assert_eq!(part(mm(-2_000, 2_339), mm(0, 2_339), pf[1]), mm(0, 2_339));
+        assert_eq!(part(some[0], some[1], pg[0]), mm(-1_000, 3_661));
+        assert_eq!(part(some[0], some[1], pg[1]), mm(0, 3_661));
+        // A miss within half a cut's cell is crossed straight, at the point between.
+        assert!(facing([mm(0, 0), mm(1_000, 0)], [mm(1_040, 1_000), mm(2_000, 1_000)]).is_some());
     }
 }
