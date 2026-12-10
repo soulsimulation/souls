@@ -55,6 +55,9 @@
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
 #                                  archive that failed after the row changed): `deploy archived` gives the launch guard's
 #                                  verdict, and the move names it `left as it is: its directory row is archived …`
+#                                  And so is one in a restart loop (#7717): its supervisor's restart record holds
+#                                  RELEASE_LOOP_EXITS (3) failed exits in the last RELEASE_LOOP_MIN (10) minutes, so a
+#                                  probe's answer depends on the moment; it is named `left as it is: restarting in a loop`
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -376,6 +379,17 @@ try { process.chdir(path.dirname(sock)); } catch { process.exit(1); }
 const once = () => { const s = net.connect(path.basename(sock)); s.once("connect", () => { s.destroy(); process.exit(0); });
   s.once("error", () => { if (Date.now() >= end) process.exit(1); setTimeout(once, 250); }); };
 once();'
+# #7717: a world that serves and then dies, again and again (0.167: one killed by its memory cap about every 105 s since
+# 6 Dec), answers a probe in one window and not in the next, so one run left it and the rerun deployed it. The
+# supervisor's restart record (`health/<world>.log`, one `<ms> exit <what>` per failure, a planned stop is `stop`) says
+# what one probe cannot: a world with RELEASE_LOOP_EXITS failed exits in the last RELEASE_LOOP_MIN minutes is left as it
+# is, like a world not serving. `looping` prints its count and window.
+LOOP_PROBE='const fs = require("fs"), [file, min, most] = process.argv.slice(1), since = Date.now() - Number(min) * 60000;
+let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch { process.exit(1); }
+const n = text.split("\n").filter((l) => { const [t, what] = l.split(" "); return what === "exit" && Number(t) >= since; }).length;
+if (n < Number(most)) process.exit(1);
+console.log(`${n} failed exits in the last ${min} min`);'
+looping() { node -e "$LOOP_PROBE" "$WORLDS_ROOT/health/$1.log" "${RELEASE_LOOP_MIN:-10}" "${RELEASE_LOOP_EXITS:-3}"; }
 serving() {
   [ "${RELEASE_PROBE_SERVING:-1}" != 0 ] || return 0
   node -e "$SERVING_PROBE" "$(served_socket "$1")" "${RELEASE_SERVING_S:-10}"
@@ -748,13 +762,16 @@ move() {
   LEFT=$rel/left
   rm -rf "$LEFT"
   mkdir -p "$LEFT"
-  local serving_now=""
+  local serving_now="" loop
   # the directory's store, for the archive rows below and deploy's pins
   directory_env
   RELEASE_DEPLOY=$rel/bin/deploy
   while IFS= read -r w; do
     if [ -f "$rel/moved/$w" ]; then serving_now+="$w"$'\n'
     elif archived_row "$w"; then echo "$ARCHIVED_ROW_LEFT" > "$LEFT/$w"; echo "move: $w $ARCHIVED_ROW_LEFT"
+    elif loop=$(looping "$w"); then
+      echo "left as it is: restarting in a loop ($loop), so a deploy could not prove the build" > "$LEFT/$w"
+      echo "move: $w $(cat "$LEFT/$w")"
     elif serving "$w"; then serving_now+="$w"$'\n'
     else echo "$NOT_SERVING" > "$LEFT/$w"; echo "move: $w $NOT_SERVING"; fi
   done <<< "$all"

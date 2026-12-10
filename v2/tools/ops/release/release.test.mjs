@@ -316,6 +316,29 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(mid.stdout, new RegExp(`move: ${during.worlds[1]} left as it is: its archive fence is set .*\\(set during the move\\)`));
   assert.doesNotMatch(read(`${during.env.LOG}.gateways`), new RegExp(during.worlds[1]));
 
+  // #7717: a world in a restart loop (it serves, then is killed, again and again: 0.167's held world) answers a probe in
+  // one window and not the next. Its supervisor's restart record holds 3 failed exits in the last 10 minutes: the move
+  // leaves it as it is, named, its gateway not upgraded, and goes on; news names it. The other world's record holds
+  // only old failures and planned stops: it is deployed as ever.
+  const loop = machine('looping');
+  const health = join(loop.env.WORLDS_ROOT, 'health'), now = Date.now();
+  mkdirSync(health, { recursive: true });
+  const lines = (...l) => l.map(([ago, what]) => `${now - ago * 1000} ${what}\n`).join('');
+  writeFileSync(join(health, `${loop.worlds[1]}.log`), lines([300, 'start'], [295, 'ready'], [230, 'exit oom-kill (killed KILL)'], [195, 'start'], [190, 'ready'],
+    [125, 'exit oom-kill (killed KILL)'], [90, 'start'], [85, 'ready'], [20, 'exit oom-kill (killed KILL)']));
+  writeFileSync(join(health, `${loop.worlds[0]}.log`), lines([7200, 'exit crashed'], [7000, 'exit crashed'], [6900, 'exit crashed'], [6800, 'start'], [6790, 'ready'], [60, 'stop'], [59, 'start'], [55, 'ready']));
+  const looped = run(['move', sha], loop.env);
+  assert.equal(looped.status, 0, looped.stdout + looped.stderr);
+  assert.deepEqual(loop.lines().filter((l) => l.startsWith('deploy')), [`deploy ${loop.worlds[0]}`]);
+  assert.match(looped.stdout, new RegExp(`move: ${loop.worlds[1]} left as it is: restarting in a loop \\(3 failed exits in the last 10 min\\)`));
+  assert.doesNotMatch(looped.stdout, new RegExp(`move: ${loop.worlds[0]} left as it is`));
+  assert.doesNotMatch(read(`${loop.env.LOG}.gateways`), new RegExp(loop.worlds[1]));
+  assert.match(read(`${loop.env.LOG}.gateways`), new RegExp(loop.worlds[0]));
+  assert.match(looped.stdout, /is live on 1 worlds/);
+  const loopNews = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], loop.env);
+  assert.equal(loopNews.status, 0, loopNews.stdout + loopNews.stderr);
+  assert.match(loopNews.stdout, new RegExp(`news: ${loop.worlds[1]} left as it is: restarting in a loop`));
+
   // #7677: a world whose directory row is archiving or archived with no fence (an archive that failed after the row
   // changed, 0.166) still serves, but the launch guard refuses every restart: the move leaves it as it is, its gateway
   // not upgraded, the other worlds move, and news announces the release without it, naming it.
