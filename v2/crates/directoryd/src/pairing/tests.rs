@@ -3963,7 +3963,10 @@ fn t7561_a_pairing_carries_a_look_and_a_refused_look_never_fails_it() {
     let look_of = |g: &str| mine.iter().find(|m| m.soul == g).unwrap().look.clone();
     assert_eq!(look_of(&fern).as_deref(), Some(params));
     assert!(look_of(&moss).is_some());
-    assert!(mine.iter().filter(|m| m.look.is_none()).count() >= 3, "the refused looks are not kept");
+    assert!(
+        mine.iter().filter(|m| m.look.is_none()).count() >= 3,
+        "the refused looks are not kept"
+    );
     // a retired Soul's look leaves the file
     p.retire("acct_owner", &moss, now()).expect("retired");
     assert!(

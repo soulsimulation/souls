@@ -78,7 +78,11 @@ fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
 /// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs, its look (#7561) as the
 /// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept).
 fn listed(m: &Mine) -> Value {
-    let look = m.look.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(Value::is_object);
+    let look = m
+        .look
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .filter(Value::is_object);
     json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
            "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
            "look": look, "retire_asked": m.retire_asked})
