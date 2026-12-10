@@ -855,6 +855,7 @@ fn a_thing_a_hidden_body_holds_is_kept_to_the_bodys_readers() {
     drain(&mut hub);
     about_cup(&mut w, &mut hub);
     assert_eq!(entries(&mut hub, sc), 1, "hidden, its actor is sent it");
+    assert_eq!(entries(&mut hub, sa), 1, "and the hidden body's own Soul");
     assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
     // The world's entry about the hidden body and its cup goes to the body's own Soul, and to no one else.
     let set = |node: Id, field: u64| ChangeRec {

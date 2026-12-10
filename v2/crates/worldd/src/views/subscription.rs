@@ -973,6 +973,9 @@ impl Hub {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);
+            // The hidden bodies an entry is about (#7471): it is each one's entry too, so the body's own Soul is sent
+            // one about what it holds wherever its actor stands.
+            let mut hidden_bodies = Vec::new();
             if let Some(about) = self.inside.apply_about(e) {
                 // A thing hidden in a closed container (#3915): its entry goes to its actor alone, and a body hidden in
                 // one goes to its own Soul too (#7375), as its sync copy keeps it ([`crate::closed`]).
@@ -988,6 +991,9 @@ impl Hub {
                     {
                         actor.extend(owners.values().copied());
                     }
+                    if self.places.is_body(node) {
+                        hidden_bodies.push(node);
+                    }
                 }
                 let kept = match &readers {
                     None => actor,
@@ -997,7 +1003,12 @@ impl Hub {
             }
             // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
             // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two, in log order.
-            let bodies = self.bodies_of(e);
+            let mut bodies = self.bodies_of(e);
+            for b in hidden_bodies {
+                if !bodies.iter().any(|(x, _)| *x == b) {
+                    bodies.push((b, true));
+                }
+            }
             if !bodies.is_empty() {
                 let bytes = bytes_of(map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
                 for (body, keep) in bodies {

@@ -3977,13 +3977,40 @@ fn i7471_what_a_hidden_thing_holds_stays_out_of_the_public_stream() {
         p2.is_none_or(|b| !i3948_names(&entries(&b), held)),
         "what a hidden thing holds is kept out with it"
     );
+    // A take-out whose arrive is refused: back in the crate, so what it holds stays out.
+    let x3 = Id::new(Scope([0x75; 16]), 3).unwrap();
+    let mut out_and_back = i3948_move(&h, 7, holder, h.zone, x3);
+    out_and_back.truncate(1);
+    let mut back = w3e_effect(
+        8,
+        crate_,
+        Audience::Everyone,
+        Body::Transfer(replica::effects::TransferRec::Return {
+            transfer: x3,
+            reason: replica::encode::Name::new("souls:refused").unwrap(),
+        }),
+    );
+    back.envelope.actor = Actor::World;
+    out_and_back.push(back);
+    let n = out.player.next();
+    part(&mut out, 3, n, out_and_back);
+    assert!(
+        !i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held),
+        "back in the crate"
+    );
+    let n = out.player.next();
+    let p3 = part(&mut out, 4, n, vec![i3948_set(9, held, 4)]);
+    assert!(
+        p3.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "a refused take-out stays private"
+    );
     // Out again, with what it holds: public from then on.
     let x2 = Id::new(Scope([0x75; 16]), 2).unwrap();
     let n = out.player.next();
-    part(&mut out, 3, n, i3948_move(&h, 7, holder, h.zone, x2)).unwrap();
+    part(&mut out, 5, n, i3948_move(&h, 10, holder, h.zone, x2)).unwrap();
     assert!(i3948_holds(&out.player, holder) && i3948_holds(&out.player, held));
     let n = out.player.next();
-    let p4 = part(&mut out, 4, n, vec![i3948_set(9, held, 3)]).unwrap();
+    let p4 = part(&mut out, 6, n, vec![i3948_set(12, held, 3)]).unwrap();
     assert!(i3948_names(&entries(&p4), held), "out again, published");
 }
 
