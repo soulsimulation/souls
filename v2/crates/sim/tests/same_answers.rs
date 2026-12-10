@@ -36,7 +36,10 @@ use std::fmt::Write;
 /// to stand or hop changed. Before: ac8927c2...
 /// Re-pinned by #6717: the start's and the goal's legs are weighed by the line inside their piece, not straight
 /// (alone on ac8927c2: 6 routes differ, each over the same number of patches and links). Before: b4ecf5d9...
-const BEFORE: &str = "3018d403b1fe63fe99705044a0b2f65f924bb5189581894f8d0d911b78d24908";
+/// Re-pinned by #7512: a doorway's ends are cut to the span they share, and two ends' middles round 1 mm apart. Of
+/// 1,237 answers, 9 routes differ in one waypoint at a doorway (1 mm) and their length (1 mm), and 2 walks are 1 mm
+/// shorter; no spot, passage, place to stand or hop changed. Before: 3018d403...
+const BEFORE: &str = "d3b3701eb7c2b459f174310db0ad7f36b12b017b2b5b1529dca11ecd5cdc8843";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {
