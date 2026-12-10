@@ -150,7 +150,7 @@ test('move: the directory and the origin go on the release once, after the world
   for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar', 'mcp\\.tar', 'proxy\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
   // #6558: the front door's files, as frontdoor-install.sh needs them beside it
   const proxyTar = spawnSync('tar', ['-tf', join(out, 'artifacts/proxy.tar')], { encoding: 'utf8' }).stdout.split('\n').map((f) => f.replace(/^\.\//, '')).filter((f) => f && f !== '.');
-  assert.deepEqual(proxyTar.sort(), ['front-paths.json', 'frontdoor-install.sh', 'moved-install.sh', 'soul-game-moved.caddy']);
+  assert.deepEqual(proxyTar.sort(), ['front-paths.json', 'frontdoor-install.sh', 'moved-install.sh', 'soul-game-moved.caddy', 'souls-game.caddy']);
   const unitsDir = join(here, '../units');
   const read = (f) => readFileSync(f, 'utf8');
 
@@ -972,7 +972,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   const t = join(dir, 'front-door'), data = join(t, 'data'), caddy = join(t, 'caddy'), lib = join(t, 'lib'), tarDir = join(t, 'proxy');
   const proxy = join(here, '../proxy');
   for (const d of [join(caddy, 'sites'), join(data, 'routes'), lib, tarDir]) mkdirSync(d, { recursive: true });
-  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) writeFileSync(join(tarDir, f), readFileSync(join(proxy, f)));
+  for (const f of ['soul-game-moved.caddy', 'moved-install.sh', 'frontdoor-install.sh', 'front-paths.json', 'souls-game.caddy']) writeFileSync(join(tarDir, f), readFileSync(join(proxy, f)));
   const tar = join(t, 'proxy.tar');
   assert.equal(spawnSync('tar', ['-C', tarDir, '-cf', tar, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
   const bytes = readFileSync(tar), h = `1220${createHash('sha256').update(bytes).digest('hex')}`;
@@ -986,6 +986,9 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   const live = 'https://soul.game {\n  handle_path /s/* {\n    header X-Souls-System v2\n    reverse_proxy localhost:7320\n  }\n  handle {\n    reverse_proxy 127.0.0.1:4987 {\n      trusted_proxies 10.9.8.0/24 192.0.2.0/24\n    }\n  }\n}\n';
   const livePath = join(caddy, 'sites/soul-game.caddy'), routes = join(data, 'routes/worlds.json');
   writeFileSync(livePath, live);
+  // #4972: the older name's site, already the release's (its own lines are below)
+  const oldPath = join(caddy, 'sites/souls-game.caddy');
+  writeFileSync(oldPath, readFileSync(join(proxy, 'souls-game.caddy')));
   const table = (worlds) => writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds }));
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true } });
   // #7336: the install's own checks, which the plan runs read only, on stand-ins: a connector that answers its card (curl)
@@ -1047,6 +1050,20 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   // the release's file live: the same; a world added to the table since: only its line differs
   writeFileSync(livePath, readFileSync(rendered));
   assert.equal(run(['front-door', 'plan', sha], env).stdout, 'front-door: same\n');
+  // #4972: the older name's site missing, then not the release's: a difference with the one root command; a site for
+  // the name in another file Caddy imports is the line the install would refuse with, naming that file
+  rmSync(oldPath);
+  assert.equal(run(['front-door', 'plan', sha], env).stdout, `front-door: differs: sites/souls-game.caddy is not installed\n${command}\n`);
+  writeFileSync(oldPath, '# a hand-made site\nhttps://souls.game {\n  redir https://soul.game{uri} 308\n}\n');
+  assert.equal(run(['front-door', 'plan', sha], env).stdout, `front-door: differs: sites/souls-game.caddy is not this release's\n${command}\n`);
+  rmSync(oldPath);
+  writeFileSync(join(caddy, 'sites/hand.caddy'), 'souls.game, www.souls.game {\n  reverse_proxy 127.0.0.1:4987\n}\n');
+  const taken = run(['front-door', 'plan', sha], env);
+  assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  assert.match(taken.stdout, /^front-door: differs: sites\/souls-game\.caddy is not installed\nwarn: release\.front-door: the install would refuse: frontdoor-install: FAILED: souls\.game already has a site in sites\/hand\.caddy .*nothing changed for it; soul\.game: .*\nfront-door: to install it/);
+  printsNoLine(taken.stdout);
+  rmSync(join(caddy, 'sites/hand.caddy'));
+  writeFileSync(oldPath, readFileSync(join(proxy, 'souls-game.caddy')));
   table({ eden: { gateway: 'http://127.0.0.1:7431', canonical: true }, hamlet: { gateway: 'http://127.0.0.1:7432' } });
   const added = run(['front-door', 'plan', sha], env);
   assert.match(added.stdout, /^front-door: differs: the live file lacks no path family; 1 world line differs\nfront-door: to install it/);
