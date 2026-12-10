@@ -7802,7 +7802,7 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
     // The world runs only when the test runs it on, a step at a time: the bound is world time.
     let step = Duration::from_millis(50);
     let mut ran = Duration::ZERO;
-    while !raise_began(&words(crew)).is_some_and(|at| world_now() >= at + 4_000_000) {
+    while raise_began(&words(crew)).is_none_or(|at| world_now() < at + 4_000_000) {
         assert!(
             ran < Duration::from_secs(60),
             "A's raise never began: {:?}",
