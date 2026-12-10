@@ -107,6 +107,39 @@ fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
 }
 
+/// The refusal of a timed field the world cannot read ([`timed_checked`]).
+pub const TIMED_MALFORMED: &str = "kind.timed-malformed";
+
+/// Each `"type": "timed"` field of a record's `state` is one the world reads (#7636): a whole `n`, a `default` of three
+/// whole numbers (`value`, `per_s`, `set_us`), and a whole `min` and `max` when given. Any other is refused
+/// [`TIMED_MALFORMED`] naming the field, never left out when a thing of the kind is made.
+fn timed_checked(entry: &Json) -> Result<(), Why> {
+    let whole = |v: Option<&Json>| matches!(v, Some(Json::Int(n)) if i64::try_from(*n).is_ok());
+    for (name, f) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        if f.get("type").and_then(Json::str) != Some("timed") {
+            continue;
+        }
+        let bad = |why: &str| Err((TIMED_MALFORMED, format!("state.{name}: {why}")));
+        if !matches!(f.get("n"), Some(Json::Int(n)) if u64::try_from(*n).is_ok()) {
+            return bad("n is not a whole number");
+        }
+        let Some(d) = f.get("default") else {
+            return bad("no default");
+        };
+        for part in ["value", "per_s", "set_us"] {
+            if !whole(d.get(part)) {
+                return bad(&format!("default.{part} is not a whole number"));
+            }
+        }
+        for bound in ["min", "max"] {
+            if f.get(bound).is_some() && !whole(f.get(bound)) {
+                return bad(&format!("{bound} is not a whole number"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The sections an activity is written with, checked by the format's rules (`tools/entry/format.mjs`: `from`, `roles`
 /// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
 /// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
@@ -579,6 +612,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         own_solids(v)?;
     }
     activity_checked(&entry)?;
+    timed_checked(&entry)?;
     let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
         return Err((
