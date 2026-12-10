@@ -2016,7 +2016,8 @@ impl Controller {
                     .iter()
                     .any(|&(o, d)| {
                         o != *id
-                            && d < mine.room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
+                            && d < mine
+                                .room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
                                 * 1000
                     })
             };
