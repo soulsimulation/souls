@@ -368,6 +368,136 @@ fn a_fenced_writer_cannot_replace_the_pointer_after_a_takeover() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// #7696: the pointer in the store, read.
+fn pointer_in(store: &Memory) -> Option<Pointer> {
+    store
+        .get(&pointer_key(&LINEAGE, zone()))
+        .expect("reads")
+        .map(|o| Pointer::read(&o.bytes).expect("a pointer"))
+}
+
+/// #7696: A ships records 0 to 19 (19 holds an act that cannot be undone, so the directory's mark reaches it), with a
+/// checkpoint at 15 when `checkpoint`; A keeps running.
+fn a_until_19<'a>(
+    store: &'a Memory,
+    clock: &Fake,
+    dir_a: &Path,
+    checkpoint: bool,
+) -> Shipper<&'a Memory, Fake> {
+    let mut a = shipper(store, clock.clone()).checkpoints(dir_a, 0);
+    for n in 0..20u64 {
+        a.push(item(n, n == 19)).expect("pushes");
+        if checkpoint && n == 14 {
+            std::fs::write(dir_a.join(format!("ckpt-{:020}", 15)), b"checkpoint 15")
+                .expect("writes");
+        }
+        if n % 10 == 9 {
+            clock.advance(LOSS_BAR_US);
+            a.poll().expect("polls");
+        }
+    }
+    a
+}
+
+/// #7696: the fenced A lands record 20 and ships a checkpoint at 21, past C's `from`; its other writes may be refused.
+fn a_puts_past_the_fence(a: &mut Shipper<&Memory, Fake>, clock: &Fake, dir_a: &Path) {
+    a.push(item(20, false)).expect("pushes");
+    std::fs::write(dir_a.join(format!("ckpt-{:020}", 21)), b"checkpoint 21").expect("writes");
+    clock.advance(LOSS_BAR_US);
+    let _ = a.poll();
+}
+
+/// #7696: C ships records 20 to 29 and a checkpoint at 25.
+fn c_ships(c: &mut Shipper<&Memory, Fake>, clock: &Fake, dir_c: &Path) -> R<()> {
+    for n in 20..30u64 {
+        c.push(item(n, false)).expect("pushes");
+    }
+    std::fs::write(dir_c.join(format!("ckpt-{:020}", 25)), b"checkpoint 25").expect("writes");
+    clock.advance(LOSS_BAR_US);
+    c.poll()
+}
+
+/// #7696: a takeover that opened with no pointer, then a fenced writer that creates one past its `from`: a rebuild
+/// skips that pointer, and the takeover's own first checkpoint replaces it.
+#[test]
+fn a_pointer_a_fenced_writer_creates_after_a_takeover_is_skipped_and_replaced() {
+    let root = std::env::temp_dir().join(format!("o3-fence-none-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_c) = (root.join("a"), root.join("c"));
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    std::fs::create_dir_all(&dir_c).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = a_until_19(&store, &clock, &dir_a, false);
+    assert_eq!(pointer_in(&store), None, "no pointer yet");
+    let mut d = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim = d.claim(&LINEAGE, zone()).expect("claims");
+    let (epoch, from) = (claim.takeover.epoch, claim.takeover.from);
+    assert_eq!(from, 20, "C continues after the mark");
+    let mut c = Shipper::open(d, claim, LINEAGE, zone(), b"header", from, clock.clone())
+        .expect("opens")
+        .checkpoints(&dir_c, 0);
+    // A, fenced but running, creates the pointer: its checkpoint holds record 20, C's.
+    a_puts_past_the_fence(&mut a, &clock, &dir_a);
+    let fenced = pointer_in(&store).expect("A's pointer");
+    assert!(fenced.epoch < epoch && fenced.record == 21, "{fenced:?}");
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(
+        f.checkpoint, None,
+        "the fenced pointer is skipped: {:?}",
+        f.log
+    );
+    assert_eq!(
+        f.pieces.first().map(|p| p.first),
+        Some(0),
+        "read from record 0"
+    );
+    // C's first checkpoint replaces it.
+    c_ships(&mut c, &clock, &dir_c).expect("C's checkpoint ships");
+    let p = pointer_in(&store).expect("C's pointer");
+    assert_eq!((p.epoch, p.record), (epoch, 25));
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.checkpoint.map(|c| c.0), Some(25));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #7696: a fenced writer that puts its pointer after the takeover's claim and before its shipper opens: the takeover
+/// does not adopt it, a rebuild skips it, and the takeover's first checkpoint replaces it.
+#[test]
+fn a_pointer_a_fenced_writer_puts_before_a_takeover_opens_is_not_adopted() {
+    let root = std::env::temp_dir().join(format!("o3-fence-first-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_c) = (root.join("a"), root.join("c"));
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    std::fs::create_dir_all(&dir_c).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = a_until_19(&store, &clock, &dir_a, true);
+    assert_eq!(pointer_in(&store).map(|p| p.record), Some(15));
+    let mut d = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim = d.claim(&LINEAGE, zone()).expect("claims");
+    let (epoch, from) = (claim.takeover.epoch, claim.takeover.from);
+    assert_eq!(from, 20, "C continues after the mark");
+    // A puts first: its pointer moves to 21, past C's `from`.
+    a_puts_past_the_fence(&mut a, &clock, &dir_a);
+    let fenced = pointer_in(&store).expect("A's pointer");
+    assert!(fenced.epoch < epoch && fenced.record == 21, "{fenced:?}");
+    let mut c = Shipper::open(d, claim, LINEAGE, zone(), b"header", from, clock.clone())
+        .expect("opens")
+        .checkpoints(&dir_c, 0);
+    assert_eq!(pointer_in(&store), Some(fenced), "C does not adopt it");
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(
+        f.checkpoint, None,
+        "the fenced pointer is skipped: {:?}",
+        f.log
+    );
+    c_ships(&mut c, &clock, &dir_c).expect("C's checkpoint ships");
+    let p = pointer_in(&store).expect("C's pointer");
+    assert_eq!((p.epoch, p.record), (epoch, 25));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A piece is read back only when its checksum holds.
 #[test]
 fn a_piece_checks_its_bytes() {
