@@ -74,7 +74,8 @@ export async function cmdDirect(a, hooks = null, { log = (...x) => console.error
   const provision = await pick('provision', '../../arena/provision.mjs');
   const seatMod = await pick('seat', '../../arena/seat.mjs');
   const owner = await pick('owner', '../../arena/owner.mjs');
-  const truthMod = await pick('truth', '../../observer/world-truth.mjs');
+  // the evidence packs' samples come from the engine's own truth (the new engine's swarmTruth; none when it gives none)
+  const truthMod = mods.truth ?? null;
   const evidence = await pick('evidence', '../../observer/evidence.mjs');
   // The observer browser is optional, as in playtest.mjs loadModules: an import failure (#633) plays without cameras.
   const browserMod = await pick('browser', '../../observer/browser.mjs').catch((e) => { log(`observer browser unavailable: ${String(e.message).split('\n')[0]}`); return null; });

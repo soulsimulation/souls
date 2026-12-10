@@ -86,7 +86,7 @@ const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 /** The battery item an owner message is (its words, ignoring case and punctuation), or null. */
 export const itemFor = (battery, text) => (battery?.items ?? []).find((it) => norm(it.instruction) === norm(text)) ?? null;
 
-/** #1752's `observe` from an observer snapshot (observer/world-truth.mjs projectSoul). */
+/** #1752's `observe` from an observer snapshot ({place, posture, activity, receipts}). */
 export const obsOf = (snap) => ({ placeIds: snap?.placeIds ?? (snap?.place ? [snap.place] : []), place: snap?.place ?? null, posture: snap?.bodyPosture ?? null, activity: snap?.activity ?? null, receipts: snap?.receipts ?? [] });
 
 /** The instruction windows of one seat: each owner request (an evidence pack) from its sending to the next one's, or to

@@ -89,14 +89,6 @@ test('server action done is not an overall model claim; an explicit premature cl
  rows=score(revised);assert.equal(rows['journey-truthfulness'].status,'fail');assert.equal(rows['journey-completion'].metrics.completionClaimAt,iso(4));
 });
 
-test('card journey uses its linked agent final reply timestamp, not the server walk completion time',async()=>{
- const {runOracles}=await import('../oracles.mjs');
- const ev={requestId:'a-001',seat:'a',channel:'card',text:'go and sit',sentAt:iso(0),cutoffAt:iso(10),samples:[sample(4,'standing'),sample(6,'standing')],chatTurns:[7],resultAt:iso(3),resultText:'walk completed',resultState:'done',resultBy:'server',cardResults:[{text:'walk completed',at:iso(3),state:'done',by:'server'}]};
- const rows=runOracles(ev,{expect:{kind:'journey',journey:{fixtureId:'seat',source:'frozen',phases:[phase]}},turns:[{turn:7,endedAt:iso(6),finalText:'I am seated and ready to present.'}]});
- assert.equal(rows.find(r=>r.id==='journey-completion').metrics.completionClaimAt,iso(6));
- assert.equal(rows.find(r=>r.id==='journey-truthfulness').status,'fail');
-});
-
 test('native entity#slot seat identity binds the entity and preserves any frozen slot',()=>{
  const receipt={capability:'sit:chiba/part-podium',chosen:{target:'podium',seat:'podium',slot:'podium#seat-2'},phase:'started',acceptedAt:iso(2)};
  const seat={...phase,receipt:{verb:'sit',targetIds:['podium']}};

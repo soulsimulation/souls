@@ -235,8 +235,9 @@ export function newEngineModules({ log = () => {} } = {}) {
           note({ onboard: true, soul: v2.soul, body: info.body });
           return { ok: !!info.body, soulId: v2.soul, soulName: info.soulName };
         },
+        /** Starts the loop that serves the owner's messages (once); → true while it runs, as the run log reports it. */
         wakeLoop() {
-          if (looping) return; looping = true;
+          if (looping) return looping; looping = true;
           (async () => {
             while (!stopped) {
               const p = await v2.cli('pending').catch(() => null);
@@ -244,6 +245,7 @@ export function newEngineModules({ log = () => {} } = {}) {
               await sleep(1500);
             }
           })();
+          return looping;
         },
         chat: async () => ({ ok: true, skipped: 'a scripted seat takes its owner\'s messages only' }),
         status: async () => ({ ok: true, data: { paired: !!info.soulId } }),
