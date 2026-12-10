@@ -217,6 +217,8 @@ pub struct Route {
     slide: Option<([i64; 2], u32)>,
     /// The guard cut its last step to under half.
     short: bool,
+    /// Held near its goal inside the room of a body at rest, it steps back out before it ends short (#7557).
+    backing: bool,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
@@ -267,6 +269,7 @@ impl Route {
             seen: Vec::new(),
             slide: None,
             short: false,
+            backing: false,
             landed: None,
             crowd: 0,
             arrive: AT_GOAL,
@@ -1018,22 +1021,12 @@ impl Skill for Route {
                     && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED))
         };
         let squeeze = self.room + SLACK;
-        // #7557: near its goal, where a held walk ends as near as the crowd allows and rests, a body that waits for
-        // nothing keeps the distance the two keep apart at rest (the world's, [`Host::apart`]), not two personal rooms:
-        // the walk is held, and ends, outside that body's room, never inside it; two that come to it at once, each.
-        let ends_here = goal.is_some() && gap <= self.short_within.max(BESIDE);
-        let apart = |n: &Near| {
-            (ends_here && mark_of(host, n.id).is_none())
-                .then(|| host.apart(n.id))
-                .flatten()
-                .map_or(room, |a| room.max(a + SLACK))
-        };
         let step = guard_by(
             [p.x, p.z],
             want,
             self.tick,
             &near,
-            |n| if squeezed(n) { squeeze } else { apart(n) },
+            |n| if squeezed(n) { squeeze } else { room },
             self.slide.map(|(t, _)| t),
         );
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
@@ -1074,15 +1067,18 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= self.short_within.max(BESIDE) && len(step) * 4 < len(want) {
-            let stride = self.speed * self.tick / 1_000_000;
+        if last
+            && !in_mouth
+            && gap <= self.short_within.max(BESIDE)
+            && (self.backing || len(step) * 4 < len(want))
+        {
+            let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
-            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9). Held by one
-            // the guard keeps it apart from (#7557), as by one it keeps two rooms from.
+            // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
             let held = near.iter().any(|n| {
                 n.velocity.x == 0
                     && n.velocity.z == 0
-                    && dist(n) <= apart(n) + stride
+                    && dist(n) <= reach
                     && to_goal(n.position) < gap
                     && mark_of(host, n.id).is_none()
                     && !(self.spot && host.field(n.id, F_SETTLED).is_some())
@@ -1110,14 +1106,74 @@ impl Skill for Route {
             } else {
                 self.arrive < AT_GOAL && gap <= AT_GOAL
             };
-            let held = held
+            let held = self.backing
+                || held
                 || (nearer && {
                     if !counted {
                         self.crowd += 1;
                     }
                     self.crowd >= HOLD
                 });
+            // #7557: held inside the room of a body at rest that waits for nothing (nearer than the two keep apart at
+            // rest, the world's distance for their sizes, [`Host::apart`]), it first steps back out of it: straight
+            // away from the nearest such body, else square to it either way, a step the guard lets it take that brings
+            // it nearer to no body it already stands too near. Out of every such room, or with no such step, it ends
+            // as near as the crowd allows. The guard keeps a walker only two personal rooms off a body, nearer than
+            // that distance, so a walk held short there would rest inside the other's room.
             if held {
+                let too_near = |n: &Near| {
+                    n.velocity.x == 0
+                        && n.velocity.z == 0
+                        && mark_of(host, n.id).is_none()
+                        && host.apart(n.id).is_some_and(|a| dist(n) < a)
+                };
+                let inside = near
+                    .iter()
+                    .filter(|n| too_near(n))
+                    .min_by_key(|n| (dist(n), n.id))
+                    .map(|n| (n.id, n.position));
+                let back = inside.and_then(|(id, q)| {
+                    let o = [p.x - q.x, p.z - q.z];
+                    let o = if o == [0, 0] {
+                        if body < id { [1, 0] } else { [-1, 0] }
+                    } else {
+                        o
+                    };
+                    let l = len(o).max(1);
+                    let half = self.speed / 2;
+                    [[o[0], o[1]], [-o[1], o[0]], [o[1], -o[0]]]
+                        .iter()
+                        .map(|w| {
+                            guard(
+                                [p.x, p.z],
+                                [w[0] * half / l, w[1] * half / l],
+                                self.tick,
+                                &near,
+                                room,
+                                None,
+                            )
+                        })
+                        .find(|s| {
+                            let q = [
+                                p.x + s[0] * self.tick / 1_000_000,
+                                p.z + s[1] * self.tick / 1_000_000,
+                            ];
+                            *s != [0, 0]
+                                && !near.iter().any(|m| {
+                                    let (was, will) = (
+                                        len([m.position.x - p.x, m.position.z - p.z]),
+                                        len([m.position.x - q[0], m.position.z - q[1]]),
+                                    );
+                                    will < was && host.apart(m.id).is_some_and(|a| will < a)
+                                })
+                        })
+                });
+                if let Some(step) = back {
+                    self.backing = true;
+                    walk(host, step);
+                    return Progress::Going;
+                }
+                self.backing = false;
                 // It says so on its body: the world names it in the walk's `done` (A2-4).
                 let _ = host.emit(
                     vec![Change::Set {
