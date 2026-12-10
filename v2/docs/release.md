@@ -95,6 +95,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
+   #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only
+   fail. The move names it, checks the fence again just before each world's deploy, does not upgrade its gateway or ask
+   it here, and `news` does not wait for it.
    **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or

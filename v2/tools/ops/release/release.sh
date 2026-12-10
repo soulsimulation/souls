@@ -330,8 +330,12 @@ every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /d
 # gateway is not upgraded, and it is not a world the release must move or announce.
 archiving() { [ -e "$ETC/placement-data/archived/$1" ]; }
 stopped() { archiving "$1" || [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
-# Why `stopped` holds, in words.
-why_stopped() { if archiving "$1"; then echo "its archive fence is set (archived, or being archived)"; else echo "worldd@$1 is disabled"; fi; }
+# What the move does with a world `stopped` holds for, in words: a fenced world may still run (the fence is set before its
+# units stop), so it is left as it is, never said to be stopped.
+why_stopped() {
+  if archiving "$1"; then echo "left as it is: its archive fence is set (archived, or being archived), so it would not start again"
+  else echo "stays stopped: worldd@$1 is disabled"; fi
+}
 worlds() {
   local w
   for w in $(every_world); do stopped "$w" || echo "$w"; done
@@ -517,7 +521,7 @@ console.log(`changed: ${changed.join(" ")}`);'
 # unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
 # (worldd disabled): their gateways are not asked, as the move leaves them stopped.
 MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const etc = process.argv[1], off = new Set(process.argv.slice(2)), GRANT = `soul-${"f".repeat(32)}-0`;
+const etc = process.argv[1], off = new Map(process.argv.slice(2).flatMap((w, i, a) => (i % 2 ? [] : [[w, a[i + 1]]]))), GRANT = `soul-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
 const cborText = (s) => { const b = Buffer.from(s); const h = b.length < 24 ? [0x60 + b.length] : b.length < 256 ? [0x78, b.length] : [0x79, b.length >> 8, b.length & 255]; return Buffer.concat([Buffer.from(h), b]); };
@@ -547,7 +551,7 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   if (!files.length) console.log("mailbox: no gateway here to check");
   for (const f of files) {
     const world = f.slice(8, -4), v = fs.readFileSync(path.join(etc, f), "utf8").match(/^\s*(?:export\s+)?GATEWAYD_ARGS=(.*)$/m)?.[1] ?? "";
-    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, stopped on purpose (worldd@${world} is disabled)`); continue; }
+    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, ${off.get(world)}`); continue; }
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
     if (!got.startsWith("accepted")) bad++;
@@ -573,7 +577,8 @@ mailbox() {
         [ -e "$f" ] || continue
         w=${f##*/gateway-}
         w=${w%.env}
-        ! stopped "$w" || off+=("$w")
+        if archiving "$w"; then off+=("$w" "its archive fence is set (archived, or being archived)")
+        elif stopped "$w"; then off+=("$w" "stopped on purpose (worldd@$w is disabled)"); fi
       done
       node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
       ;;
@@ -696,7 +701,7 @@ move() {
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
   all=$(worlds)
-  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: $(why_stopped "$w")"; done
+  for w in $(every_world); do ! stopped "$w" || echo "move: $w $(why_stopped "$w")"; done
   [ -n "$all" ] || refuse "release.no-worlds: nothing under $WORLDS_ROOT/worlds"
   # @eden: Eden's world (the cut-over's, $ETC/cutover.env), the canary of a release that reseeded it (0.133 R13)
   if [ "$canary" = @eden ]; then
@@ -714,6 +719,11 @@ move() {
   for w in "${order[@]}"; do
     if [ -f "$rel/moved/$w" ]; then
       echo "move: $w already moved by this release"
+      continue
+    fi
+    # an archive asked for while the move ran fences the world: its deploy could only fail, so it is left (#7498)
+    if archiving "$w"; then
+      echo "move: $w $(why_stopped "$w") (set during the move)"
       continue
     fi
     # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
@@ -763,7 +773,10 @@ move() {
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
     install -m 755 "$rel/bin/assets-check" "$LIB/.assets-check.new" && mv "$LIB/.assets-check.new" "$LIB/assets-check"
-    "$rel/bin/gateway-upgrade" "$WORLDS_ROOT/builds/$gw/gatewayd" "${order[@]}" --lib "$LIB" || refuse "release.gateway-failed"
+    # a world fenced during the move keeps its gateway: the fence refuses its start too (#7498)
+    local up=()
+    for w in "${order[@]}"; do archiving "$w" || up+=("$w"); done
+    "$rel/bin/gateway-upgrade" "$WORLDS_ROOT/builds/$gw/gatewayd" ${up[@]+"${up[@]}"} --lib "$LIB" || refuse "release.gateway-failed"
     touch "$rel/moved/gateway"
   fi
   if [ -f "$rel/moved/page" ]; then
