@@ -904,10 +904,15 @@ impl Bodies {
     /// `body-change-in-use` while the body is busy, as a wear is ([`Bodies::wear_basis`]); the same height is not.
     pub(crate) fn check_height(&self, body: Id, build: Build) -> R<()> {
         self.runner.controller.check_height(body, build)?;
-        if self.runner.controller.build(body) != Some(build) {
+        if self.height_changes(body, build) {
             self.wear_basis(body)?;
         }
         Ok(())
+    }
+
+    /// Whether `build` is not `body`'s admitted build: a look's write that changes its height.
+    pub(crate) fn height_changes(&self, body: Id, build: Build) -> bool {
+        self.runner.controller.build(body) != Some(build)
     }
 
     /// Admits `build`, checked by [`Bodies::check_height`]: the controller's and the seats' standing reach follow it.

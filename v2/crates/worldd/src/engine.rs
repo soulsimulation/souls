@@ -7470,6 +7470,15 @@ impl Engine {
         }
     }
 
+    /// Whether `body` takes part in a live activity now (#7427): a member of one, or a holder in the holds one keeps on
+    /// its node ([`holds_on`]), between moves too. A change to its build waits until it has left.
+    pub fn takes_part(&self, live: &Tree, body: Id) -> bool {
+        self.activities.memberships().any(|(_, _, m)| m.iter().any(|m| m.body == body))
+            || self.activities.ids().into_iter().any(|a| {
+                holds_on(live, a).is_some_and(|h| h.holds.iter().any(|h| h.body == body))
+            })
+    }
+
     /// Whether `body` is a member of `activity` now.
     fn member(&self, activity: Id, body: Id) -> bool {
         self.activities
