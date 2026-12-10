@@ -338,14 +338,13 @@ impl Walk {
                 .body(self.body)
                 .map(|m| (m.pose.frame.node, m.pose.position));
             // #7352: each stretch of its way is walked at the crowd's measured pace there.
-            let doors = &b.town.doors;
+            let buildings = &b.town.buildings;
             let across = |link: Id, from: Id| {
-                doors.link(link).map(|l| {
-                    if l.nodes[0] == from {
-                        l.nodes[1]
-                    } else {
-                        l.nodes[0]
-                    }
+                let l = buildings.iter().find_map(|x| x.link(link))?;
+                Some(if l.nodes[0] == from {
+                    l.nodes[1]
+                } else {
+                    l.nodes[0]
                 })
             };
             let added = match (from, b.runner.route_legs(self.body, self.order)) {
