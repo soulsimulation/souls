@@ -53,6 +53,7 @@ export function renderReport(run, { metrics, prevMetrics = null, prevName = null
   const cost = metrics.cost.tokensTotal;
   L.push(`# Playtest report — ${s.name ?? 'session'} (${basename(run.runDir)})`, '');
   L.push('## 1. Identity', '', '| | |', '|---|---|',
+    `| Engine | ${run.world.engine ?? 'not recorded'} |`,
     `| World | ${run.world.kind ?? s.world?.kind} \`${run.world.slug ?? s.world?.slug}\` at ${run.world.base ?? '?'}; genesis \`${s.world?.genesis ?? '—'}\` |`,
     `| Build | \`${run.world.build ?? '?'}\` · skill ${run.world.skill?.version ?? '?'} \`${(run.world.skill?.sha256 ?? '').slice(0, 12)}\` · CLI ${Object.entries(run.world.cli ?? {}).map(([k, v]) => `${k} \`${String(v).slice(0, 12)}\``).join(', ') || '?'} |`,
     `| Seats | ${(s.seats ?? []).map((x) => `${x.id}: ${x.adapter} ${x.model}${x.effort ? `/${x.effort}` : ''}, persona ${x.persona} (${x.personaModel ?? 'opus'})`).join('; ')}${s.god ? `; god: ${s.god.adapter} ${s.god.model}, persona ${s.god.persona}` : ''} |`,
