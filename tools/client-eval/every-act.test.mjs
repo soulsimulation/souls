@@ -86,3 +86,39 @@ test('#7569: a round blocked with words is a refusal by a stated rule; without w
   assert.deepEqual(judge(blocked('in the way: street bin 9824, 0.30 m away; stopped at (1.20, 3.40) m')).result, 'refused');
   assert.equal(judge(blocked(null)).why, 'no-usable-reason');
 });
+
+test('#7615: a kind\'s acts are set up from its entry: its Souls, its how-to\'s order and values, and the fact missing', async () => {
+  const { readFileSync, mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { planOf, soulsNeeded, argsFromFacts, entriesIn, missingSetup } = await import('./every-act.mjs');
+  const chess = JSON.parse(readFileSync(new URL('../../content/kinds/games/chess_table.json', import.meta.url), 'utf8'));
+  assert.equal(soulsNeeded(chess), 2, 'white and black are required roles');
+  // each side taken by its own Soul, begun by the first, each move by the side that holds it
+  const { plan } = planOf(chess);
+  assert.deepEqual(plan.map((p) => [p.form, p.soul]), [['play_white', 0], ['play_black', 1], ['begin', 0], ['move_white', 0], ['move_black', 1]]);
+  const offer = { usage: 'move_white:<id> from=<count> to=<count> promotion=<count>', params: { from: { type: 'count' }, to: { type: 'count' }, promotion: { type: 'count' } } };
+  assert.deepEqual(argsFromFacts(chess, 'move_white', offer, [], plan[3].args), { args: ['from=12', 'to=28', 'promotion=0'], missing: null });
+  // a count no how-to step gives is the missing fact, named
+  const bare = structuredClone(chess);
+  bare.howtos.play.steps = bare.howtos.play.steps.map(({ form }) => ({ form }));
+  assert.deepEqual(argsFromFacts(bare, 'move_white', offer), { args: [], missing: "no how-to step gives move_white's from (count)" });
+  // a choice takes its first value; a thing argument with no select is the missing fact
+  const pick = { forms: { tune: { takes: { station: { type: 'value', of: ['jazz', 'news'] } } }, give: { takes: { to: { type: 'thing' } } } } };
+  assert.deepEqual(argsFromFacts(pick, 'tune', {}), { args: ['station=jazz'], missing: null });
+  assert.match(argsFromFacts(pick, 'give', {}).missing, /give's to \(thing\)/);
+  assert.equal(soulsNeeded(pick), 1);
+  // the entries a Soul's client keeps, read from its home
+  const home = mkdtempSync(join(tmpdir(), 'every-act-'));
+  mkdirSync(join(home, '.souls', 'wren', 'kinds'), { recursive: true });
+  writeFileSync(join(home, '.souls', 'wren', 'kinds', 'eden.chess_table.json'), JSON.stringify(chess));
+  writeFileSync(join(home, '.souls', 'wren', 'kinds', 'note.txt'), 'not an entry');
+  assert.deepEqual([...entriesIn(home).keys()], ['eden:chess_table']);
+  // what counts as a refusal for missing setup
+  assert.ok(missingSetup({ result: 'refused', code: 'not_linked' }));
+  assert.ok(missingSetup({ result: 'refused', code: 'not-permitted', reason: 'who may: its white, and it has none now' }));
+  assert.ok(!missingSetup({ result: 'refused', code: 'not-permitted', reason: 'who may: whoever holds it' }));
+  const s = summary([{ kind: 'k:a', act: 'x', result: 'not-set-up', why: 'no how-to step gives x\'s n (count)' }, { kind: 'k:a', act: 'y', result: 'refused', code: 'arg-missing', reason: 'n' }]);
+  assert.deepEqual([s.notSetUp, s.setupRefused], [1, 1]);
+  assert.match(markdown([{ kind: 'k:a', thing: 't', act: 'x', result: 'not-set-up', why: "no how-to step gives x's n (count)" }]), /\| x \| not set up \| no how-to step gives x's n \(count\) \|/);
+});
