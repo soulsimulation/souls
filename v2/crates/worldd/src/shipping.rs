@@ -551,13 +551,18 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         let Ok(bytes) = std::fs::read(&path) else {
             return Ok(());
         };
-        // The piece the log resumes in: the landed one holding `record`, or the next one when it starts there.
-        let from = self
+        // The piece the log resumes in: the landed one holding `record`, or, at the last record landed, the one that
+        // ends there. Only a landed piece is named (#7660): until this claim lands one (a takeover that has shipped
+        // nothing yet), the pointer in force stays, and a reader still finds the pieces it was restored from.
+        let Some(from) = self
             .starts
             .range(..=record)
             .next_back()
-            .filter(|(s, c)| record < *s + *c)
-            .map_or(record, |(s, _)| *s);
+            .filter(|(s, c)| record < *s + *c || record == self.first && record == *s + *c)
+            .map(|(s, _)| *s)
+        else {
+            return Ok(());
+        };
         let key = checkpoint_key(&self.lineage, self.zone, &self.claim.takeover, record);
         self.create(&key, &bytes)?;
         let pointer = Pointer {

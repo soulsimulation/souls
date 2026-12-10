@@ -232,6 +232,64 @@ fn o3b_a4_mark_follows_the_pointer_and_an_empty_claim_loses_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #7660: a world restored, taken over and lost again seconds later is restored again with every shipped record.
+/// Its folder's checkpoint is at its first record, before its first piece; the pointer never names a piece that has
+/// not landed, so the one in force stays and the pieces it was restored from are still read. Once its first piece
+/// lands, the checkpoint ships naming it.
+#[test]
+fn a_takeover_lost_before_its_first_piece_is_restored_again() {
+    let root = std::env::temp_dir().join(format!("o3-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_c) = (root.join("a"), root.join("c"));
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    std::fs::create_dir_all(&dir_c).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = shipper(&store, clock.clone()).checkpoints(&dir_a, 0);
+    for n in 0..20u64 {
+        a.push(item(n, false)).expect("pushes");
+        if n == 14 {
+            std::fs::write(dir_a.join(format!("ckpt-{:020}", 15)), b"checkpoint 15")
+                .expect("writes");
+        }
+        if n % 10 == 9 {
+            clock.advance(LOSS_BAR_US);
+            a.poll().expect("polls");
+        }
+    }
+    // The lost writer's records end at the mark.
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.record.mark, Some(19));
+    // The restored world claims from 20, with its checkpoint at 20, and is lost before its first piece.
+    let mut c = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim = c.claim(&LINEAGE, zone()).expect("claims");
+    assert_eq!(claim.takeover.from, 20);
+    std::fs::write(dir_c.join(format!("ckpt-{:020}", 20)), b"checkpoint 20").expect("writes");
+    let mut s = Shipper::open(c, claim, LINEAGE, zone(), b"header", 20, clock.clone())
+        .expect("opens")
+        .checkpoints(&dir_c, 0);
+    s.poll().expect("polls");
+    assert_eq!(
+        s.mark().uploads().checkpoints,
+        0,
+        "no pointer to a piece not landed"
+    );
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.checkpoint.map(|c| c.0), Some(15));
+    let firsts: Vec<u64> = f.pieces.iter().map(|p| p.first).collect();
+    assert_eq!(firsts, vec![10], "the pieces it was restored from");
+    assert_eq!(from_zero(&store).len(), 20, "every shipped record");
+    // Its first piece lands: the checkpoint ships, naming it.
+    s.push(item(20, false)).expect("pushes");
+    clock.advance(LOSS_BAR_US);
+    s.poll().expect("polls");
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.checkpoint.map(|c| c.0), Some(20));
+    let firsts: Vec<u64> = f.pieces.iter().map(|p| p.first).collect();
+    assert_eq!(firsts, vec![20]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A piece is read back only when its checksum holds.
 #[test]
 fn a_piece_checks_its_bytes() {
