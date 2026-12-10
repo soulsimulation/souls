@@ -63,9 +63,10 @@ and `views/` are rebuilt by the world; the gateway's `uploads/` is not shipped o
 inventory). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the
 same state hash, a new act answered, nothing written to the store, and the old writer refused once it is taken over).
 
-1. **Fetch:** the directory record, the checkpoint pointer, one checkpoint and the pieces after it, never a world's
+1. **Fetch:** the directory record, the checkpoint pointer, one checkpoint and the pieces after it, not a world's
    whole life (`shipping::fetch`; each piece's CRC checked, a gap refused). Restore time depends on the checkpoint
-   gap, not the world's age.
+   gap, not the world's age, except when the pointer is a fenced writer's (#7696): it is skipped and every piece is
+   read from record 0.
 2. **Check:** the checkpoint's records against their hashes and its tree against its root record's state hashes (K5;
    a checkpoint that fails is refused, never passed over), then the pieces replayed on it.
 3. **Raise the epoch:** W8's claim, from the record's mark plus one. From here a returning old writer's record write
