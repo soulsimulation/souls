@@ -823,12 +823,8 @@ fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
     let mut worlds = match &app.worlds {
         None => super::prayers::creator_worlds(grant, &[])?,
         Some(worlds) => worlds
-            .creators()
-            .ok()?
-            .into_iter()
-            .filter(|(_, owner)| owner == &principal)
-            .map(|(lineage, _)| lineage)
-            .collect(),
+            .created_by(super::principal_from_text(&principal)?)
+            .ok()?,
     };
     if app.worlds.is_none() || !worlds.is_empty() {
         worlds.push(principal);
@@ -1762,6 +1758,131 @@ mod w16_current_account_tests {
             .0,
             200,
             "the creator still holds the world"
+        );
+    }
+}
+
+#[cfg(test)]
+mod view_token_reads_tests {
+    use super::*;
+    use crate::directory::store::{Memory, Object, R, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::{
+        encode::{Name, to_hex},
+        ids::{Id, Scope},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The directory's bucket as the page meets it: each read takes the bucket's measured median (0.14 s, s3.rs's
+    /// `HEDGE` note), and is counted.
+    struct Bucket {
+        objects: Memory,
+        reads: AtomicUsize,
+    }
+
+    const READ: Duration = Duration::from_millis(140);
+
+    impl ObjectStore for Bucket {
+        fn get(&self, key: &str) -> R<Option<Object>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(READ);
+            self.objects.get(key)
+        }
+        fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+            self.objects.put(key, bytes, when)
+        }
+        fn delete(&self, key: &str) -> R<()> {
+            self.objects.delete(key)
+        }
+    }
+
+    /// #7586: a view token for a creator reads the list and that creator's own worlds, never every world's record: 40
+    /// other creators' worlds on the list cost its exchange nothing.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // The exchange's time on a bucket of the measured speed is wall time.
+    fn i7586_a_view_token_reads_the_list_and_the_creators_own_worlds_alone() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let creator = super::super::view::grant_text("creator", a.principal);
+        accounts.own(&a.account, &creator, None).unwrap();
+        let mut rows = Vec::new();
+        for n in 0..41u8 {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                // The last world is the account's; the 40 before it another creator's each.
+                creator: if n == 40 {
+                    a.principal
+                } else {
+                    Id::new(Scope([n; 16]), 0).unwrap()
+                },
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let started = Instant::now();
+        let (status, body, _) = route(&request, &app);
+        let took = started.elapsed();
+        eprintln!(
+            "#7586 view token: {} bucket reads, {:.2} s",
+            bucket.reads.load(Ordering::SeqCst),
+            took.as_secs_f64()
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"], json!([{"grant": creator, "follow": null}]));
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            2,
+            "the list, and the account's one world's record"
         );
     }
 }
