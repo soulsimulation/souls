@@ -85,7 +85,6 @@ test("a cast's and a battery's old words in the new client's, and what the strea
   assert.deepEqual(newWords(['act', 'walk:lab-presentation-hall', '--wait', '60']), ['act', '?lab-presentation-hall', '--wait']);
   assert.deepEqual(newWords(['act', '{{prev.found[0].act}}']), ['act', '!{{prev.found[0].id}}', '--wait'], 'the found thing\'s own offer, waited for');
   assert.deepEqual(newWords(['act', 'walk:pond']), ['act', '?pond', '--wait'], 'an act waits for the world\'s verdict');
-  assert.deepEqual(newWords(['find', 'read', '--verb', 'read', '--in', 'eden-library-1']), ['find', 'read', 'in', 'library', '--verb', 'read'], '#7806: an old place id is said as the place\'s name');
   const { offerOf } = await import('./director.mjs');
   const seat = (offers) => ({ cli: async (...w) => (w[0] === 'inspect' ? { offers } : null) });
   assert.equal(await offerOf(seat([{ name: 'walk', act: 'walk:t-1' }, { name: 'sit', act: 'sit:t-1' }]), 't-1'), 'sit:t-1');

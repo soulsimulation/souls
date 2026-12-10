@@ -48,13 +48,6 @@ export function newWords(step) {
   // `find … --verb <v>`: the new client's verbs are its forms' names (`play_music`, not the old `play-music`)
   const v = w[0] === 'find' ? w.indexOf('--verb') : -1;
   if (v >= 0 && typeof w[v + 1] === 'string') w[v + 1] = w[v + 1].replaceAll('-', '_');
-  // `find … --in <old place id>`: the new client's find takes where in its words ("a book in the library"), and an old
-  // engine's place id names nothing in the new world: `--in eden-library-1` → `in library` (#7806)
-  const n = w[0] === 'find' ? w.indexOf('--in') : -1;
-  if (n >= 0 && typeof w[n + 1] === 'string') {
-    const where = w[n + 1].replace(/^[a-z0-9]+-(?=.)/, '').replace(/-\d+$/, '').replaceAll('-', ' ');
-    w.splice(n, 2); const at = w.indexOf('--verb'); w.splice(at >= 0 ? at : w.length, 0, 'in', ...where.split(' '));
-  }
   if (w[0] === 'act' && typeof w[1] === 'string') {
     const to = /^walk to (.+)$/i.exec(w[1]) ?? /^walk:(.+)$/.exec(w[1]);
     if (to) w[1] = `?${to[1].replace(/\/.*$/, '')}`;
@@ -182,7 +175,9 @@ export function newEngineModules({ log = () => {} } = {}) {
         }
         if (message) words = words.map((x) => x.replaceAll('{id}', message));
         const bound = bindPrev(words, prev);
-        if (bound.error) { note({ message, step: words, error: bound.error }); return { error: bound.error }; }
+        // #7806: a find that found nothing is the step's failure, said in the client's own words, not a binding error
+        const empty = bound.error && Array.isArray(prev?.found) && !prev.found.length ? `find found nothing${prev.note ? `: ${prev.note}` : ''}` : null;
+        if (bound.error) { note({ message, step: words, error: empty ?? bound.error }); return { error: empty ?? bound.error }; }
         // the verb the find this act follows asked for (`--verb`), read as the found thing's offer of that name
         const asked = prev?.askedVerb ?? null;
         words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1), asked) : w)));
