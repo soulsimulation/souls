@@ -1663,75 +1663,79 @@ fn t7565_a_soul_born_before_its_look_line_wears_it_when_the_line_arrives() {
     run.stop();
 }
 
-/// #7565: a paired look is a recorded input. A lockstep world told the directory's look line births a Soul wearing it;
-/// the world's recorded inputs, fed to the same world with no directory at all, write the same birth entry. So does a
-/// look births.json gives it, fed to a world whose births.json no longer names it.
-#[test]
-fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
-    let soul = Id::new(Scope([0x5b; 16]), 7).unwrap();
-    let params = br##"{"height":1.9,"hair":{"style":"crop","color":"#111111"}}"##;
-    let run = |directory: bool, births: bool, script: Vec<(i64, Vec<u8>)>| {
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.lockstep = true;
-        if births {
-            cfg.wear = Some(answers::Wearing {
-                catalogue: skills::wear::Catalogue::read(
-                    r#"{"format": "souls/bodies/1", "bodies": []}"#,
-                )
-                .expect("a catalogue"),
-                born: BTreeMap::new(),
-                looks: BTreeMap::from([(soul, params.to_vec())]),
-            });
-        }
-        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
-        cfg.engine = Some((tree_rules(), vec![pair_kind()]));
-        cfg.join = Some(Join {
-            entry: (ground(), entry()),
-            family: humanoid(),
-            kind: name(&fullname(BODY)),
-            per_tick: 8,
+/// A lockstep world as the join tests build it, told the directory's look for a Soul and births.json's when given,
+/// fed `script` (each intent at its tick) and run to tick 20: its log, and each intent's answer.
+fn lockstep_run(
+    directory: Option<(Id, &[u8])>,
+    births: Option<(Id, &[u8])>,
+    script: Vec<(i64, Vec<u8>)>,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    if let Some((soul, look)) = births {
+        cfg.wear = Some(answers::Wearing {
+            catalogue: skills::wear::Catalogue::read(
+                r#"{"format": "souls/bodies/1", "bodies": []}"#,
+            )
+            .expect("a catalogue"),
+            born: BTreeMap::new(),
+            looks: BTreeMap::from([(soul, look.to_vec())]),
         });
-        let rules = Rules {
-            kinds: entries().into(),
-            moves: Json::Obj(Vec::new()),
-        };
-        let store = Mem::with(Vec::new());
-        let w = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
-        if directory {
-            let (reply, _) = std::sync::mpsc::channel();
-            let d = worldd::directory::Directory::read(&format!(
-                "look {} {}\n",
-                grant(soul),
-                replica::encode::to_hex(params)
-            ));
-            w.events
-                .send(answers::Event::Directory(Box::new((d, reply))))
-                .unwrap();
-        }
-        let mut replies = Vec::new();
-        for (tick, bytes) in script {
-            let (reply, rx) = std::sync::mpsc::channel();
-            w.events
-                .send(answers::Event::ArrivalAt { tick, bytes, reply })
-                .unwrap();
-            replies.push(rx);
-        }
-        let (done, rx) = std::sync::mpsc::channel();
-        w.events
-            .send(answers::Event::RunTo { tick: 20, done })
-            .unwrap();
-        rx.recv().unwrap();
-        for rx in &replies {
-            rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
-        }
-        w.stop();
-        store.0.lock().unwrap().bytes.clone()
+    }
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    cfg.join = Some(Join {
+        entry: (ground(), entry()),
+        family: humanoid(),
+        kind: name(&fullname(BODY)),
+        per_tick: 8,
+    });
+    let rules = Rules {
+        kinds: entries().into(),
+        moves: Json::Obj(Vec::new()),
     };
-    let join = Intent {
+    let store = Mem::with(Vec::new());
+    let w = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    if let Some((soul, look)) = directory {
+        let (reply, _) = std::sync::mpsc::channel();
+        let d = worldd::directory::Directory::read(&format!(
+            "look {} {}\n",
+            grant(soul),
+            replica::encode::to_hex(look)
+        ));
+        w.events
+            .send(answers::Event::Directory(Box::new((d, reply))))
+            .unwrap();
+    }
+    let mut replies = Vec::new();
+    for (tick, bytes) in script {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        replies.push(rx);
+    }
+    let (done, rx) = std::sync::mpsc::channel();
+    w.events
+        .send(answers::Event::RunTo { tick: 20, done })
+        .unwrap();
+    rx.recv().unwrap();
+    let answers = replies
+        .iter()
+        .map(|rx| rx.recv_timeout(Duration::from_secs(20)).expect("an answer"))
+        .collect();
+    w.stop();
+    let log = store.0.lock().unwrap().bytes.clone();
+    (log, answers)
+}
+
+/// An intent of `soul`'s, as a lockstep script sends it.
+fn soul_intent(soul: Id, verb: &str, parameters: BTreeMap<u64, Value>) -> Vec<u8> {
+    let intent = Intent {
         actor: Actor::Soul(soul),
-        verb: name(JOIN),
+        verb: name(verb),
         target: None,
-        parameters: BTreeMap::new(),
+        parameters,
         sequence: 1,
         basis: Version {
             lineage: LINEAGE,
@@ -1747,7 +1751,99 @@ fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
         body: None,
         reflex: false,
     };
-    let live = run(true, false, vec![(2, encode(&join.to_value()).unwrap())]);
+    encode(&intent.to_value()).unwrap()
+}
+
+/// The world as built with every part of `log` applied.
+fn replayed(log: &[u8]) -> Replica {
+    let mut r = world();
+    for rec in recover(log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if !p.effects.is_empty() {
+            r.apply(&p).expect("the log replays");
+        }
+    }
+    r
+}
+
+/// #7565 (the read of #7572): a Soul born by another first act than a join wears births.json's look for it; its paired
+/// look, told before, takes its place at the next directory word, by its own `life:look`. A join whose look is not
+/// one is refused `look.malformed`, never born with it dropped.
+#[test]
+fn t7565_a_paired_look_takes_the_place_of_births_json_and_a_bad_join_look_is_refused() {
+    let soul = Id::new(Scope([0x5b; 16]), 8).unwrap();
+    let paired = br##"{"height":1.6,"hair":{"style":"long","color":"#222222"}}"##;
+    let births = br#"{"frame":"masc","preset":"plain"}"#;
+    let describe = soul_intent(
+        soul,
+        answers::DESCRIBE,
+        BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(WORDS, Value::Bytes(b"Cy".to_vec()))])),
+        )]),
+    );
+    let (log, _) = lockstep_run(
+        Some((soul, paired)),
+        Some((soul, births)),
+        vec![(2, describe)],
+    );
+    let r = replayed(&log);
+    let t = r.tree();
+    let body = t
+        .links_at(soul)
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .find_map(|e| Some(t.link(e.link)?.1[0]))
+        .expect("born by its describe");
+    let look = t
+        .node(t.handle(body).unwrap())
+        .unwrap()
+        .fields()
+        .get(&skills::wear::LOOK)
+        .cloned();
+    assert_eq!(
+        look,
+        Some(Value::Bytes(paired.to_vec())),
+        "the paired look, not births.json's"
+    );
+    let bad = soul_intent(
+        soul,
+        JOIN,
+        BTreeMap::from([(answers::JOIN_LOOK, Value::Bytes(b"[1]".to_vec()))]),
+    );
+    let (log, answers) = lockstep_run(None, None, vec![(2, bad)]);
+    assert!(
+        worldd::directory::show(&answers[0]).contains("look.malformed"),
+        "{}",
+        worldd::directory::show(&answers[0])
+    );
+    let r = replayed(&log);
+    assert!(
+        r.tree().links_at(soul).is_empty(),
+        "no body born for a join refused"
+    );
+}
+
+/// #7565: a paired look is a recorded input. A lockstep world told the directory's look line births a Soul wearing it;
+/// the world's recorded inputs, fed to the same world with no directory at all, write the same birth entry. So does a
+/// look births.json gives it, fed to a world whose births.json no longer names it.
+#[test]
+fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
+    let soul = Id::new(Scope([0x5b; 16]), 7).unwrap();
+    let params = br##"{"height":1.9,"hair":{"style":"crop","color":"#111111"}}"##;
+    let run = |directory: bool, births: bool, script: Vec<(i64, Vec<u8>)>| {
+        lockstep_run(
+            directory.then_some((soul, &params[..])),
+            births.then_some((soul, &params[..])),
+            script,
+        )
+        .0
+    };
+    let join = soul_intent(soul, JOIN, BTreeMap::new());
+    let live = run(true, false, vec![(2, join.clone())]);
     // The recorder's inputs as a script: each intent, its bytes as the world recorded them, at the tick that took it.
     let script = |log: &[u8]| {
         let records = recover(log).unwrap().records;
@@ -1797,7 +1893,7 @@ fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
     );
     let replayed = run(false, false, script(&live));
     assert_eq!(creates(&replayed), born, "the replay births the same body");
-    let from_births = run(false, true, vec![(2, encode(&join.to_value()).unwrap())]);
+    let from_births = run(false, true, vec![(2, join.clone())]);
     assert_eq!(
         creates(&from_births),
         born,

@@ -13,7 +13,9 @@
 //! - `words <grant> <name hex> <description hex>`: its saved words as UTF-8 in hex, `-` for one not saved.
 //! - `look <grant> <params hex>` (#7561): the look its owner's agent asked for at pairing, a humanoid look's params as
 //!   UTF-8 JSON in hex (one object, at most `skills::wear::LOOK_MOST` bytes; any other is passed over). Its body is
-//!   born wearing it, as if its first act had been `life:look`; a Soul whose body is already born is left as it is.
+//!   born wearing it, carried in the join the world records (`answers::JOIN_LOOK`, #7565); a Soul whose body was born
+//!   before the line came (or by another first act) is given it then, once, as its own `life:look`, unless its body
+//!   wears a look of its own or a preset.
 //!   Only the params: never a picture.
 //!
 //! A grant is the Soul's, `soul-<scope hex>-<counter>`, as the tokens file names it.

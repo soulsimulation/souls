@@ -939,9 +939,11 @@ pub struct Join {
 
 /// A Soul's join (C3): its first intent, whose words name its body.
 pub const JOIN: &str = "life:join";
-/// A join's look (#7565): the params its body is born wearing (field 33), checked as `life:look`'s parameter 1 is. The
-/// world puts a paired Soul's look here as it takes the join, so the join it records carries it and a replay of the
-/// recorded inputs births the same body.
+/// A join's look (#7565): the params its body is born wearing (field 33), checked as `life:look`'s parameter 1 is; a
+/// join whose parameter 3 is not a look is refused `look.malformed`. The world puts a paired Soul's look here (or
+/// births.json's) as it takes the join, so the join it records carries it and a replay of the recorded inputs births
+/// the same body; a replayed world has no directory to tell a recorded look from one sent. One a Soul sends itself is
+/// its own look at its join, as `life:look` would give it once born, and a paired look takes its place.
 pub const JOIN_LOOK: u64 = 3;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
@@ -2241,9 +2243,6 @@ pub fn progress_of(frame: &[u8]) -> Option<(Vec<u8>, u64)> {
 /// The backstop refusal of an intent holding a text that is not a name (#3765).
 const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
 
-/// An answered intent as its row logs it. The writer runs the reader's check (#3765): an intent holding a text that
-/// is not a name, which every intake refuses first, is logged as its encoded bytes, never as a text the log's reader
-/// refuses, and named.
 /// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
 fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
     let look = parameters.get(&JOIN_LOOK)?;
@@ -2252,6 +2251,9 @@ fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
+/// An answered intent as its row logs it. The writer runs the reader's check (#3765): an intent holding a text that
+/// is not a name, which every intake refuses first, is logged as its encoded bytes, never as a text the log's reader
+/// refuses, and named.
 fn logged_intent(intent: Value) -> Value {
     match replica::effects::not_a_name(&intent) {
         None => intent,
@@ -2637,6 +2639,14 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            // A join's look that is not one (#7565): refused by name, never dropped.
+            if intent.verb.as_str() == JOIN
+                && intent.parameters.contains_key(&JOIN_LOOK)
+                && join_look(&intent.parameters).is_none()
+            {
+                let a = self.refusal(actor, sequence, "look.malformed");
                 return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
             }
             if let Some(l) = self.life.as_mut() {
@@ -4491,12 +4501,19 @@ impl Clock {
                 }
             }
             skills::wear::LOOK_VERB => {
+                // A body born by another first act than a join wears births.json's look for it, if any: the paired
+                // look takes its place, as at a join.
+                let births = self.wear.as_ref().and_then(|w| w.looks.get(&soul));
                 let tree = self.replica.tree();
                 let wears = body
                     .and_then(|b| tree.handle(b).and_then(|h| tree.node(h)))
                     .is_none_or(|n| {
-                        n.fields().contains_key(&skills::wear::LOOK)
-                            || n.fields().contains_key(&skills::wear::BODY)
+                        let look = n.fields().get(&skills::wear::LOOK);
+                        let from_births =
+                            births.is_some_and(|b| look == Some(&Value::Bytes(b.clone())));
+                        n.fields().contains_key(&skills::wear::BODY)
+                            || look == intent.parameters.get(&1)
+                            || (look.is_some() && !from_births)
                     });
                 if wears {
                     return;
@@ -4689,11 +4706,10 @@ impl Clock {
                 Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
                     // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
                     // births.json's look for it.
-                    if !intent.parameters.contains_key(&JOIN_LOOK)
-                        && let Some(look) = self
-                            .paired_looks
-                            .get(&x.soul)
-                            .or_else(|| self.wear.as_ref().and_then(|w| w.looks.get(&x.soul)))
+                    let paired = self.paired_looks.get(&x.soul);
+                    let births = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul));
+                    if let Some(look) =
+                        paired.or(births.filter(|_| !intent.parameters.contains_key(&JOIN_LOOK)))
                     {
                         intent
                             .parameters
