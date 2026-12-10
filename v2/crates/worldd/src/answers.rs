@@ -3407,7 +3407,7 @@ impl Clock {
                     &part_of(self.replica.header(), &effects)?,
                 )?;
                 let at = effects.last().map_or(0, |effect| effect.envelope.at);
-                engine.resting_solids(&tree, at)
+                engine.resting_geometry(&tree, at)
             })();
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
@@ -8843,7 +8843,7 @@ pub fn start<S: Storage + 'static>(
                 engine_scope,
             )
             .with_loads(&engine_entries);
-            let mut effects = engine.resting_solids(world.tree(), body_start)?;
+            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }

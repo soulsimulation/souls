@@ -606,6 +606,26 @@ pub fn at_its_thing<'a>(entries: &'a Json, kind: &Name) -> Option<&'a str> {
         .then_some(k.as_str())
 }
 
+/// #7496: the slot points (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm) of the slots of `entry` that hold
+/// things at a point, as a creator's place gives them (`replica::kinds::defined::slots_of`, numbered in the entry's
+/// order); `None` when it has none. A body slot is left out: a seat is at its entry's point already
+/// (`import_eden::body_slots`), and stays as it is.
+pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
+    let things: BTreeSet<u64> = (1u64..)
+        .zip(entry.get("slots").and_then(Json::obj)?)
+        .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("thing"))
+        .map(|(n, _)| n)
+        .collect();
+    let Value::Array(rows) = replica::kinds::defined::slots_of(entry)? else {
+        return None;
+    };
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| matches!(r, Value::Array(r) if matches!(r.first(), Some(Value::Uint(n)) if things.contains(n))))
+        .collect();
+    (!rows.is_empty()).then_some(Value::Array(rows))
+}
+
 /// A lift's way, found: none for a straight way, else the poses of one that turns the load, or its refusal.
 pub type Way = R<Option<Vec<turn::Ends>>>;
 
@@ -1368,7 +1388,11 @@ impl Engine {
     /// are resolved by their exact full kind first; boot definitions follow the existing adoption policy. Existing
     /// F_SOLIDS (including explicit empty geometry) always wins. Publish these with their prepared map, before a
     /// body observes a new resting placement, and before the first body intent at startup.
-    pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+    ///
+    /// #7496: so do a thing's slot points (F_SLOTS), where it has none and its entry holds things in slots at a point
+    /// ([`thing_slot_rows`]): a thing seeded before its entry had them (Eden's washing lines) holds what hangs on it
+    /// where its entry says, as one a creator places does (`crate::buildsafe`).
+    pub fn resting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         let structure = sim::structure::Structure::from_entries(&self.entries);
         // The kinds the world's history defines: a start-written definition admits its kind whether or not these
@@ -1378,7 +1402,11 @@ impl Engine {
             .map(|(_, full, _)| full)
             .collect();
         for (id, node) in tree.to_state().nodes {
-            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
+            let (has_solids, has_slots) = (
+                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
+                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
+            );
+            if has_solids && has_slots {
                 continue;
             }
             let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
@@ -1395,29 +1423,40 @@ impl Engine {
                 })
             });
             let Some(entry) = entry else { continue };
-            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
-                .map_err(|detail| refusal("part.geometry", detail))?
-            else {
-                continue;
-            };
+            let mut sets = Vec::new();
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
-            if crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
-                || tree
+            if !has_solids
+                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                    .map_err(|detail| refusal("part.geometry", detail))?
+                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
+                && !tree
                     .handle(id)
                     .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
             {
+                sets.push((sim::ground::scene::F_SOLIDS, solids));
+            }
+            if !has_slots
+                && import_eden::entry_name(node.kind.as_str(), &node.fields)
+                    == plain(node.kind.as_str())
+                && let Some(rows) = thing_slot_rows(entry)
+            {
+                sets.push((sim::ground::scene::F_SLOTS, rows));
+            }
+            if sets.is_empty() {
                 continue;
             }
             effects.push(crate::carrier::entry(
                 tree,
                 id,
-                vec![replica::effects::Change::Set {
-                    node: id,
-                    field: sim::ground::scene::F_SOLIDS,
-                    to: solids,
-                    by: None,
-                }],
+                sets.into_iter()
+                    .map(|(field, to)| replica::effects::Change::Set {
+                        node: id,
+                        field,
+                        to,
+                        by: None,
+                    })
+                    .collect(),
                 now,
                 Cause::World,
                 Actor::World,

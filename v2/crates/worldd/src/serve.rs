@@ -1193,7 +1193,7 @@ pub(crate) fn added_kinds(
     out
 }
 
-/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_solids`, #7101),
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
 fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
@@ -1204,7 +1204,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         built.root.scope(),
     )
     .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
