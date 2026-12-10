@@ -314,7 +314,10 @@ feet where the world says. Its reach is its lowest hold's. While a body climbs d
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
-as field 6. Getting on is its mirror (#5695): a body handed in
+as field 6. With the foot taken (another body within the pair's least distance of where it would land) or blocked (no
+floor there), it is never brought down into them (#7478): it is held on the line's lowest point clear of every other
+body (a hold, or the place while free), its entry named `holds-foot-taken` or `holds-foot-blocked` with the line and
+contacts, and it comes down the holds, `resume-holds` again, on the first tick the foot is clear. Getting on is its mirror (#5695): a body handed in
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat

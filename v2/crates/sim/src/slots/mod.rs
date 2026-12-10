@@ -543,6 +543,16 @@ pub enum Resumed {
     Overlaps,
 }
 
+/// What a restart does with a body it finds on a line of holds (#7373, #7478, [`Slots::resume_on_holds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnHolds {
+    /// Carried down the holds below it to the foot: the line and its contacts, and where and when it lands.
+    Down(replica::moves::HoldLine, replica::moves::Landing),
+    /// Held on the line while the foot is taken or blocked (on its lowest point clear of other bodies): the line and its
+    /// contacts, the point it is held at, and why, by name (`holds-foot-taken`, `holds-foot-blocked`).
+    Waits(replica::moves::HoldLine, Vec3, &'static str),
+}
+
 impl Resumed {
     /// The landing the world carries the body to, if any.
     pub fn to(self) -> Option<Vec3> {
@@ -2130,30 +2140,173 @@ impl Slots {
 
     /// A restart's body found on a line of holds part-way up or down it (#7373, [`Slots::line_at`]): carried down the
     /// holds below it to its place's stand point on the floor (where it lands, [`rise_point`]'s), in place of the
-    /// restart's straight carry, never straight down through the thing. The line and its contacts, and the landing,
-    /// for the world to publish; `None` when it is on no line, or there is nowhere at the foot to stand.
+    /// restart's straight carry, never straight down through the thing ([`OnHolds::Down`]). With its foot taken by
+    /// another body or blocked (#7478, [`Slots::foot`]), never brought down through them: held on the line instead
+    /// ([`Slots::hold_on_holds`]), by name, until the foot is clear ([`OnHolds::Waits`]). `None` when it is on no line.
     pub fn resume_on_holds(
         &mut self,
         c: &mut Controller,
         floors: &dyn Floors,
         body: Id,
         now: Micros,
-    ) -> Option<R<(replica::moves::HoldLine, replica::moves::Landing)>> {
+    ) -> Option<R<OnHolds>> {
         let p = c.body(body)?.pose;
         let key = self.line_at(p.frame.node, p.position)?;
         let at = self.places.get(&key)?.clone();
-        let build = c.build(body)?;
-        let floor = floors.for_build(build)?.get(&at.floor)?;
-        let taken = |_: Vec3| false;
-        let found = rise_point(floor, &at, body, build, &taken).ok()??;
+        Some(match self.foot(c, floors, &at, body) {
+            Ok(to) => self
+                .climb_down(c, &at, body, p.position, to, now)
+                .map(|(line, land)| OnHolds::Down(line, land)),
+            Err(why) => self
+                .hold_on_holds(c, &at, body, p.position, now)
+                .map(|(line, on)| OnHolds::Waits(line, on, why)),
+        })
+    }
+
+    /// Whether the foot of the line of holds `body` is on is clear for it to come down to now (#7478): what
+    /// [`Slots::resume_on_holds`] would bring it down to. False when it is on no line.
+    pub fn foot_clear(&self, c: &Controller, floors: &dyn Floors, body: Id) -> bool {
+        let Some(p) = c.body(body).map(|b| b.pose) else {
+            return false;
+        };
+        let Some(at) = self
+            .line_at(p.frame.node, p.position)
+            .and_then(|key| self.places.get(&key))
+        else {
+            return false;
+        };
+        self.foot(c, floors, at, body).is_ok()
+    }
+
+    /// Where `body` stands at the foot of `at`'s line of holds (#7478): its place's rise point ([`rise_point`]) with no
+    /// other body standing or landing within the pair's least distance of it ([`Slots::clear_of`]). With none, why by name:
+    /// `holds-foot-taken` when only other bodies keep it, else `holds-foot-blocked` (no floor there to stand on: a
+    /// thing set down at the foot since).
+    fn foot(
+        &self,
+        c: &Controller,
+        floors: &dyn Floors,
+        at: &PlaceAt,
+        body: Id,
+    ) -> Result<Vec3, &'static str> {
+        const TAKEN: &str = "holds-foot-taken";
+        const BLOCKED: &str = "holds-foot-blocked";
+        let build = c.build(body).ok_or(BLOCKED)?;
+        let floor = floors
+            .for_build(build)
+            .and_then(|f| f.get(&at.floor))
+            .ok_or(BLOCKED)?;
+        let taken = |q: Vec3| !self.clear_of(c, at.floor, body, q);
         let frame = Frame {
             node: at.floor,
             slot: None,
         };
-        let to = floor
-            .place_built(body, frame, found, at.facing, build)
-            .ok()?;
-        Some(self.climb_down(c, &at, body, p.position, to.pose.position, now))
+        match rise_point(floor, at, body, build, &taken) {
+            Ok(Some(found)) => floor
+                .place_built(body, frame, found, at.facing, build)
+                .map(|m| m.pose.position)
+                .map_err(|_| BLOCKED),
+            _ if matches!(rise_point(floor, at, body, build, &|_| false), Ok(Some(_))) => {
+                Err(TAKEN)
+            }
+            _ => Err(BLOCKED),
+        }
+    }
+
+    /// Holds `body`, at `from` on `at`'s line of holds, while its foot is taken or blocked (#7478): on the lowest point
+    /// of the line (each hold, then the place while no body holds it) that every other body on the floor stands its
+    /// own room from ([`Slots::clear_of`]), else on the lowest hold. Glided along the line to it, through each hold
+    /// between, at the climb's pace, never off the line, and left there, the world's, until
+    /// [`Slots::resume_on_holds`] brings it down; the thing is in use meanwhile. The line and its contacts
+    /// ([`holds::holding`]), and the point it is held at.
+    fn hold_on_holds(
+        &mut self,
+        c: &mut Controller,
+        at: &PlaceAt,
+        body: Id,
+        from: Vec3,
+        now: Micros,
+    ) -> R<(replica::moves::HoldLine, Vec3)> {
+        let line = self.hold_points(at);
+        if line.is_empty() {
+            return refuse("place-has-no-holds", replica::world_model::show(at.thing));
+        }
+        let place_free = self.holders_in(at.thing, at.place.slot).is_empty();
+        let mut all = line.clone();
+        all.push(at.point);
+        let k = (0..all.len())
+            .filter(|&j| j < line.len() || place_free)
+            .find(|&j| self.clear_of(c, at.floor, body, all[j]))
+            .unwrap_or(0);
+        let to = all[k];
+        let (lo, hi) = (from.y.min(to.y), from.y.max(to.y));
+        let mut via: Vec<Vec3> = line
+            .iter()
+            .enumerate()
+            .filter(|&(j, h)| j != k && h.y > lo + holds::ON_HOLD && h.y < hi - holds::ON_HOLD)
+            .map(|(_, h)| *h)
+            .collect();
+        if to.y < from.y {
+            via.reverse();
+        }
+        let mut pts = vec![from];
+        pts.extend(via.iter().copied());
+        pts.push(to);
+        let by = now.saturating_add(holds::up_time(&pts));
+        let len = pts
+            .windows(2)
+            .map(|w| {
+                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                i64::try_from((d(w[0].x, w[1].x) + d(w[0].y, w[1].y) + d(w[0].z, w[1].z)).isqrt())
+                    .unwrap_or(i64::MAX)
+            })
+            .fold(0i64, i64::saturating_add);
+        let when = move |d: i64| holds::eased_time(len, now, by, d);
+        let contacts = holds::holding(
+            at.floor,
+            &line,
+            at.point,
+            from,
+            k,
+            &c.limbs(body, replica::bodies::Class::Locomotion),
+            &c.limbs(body, replica::bodies::Class::Manipulator),
+            now,
+            &when,
+        );
+        c.reglide(
+            body,
+            crate::controller::Glide {
+                to,
+                from_at: now,
+                by,
+                land: None,
+            },
+            via,
+        )?;
+        self.on_line
+            .retain(|b, (_, f, p)| c.lands_at(*b) == Some((*f, *p)));
+        self.on_line.insert(body, (at.thing, at.floor, to));
+        Ok((contacts, to))
+    }
+
+    /// Whether every body but `body` on floor `node`, standing or landing, is at least the pair's least distance apart
+    /// (`Size::apart_mm`) from `p` across the floor (#7478): `body` may stand or hold on there without standing in it.
+    fn clear_of(&self, c: &Controller, node: Id, body: Id, p: Vec3) -> bool {
+        let size = c.build(body).map_or(Size::Standard, |b| b.size);
+        let apart =
+            |o: Id| i128::from(size.apart_mm(c.build(o).map_or(Size::Standard, |b| b.size)) * 1000);
+        let off = |q: Vec3| i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2);
+        c.near()
+            .bodies_within(node, [p.x, p.z], size.apart_mm(Size::Giant) * 1000)
+            .iter()
+            .filter(|&&(o, _)| o != body)
+            .all(|&(o, _)| {
+                c.body(o)
+                    .is_none_or(|b| off(b.pose.position) >= apart(o).pow(2))
+            })
+            && c.landings()
+                .filter(|&(o, n, _)| o != body && n == node)
+                .all(|(o, _, q)| off(q) >= apart(o).pow(2))
     }
 
     /// A climb up `holds` into place `spot` of seat `at` (#7373): the way from where `body` stands through each hold's
