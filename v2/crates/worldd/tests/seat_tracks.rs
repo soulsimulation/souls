@@ -1010,7 +1010,7 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
 /// stand 317 mm apart, the walk's passing room, when the world ends their walks `walk.blocked` (C21). The first ended
 /// steps back out of the other's room at walking speed in a straight line (`Bodies::step_out_blocked`, as a walk
 /// refused `goal-unreachable` does, #5711): it rests at least both radii from it, moved no faster than it walks, never
-/// through it. One that already has that room is not moved.
+/// through it, and written once, as the ladder's step aside. One that already has that room is not moved.
 #[test]
 fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
     let apart = replica::kinds::sizes::Size::Standard
@@ -1028,9 +1028,15 @@ fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
     assert_eq!((from.x, from.z), was, "from where it stood");
     let tick_walk = sim::gaits::WALK.speed * TICK / 1_000_000 + 1_000;
     let mut last = was;
+    let mut asides = 0;
     for _ in 0..80 {
         now += TICK;
         b.step(now);
+        asides += std::mem::take(&mut b.wind_log)
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|v| v.name.as_str() == "souls:step-aside")
+            .count();
         let here = place(&b);
         assert!(
             dist(here, last) <= tick_walk,
@@ -1051,6 +1057,10 @@ fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
         "#7637: stepped from {was:?} to {last:?} (asked {to:?}), {d} µm from the other (both radii {apart} µm)"
     );
     assert!(!b.runner.controller.carried(body()), "the step ends");
+    assert_eq!(
+        asides, 1,
+        "the step is written once, as the ladder's step aside"
+    );
     assert!(
         d >= apart,
         "{d} µm from the other, inside both radii ({apart} µm)"

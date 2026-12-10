@@ -1872,8 +1872,6 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 
 #[path = "acts/attend.rs"]
 mod attend;
-#[path = "acts/blocked_steps_out.rs"]
-mod blocked_steps_out;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
 #[path = "acts/crank_lamp.rs"]
