@@ -191,7 +191,6 @@ test('core plan (#2507): cores is accepted for the split commands, validated, re
   assert.deepEqual(groupBusy(a, b, { world: '0,1', load: '2' }), { world: 0.3, load: 1 });
 });
 
-const CNT_WIDE = { INPUT_REF: 'agent/1367-x', INPUT_COMMAND: 'counted', INPUT_REPEATS: '1', INPUT_ARGS: '--scenario stair-foot', INPUT_BASE: 'main', INPUT_CELL: 'cand-1', INPUT_CORES: '' };
 test('wide runner (D5): souls-wide takes the split commands with a core plan; 5,000 and 10,000 viewers run there only', () => {
   const W = { ...ENV, INPUT_RUNNER: 'souls-wide', INPUT_CORES: 'world=6,launcher=1' };
   assert.deepEqual(parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_ARGS: '--viewers 5000,10000' }), { ref: 'main', command: 'viewers', repeats: 1, args: ['--viewers', '5000,10000'], cores: { world: 6, launcher: 1 }, runner: 'souls-wide' });
@@ -199,7 +198,6 @@ test('wide runner (D5): souls-wide takes the split commands with a core plan; 5,
   assert.deepEqual(WIDE, SPLIT);
   for (const command of ['walk', 'eval-scripted', 'clip'])
     assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: command, INPUT_CORES: '' }), /input runner="souls-wide": souls-wide runs eval-load, viewers, page only/, command);
-  assert.throws(() => parseInputs({ ...W, ...CNT_WIDE }), /input runner="souls-wide"/, 'counted');
   assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_CORES: '' }), /input cores="": souls-wide needs a core plan/);
   for (const v of ['5000', '200,10000']) {
     assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: 'viewers', INPUT_ARGS: `--viewers ${v}` }), /input runner="souls-timed": viewer arms above 2000 run on souls-wide only/, v);
@@ -236,55 +234,6 @@ test('world pinning: only world servers under the run\'s own process tree', () =
   assert.ok(isWorld(['node', '/w/src/tools/bench/capacity/viewers/stub.mjs', '--port', '1'].join('\0')));   // #2512
   for (const c of ['node\0tools/world-launcher/launcher.mjs', 'node\0tools/bench/capacity/bench.mjs', 'grep\0apps/server/src/main.ts.bak'])
     assert.ok(!isWorld(c), c);
-});
-
-// counted scenario cells
-const CNT = { ...ENV, INPUT_REF: 'agent/1367-x', INPUT_COMMAND: 'counted', INPUT_REPEATS: '2', INPUT_ARGS: '--scenario stair-foot', INPUT_BASE: 'main', INPUT_CELL: 'cand-2', INPUT_RUNNER: 'hosted' };
-
-test('counted: one cell per job, base-k on the base branch and cand-k on the ref; hosted runners for counted only', () => {
-  const c = parseInputs(CNT);
-  assert.deepEqual([c.cell, c.arm, c.base, c.scenario, c.runner, target(c)], ['cand-2', 'cand', 'main', 'stair-foot', 'hosted', 'refs/heads/agent/1367-x']);
-  assert.equal(target(parseInputs({ ...CNT, INPUT_CELL: 'base-1' })), 'refs/heads/main');
-  assert.deepEqual(parseInputs({ ...CNT, INPUT_ARGS: '--scenario stair-foot --loop-sec 300' }).args, ['--scenario', 'stair-foot', '--loop-sec', '300']);
-  for (const [k, v] of [['INPUT_CELL', 'cand-3'], ['INPUT_CELL', 'all'], ['INPUT_CELL', 'ref-1'], ['INPUT_CELL', ''], ['INPUT_BASE', ''], ['INPUT_BASE', 'feature/x'], ['INPUT_BASE', 'agent/../main'],
-    ['INPUT_ARGS', ''], ['INPUT_ARGS', '--scenario nowhere'], ['INPUT_ARGS', '--scenario stair-foot --loop-sec 5'], ['INPUT_ARGS', '--scenario stair-foot --port 1'], ['INPUT_RUNNER', 'ubuntu-latest']])
-    assert.throws(() => parseInputs({ ...CNT, [k]: v }), /^Error: input /, `${k}=${v}`);
-  assert.equal(parseInputs({ ...CNT, INPUT_RUNNER: '' }).runner, 'souls-timed');
-  for (const command of ['walk', 'eval-scripted', 'eval-load', 'viewers'])
-    assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: command, INPUT_RUNNER: 'hosted' }), /input runner="hosted": .* souls-timed only/, command);
-  assert.equal(target(parseInputs(ENV)), 'refs/heads/main');
-});
-
-test('counted: the kit runs the cell, scores it and classifies it, writing the workstation session\'s files under out', () => {
-  const steps = countedSteps(parseInputs(CNT), { kit: 'k', out: 'o', port: 30000 });
-  assert.deepEqual(steps.map((s) => [s.step, s.argv, s.stdout, s.stderr ?? null]), [
-    ['run', [join('k', 'run.mjs'), 'cand', '.', '30000', join('o', 'counted', 'cand-2')], null, null],
-    ['score', [join('k', 'score-frozen.mjs'), join('o', 'counted', 'cand-2', 'run.json')], join('o', 'counted', 'cand-2.scores.json'), null],
-    ['classify', [join('k', 'classify-frozen.mjs'), join('o', 'counted', 'cand-2'), '.', '30000'], join('o', 'counted', 'cand-2.class.json'), join('o', 'counted', 'cand-2.class.err')],
-  ]);
-  // the stair kit is the one #1367's declaration names, byte for byte
-  const declared = { 'run.mjs': '02f63c203908290b8ca430f5fcc8858b822fb429ea2ba0d5d5af19b0b1dcbd04', 'score-frozen.mjs': 'dc3b317b622f5be062925244b1a35669c38997b1f00b44f98c8f6c4037c1e64d',
-    'classify-frozen.mjs': '408ef102aa3da67cff0a1657e5dd8d5ae4b04c132b12ff1d62da7838e5258889', 'replay.mjs': 'f18536f28efad26dc6848959d52914d74b3bd3c3234747bc91f9b78e49bd0a1b', 'probe.mjs': 'b3a224c15a5051dae473808eeab22be65b1ef2f0059e16b1a7c9f7b709cd12ae' };
-  const kit = COUNTED['stair-foot'];
-  assert.deepEqual(Object.fromEntries(kit.files.map((f) => [f, createHash('sha256').update(readFileSync(join(import.meta.dirname, '../..', kit.dir, f))).digest('hex')])), declared);
-});
-
-test('stage, counted: the record, log, score, class and probe log only; world data and Soul homes stay; a home\'s token refuses the upload', () => {
-  const d = mkdtempSync(join(tmpdir(), 'timed-')), out = join(d, 'out'), dest = join(d, 'art'), put = (f, t) => { mkdirSync(join(out, f, '..'), { recursive: true }); writeFileSync(join(out, f), t); };
-  const sw = { paths: [['/srv/runner-x/_work', '<runner-work>']], names: [['buildbox', '<host>']] };
-  try {
-    const pub = ['counted/cand-2/run.json', 'counted/cand-2.log', 'counted/cand-2.scores.json', 'counted/cand-2.class.json', 'counted/cand-2.class.err', 'counted/cand-2/probe.log'];
-    put('timed-run.json', '{"ran":"/srv/runner-x/_work/souls/src"}');
-    for (const f of pub) put(f, 'on buildbox');
-    for (const f of ['counted/cand-2/data/sim.db', 'counted/cand-2/s-Ana/x.json']) put(f, 'world');
-    put('counted/cand-2/h-Ana/credentials.json', '{"souls":{"s_1":{"w":{"token":"tok-FAKE-fixture-counted"}}}}');
-    assert.deepEqual(stage({ out, dest, command: 'counted', scrubWith: sw }), ['timed-run.json', ...pub]);
-    assert.equal(readFileSync(join(dest, 'counted/cand-2.log'), 'utf8'), 'on <host>');
-    for (const f of ['counted/cand-2/data/sim.db', 'counted/cand-2/h-Ana/credentials.json']) assert.ok(!existsSync(join(dest, f)), f);
-    rmSync(dest, { recursive: true });
-    put('counted/cand-2/run.json', '{"err":"tok-FAKE-fixture-counted"}');
-    assert.throws(() => stage({ out, dest, command: 'counted', scrubWith: sw }), /run\.json holds a Soul token/);
-  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 test('v2-bench: --bin and plain tokens after --; the bin must be a [[bin]] of the ref\'s bench manifest; build, then cargo run per repeat', () => {

@@ -65,9 +65,10 @@ export async function cmdDirect(a, hooks = null, { log = (...x) => console.error
   receipt(runDir, 0, 'preflight', { ok: !!pfOk, allow: pf.allow, machineOk: pf.checks.machineOk });
   if (!pfOk) { log('preflight failed', JSON.stringify(pf.checks)); return 2; }
 
-  // 0.135 P2: `--engine v2` plays the cast on the new engine (arena/new-engine/director.mjs): its world, seats, owners
-  // and truth in place of the old world's; the orchestrator, the verdict and the report are the same.
-  const mods = hooks?.modules ?? (a.engine === 'v2' ? (await import('../../arena/new-engine/director.mjs')).newEngineModules({ log }) : {});
+  // The cast plays on the new engine (arena/new-engine/director.mjs; 0.135 P2's `--engine v2`, the only engine since
+  // #7780, so the flag is accepted and changes nothing): its world, seats, owners and truth; the orchestrator, the verdict
+  // and the report are the same.
+  const mods = hooks?.modules ?? (await import('../../arena/new-engine/director.mjs')).newEngineModules({ log });
   // A module given as null (a lifecycle whose observer check failed sets browser: null) stays off; undefined loads it.
   const pick = async (k, p) => (mods[k] !== undefined ? mods[k] : import(p));
   const provision = await pick('provision', '../../arena/provision.mjs');
