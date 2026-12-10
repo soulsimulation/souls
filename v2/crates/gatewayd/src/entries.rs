@@ -7,6 +7,10 @@
 //! when it is there: one `souls-activities/1` record naming each activity as the world serves it, so a client reads
 //! its served names, cards, distances and places rather than working them out.
 //!
+//! Last comes the world's `no-reach.json` (#7365, `worldd serve` writes it at each start beside `activities.json`):
+//! one `souls-no-reach/1` record naming each form of a thing whose walk point no body reaches, and why
+//! (`no-place-to-stand`, `not-reached`), so a client leaves that offer out or shows it with its reason.
+//!
 //! It is signed in like the stream: `Authorization: Bearer <token>` with a token of the tokens file (read again if it
 //! changed, so a client fetching straight after its pairing is known); a page's view token is refused. Entries hold the world's rules (forms, slots, geometry, cards), not anything private.
 //!
@@ -39,6 +43,14 @@ pub const PATH: &str = "/v2/entries";
 /// The world's activities as it serves them (`souls-activities/1`: each one's served name, card, how close its
 /// members stand and where it is played), in the world's folder beside the entries; served last in the array.
 pub const ACTIVITIES: &str = "activities.json";
+/// The forms of the world's things whose walk point no body reaches (`souls-no-reach/1`, #7365), beside the
+/// activities; served after them.
+pub const NO_REACH: &str = "no-reach.json";
+/// The world's own records served after its entries, in order: each file beside the entries folder, and its format.
+const SERVED: [(&str, &str); 2] = [
+    (ACTIVITIES, "souls-activities/1"),
+    (NO_REACH, "souls-no-reach/1"),
+];
 /// Where a creator's client fetches the world's kinds text.
 pub const KINDS_PATH: &str = "/v2/kinds";
 
@@ -91,10 +103,12 @@ fn stamps(dir: &Path) -> Result<Vec<Stamp>, String> {
     let mut out = Vec::new();
     walk(dir, &mut out).map_err(|e| format!("{}: {e}", dir.display()))?;
     out.sort();
-    // The activities as the world serves them, beside the folder (`worldd serve` writes it at each start): last.
-    let served = dir.parent().unwrap_or(dir).join(ACTIVITIES);
-    if let Ok(m) = std::fs::metadata(&served) {
-        out.push((served, m.len(), m.modified().ok()));
+    // The world's own records, beside the folder (`worldd serve` writes them at each start): last, in their order.
+    for (file, _) in SERVED {
+        let served = dir.parent().unwrap_or(dir).join(file);
+        if let Ok(m) = std::fs::metadata(&served) {
+            out.push((served, m.len(), m.modified().ok()));
+        }
     }
     Ok(out)
 }
@@ -114,20 +128,21 @@ fn walk(dir: &Path, out: &mut Vec<Stamp>) -> std::io::Result<()> {
 
 fn build(stamps: &[Stamp]) -> Result<Built, String> {
     let mut raw = String::from("[");
-    let (mut count, mut activities) = (0, false);
+    let (mut count, mut served) = (0, false);
     for (p, _, _) in stamps {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         let Ok(v) = json::parse(&text) else { continue };
-        if v.get("format").and_then(json::Value::str) == Some("souls-activities/1") {
-            raw.push_str(if count > 0 || activities { "," } else { "" });
+        let format = v.get("format").and_then(json::Value::str);
+        if SERVED.iter().any(|(_, f)| format == Some(f)) {
+            raw.push_str(if count > 0 || served { "," } else { "" });
             raw.push_str(text.trim());
-            activities = true;
+            served = true;
             continue;
         }
-        if v.get("format").and_then(json::Value::str) != Some("souls-entry/1") {
+        if format != Some("souls-entry/1") {
             continue;
         }
-        if count > 0 || activities {
+        if count > 0 || served {
             raw.push(',');
         }
         raw.push_str(text.trim());
@@ -287,6 +302,18 @@ mod tests {
         assert_eq!(
             String::from_utf8(raw).unwrap(),
             r#"[{"format":"souls-entry/1","kind":"x:a"},{"format":"souls-activities/1","activities":[]}]"#
+        );
+        // #7365: the walk points no body reaches, after the activities.
+        std::fs::write(
+            world.join(NO_REACH),
+            r#"{"format":"souls-no-reach/1","uses":[]}"#,
+        )
+        .unwrap();
+        let now = e.current();
+        let raw = miniz_oxide::inflate::decompress_to_vec(&now.gz[10..now.gz.len() - 8]).unwrap();
+        assert_eq!(
+            String::from_utf8(raw).unwrap(),
+            r#"[{"format":"souls-entry/1","kind":"x:a"},{"format":"souls-activities/1","activities":[]},{"format":"souls-no-reach/1","uses":[]}]"#
         );
         let _ = std::fs::remove_dir_all(&world);
     }

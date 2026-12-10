@@ -135,7 +135,8 @@ test('move: the directory and the origin go on the release once, after the world
   exe(join(bins, 'worldd'), 'exit 0');
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), '# the release\'s directoryd');
-  exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"');
+  // FENCE_DURING: a fence file the first deploy sets, as an archive asked for while the move runs (#7498)
+  exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"');
   exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
@@ -287,10 +288,20 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(left.status, 0, left.stdout + left.stderr);
   assert.deepEqual(fenced.lines().filter((l) => l.startsWith('deploy')), [`deploy ${fenced.worlds[0]}`]);
   assert.doesNotMatch(read(`${fenced.env.LOG}.gateways`), new RegExp(fenced.worlds[1]));
-  assert.match(left.stdout, new RegExp(`move: ${fenced.worlds[1]} stays stopped: its archive fence is set`));
+  assert.match(left.stdout, new RegExp(`move: ${fenced.worlds[1]} left as it is: its archive fence is set`));
   const told = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], fenced.env);
   assert.equal(told.status, 0, told.stdout + told.stderr);
   assert.match(told.stdout, /news: one entry/);
+  // An archive asked for while the move runs: the fence is checked again just before each deploy, and the world's
+  // gateway is not upgraded either.
+  const during = machine('fenced-during', { FENCE_DURING: '' });
+  const fence = join(during.env.RELEASE_ETC, 'placement-data/archived', during.worlds[1]);
+  mkdirSync(dirname(fence), { recursive: true });
+  const mid = run(['move', sha], { ...during.env, FENCE_DURING: fence });
+  assert.equal(mid.status, 0, mid.stdout + mid.stderr);
+  assert.deepEqual(during.lines().filter((l) => l.startsWith('deploy')), [`deploy ${during.worlds[0]}`]);
+  assert.match(mid.stdout, new RegExp(`move: ${during.worlds[1]} left as it is: its archive fence is set .*\\(set during the move\\)`));
+  assert.doesNotMatch(read(`${during.env.LOG}.gateways`), new RegExp(during.worlds[1]));
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
@@ -493,6 +504,12 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
   assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+  // #7498: a world whose archive fence is set is not asked either, and the check says so
+  mkdirSync(join(etc, 'placement-data/archived'), { recursive: true });
+  writeFileSync(join(etc, 'placement-data/archived/b'), '{}\n');
+  const fencedOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
+  assert.equal(fencedOff.status, 0, fencedOff.stdout + fencedOff.stderr);
+  assert.match(fencedOff.stdout, /mailbox: b: not asked, its archive fence is set \(archived, or being archived\)/);
 });
 
 test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {

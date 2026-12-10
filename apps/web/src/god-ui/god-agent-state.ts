@@ -2,8 +2,10 @@
  * is connected; not paired or away is 'off', and an inbox not known yet (loading, or its fetch failed) is 'unknown', so
  * neither ever looks connected. The words go into the button's accessible name. */
 export type GodAgentState = { live: 'on' | 'off' | 'unknown'; words: string };
-export function godAgentState(paired: boolean, inbox: { connected: boolean } | null, inboxError = false, pending = 0): GodAgentState {
-  const live = !paired ? 'off' : inbox ? (inbox.connected ? 'on' : 'off') : 'unknown';
+export function godAgentState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, inboxError = false, pending = 0, v2 = false): GodAgentState {
+  // #7517: on a world the new engine runs (`v2`) only the inbox knows whether the agent is paired, so until it has said
+  // the button is 'unknown' too, never "agent not connected"
+  const live = (paired || v2) && !inboxKnows(inbox) ? 'unknown' : !paired ? 'off' : inbox?.connected ? 'on' : 'off';
   const words = live === 'on' ? 'agent connected' : live === 'off' ? 'agent not connected' : inboxError ? 'agent status unavailable' : 'agent status loading';
   return { live, words: pending ? `${words}, ${pending} pairing request${pending === 1 ? '' : 's'}` : words };
 }
@@ -11,3 +13,16 @@ export function godAgentState(paired: boolean, inbox: { connected: boolean } | n
  *  the creator's mailbox knows, and says so while the agent is connected (#5006 rows 2 and 5). */
 export const agentPaired = (agents: number | undefined, inbox: { v2?: true; connected: boolean } | null): boolean =>
   (agents ?? 0) > 0 || (!!inbox?.v2 && inbox.connected);
+
+/** #7517: whether the owner's inbox has said if the agent is connected: not before its first answer, nor while a world
+ *  the new engine runs has not had the gateway's word on the agent yet (`unknown`). */
+export const inboxKnows = (inbox: { unknown?: true } | null): boolean => !!inbox && !inbox.unknown;
+/** What God Mode shows in place of the command box (null: the agent is paired and connected, so the box itself). With
+ *  `grant` (a world the new engine runs) or a paired agent, it is 'checking' until the inbox has said (#7517: after a
+ *  reload it said "Not connected" and gave the line again while the agent was connected). */
+export type GatewayState = 'checking' | 'not-paired' | 'connecting' | 'not-connected';
+export function gatewayState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, grant: string | null): GatewayState | null {
+  if (paired && inbox?.connected && !inbox.unknown) return null;
+  if ((paired || grant) && !inboxKnows(inbox)) return 'checking';
+  return grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting';
+}
