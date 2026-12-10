@@ -1346,7 +1346,7 @@ mod facing_tests {
         let across = [mm(-5_339, 681), mm(-5_339, 2_169)];
         let out = [mm(-6_661, 2_169), mm(-6_661, 681)];
         assert_eq!(facing(across, out), Some([[0, 1_000_000], [0, 1_000_000]]));
-        let some = [mm(-1_000, 3_661), mm(500, 3_661)];
+        let some = [mm(-1_000, 3_661), mm(1_000, 3_661)];
         let [pf, pg] = facing([mm(-2_000, 2_339), mm(0, 2_339)], some).expect("a shared span");
         assert_eq!(part(mm(-2_000, 2_339), mm(0, 2_339), pf[0]), mm(-1_000, 2_339));
         assert_eq!(part(mm(-2_000, 2_339), mm(0, 2_339), pf[1]), mm(0, 2_339));
