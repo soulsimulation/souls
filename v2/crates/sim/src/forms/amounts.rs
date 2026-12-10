@@ -45,6 +45,7 @@
 //! Not here: a source whose amount changes with time (a timed field is only ever a transfer's target), a thing set down
 //! where there is no slot (E4), the second hand a two-handed thing fills (B4's `free_hands` reads the zone's rules).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use replica::effects::{
@@ -90,7 +91,7 @@ pub struct Limit {
 /// rate it keeps.
 struct Lands<'a> {
     n: u64,
-    unit: Option<&'a str>,
+    unit: Option<Cow<'a, str>>,
     has: i64,
     max: Option<i64>,
     per_s: Option<i64>,
@@ -508,7 +509,7 @@ impl Cx<'_> {
         if let Ok((n, l)) = self.named(node, name) {
             return Ok(Lands {
                 n,
-                unit: l.unit.as_ref().map(Name::as_str),
+                unit: l.unit.as_ref().map(|u| Cow::Borrowed(u.as_str())),
                 has: self.view.amount(node, n).unwrap_or(l.default),
                 max: l.max,
                 per_s: None,
@@ -518,7 +519,9 @@ impl Cx<'_> {
             Some(Value::Text(e)) => Some(e.as_str().to_owned()),
             _ => self.view.kind(node).map(|k| k.as_str().to_owned()),
         };
-        let Some((n, d)) = entry.and_then(|e| self.timed.named(&e, name.as_str())) else {
+        // A kind the world defines is read from its record as the tree holds it, in the same rows (#7636).
+        let held = |full: &str| replica::kinds::defined::defined_named(self.view.tree, full);
+        let Some((n, d)) = entry.and_then(|e| self.timed.named(&e, name.as_str(), &held)) else {
             return refuse(
                 "field-unknown",
                 format!("field {} of {}", name.as_str(), show(node)),
@@ -542,7 +545,7 @@ impl Cx<'_> {
         }
         Ok(Lands {
             n,
-            unit: d.unit.as_deref(),
+            unit: d.unit.map(Cow::Owned),
             has,
             max: d.bounds.max,
             per_s: Some(held.per_s),
@@ -716,7 +719,9 @@ impl Cx<'_> {
                     return refuse("transfer-to-itself", show(from));
                 }
                 let ((nf, src), dst) = (self.named(from, field)?, self.lands(into, lands)?);
-                let Some(scale) = unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit) else {
+                let Some(scale) =
+                    unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref())
+                else {
                     return refuse(
                         "units-differ",
                         format!("{} into {}", field.as_str(), lands.as_str()),
