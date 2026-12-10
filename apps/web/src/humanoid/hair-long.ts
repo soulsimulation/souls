@@ -234,11 +234,13 @@ const skullAtHeight = (rim: Rim, fit: HeadFit, phi: number, y: number, out = 0.0
 // ---------- the fall ----------
 /** Hat brim height (props.ts hatPieces): above it, hair is under the hat. */
 const brimOf = (fit: HeadFit) => fit.eye[1] + 0.062;
+/** How far the fall's ends rise between locks (alternate columns end higher), so its edge is ragged, not cut straight. */
+const JAG = 0.024;
 export function fallPiece(spec: FallSpec, fit: HeadFit, rim: Rim, body: BodyFit): THREE.BufferGeometry {
   const open = (spec.open ?? 55) * Math.PI / 180, flare = spec.flare ?? 0.5, volume = spec.volume ?? 1, wave = spec.wave ?? 0, layers = spec.layers ?? 0;
   const yEnd = lengthY(spec.length, fit, body), yBack = lengthY(spec.back ?? spec.length, fit, body), brim = brimOf(fit);
   const cols = 32, phis = Array.from({length: cols + 1}, (_, j) => lerp(open, Math.PI * 2 - open, j / cols));
-  const endOf = (phi: number, j: number) => { const back = smooth(0.35, 0.9, 1 - Math.abs(phi - Math.PI) / (Math.PI - open)); return lerp(yEnd, yBack, back) + (j % 2 ? layers : layers * 0.3 * hash(j)); };
+  const endOf = (phi: number, j: number) => { const back = smooth(0.35, 0.9, 1 - Math.abs(phi - Math.PI) / (Math.PI - open)); return lerp(yEnd, yBack, back) + (j % 2 ? layers + JAG * (0.6 + 0.8 * hash(j)) : (layers * 0.3 + JAG * 0.25) * hash(j)); };
   const top = Math.max(...phis.map((p, j) => rim.y - endOf(p, j)));
   const nRows = Math.max(4, Math.min(22, Math.round(top / 0.028)));
   // rows from the rim down: each column ends at its own length (rows squeezed toward its end)
