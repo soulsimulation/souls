@@ -3,7 +3,8 @@
 //! [`HOLD_RATE`] along the line, and each climb's record publishes the line and which hold each hand and foot is on.
 
 use super::*;
-use crate::slots::holds::{ARM_OVER_FEET, HOLD_RATE};
+use crate::slots::holds::{HOLD_RATE, HandReach};
+use replica::kinds::sizes::Build;
 
 /// A standing place 1.55 m up (a stepladder's top step), its stand point 0.7 m out along +z, and three holds below it
 /// at 350, 750 and 1150 mm, leaning back toward the place (offsets from its point, µm).
@@ -103,7 +104,7 @@ fn a_place_with_holds_is_climbed_through_each_hold_and_its_contacts_are_publishe
     let v = rec.to_value();
     let Value::Map(m) = &v else { panic!("a map") };
     assert!(m.contains_key(&11), "field 11 is the line of holds");
-    // Its legs take each hold in turn, then both stand on the place at contact; its hands hold at or above its feet.
+    // Its legs take each hold in turn, then both stand on the place at contact; its hands hold in reach above its feet.
     assert_eq!(
         taken(&line, "souls:leg-left"),
         [Some(0), Some(2), Some(3)],
@@ -113,21 +114,12 @@ fn a_place_with_holds_is_climbed_through_each_hold_and_its_contacts_are_publishe
     assert_eq!(taken(&line, "souls:leg-right"), [Some(1), Some(3)]);
     assert!(line.contacts.windows(2).all(|c| c[0].at <= c[1].at));
     assert!(line.contacts.iter().all(|c| (0..=contact).contains(&c.at)));
-    let mut feet = 0;
-    for c in &line.contacts {
-        match (c.limb.as_str(), c.hold) {
-            (l, Some(k)) if l.starts_with("souls:leg") && k < 3 => feet = feet.max(k),
-            (l, Some(k)) if l.starts_with("souls:hand") => {
-                assert!(
-                    k >= feet && k < 3,
-                    "a hand on hold {k} with a foot on {feet}"
-                );
-                assert!(line.line[k as usize].y <= line.line[feet as usize].y + ARM_OVER_FEET);
-            }
-            (l, None) => panic!("{l} lets go on the way up"),
-            _ => {}
-        }
-    }
+    hands_in_reach(
+        &line,
+        start.y,
+        HandReach::of(Build::STANDARD),
+        "up a stepladder",
+    );
     // The body passes along the line, never across it, and is in the place from contact.
     let mut path = vec![start];
     let mut t = 0;
@@ -458,4 +450,123 @@ fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
     }
     assert_eq!(w.c.body(b).expect("a body").pose.position, land.position);
     assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
+}
+
+/// #7502: at every contact of `line`, each hand's point is in `reach` of the feet (the hold the newest leg took, else
+/// `from`, where the body began): never at or below them.
+fn hands_in_reach(line: &replica::moves::HoldLine, from: i64, reach: HandReach, what: &str) {
+    let mut feet = from;
+    let mut held = 0;
+    for c in &line.contacts {
+        let y = c.hold.map(|k| line.line[k as usize].y);
+        match (c.limb.as_str(), y) {
+            (l, Some(y)) if l.starts_with("souls:leg") => feet = y,
+            (l, Some(y)) if l.starts_with("souls:hand") => {
+                held += 1;
+                assert!(
+                    reach.reaches(feet, y),
+                    "{what}: {l} on a point {} mm over the feet at {} µs (reach {reach:?})",
+                    (y - feet) / 1000,
+                    c.at
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(held > 0, "{what}: the hands hold on somewhere");
+}
+
+/// #7502: near the top of a line no hand is kept on a hold at or below the feet, for a small, a standard and a tall
+/// body, up (standing or lying at the top), down, and brought part-way and held: each hand's point is at least its
+/// build's [`HandReach::low`] over the feet at every contact. A ladder of rungs 300 mm apart to a place 2.4 m up.
+#[test]
+fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
+    let n = 7;
+    let holds: Vec<Vec3> = (1..=n)
+        .map(|k| Vec3::new(80_000 * k, 300_000 * k, 0))
+        .collect();
+    let place = Vec3::new(80_000 * n + 300_000, 300_000 * (n + 1), 0);
+    let floor = Vec3::new(-100_000, 0, 0);
+    let legs: Vec<Name> = ["souls:leg-left", "souls:leg-right"]
+        .map(|n| Name::new(n).expect("a name"))
+        .to_vec();
+    let hands: Vec<Name> = ["souls:hand-left", "souls:hand-right"]
+        .map(|n| Name::new(n).expect("a name"))
+        .to_vec();
+    let at = |d: i64| d;
+    for (size, height_mm) in [
+        (Size::Small, 1_000),
+        (Size::Standard, 1_750),
+        (Size::Medium, 1_950),
+    ] {
+        let build = Build {
+            size,
+            height_mm,
+            hover_mm: 0,
+        };
+        let reach = HandReach::of(build);
+        assert!(reach.low > 0 && reach.low < reach.high, "{reach:?}");
+        for (up, stands) in [(true, true), (true, false), (false, true)] {
+            let (body, end) = if up { (floor, place) } else { (place, floor) };
+            let line = crate::slots::holds::contacts(
+                fixture(1),
+                &holds,
+                place,
+                body,
+                end,
+                up,
+                stands,
+                reach,
+                &legs,
+                &hands,
+                0,
+                &at,
+            );
+            hands_in_reach(
+                &line,
+                body.y,
+                reach,
+                &format!("{size:?} up {up} stands {stands}"),
+            );
+        }
+        // a restart part-way down, and a body brought to a hold and held there (#7478)
+        let mid = holds[4];
+        let line = crate::slots::holds::contacts(
+            fixture(1),
+            &holds,
+            place,
+            mid,
+            floor,
+            false,
+            true,
+            reach,
+            &legs,
+            &hands,
+            0,
+            &at,
+        );
+        hands_in_reach(&line, mid.y, reach, &format!("{size:?} down from mid-line"));
+        for k in [Some(2), Some(n as usize - 1), Some(n as usize)] {
+            let line = crate::slots::holds::holding(
+                fixture(1),
+                &holds,
+                place,
+                floor,
+                k,
+                reach,
+                &legs,
+                &hands,
+                0,
+                &at,
+            );
+            hands_in_reach(&line, floor.y, reach, &format!("{size:?} held at {k:?}"));
+        }
+    }
+    // the reach scales with the build: a small body's hands hold lower over its feet than a tall one's
+    let small = HandReach::of(Build {
+        size: Size::Small,
+        height_mm: 1_000,
+        hover_mm: 0,
+    });
+    assert!(small.low < HandReach::of(Build::STANDARD).low);
 }
