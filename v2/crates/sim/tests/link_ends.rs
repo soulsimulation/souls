@@ -212,3 +212,25 @@ fn the_arch_keeps_a_straight_crossing_on_one_half_square_or_turned() {
         }
     }
 }
+
+/// With one more post in the arch's west half, 0.8 m from its west end, the arch is in three: a narrow gap at the west
+/// end, the rest of the west half, and the east half, the widest. The crossing is the widest the two ends share: the
+/// east half, square or turned, never the gap first along the opening.
+#[test]
+fn a_split_arch_is_crossed_through_its_widest_half() {
+    for (name, at, yaw) in [("square", [0, 0], 0), ("turned", [6_000, -4_000], 180_000)] {
+        let (t, ground, pavilion) = world_with(at, yaw, Some([-1_700, 3_000, 100, 100]), None);
+        let l = south(&t, ground, pavilion);
+        println!(
+            "#7543 {name}, a post off the middle: ends {:?}, line {:?}, blocked {:?}",
+            l.ends, l.line, l.blocked
+        );
+        assert_eq!(l.blocked, None, "{name}: crossed");
+        assert!(skew(&l) <= 50_000, "{name}: straight through");
+        let (x0, x1) = (l.line[0].x, l.line[l.line.len() - 1].x);
+        assert!(
+            x0 >= POST_HALF && x1 >= POST_HALF,
+            "{name}: through the east half, the widest ({x0}, {x1})"
+        );
+    }
+}
