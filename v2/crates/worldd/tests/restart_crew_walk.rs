@@ -1261,7 +1261,7 @@ fn world_said_reads_the_body_the_world_moved() {
     assert_eq!(of(&aside, walker), Ok(vec![]));
     aside.envelope.node = walker;
     assert!(of(&aside, moved).is_err());
-    let again = restarted(5, moved, "resume-placed", ground, from, to);
+    let again = restarted(5, moved, "resume-placed", ground, from, to, None);
     assert_eq!(of(&again, moved), Ok(vec![(moved, true)]));
     let way = entry(&Record {
         at: 5,
