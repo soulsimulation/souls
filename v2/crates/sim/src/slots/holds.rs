@@ -13,13 +13,17 @@
 //!   carries it down the holds in turn to where it stands at the foot ([`down_track`]), never set down at once.
 //! - **Contacts.** Each climb's move record carries the line and when each of the body's limbs takes a hold or lets go
 //!   ([`replica::moves::HoldLine`], [`contacts`]): a leg takes each hold as the body's feet reach it, the legs in turn;
-//!   a hand takes the highest hold within [`ARM_OVER_FEET`] of the feet, the lower hand moving up past the other (down:
-//!   the higher hand moving down below it). At the top the legs stand on the place (the line's last point); at the foot
-//!   every limb lets go. The page draws hands and feet there; it never guesses rungs.
+//!   a hand takes the highest hold in its body's hand reach above the feet
+//!   ([`HandReach`]: at least [`HAND_OVER_FEET`], at most [`ARM_OVER_FEET`], scaled by its build), the lower hand
+//!   moving up past the other (down: a hand whose hold leaves that reach moves to one in it). A hand with no hold in
+//!   reach lets go: no hand is ever kept on a hold at or below the feet (#7502); the place is stood on, not held. At the top the legs stand on the
+//!   place (the line's last point); at the foot every limb lets go. The page draws hands and feet there; it never
+//!   guesses rungs.
 
 use replica::effects::Refusal;
 use replica::encode::Name;
 use replica::ids::Id;
+use replica::kinds::sizes::Build;
 use replica::moves::{Contact, HoldLine};
 use replica::pose::Vec3;
 use replica::time::Micros;
@@ -35,6 +39,60 @@ pub const HOLD_RATE: i64 = CLIMB_RATE;
 
 /// How far above its feet a climbing body's hand takes a hold at most, µm: a standard body's shoulder less a bent arm.
 pub const ARM_OVER_FEET: i64 = 1_400_000;
+
+/// How far above its feet a climbing body's hand takes a hold at least, µm: a standard body's hand reaching down as it
+/// holds on, a little bent (#7502). Below it a hold is under the body, out of a hand's reach.
+pub const HAND_OVER_FEET: i64 = 600_000;
+
+/// How far above its feet a climbing body's hand takes a hold (#7502), µm: [`HAND_OVER_FEET`] to
+/// [`ARM_OVER_FEET`] for the standard 1.75 m body, scaled by its build's height; a hovering body's is the standard one
+/// (as its standing reach is, [`super::standing_reach`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandReach {
+    pub low: i64,
+    pub high: i64,
+}
+
+impl HandReach {
+    pub fn of(build: Build) -> HandReach {
+        let h = if build.hover_mm > 0 {
+            Build::STANDARD.height_mm
+        } else {
+            build.height_mm.max(0)
+        };
+        let scale = |v: i64| {
+            i64::try_from(i128::from(v) * i128::from(h) / i128::from(Build::STANDARD.height_mm))
+                .unwrap_or(i64::MAX)
+        };
+        HandReach {
+            low: scale(HAND_OVER_FEET),
+            high: scale(ARM_OVER_FEET),
+        }
+    }
+
+    /// Whether a hold `y` high is in reach of a hand of a body whose feet are `feet` high.
+    pub fn reaches(&self, feet: i64, y: i64) -> bool {
+        y >= feet.saturating_add(self.low) && y <= feet.saturating_add(self.high)
+    }
+
+    /// The highest of `holds` in reach from feet `feet` high that no other hand holds (`others`).
+    fn highest(&self, holds: &[Vec3], feet: i64, others: &[Option<usize>]) -> Option<usize> {
+        (0..holds.len())
+            .rev()
+            .find(|&k| self.reaches(feet, holds[k].y) && !others.contains(&Some(k)))
+    }
+
+    /// Each hand's hold from feet `feet` high: the first hand the highest in reach, the next the one below it, and so
+    /// on; a hand with none left shares the lowest held, and with none at all holds nothing.
+    fn grip(&self, holds: &[Vec3], feet: i64, hands: usize) -> Vec<Option<usize>> {
+        let mut held: Vec<Option<usize>> = Vec::new();
+        for _ in 0..hands {
+            let free = self.highest(holds, feet, &held);
+            held.push(free.or_else(|| held.last().copied().flatten()));
+        }
+        held
+    }
+}
 
 /// How near a hold's height a body's feet are on it, µm.
 pub const ON_HOLD: i64 = 5_000;
@@ -131,7 +189,8 @@ pub fn eased_time(len: i64, from_at: Micros, by: Micros, d: i64) -> Micros {
 /// The line of holds and its contacts for a body brought along it from `from` to its point `k` (a hold, or `holds.len()`:
 /// the place; none: held where it is) and held there (#7478): its feet start on the highest hold at its height or below (none below the
 /// lowest), a leg takes each hold it passes, the legs in turn, and both stand on `k` when it is there; each hand holds
-/// the highest hold within [`ARM_OVER_FEET`] of the feet that no other hand holds, changing as the feet pass each hold.
+/// the highest hold in its reach ([`HandReach`]) that no other hand holds, changing as the feet pass each
+/// hold.
 /// `at(d)` is when the body is `d` µm along its way.
 #[allow(clippy::too_many_arguments)]
 pub fn holding(
@@ -140,6 +199,7 @@ pub fn holding(
     place: Vec3,
     from: Vec3,
     k: Option<usize>,
+    reach: HandReach,
     legs: &[Name],
     hands: &[Name],
     start: Micros,
@@ -162,16 +222,7 @@ pub fn holding(
         .collect();
     let when = times(&pts, at);
     let to_u32 = |j: usize| u32::try_from(j).ok();
-    let grip = |y: i64| -> Vec<Option<usize>> {
-        let mut held: Vec<Option<usize>> = Vec::new();
-        for _ in hands {
-            let free = (0..n).rev().find(|&j| {
-                holds[j].y <= y.saturating_add(ARM_OVER_FEET) && !held.contains(&Some(j))
-            });
-            held.push(free.or_else(|| held.last().copied().flatten()));
-        }
-        held
-    };
+    let grip = |y: i64| reach.grip(holds, y, hands.len());
     let mut out = Vec::new();
     let mut take = |at: Micros, limb: &Name, hold: Option<usize>| {
         out.push(Contact {
@@ -237,6 +288,7 @@ pub fn contacts(
     end: Vec3,
     up: bool,
     stands: bool,
+    hand: HandReach,
     legs: &[Name],
     hands: &[Name],
     start: Micros,
@@ -255,11 +307,7 @@ pub fn contacts(
         });
     };
     // The highest hold a hand reaches from feet at height `y` that no other hand holds (`others`).
-    let reach = |y: i64, others: &[Option<usize>]| -> Option<usize> {
-        (0..n)
-            .rev()
-            .find(|&k| holds[k].y <= y.saturating_add(ARM_OVER_FEET) && !others.contains(&Some(k)))
-    };
+    let reach = |y: i64, others: &[Option<usize>]| hand.highest(holds, y, others);
     // What the hands other than hand `i` hold.
     let others = |held: &[Option<usize>], i: usize| -> Vec<Option<usize>> {
         held.iter()
@@ -269,23 +317,31 @@ pub fn contacts(
             .collect()
     };
     // Each hand's hold now.
-    let mut held: Vec<Option<usize>> = vec![None; hands.len()];
-    let grip = |held: &mut Vec<Option<usize>>, y: i64| {
-        // The first hand the highest reachable hold, the next the one below it, and so on; a hand with none left
-        // shares the lowest held.
+    let mut held: Vec<Option<usize>> = hand.grip(holds, body.y, hands.len());
+    let to_u32 = |k: usize| u32::try_from(k).ok();
+    // At feet `y`, a hand whose hold is out of its reach (or that holds none) takes the highest in reach that no other
+    // hand holds, else lets go: never a hold at or below the feet (#7502).
+    let regrip = |held: &mut Vec<Option<usize>>,
+                  y: i64,
+                  t: Micros,
+                  take: &mut dyn FnMut(Micros, &Name, Option<u32>)| {
         for i in 0..held.len() {
-            let taken: Vec<Option<usize>> = held[..i].to_vec();
-            held[i] = reach(y, &taken).or_else(|| taken.last().copied().flatten());
+            if held[i].is_some_and(|c| hand.reaches(y, holds[c].y)) {
+                continue;
+            }
+            let to = reach(y, &others(held, i));
+            if to != held[i] {
+                held[i] = to;
+                take(t, &hands[i], to.and_then(to_u32));
+            }
         }
     };
-    let to_u32 = |k: usize| u32::try_from(k).ok();
     if up {
         let pts: Vec<Vec3> = std::iter::once(body)
             .chain(holds.iter().copied())
             .chain(std::iter::once(end))
             .collect();
         let when = times(&pts, at);
-        grip(&mut held, body.y);
         for (h, k) in hands.iter().zip(&held) {
             take(start, h, k.and_then(to_u32));
         }
@@ -302,14 +358,19 @@ pub fn contacts(
                 held[i] = Some(to);
                 take(t, &hands[i], to_u32(to));
             }
+            regrip(&mut held, holds[k].y, t, &mut take);
         }
         let t = when[when.len() - 1];
         for leg in legs {
             take(t, leg, Some(top));
         }
-        if !stands {
-            for h in hands {
-                take(t, h, None);
+        if stands {
+            regrip(&mut held, end.y, t, &mut take);
+        } else {
+            for (h, k) in hands.iter().zip(&held) {
+                if k.is_some() {
+                    take(t, h, None);
+                }
             }
         }
     } else {
@@ -333,7 +394,6 @@ pub fn contacts(
             .chain(std::iter::once(end))
             .collect();
         let when = times(&pts, at);
-        grip(&mut held, body.y);
         for leg in legs {
             take(start, leg, feet);
         }
@@ -348,19 +408,8 @@ pub fn contacts(
             {
                 take(t, leg, to_u32(k));
             }
-            // A hand whose hold is now out of reach above the feet moves down to the highest hold it reaches that no
-            // other holds.
-            for i in 0..held.len() {
-                let out =
-                    held[i].is_some_and(|c| holds[c].y > holds[k].y.saturating_add(ARM_OVER_FEET));
-                if !out {
-                    continue;
-                }
-                if let Some(to) = reach(holds[k].y, &others(&held, i)) {
-                    held[i] = Some(to);
-                    take(t, &hands[i], to_u32(to));
-                }
-            }
+            // A hand whose hold is now out of reach (above, as the feet go down) moves to one in reach.
+            regrip(&mut held, holds[k].y, t, &mut take);
         }
         let t = when[when.len() - 1];
         for limb in legs.iter().chain(hands) {

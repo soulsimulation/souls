@@ -2623,8 +2623,10 @@ impl Engine {
                                 .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b, r))
                         },
                     };
-                    // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
-                    // the front half the span ahead, the back half behind, each side where it stood at the take.
+                    // #5528: each carrier's place, as a crew walk keeps it (`carry_follows`): from its carriers'
+                    // middle, the front half the span ahead, the back half behind, each side where it stood at the
+                    // take; #7579: in the frame of the node they hold off that middle, so where each stood from the
+                    // part at the take (a crew of two classes takes it off its middle, each beyond its own cut).
                     let places: Vec<(Id, Vec3)> = members
                         .iter()
                         .enumerate()
@@ -2634,9 +2636,9 @@ impl Engine {
                                 1 => [-carry.span / 2, 0],
                                 _ => carry.sides.iter().find(|(b, _)| *b == m.body)?.1,
                             };
-                            Some((m.body, Vec3::new(p[0], 0, p[1])))
+                            Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
-                        .collect();
+                        .collect::<Result<_, _>>()?;
                     let (effects, walks) = asm.put(
                         &mut tree,
                         &self.activities,
@@ -2777,15 +2779,142 @@ impl Engine {
                         .handle(part)
                         .and_then(|h| tree.node(h))
                         .map(|n| plain(n.kind().as_str()).to_owned());
-                    let crew = kind.as_deref().and_then(|kind| {
-                        Some(crate::assembly::Crew {
-                            grips: self.grips.get(kind)?,
-                            load: self.loads.get(kind)?,
-                            front: stood(front, f),
-                            back: stood(back, k),
-                            sides: &beside,
+                    let crew_at = |f: Vec3, k: Vec3| {
+                        kind.as_deref().and_then(|kind| {
+                            Some(crate::assembly::Crew {
+                                grips: self.grips.get(kind)?,
+                                load: self.loads.get(kind)?,
+                                front: stood(front, f),
+                                back: stood(back, k),
+                                sides: &beside,
+                            })
                         })
-                    });
+                    };
+                    let reach = slots.shared_reach(&[front, back]);
+                    // #7310: an unseat's ends are squared onto the part's line, and one gripped at its place between
+                    // what stands at the part's ends, with no way across the part's line, is walked out on its own line
+                    // from its hold as the part comes out ([`crate::assembly::unseat_place`]); each walk is judged as a
+                    // put's step of its own carrier is, and the take is judged from where they go, else taken from
+                    // where they stand with no walk ([`crate::assembly::unseat_ends`]).
+                    let mut out = Vec::new();
+                    let (f, k) = match (a.verb, crew_at(f, k)) {
+                        (Verb::Unseat, Some(crew)) => {
+                            let check = |(f, k): (Vec3, Vec3), crew: &crate::assembly::Crew| {
+                                asm.take_check(
+                                    &tree,
+                                    &self.activities,
+                                    activity,
+                                    part,
+                                    (f, k),
+                                    ground,
+                                    true,
+                                    reach,
+                                    Some(crew),
+                                )
+                            };
+                            match check((f, k), &crew) {
+                                Ok((t, _)) => {
+                                    let (len, (dx, dz)) =
+                                        (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
+                                    let side =
+                                        crew.load.half_width + sim::activity::carry::SIDE_REACH;
+                                    let across = [-dz * side / len, dx * side / len];
+                                    // The part's middle and long axis where it is seated, for each end's own place.
+                                    let (lay, load) = (t.lay, crew.load);
+                                    let axis = load.lies_along(lay.1).ok().flatten();
+                                    let middle = lay.1.rotate(load.middle).ok().map(|m| {
+                                        Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z)
+                                    });
+                                    let wanted: Vec<_> = [front, back]
+                                        .iter()
+                                        .filter_map(|body| {
+                                            let e = t.carriers.iter().find(|e| e.body == *body)?;
+                                            let g = t.to.1.rotate(e.grip).ok()?;
+                                            let hold = Vec3::new(t.to.0.x + g.x, 0, t.to.0.z + g.z);
+                                            let place = match (middle, axis) {
+                                                (Some(m), Some(a)) => crate::assembly::end_place(
+                                                    hold,
+                                                    m,
+                                                    a,
+                                                    load.reach(),
+                                                    e.feet,
+                                                ),
+                                                _ => None,
+                                            };
+                                            let to = crate::assembly::unseat_place(
+                                                e,
+                                                t.to,
+                                                place,
+                                                across,
+                                                &|p, q| way_is_ground(c, town, ground, *body, p, q),
+                                            )?;
+                                            Some((*e, to))
+                                        })
+                                        .collect();
+                                    let walks = match wanted.is_empty() {
+                                        true => Vec::new(),
+                                        false => {
+                                            let seated = std::cell::OnceCell::new();
+                                            let loads = &self.loads;
+                                            let bodies = &*c;
+                                            let around = crate::assembly::Around {
+                                                body: &|b| {
+                                                    let lies = bodies.input(b)?.stance
+                                                        == sim::controller::Stance::Lie;
+                                                    Some((lies, bodies.build(b)?))
+                                                },
+                                                clear: &|t, a, b, r| {
+                                                    seated
+                                                        .get_or_init(|| {
+                                                            fixed_seated(t, loads, ground).ok()
+                                                        })
+                                                        .as_ref()
+                                                        .is_some_and(|(f, _)| {
+                                                            crate::assembly::walk_clear(f, a, b, r)
+                                                        })
+                                                },
+                                            };
+                                            let walkable = |body: Id, p: Vec3, q: Vec3| {
+                                                !bodies.carried(body)
+                                                    && way_is_ground(
+                                                        bodies, town, ground, body, p, q,
+                                                    )
+                                            };
+                                            let crew_ids: Vec<Id> =
+                                                members.iter().map(|m| m.body).collect();
+                                            asm.unseat_steps(
+                                                &tree,
+                                                ground,
+                                                now,
+                                                &crew_ids,
+                                                &t.carriers,
+                                                t.to,
+                                                &wanted,
+                                                &walkable,
+                                                &around,
+                                            )
+                                            .unwrap_or_default()
+                                        }
+                                    };
+                                    let busy = c.carried(front) || c.carried(back);
+                                    let ([f, k], walks) = crate::assembly::unseat_ends(
+                                        [(front, f), (back, k)],
+                                        walks,
+                                        busy,
+                                        &mut |[f, k]| {
+                                            crew_at(f, k)
+                                                .is_some_and(|crew| check((f, k), &crew).is_ok())
+                                        },
+                                    );
+                                    out = walks;
+                                    (f, k)
+                                }
+                                Err(_) => (f, k),
+                            }
+                        }
+                        _ => (f, k),
+                    };
+                    let crew = crew_at(f, k);
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
@@ -2797,9 +2926,18 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.shared_reach(&[front, back]),
+                        reach,
                         crew.as_ref(),
                     )?;
+                    // Both ends were free of any track ([`crate::assembly::unseat_ends`]): each is carried on its walk now.
+                    for w in &out {
+                        if let Err(r) = c.carry(w.body, walk_track(ground, w)) {
+                            eprintln!(
+                                "worldd: {} did not walk out of its place: {r}",
+                                show(w.body)
+                            );
+                        }
+                    }
                     let (at, turn) = taken.to;
                     // #6152: a take its carriers all reach straight up holds its part there; any other at their middle.
                     let held = match taken.held {

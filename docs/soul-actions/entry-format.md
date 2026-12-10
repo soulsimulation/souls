@@ -189,9 +189,10 @@ the next tick when the search is quick), and one whose way has not come back by 
 and the back carriers stand), and the carriers walk it.
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
-carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
-counted from the load's own − end (E202), so a side beside a grip holds that grip whichever end the lift was opened from
-and in whatever order the sides joined. It is kept on the carry's node (its field 6) and said to its
+carriers hold the grips between them in order along the load, the pairing whose farthest side is least far and then nearest in sum, a tie to the grip nearer the
+carry's back (E202, [#7604](https://github.com/soulsimulation/souls/issues/7604)), so a side beside a grip holds
+that grip whichever end the lift was opened from and in whatever order the sides joined, and a crew standing off the
+load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
 [{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
 the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
@@ -459,7 +460,8 @@ of three whole numbers, `{"value", "per_s", "set_us"}`: the value in that unit, 
 world time it was set, in microseconds. A thing a creator places or a form's `create` makes has each timed field of
 its kind written at the make: the default's value and rate, set at the make's time, so it counts from when it was made,
 never from world time zero ([#6371](https://github.com/soulsimulation/souls/issues/6371)); a field the make sets itself
-keeps the make's value. A slow process takes a small unit so its rate stays a whole number a second:
+keeps the make's value. A kind a creator defines in the world follows the same rule, its defaults read from its record
+as the world holds it ([#6780](https://github.com/soulsimulation/souls/issues/6780)). A slow process takes a small unit so its rate stays a whole number a second:
 the planter's water (SA-V4a) is in mg and dries at 15 mg a second (54 g an hour), and its stages come from timers a
 world day apart. A range need reads it at the state's time; the arithmetic is
 `packages/form-rules/README.md` ("A timed value").

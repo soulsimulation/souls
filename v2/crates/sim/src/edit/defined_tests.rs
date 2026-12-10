@@ -767,3 +767,127 @@ fn a_creators_load_is_never_a_top_placed_or_made() {
         "a box each: the placed and the made load loose, the deck not"
     );
 }
+
+/// A creator's kind with a timed field: a fountain whose `level` (field 28) holds 2,000,000 and runs down 10 a second.
+const FOUNTAIN: &str = r##"{"format":"souls-entry/1","kind":"gene:fountain","owner":"thing",
+  "state":{"level":{"n":28,"type":"timed","unit":"mg","default":{"value":2000000,"per_s":-10,"set_us":0},"min":0,"max":2000000,"audience":{"rule":"everyone"}}},
+  "geometry":{"bounds_mm":[800,900,800]},"text":{"name":"fountain"}}"##;
+
+/// #6780: a thing of a kind the world defines (a creator's `souls:kind` node, not in the entries) is placed with its
+/// kind's timed fields set at the commit's tick, read from the record as the world holds it: one defined in an earlier
+/// edit, and one defined by the same edit that places it. A field the place sets wins. A preview's empty table writes
+/// none; the log replays to the same state on a fresh replica.
+#[test]
+fn a_creators_kind_has_its_timed_fields_set_at_the_place() {
+    use crate::structure::Structure;
+    use replica::timed::Timed;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let mut w = W::new();
+    let (_, fountain) = w.define(1, FOUNTAIN).expect("defined");
+    // The world's own table, read from entries that give no kind of the creator's.
+    let table = crate::timed::defaults_of(&replica::rules::json::Value::object([]));
+    let preview = crate::timed::Defaults::default();
+    let day30 = 30 * DAY;
+    let commit_at = |w: &mut W, ops: Vec<Op>, timed: &crate::timed::Defaults| {
+        let edit = Edit {
+            intent: w.intents.mint().expect("an id"),
+            actor: Actor::Creator(w.world.creator),
+            planned: w.live.version(),
+            ops,
+            claim: None,
+        };
+        let copy = w.live.frozen();
+        let checked = check(edit, &copy, &w.world).expect("checked");
+        let planned = plan(checked, &copy, None).expect("planned");
+        let c = commit_guarded_classes(
+            &mut w.live,
+            &mut w.minter,
+            &planned,
+            &[],
+            day30,
+            &Structure::default(),
+            &BTreeMap::new(),
+            timed,
+        )
+        .expect("committed");
+        w.parts.push(c.part.clone());
+        c.names
+    };
+    let (room, root) = (w.room, w.root);
+    let own = Timed {
+        value: 5,
+        per_s: 0,
+        set_us: 0,
+    };
+    let names = commit_at(
+        &mut w,
+        vec![
+            place(1, &full(&fountain), Ref::Node(room), BTreeMap::new()),
+            place(
+                2,
+                &full(&fountain),
+                Ref::Node(room),
+                BTreeMap::from([(28, own.to_value())]),
+            ),
+        ],
+        &table,
+    );
+    // A second kind, defined and placed in one edit.
+    let pond = FOUNTAIN.replace("gene:fountain", "gene:pond");
+    let pond_full = defined::read(pond.as_bytes(), &|_| false)
+        .expect("a record")
+        .full;
+    let both = commit_at(
+        &mut w,
+        vec![
+            define_op(1, root, &pond),
+            place(2, &full(&pond_full), Ref::Node(room), BTreeMap::new()),
+        ],
+        &table,
+    );
+    let previewed = commit_at(
+        &mut w,
+        vec![place(1, &full(&fountain), Ref::Node(room), BTreeMap::new())],
+        &preview,
+    );
+    let level = |w: &W, n: Id| {
+        let t = w.live.tree();
+        t.node(t.handle(n).expect("placed"))
+            .expect("a node")
+            .fields()
+            .get(&28)
+            .map(|v| Timed::from_value(v).expect("three numbers"))
+    };
+    let set = Timed {
+        value: 2_000_000,
+        per_s: -10,
+        set_us: day30,
+    };
+    assert_eq!(level(&w, names[&1]), Some(set), "set at the commit's tick");
+    assert_eq!(
+        level(&w, names[&2]),
+        Some(own),
+        "the place's own value wins"
+    );
+    assert_eq!(level(&w, both[&2]), Some(set), "defined by the same edit");
+    assert_eq!(level(&w, previewed[&1]), None, "a preview writes none");
+    // A form's `create` reads the record the same way, from the tree it runs on (`forms::amounts`).
+    let mut made = BTreeMap::new();
+    table.fill(&fountain, &mut made, day30, &|f| {
+        defined::defined_named(w.live.tree(), f)
+    });
+    assert_eq!(
+        made.get(&28).and_then(Timed::from_value),
+        Some(set),
+        "a made one too"
+    );
+
+    let mut fresh = Replica::start(&w.bytes).expect("a replica");
+    for p in &w.parts {
+        fresh.apply(p).expect("replayed");
+    }
+    assert_eq!(
+        replica::hash::state_hash(fresh.tree()).expect("a hash"),
+        replica::hash::state_hash(w.live.tree()).expect("a hash")
+    );
+}
