@@ -1256,6 +1256,41 @@ fn events_named(s: &Served, word: &str) -> Vec<(usize, i64)> {
     out
 }
 
+/// Every event on body `k` from tick `from` to `to`: (tick, name, its fields).
+fn events_on(s: &Served, k: usize, from: i64, to: i64) -> Vec<(i64, String, String)> {
+    let log = s.run.store.0.lock().unwrap().bytes.clone();
+    let mut out = Vec::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let t = e.envelope.at / TICK_US;
+            if t < from || t > to {
+                continue;
+            }
+            for v in e.events.iter().flatten() {
+                let body = v
+                    .fields
+                    .get(&1)
+                    .and_then(|x| replica::effects::read_id(x).ok())
+                    .unwrap_or(e.envelope.node);
+                if body == body_id(k) {
+                    out.push((t, v.name.as_str().to_owned(), format!("{:?}", v.fields)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `CROWD_GATE_PAIR=<seed>:<a>:<b>`: the seed, and the two bodies whose rest apart (bar 4) is traced.
+fn pair_traced() -> Option<(u64, usize, usize)> {
+    let v = std::env::var("CROWD_GATE_PAIR").ok()?;
+    let mut it = v.split(':').map(|x| x.parse::<u64>().ok());
+    Some((it.next()??, it.next()?? as usize, it.next()?? as usize))
+}
+
 fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let n = s.at.len();
     let tr = tracks(s);
@@ -1457,6 +1492,33 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         }
     }
     m.radii_rest = radii_rest.len();
+    // #6718: a probe (nothing measured reads it). The traced pair's orders, events and rows before it came to rest.
+    if let Some((_, a, b)) = pair_traced().filter(|p| p.0 == seed) {
+        let t0 = m
+            .rest_pairs
+            .iter()
+            .find(|p| (p.0, p.1) == (a.min(b), a.max(b)))
+            .map_or(end, |p| p.3);
+        for k in [a, b] {
+            for o in orders.iter().filter(|o| o.body == k && o.sent <= t0 + 20) {
+                println!(
+                    "pair {seed}:{k} order {:?} to {} sent {} answered {:?}",
+                    o.verb, o.place, o.sent, o.answered
+                );
+            }
+            for (t, name, fields) in events_on(s, k, t0 - 600, t0 + 20) {
+                println!("pair {seed}:{k} tick {t} event {name} {fields}");
+            }
+        }
+        for r in tr[a].iter().chain(tr[b].iter()).filter(|r| r.tick >= t0 - 600 && r.tick <= t0 + 20) {
+            let k = if tr[a].iter().any(|x| std::ptr::eq(x, r)) { a } else { b };
+            println!(
+                "pair {seed}:{k} tick {} at ({}, {}, {}) frame {:?} seated {}",
+                r.tick, r.at.x / 1000, r.at.y / 1000, r.at.z / 1000, r.frame, r.seated
+            );
+        }
+        println!("pair {seed}:{a}:{b} at rest from tick {t0}");
+    }
     // Bar 7: sunk bodies, walk-outs, and rows off the class's ground (a seated body and a row on no surface of the
     // class's are not judged).
     m.sunk = events_named(s, "walk.body-sunk");
@@ -1810,6 +1872,9 @@ fn crowd_gate() {
         let mut runs = Vec::new();
         let mut digests = Vec::new();
         for seed in 0..seeds {
+            if pair_traced().is_some_and(|p| p.0 != seed) {
+                continue;
+            }
             let t0 = std::time::Instant::now();
             let m = run_scene(&e, scene, seed);
             println!(
@@ -1818,7 +1883,7 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == 0 {
+            if seed == 0 && pair_traced().is_none() {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
