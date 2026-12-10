@@ -1555,6 +1555,204 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
     assert!(after.cannot(true) < before.cannot(true));
 }
 
+/// #7365: the forms of Eden's things whose walk point no standard body reaches, as `worldd serve` works them out at its
+/// start ([`worldd::no_reach::NoReach::of`], on the entries `worldd seed` imports, the entry at the origin as seed's
+/// default `--at`): counted by entry, form and reason, and printed. Found by #7323's sweep: 49 window stand points
+/// with no place to stand within reach.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[allow(clippy::disallowed_methods)]
+fn the_walk_points_no_body_reaches_on_eden_are_published() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        im.nodes["ground"],
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(replica::pose::Vec3::ZERO);
+    let _ = worldd::places::register(&mut town, &found);
+    let t0 = std::time::Instant::now();
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &found);
+    let took = t0.elapsed();
+    let fact = no_reach.to_json();
+    let uses = fact.get("uses").and_then(|u| u.arr()).unwrap_or(&[]);
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    let mut listed: Vec<(Id, String)> = Vec::new();
+    for u in uses {
+        let thing = u.get("thing").and_then(|t| t.str()).unwrap();
+        let (scope, n) = thing.split_once('-').unwrap();
+        let id = Id::new(
+            replica::ids::Scope(
+                replica::encode::from_hex(scope)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ),
+            n.parse().unwrap(),
+        )
+        .unwrap();
+        let tree = &town.tree;
+        let node = tree.node(tree.handle(id).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields()).to_owned();
+        let key = format!(
+            "{entry} {} -> {} ({})",
+            u.get("form").and_then(|f| f.str()).unwrap(),
+            u.get("point").and_then(|f| f.str()).unwrap(),
+            u.get("why").and_then(|f| f.str()).unwrap()
+        );
+        *by.entry(key).or_default() += 1;
+        listed.push((id, entry));
+    }
+    let (all, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {all} forms of things ({no_place} no-place-to-stand, {sealed} not-reached), \
+         judged in {} ms; {} bytes served",
+        took.as_millis(),
+        fact.to_json().len()
+    );
+    for (k, n) in &by {
+        println!("  {k}: {n}");
+    }
+    // Of each listed entry, how many of Eden's things of it are listed, of how many.
+    use std::collections::BTreeSet;
+    // A second load of the tree (the town holds the first), as the a2 sweep reads its points.
+    let whole = import_eden::load(&text).expect("Eden loads").tree;
+    let tree = &whole;
+    let ground = town.ground;
+    let mut of_entry: BTreeMap<String, (BTreeSet<Id>, usize)> = BTreeMap::new();
+    for (id, entry) in &listed {
+        of_entry.entry(entry.clone()).or_default().0.insert(*id);
+    }
+    let mut next = vec![tree.root()];
+    while let Some(h) = next.pop() {
+        next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+        let n = tree.node(h).unwrap();
+        if let Some(e) = of_entry.get_mut(import_eden::entry_name(n.kind().as_str(), n.fields())) {
+            e.1 += 1;
+        }
+    }
+    for (entry, (ids, count)) in &of_entry {
+        println!("  {entry}: {} things listed of {count}", ids.len());
+    }
+    // Five uses that are not a window's, picked by a fixed seed, each with why no body reaches it: the facts' name, the
+    // point on its floor, the nearest place a standard body may stand (out to 4 m) and how far, the solid at the point,
+    // and whether that place lies on the main ground's part (the routes map's parts, not `View::sealed`).
+    let facts = replica::rules::json::parse(&text).unwrap();
+    let name_of: BTreeMap<&str, &str> = facts
+        .get("things")
+        .and_then(|t| t.arr())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| Some((t.get("id")?.str()?, t.get("name")?.str()?)))
+        .collect();
+    let facts_id: BTreeMap<Id, &str> = im.nodes.iter().map(|(k, v)| (*v, k.as_str())).collect();
+    let others: Vec<&replica::rules::json::Value> = uses
+        .iter()
+        .filter(|u| {
+            let thing = u.get("thing").and_then(|t| t.str()).unwrap();
+            let i = listed.iter().position(|(id, _)| {
+                format!(
+                    "{}-{}",
+                    replica::encode::to_hex(&id.scope().0),
+                    id.counter()
+                ) == thing
+            });
+            i.is_some_and(|i| !listed[i].1.ends_with(":window"))
+        })
+        .collect();
+    let reached = Reached::of(tree, ground, replica::kinds::sizes::Size::Standard);
+    // One of each listed entry first (most are one entry's), then any, each by a fixed seed.
+    let entry_at = |i: usize| {
+        let pos = uses
+            .iter()
+            .position(|x| std::ptr::eq(x, others[i]))
+            .unwrap();
+        listed[pos].1.clone()
+    };
+    let mut seed: u64 = 7365;
+    let mut roll = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let mut picked = BTreeSet::new();
+    let entries_listed: BTreeSet<String> = (0..others.len()).map(entry_at).collect();
+    for e in &entries_listed {
+        let of: Vec<usize> = (0..others.len()).filter(|&i| entry_at(i) == *e).collect();
+        picked.insert(of[roll(of.len())]);
+    }
+    while picked.len() < 5.min(others.len()) {
+        picked.insert(roll(others.len()));
+    }
+    let view = town.view();
+    for i in picked {
+        let u = others[i];
+        let pos = uses.iter().position(|x| std::ptr::eq(x, u)).unwrap();
+        let (id, entry) = &listed[pos];
+        let form = u.get("form").and_then(|f| f.str()).unwrap();
+        let point = u.get("point").and_then(|f| f.str()).unwrap();
+        let def = found
+            .iter()
+            .find(|(k, _)| k == entry)
+            .map(|(_, e)| e)
+            .unwrap();
+        let mm = def
+            .get("points")
+            .and_then(|p| p.get(point))
+            .and_then(|p| p.get("at_mm"))
+            .and_then(|a| a.arr())
+            .unwrap();
+        let n = |v: &replica::rules::json::Value| match v {
+            replica::rules::json::Value::Int(i) => *i as i64 * 1000,
+            _ => 0,
+        };
+        let at = replica::pose::Vec3::new(n(&mm[0]), n(&mm[1]), n(&mm[2]));
+        let (floor, p, _) = view.on_floor(*id, at).unwrap();
+        let near = view.stand_near(floor, p, 4_000_000, None);
+        let node = tree.node(tree.handle(*id).unwrap()).unwrap();
+        let pl = node.place().unwrap();
+        let in_parent = pl
+            .position
+            .plus(pl.orientation.rotate(at).unwrap())
+            .unwrap();
+        let fid = facts_id.get(id).copied().unwrap_or("?");
+        println!(
+            "PICK {entry} {form} -> {point} ({}) | {fid} {:?} | on {} at ({:.2}, {:.2}, {:.2}) m | nearest place {} | at the point: {}",
+            u.get("why").and_then(|f| f.str()).unwrap(),
+            name_of.get(fid).copied().unwrap_or("?"),
+            replica::world_model::show(floor),
+            p.x as f64 / 1e6,
+            p.y as f64 / 1e6,
+            p.z as f64 / 1e6,
+            match near {
+                Some(q) => format!(
+                    "{:.2} m away at ({:.2}, {:.2}){}",
+                    sim::spots::flat(q, p) as f64 / 1e6,
+                    q.x as f64 / 1e6,
+                    q.z as f64 / 1e6,
+                    if reached.at(floor, q) {
+                        ", on the main ground"
+                    } else {
+                        ", NOT on the main ground"
+                    }
+                ),
+                None => "none within 4 m".into(),
+            },
+            blocked_by(tree, *id, in_parent)
+        );
+    }
+    assert!(all > 0, "#7323 found window stand points no body reaches");
+}
+
 /// #5848: the things of Eden's showcase areas: each thing a showcase batch (`worlds/patches/eden-2026-showcase-*`)
 /// moves, places into or names (a `<building>/<room>` path: the things in that room), with everything in it, and each
 /// thing on the open ground within [`SHOWCASE_NEAR`] of one of those on the open ground or of a place a batch puts a

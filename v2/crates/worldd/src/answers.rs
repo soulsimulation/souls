@@ -852,6 +852,9 @@ pub struct Config {
     /// The world's stock (#4837, [`crate::stock`]): its stocked containers, which a take from one reads, and its
     /// libraries' words by reference, served beside the records that hold them as public words are.
     pub stocks: Arc<sim::forms::Stocks>,
+    /// The forms of the world's things whose walk point no body reaches (#7365, [`crate::no_reach`]), which an act
+    /// reads as its clients do.
+    pub no_reach: Arc<crate::no_reach::NoReach>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
     pub closed: crate::closed::Closed,
@@ -1139,6 +1142,7 @@ impl Config {
             text: None,
             public_names: Arc::new(Default::default()),
             stocks: Arc::default(),
+            no_reach: Arc::default(),
             library_words: Arc::default(),
             closed: Default::default(),
             follow: None,
@@ -9056,6 +9060,7 @@ pub fn start<S: Storage + 'static>(
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
+            acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
             acts

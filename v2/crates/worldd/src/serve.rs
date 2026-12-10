@@ -4355,6 +4355,16 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
+    // the acts.
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let (unreached, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
+        worldd::no_reach::NO_PLACE,
+        worldd::no_reach::NOT_REACHED
+    );
+    stamp("walk points judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
@@ -4609,6 +4619,12 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
     cfg.served_activities = Some((served_path, served_from));
+    // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
+    let no_reach_path = dir.join(worldd::no_reach::FILE);
+    let tmp = no_reach_path.with_extension("json.tmp");
+    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
+    cfg.no_reach = Arc::new(no_reach);
 
     let ground = built.ground;
     cfg.join = Some(Join {
