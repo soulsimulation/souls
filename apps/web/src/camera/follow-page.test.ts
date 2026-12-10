@@ -11,7 +11,9 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
 g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
 g.window ??= globalThis;
-const { NewFollow, groupsIn, plannerFilms } = await import('./follow-page.ts');
+const { NewFollow, groupsIn, plannerFilms, handTakes } = await import('./follow-page.ts');
+const { steerFollow } = await import('./stream-tap.ts');
+const plannerModule = await import('./planner/planner.ts');
 type Entity = import('./follow-page.ts').Entity;
 type ChunkLike = import('./follow-page.ts').ChunkLike;
 
@@ -22,6 +24,27 @@ test('A1: a Follow of a Soul is the planner\'s in the past as live (main\'s swit
   for (const k of ['flight', 'shot', 'eyes'] as const) assert.equal(plannerFilms({ ...follow, [k]: true }), false, k);
   for (const k of ['following', 'focus', 'soul'] as const) assert.equal(plannerFilms({ ...follow, [k]: false }), false, k);
   assert.equal(plannerFilms({ ...follow, viewing: 'broadcast' }), false);
+});
+
+test('#5389 A3: with ?steer=1 the planner keeps the camera after a drag; without it the old Follow takes it, as before', () => {
+  const g = globalThis as { location?: unknown }, was = g.location, at = (search: string) => { g.location = { search, pathname: '/w/x/' }; };
+  try {
+    at(''); assert.equal(steerFollow(), false, 'off by default');
+    assert.equal(handTakes({ steer: steerFollow(), plannerFilms: true }), 'old', 'off: a drag hands the camera to the old Follow');
+    at('?steer=1'); assert.equal(steerFollow(), true);
+    assert.equal(handTakes({ steer: steerFollow(), plannerFilms: true }), 'planner', 'on: the planner films on, steered');
+    assert.equal(handTakes({ steer: true, plannerFilms: false }), 'old', 'a Follow the planner does not film is the old one\'s either way');
+    at('?steer=0'); assert.equal(steerFollow(), false);
+  } finally { g.location = was; }
+  // and the planner, steered, films on: the frame after the drag is the planner's, at the hand's bearing
+  const space = { sight: () => 0, clearance: () => 9, groundAt: () => 0, roomAt: () => 0 };
+  const { FollowPlanner } = plannerModule;
+  const planner = new FollowPlanner(space), input = { kind: 'soul' as const, members: [{ id: 'a', p: [0, 0, 0] as [number, number, number], future: [], facing: 0 }] };
+  let view = { eye: [-6, 3, 6] as [number, number, number], look: [0, 1, 0] as [number, number, number], fov: 45, aspect: 16 / 9 };
+  for (let i = 0; i < 300; i++) { const p = planner.update(i / 60, 1 / 60, input, view); view = { ...view, eye: p.eye, look: p.look }; }
+  assert.equal(planner.steer(Math.PI / 3, 1), true);
+  const p = planner.update(5, 1 / 60, input, view);
+  assert.equal(p.reason, 'hand');
 });
 
 const Q = 2 ** 30;

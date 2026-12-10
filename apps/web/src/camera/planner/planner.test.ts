@@ -834,3 +834,91 @@ test('#6512: the rhythm: no move type twice running, never three still shots, an
   assert.deepEqual(trajectory({ ...base, room: null, still: true, length: 6, prior: [{ move: 'still' }, { move: 'still' }] }), { move: 'arc' }, 'after two still shots, a move');
   assert.deepEqual(trajectory({ ...base, room: null, still: true, prior: [{ move: 'arc' }] }), { move: 'push' }, 'never an arc after an arc');
 });
+
+/** #5389: the planner run as `run` does, with the viewer's drag or zoom `steer(daz, ddist)` at `at` seconds. */
+function steered(space: Space, walk: Walk, seconds: number, start: View, at: number, daz: number, ddist: number, planner = new FollowPlanner(space)) {
+  const frames: (Frame & { az: number; dist: number; holds: boolean | null })[] = [], dt = 1 / 60;
+  let view = start, took = false;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt;
+    if (!took && t >= at) { took = planner.steer(daz, ddist); assert.ok(took, 'the planner takes the hand'); }
+    const pose = planner.update(t, dt, input(walk, t), view);
+    frames.push({ ...pose, t, p: walk(t), az: planner.shot!.az, dist: planner.shot!.dist, holds: planner.handHolds });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { frames, planner };
+}
+
+test('#5389 A1: a drag and a zoom on a still Soul set the shot at once, and nothing changes it for the next 30 s', () => {
+  const at = 8, daz = 70 * DEG, ddist = 2;
+  const { frames, planner } = steered(mapOf(), () => [3, 0, 3], at + 31, VIEW, at, daz, ddist);
+  const before = frames.filter((f) => f.t < at).at(-1)!, after = frames.find((f) => f.t >= at)!;
+  // the frame after the gesture shows the hand's view: turned by the drag, drawn back by the zoom, no blend
+  assert.ok(Math.abs(wrap(bearingOf(after) - bearingOf(before) - daz)) < 3 * DEG, `turned ${(wrap(bearingOf(after) - bearingOf(before)) / DEG).toFixed(1)}°`);
+  const flat = (f: Frame) => Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2]);
+  assert.ok(Math.abs(flat(after) - flat(before) - ddist) < 0.2, `drawn back ${(flat(after) - flat(before)).toFixed(2)} m`);
+  assert.equal(after.cut, false, 'a steer is no cut');
+  assert.equal(after.reason, 'hand');
+  // and for the next 30 s the hand's direction and distance are kept as they are
+  const held = frames.filter((f) => f.t >= at && f.t <= at + 30);
+  for (const f of held) {
+    assert.ok(Math.abs(wrap(f.az - after.az)) < 1e-9 && Math.abs(f.dist - after.dist) < 1e-9, `the shot changed at ${f.t.toFixed(2)}`);
+    assert.ok(Math.hypot(f.eye[0] - after.eye[0], f.eye[1] - after.eye[1], f.eye[2] - after.eye[2]) < 0.05, `the camera moved at ${f.t.toFixed(2)}`);
+    assert.equal(f.holds, true);
+  }
+  assert.equal(planner.stats.changes.hand, 1);
+  // Follow pressed again lets go of the hand
+  planner.reset();
+  assert.equal(planner.hand, null);
+});
+
+test('#5389 A2: a walker steered to one side is held there through a clear stretch and let go at a wall: no climb, no extra cut', () => {
+  // east along z = 0; from x = 40 a wall stands 1.6 m to the south, on the side the hand put the camera
+  const space = mapOf(box('south', 60, 1.6, 20, 0.1, 4)), walk = along([[0, 0], [80, 0]]), at = 8;
+  const plain = run(space, walk, at, VIEW).frames.at(-1)!;
+  // the drag puts the camera south of the walker, beside it (+z is a bearing of 90°)
+  const daz = wrap(90 * DEG - bearingOf(plain));
+  const { frames, planner } = steered(space, walk, 50, VIEW, at, daz, 0);
+  const clear = frames.filter((f) => f.t >= at && f.p[0] < 33), wall = frames.filter((f) => f.p[0] > 45 && f.p[0] < 70);
+  // held through the clear stretch: the camera stays on the hand's side, beside the walker
+  const kept = clear.filter((f) => f.holds).length / clear.length;
+  assert.ok(kept > 0.95, `held ${(100 * kept).toFixed(0)}% of the clear stretch`);
+  for (const f of clear) assert.ok(f.eye[2] - f.p[2] > 1.5, `south of the walker at ${f.t.toFixed(1)}`);
+  // let go at the wall: the camera never stands behind it (south of it, along it), and the walker is not hidden there
+  for (const f of wall) {
+    assert.ok(f.eye[0] < 40 || f.eye[2] < 1.5, `behind the wall at ${f.t.toFixed(1)}: ${f.eye.map((x) => x.toFixed(2))}`);
+    assert.equal(f.holds, false, `the hand's side is let go at ${f.t.toFixed(1)}`);
+    assert.notEqual(space.sight(f.eye[0], f.eye[1], f.eye[2], f.p[0], f.p[1] + 1.55, f.p[2]), BLOCKED, `hidden at ${f.t.toFixed(1)}`);
+  }
+  // with no forced climb (2 m in 2 s), and no cut within 8 s of another
+  const after = frames.filter((f) => f.t >= at);
+  assert.ok(climb(after) < 2, `climb ${climb(after).toFixed(2)}`);
+  const cuts = after.filter((f) => f.cut).map((f) => f.t);
+  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i] - cuts[i - 1] >= 8, `cuts at ${cuts.map((c) => c.toFixed(1))}`);
+  assert.ok(planner.hand, 'the hand is kept until Follow starts afresh');
+});
+
+test('#5389 A5: without a hand the planner is as before (the hand term says nothing)', () => {
+  const space = mapOf(), s = subjectOf(still, 3), shots = candidates(s, 45, 16 / 9);
+  for (const shot of shots.slice(0, 40)) assert.deepEqual(judge(space, s, shot, null), judge(space, s, shot, null, 0, [], true, { hand: null }));
+});
+
+test('#5389: the hand turns the camera round the Soul, never through a wall: it comes in along the bearing instead', () => {
+  // a wall 3 m west of a still Soul; the drag turns the camera to the west, the zoom draws it back to 6 m
+  const space = mapOf(box('west', -3, 0, 0.2, 8, 4)), at = 8;
+  const plain = run(space, () => [0, 0, 0], at, VIEW).frames.at(-1)!;
+  const { frames } = steered(space, () => [0, 0, 0], at + 3, VIEW, at, wrap(Math.PI - bearingOf(plain)), 6);
+  for (const f of frames.filter((x) => x.t >= at)) {
+    assert.ok(f.eye[0] > -2.8, `through the wall at ${f.t.toFixed(2)}: x ${f.eye[0].toFixed(2)}`);
+    assert.notEqual(space.sight(f.eye[0], f.eye[1], f.eye[2], 0, 1.55, 0), BLOCKED);
+  }
+  assert.ok(Math.abs(wrap(bearingOf(frames.find((x) => x.t >= at)!) - Math.PI)) < 5 * DEG, 'at the hand\'s bearing');
+});
+
+test('#5389: a hand in a room keeps the camera in that room', () => {
+  // a 6 m room round a still Soul (walls at ±3 m); the drag asks 10 m: the camera stays inside, in sight
+  const walls = mapOf(box('n', 0, 3, 3, 0.1, 3), box('s', 0, -3, 3, 0.1, 3), box('e', 3, 0, 0.1, 3, 3), box('w', -3, 0, 0.1, 3, 3));
+  const space: Space = Object.assign(Object.create(walls), { roomAt: (x: number, _y: number, z: number) => (Math.abs(x) < 2.9 && Math.abs(z) < 2.9 ? 1 : 0) });
+  const { frames } = steered(space, () => [0, 0, 0], 12, VIEW, 8, 60 * DEG, 8);
+  for (const f of frames.filter((x) => x.t >= 8)) assert.ok(Math.abs(f.eye[0]) < 3 && Math.abs(f.eye[2]) < 3, `left the room at ${f.t.toFixed(2)}: ${f.eye.map((v) => v.toFixed(2))}`);
+});
