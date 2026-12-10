@@ -33,7 +33,7 @@ world see different cuts, and two takes of one scene differ by design.
 |---|---|---|
 | 1 | Souls together: a published activity that has started, with two or more members within `ACT_REACH` (10 m) of their middle; or a crowd forming (`CROWD_LEAST` 3 or more Souls within `CROWD_REACH` 6 m, in no activity, their number risen in the last `CROWD_RISE` 20 s) | `broadcast-interest.ts` |
 | 2 | A Soul and a thing: a change it made, a thing it made or placed, an arrival, a going | `broadcast-events.ts` (#6510) |
-| 4 | A thing alone, shown `THING_HOLD` 6 to 8 s, at most once every `THING_EVERY` 60 s, only while no tier 1 or 2 story is on (`WorldDirector.ts`) | `broadcast-events.ts` |
+| 4 | A thing alone, shown `THING_HOLD` 6 to 8 s, at most once every `THING_EVERY` 60 s, only while no tier 1 or 2 story is on and no Soul acts (`WorldDirector.ts`) | `broadcast-events.ts` |
 
 No kind is named: what a story is worth comes from its members and its freshness.
 
@@ -53,9 +53,11 @@ No kind is named: what a story is worth comes from its members and its freshness
   - No town view again within `MEMORY` while others exist.
   - A candidate that breaks a bound leaves the draw unless nothing else is in it (`bound-N waived`). Souls that come back open on a clearly different framing.
 - **The floor** (with `?director=stories`). While a story is live, tier-1 shots have `FLOOR_LOW` to `FLOOR_HIGH` (60 to 70 %) of the air time over the last `FLOOR_WINDOW` (120 s).
-- **Tier 2.** A fresh tier-2 story takes the camera once the shot on screen has run `TIER2_AFTER` (8 s), and never from Souls together before their close beat.
+- **Tier 2.** A fresh tier-2 story takes the camera once the shot on screen has run `TIER2_AFTER` (3 s), Souls together's close beat or not, and the cut clock (`MIN_CUT`) allows (#6513).
 - **Rides.** A ride takes at most `RIDE_SHARE` (25 %) of any `RIDE_WINDOW` (60 s), and starts only with room for `MIN_HOLD`.
-- **Views while Souls act** (#6511). While a story is live, a view comes every `VIEW_EVERY` (60 to 90 s), held `BRIDGE_HOLD` (8 s), the one nearest the next story. Views have at most `VIEW_SHARE` (15 %) of the live air time, and none comes within `WIDE_RECENT` (45 s) of the end of a wide shot.
+- **No views while Souls act** (#6513, the owner's pick after the side-by-side on PR 7774). While a story is live and a Soul acts, no town view and no thing alone is shown after the opening: the Souls are what Broadcast films. The bridge view of #6511 (`VIEW_EVERY`, `BRIDGE_HOLD`, `VIEW_SHARE`, `WIDE_RECENT`) is left for a story live with nobody acting.
+- **Wides** (#6513). Aerials and wides take at most `WIDE_CAP` (35 %) of the last `WIDE_WINDOW` (30) shots of the rundown, from the `WIDE_LEAST`-th (4) (`camera/broadcast-wides.ts`). Over it, no town view is due, and a sequence's wide step is taken at its medium (a move round the story as a pan).
+- **The busiest group** (#6513). A story's heat gains `BUSY_LEAN` (0.35) per member past the first.
 - **The quiet world.** With no live story for `QUIET_AFTER` (20 s), views hold while they have had under `QUIET_SHARE` (60 %) of the last `QUIET_WINDOW` (120 s), up to `QUIET_RUN` (40 s) at a time. Walkers take turns in between (`CAST_HOLD` 18 s).
 
 **The bias toward the viewer's own Souls** (#6508). It is a lean inside the draw, never a lock.

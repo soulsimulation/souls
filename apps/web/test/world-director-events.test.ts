@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,TIER2_AFTER,THING_EVERY,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,TIER2_AFTER,MIN_CUT,THING_EVERY,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 import {Events,PER_PART,type EventBody} from '../src/camera/broadcast-events.ts';
 import {WorldFacts,type Change} from '../src/camera/world-facts.ts';
@@ -44,15 +44,13 @@ test('#6510 A2: a lamp switched by a Soul is chosen within one decision when no 
   assert.ok(held?.kind==='subjects'&&held.key==='change:lamp'&&held.focus==='h',JSON.stringify(held));
 });
 
-test('#6510 A2: a tier-2 story never interrupts Souls together before their close beat; after it, at once', () => {
+test('#6513: a tier-2 story takes the camera from Souls together once they have had TIER2_AFTER, close beat or not', () => {
   // b and c dance together from the start; a switches the lamp at 12 s, while the dance is on screen
   const run=(closeAt:number)=>film(new WorldDirector(7,{cast:true,stories:true}),t=>({
     input:{bodies:[body('a',20,0,'idle'),body('b',0,0,'dance'),body('c',1,0,'dance')],speaking:new Map(),now:t,landmarks:[]},
     activities:[{id:'dance',started:true,members:[{body:'b'},{body:'c'}]}],changes:once(12,change('lamp','state',21,0,1))(t),closed:t>=closeAt}),0,30);
-  const never=run(Infinity);
-  assert.ok(never.filter(x=>x.t>=12&&x.t<22).every(x=>x.c?.key==='activity:dance'),'no close yet: the dance stays: '+keys(never).join());
-  const closed=run(14),taken=closed.find(x=>x.c?.key==='change:lamp');
-  assert.ok(taken&&taken.t>=14&&taken.t<=14.25,'taken at the close: '+taken?.t+' '+keys(closed).join());
+  const never=run(Infinity),taken=never.find(x=>x.c?.key==='change:lamp');
+  assert.ok(taken&&taken.t>=12&&taken.t<=12.25,'taken at once, no close beat needed: '+taken?.t+' '+keys(never).join());
   // a fresh story of Souls together comes first: the lamp waits for it
   const fresh=film(new WorldDirector(7,{cast:true,stories:true}),t=>({
     input:{bodies:[body('a',20,0,'idle'),body('w',-30,0,'walk'),body('b',0,0,'dance'),body('c',1,0,'dance')],speaking:new Map(),now:t,landmarks:[]},
@@ -60,13 +58,17 @@ test('#6510 A2: a tier-2 story never interrupts Souls together before their clos
   assert.notEqual(fresh.at(-1)!.c?.key,'change:lamp');
 });
 
-test('#6510 A2: a tier-2 story waits until the shot on screen has had 8 s', () => {
-  // a lone dancer is on screen from 0 s; the lamp changes at 3 s: it is taken at 8 s of the dancer
-  const shot=film(new WorldDirector(2,{cast:true,stories:true}),t=>({input:{bodies:[body('d',0,0,'dance'),body('a',20,0,'idle')],speaking:new Map(),now:t,landmarks:[]},
-    changes:once(3,change('lamp','state',21,0,1))(t)}),0,12);
-  const first=shot.find(x=>x.c?.key==='change:lamp');
-  assert.equal(shot[0].c?.key,'soul:d');
-  assert.ok(first&&first.t>=TIER2_AFTER&&first.t<=TIER2_AFTER+.25,'at 8 s: '+first?.t+' '+keys(shot).join());
+test('#6510 A2: a tier-2 story waits until the shot on screen has had TIER2_AFTER (#6513: 3 s) and the cut clock MIN_CUT', () => {
+  // a lone dancer is on screen from 0 s; the lamp changes at 1 s (taken when both allow) or at 8 s (at once)
+  const at=(when:number)=>{
+    const shot=film(new WorldDirector(2,{cast:true,stories:true}),t=>({input:{bodies:[body('d',0,0,'dance'),body('a',20,0,'idle')],speaking:new Map(),now:t,landmarks:[]},
+      changes:once(when,change('lamp','state',21,0,1))(t)}),0,14);
+    assert.equal(shot[0].c?.key,'soul:d');
+    return shot.find(x=>x.c?.key==='change:lamp')?.t;
+  };
+  const early=at(1),late=at(8),wait=Math.max(TIER2_AFTER,MIN_CUT);
+  assert.ok(early!==undefined&&early>=wait&&early<=wait+.25,'at '+wait+' s: '+early);
+  assert.ok(late!==undefined&&late>=8&&late<=8.25,'at once: '+late);
 });
 
 test('#6510 A3: a placed thing with Souls near beats a walker; an arrival is covered once', () => {
