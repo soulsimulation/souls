@@ -4229,7 +4229,9 @@ impl Engine {
                     {
                         self.broke.insert(a, why);
                         let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        let words = blocked_words(k, thing, &said, rest, &aside, true);
+                        // The refusal's detail is at its length already: its words are the break-off's own; a refused
+                        // landing is said on the crew (`souls:set-down-waiting`, `edit.would-cut-off`).
+                        let words = blocked_words(k, thing, &said, rest, &aside);
                         self.broke_said.insert(a, words);
                         let more = thing
                             .map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -4252,7 +4254,7 @@ impl Engine {
                     Ok(()) => {
                         let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
                         self.broke_said
-                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside, false));
+                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside));
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -8698,7 +8700,6 @@ fn blocked_words(
     said: &str,
     rest: Vec3,
     aside: &[[i64; 2]],
-    judged: bool,
 ) -> String {
     let what = thing.map_or_else(
         || format!("the load met fixed geometry ({said})"),
@@ -8715,10 +8716,9 @@ fn blocked_words(
         ),
     };
     format!(
-        "{what}; set down at {},{} m{}; next: {again}{then}",
+        "{what}; set down at {},{} m; next: {again}{then}",
         metres(rest.x),
-        metres(rest.z),
-        if judged { " if clear" } else { "" }
+        metres(rest.z)
     )
 }
 
