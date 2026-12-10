@@ -1484,13 +1484,21 @@ mod tests {
                 Value::Array(vec![u(572), u(0), u(38), u(38), u(0), u(0), u(2438)]),
             ])
         );
-        // The rack frame's content entry gives its two posts, as the import gives a seeded frame's.
+        // The rack frame's content entry gives its two posts first, as the import gives a seeded frame's; then the web
+        // between them (#5583).
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../content/kinds/construction/rack_upright.json"
         );
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(solids_of(&entry), Some(rows));
+        let (Some(Value::Array(own)), Value::Array(posts)) = (solids_of(&entry), rows) else {
+            panic!("rows")
+        };
+        assert_eq!(own[..2], posts[..]);
+        assert_eq!(
+            own[2],
+            Value::Array(vec![u(0), u(0), u(534), u(19), u(0), u(0), u(2438)])
+        );
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
     }
 
