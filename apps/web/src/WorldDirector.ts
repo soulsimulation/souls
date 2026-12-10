@@ -29,6 +29,7 @@
  * Pure logic over plain data, so it is unit-tested without a renderer. */
 import { rng } from './WorldTour.ts';
 import { freshness, live, FRESH_DEVELOP, type Story } from './camera/broadcast-interest.ts';
+import { COMPARE, COVER_AFTER, BUSY_LEAN, overWide, staysWithSouls } from './camera/director-compare.ts';
 
 /** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), from boarding on. */
 export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean };
@@ -593,7 +594,7 @@ export class WorldDirector {
    *  establishing beat: one every VIEW_EVERY s, within VIEW_SHARE of that air time. */
   private viewHeld(now: number) { return this.stories && now - this.lastLive < QUIET_AFTER && !this.viewDue(now); }
   // (and only when no wide has established the scene in the last WIDE_RECENT s: the planner's own A or W shot is the beat)
-  private viewDue(now: number) { return now - Math.max(this.lastView, this.actSince ?? this.lastLive) >= this.viewGap && !this.memory.list.some(r => (r.scale === 'A' || r.scale === 'W') && r.t1 > now - WIDE_RECENT) && this.viewShare(now - FLOOR_WINDOW, true) <= VIEW_SHARE - BRIDGE_HOLD / FLOOR_WINDOW; }
+  private viewDue(now: number) { return !overWide() && !staysWithSouls() && now - Math.max(this.lastView, this.actSince ?? this.lastLive) >= this.viewGap && !this.memory.list.some(r => (r.scale === 'A' || r.scale === 'W') && r.t1 > now - WIDE_RECENT) && this.viewShare(now - FLOOR_WINDOW, true) <= VIEW_SHARE - BRIDGE_HOLD / FLOOR_WINDOW; }
   /** #6511: the quiet world with every view shown in the last MEMORY s: a walker's turn, else the view on screen runs on
    *  (the tour's next move) up to QUIET_RUN, else the view shown longest ago (a view again, on another move, is better
    *  than a Soul standing idle: that reads as a frozen world). */
@@ -822,8 +823,9 @@ export class WorldDirector {
    *  a line), less its air time over the last SHOWN_WINDOW seconds. */
   private effective(c: SubjectChoice, now: number) {
     const cooling = this.isCooling(c.key) ? 3 : 0;
-    if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling;
-    return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
+    const busy = staysWithSouls() ? BUSY_LEAN * Math.max(0, c.members.length - 1) : 0; // (#6513 C: the busiest group)
+    if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + busy;
+    return c.score - cooling + (this.fresh(c, now) ? 4 : 0) + busy;
   }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
@@ -864,7 +866,7 @@ export class WorldDirector {
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9) && !(this.stories && curNow && curNow.score >= 9)) return this.landmark(input, now, true);
     // #6510: Souls together on screen that have not had their close beat yet: no tier-2 story takes them
-    const open = cur?.kind === 'subjects' && cur.tier === 1 && !!curNow && !input.closed;
+    const open = !COMPARE && cur?.kind === 'subjects' && cur.tier === 1 && !!curNow && !input.closed; // (#6513 B: a new event never waits for a close)
     const event = open ? null : this.eventful(input, all, held);
     if (event) return event;
     // #6511: while a story is live, a view now and then (VIEW_EVERY), the one nearest the next story, within VIEW_SHARE
@@ -894,7 +896,7 @@ export class WorldDirector {
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
         // (#6510: a Soul and a thing take Souls on screen only by the rule above: at TIER2_AFTER s, never before a close)
-        if (best?.tier === 2 && (open || held < TIER2_AFTER)) return this.keep(curNow);
+        if (best?.tier === 2 && (open || held < (COMPARE ? COVER_AFTER : TIER2_AFTER))) return this.keep(curNow);
         const better = best && best.key !== cur.key ? effective(best) - effective(curNow) : -Infinity;
         const min = cur.phase === 'conversing' ? CONVERSATION_MIN_HOLD : MIN_HOLD;
         const freshBest = !!best && best.key !== cur.key && this.fresh(best, now);
@@ -935,7 +937,7 @@ export class WorldDirector {
    *  had TIER2_AFTER seconds. The best of them by its heat. */
   private eventful(input: DirectorInput, all: SubjectChoice[], held: number): SubjectChoice | null {
     const now = input.now, cur = this.current;
-    if (cur?.kind === 'subjects' && held < TIER2_AFTER) return null;
+    if (cur?.kind === 'subjects' && held < (COMPARE ? COVER_AFTER : TIER2_AFTER)) return null;
     if (all.some(c => c.tier === 1 && c.story && c.key !== cur?.key && freshness(c.story, now) > 0)) return null;
     // (of the hard bounds, a return too soon (1): a fresh event in the place just filmed is still news, bound 5 aside)
     const fresh = all.filter(c => c.tier === 2 && c.key !== cur?.key && this.fresh(c, now) && this.allowed(c, input) !== 1);
@@ -946,6 +948,7 @@ export class WorldDirector {
    *  no story of Souls together or of a Soul and a thing is on (a walk to a thing is none). */
   private thing(input: DirectorInput, now: number): LandmarkChoice | null {
     if (now - this.thingAt < THING_EVERY) return null;
+    if (staysWithSouls() && input.bodies.length) return null; // (#6513 C: the scenery is left while Souls are here)
     const on = (input.stories ?? []).filter(s => live(s, now));
     if (on.some(s => s.tier === 1 || (s.tier === 2 && s.kind !== 'going'))) return null;
     const s = on.filter(x => x.tier === 4 && x.aim).sort((a, b) => b.born - a.born)[0];
@@ -987,6 +990,8 @@ export class WorldDirector {
   private landmark(input: DirectorInput, now: number, opening: boolean, next: readonly [number, number] | null = null): DirectorChoice | null {
     const cur = this.current;
     if (cur?.kind === 'landmark' && (opening || now - this.since < this.viewHold(cur))) return cur;
+    // (#6513 B: no view over the wides' cap while Souls are here; C: none at all while they are)
+    if (!opening && input.bodies.length && (overWide() || staysWithSouls())) return null;
     if (this.together && !opening) { this.waited = true; return this.keep(this.together); } // (#7667: they stay; the view waits for its turn)
     // #6511: while a story is live every view is a bridge (the floor's turn away too)
     next ??= !opening && this.stories && this.wasLive ? this.nextStory(input) : null;
