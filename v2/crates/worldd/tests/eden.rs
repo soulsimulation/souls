@@ -8568,7 +8568,12 @@ impl Clock {
     fn connect(dir: &Path) -> Clock {
         let s = UnixStream::connect(dir.join("gateway.clock")).expect("the test clock's socket");
         s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
-        let mut c = Clock { s, tick: 0, sent: 0, answered: Default::default() };
+        let mut c = Clock {
+            s,
+            tick: 0,
+            sent: 0,
+            answered: Default::default(),
+        };
         c.ask(i64::MIN);
         c
     }
@@ -8582,17 +8587,27 @@ impl Clock {
         self.s.read_exact(&mut b8).expect("the test clock's tick");
         self.tick = i64::from_be_bytes(b8);
         let mut state = [0u8; 32];
-        self.s.read_exact(&mut state).expect("the test clock's state hash");
-        self.s.read_exact(&mut b8).expect("the test clock's count of intents");
+        self.s
+            .read_exact(&mut state)
+            .expect("the test clock's state hash");
+        self.s
+            .read_exact(&mut b8)
+            .expect("the test clock's count of intents");
         self.sent = self.sent.min(u64::from_be_bytes(b8));
         let mut b4 = [0u8; 4];
-        self.s.read_exact(&mut b4).expect("the test clock's answers");
+        self.s
+            .read_exact(&mut b4)
+            .expect("the test clock's answers");
         for _ in 0..u32::from_be_bytes(b4) {
             self.s.read_exact(&mut b4).expect("an answer's length");
             let mut f = vec![0u8; u32::from_be_bytes(b4) as usize];
             self.s.read_exact(&mut f).expect("an answer");
-            let Ok(Value::Map(f)) = decode(&f).map(|v| v.value) else { continue };
-            let Some(Value::Map(a)) = f.get(&2) else { continue };
+            let Ok(Value::Map(f)) = decode(&f).map(|v| v.value) else {
+                continue;
+            };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
             let (Some(Value::Map(who)), Some(Value::Uint(seq)), Some(Value::Uint(1 | 2))) =
                 (a.get(&1), a.get(&2), a.get(&3))
             else {
@@ -8615,7 +8630,8 @@ impl Clock {
     }
 
     fn is_answered(&self, c: &Client) -> bool {
-        self.answered.contains(&(encode(&c.1.to_value()).unwrap(), c.2))
+        self.answered
+            .contains(&(encode(&c.1.to_value()).unwrap(), c.2))
     }
 }
 
@@ -8627,7 +8643,12 @@ impl Client {
     }
 
     /// [`Client::act`] on the test clock: the world run on tick by tick until it answers.
-    fn act_clocked(&mut self, clock: &mut Clock, verb: &str, target: Option<Id>) -> Result<Vec<u64>, String> {
+    fn act_clocked(
+        &mut self,
+        clock: &mut Clock,
+        verb: &str,
+        target: Option<Id>,
+    ) -> Result<Vec<u64>, String> {
         self.send_clocked(clock, verb, target, 120_000_000);
         while !clock.is_answered(self) {
             clock.run(1);
@@ -8675,8 +8696,12 @@ fn w9_walks(tag: &str, start: [i64; 5]) -> Vec<String> {
     let (mut souls, mut known) = (Vec::new(), Vec::<Id>::new());
     for (k, (target, floor)) in targets.iter().enumerate() {
         let mut soul = reconnect(&dir, k as u64 + 1, 0, lineage);
-        soul.act_clocked(&mut clock, JOIN, None).expect("born by the entry");
-        let body = *body_places(&dir).keys().find(|b| !known.contains(b)).expect("the new body");
+        soul.act_clocked(&mut clock, JOIN, None)
+            .expect("born by the entry");
+        let body = *body_places(&dir)
+            .keys()
+            .find(|b| !known.contains(b))
+            .expect("the new body");
         known.push(body);
         souls.push((*target, im.nodes[*floor], body, soul));
     }
@@ -8685,17 +8710,26 @@ fn w9_walks(tag: &str, start: [i64; 5]) -> Vec<String> {
     let t0 = clock.tick;
     let mut phase = [0u8; 5];
     #[allow(clippy::type_complexity)]
-    let mut there: Vec<Option<(Result<Vec<u64>, String>, f64, (Id, replica::pose::Vec3))>> = vec![None; 5];
+    let mut there: Vec<Option<(Result<Vec<u64>, String>, f64, (Id, replica::pose::Vec3))>> =
+        vec![None; 5];
     let mut back: Vec<Option<(Result<Vec<u64>, String>, f64)>> = vec![None; 5];
     let mut sent_at = [0i64; 5];
     let secs = |from: i64, to: i64| (to - from) as f64 * 0.05;
     while phase.iter().any(|p| *p < 3) {
-        assert!(clock.tick - t0 < 40_000, "the walks unanswered after 2000 s of world time");
+        assert!(
+            clock.tick - t0 < 40_000,
+            "the walks unanswered after 2000 s of world time"
+        );
         for k in 0..5 {
             let (target, _, body, soul) = &mut souls[k];
             match phase[k] {
                 0 if clock.tick - t0 >= start[k] => {
-                    soul.send_clocked(&mut clock, "eden:walk", Some(im.nodes[*target]), 600_000_000);
+                    soul.send_clocked(
+                        &mut clock,
+                        "eden:walk",
+                        Some(im.nodes[*target]),
+                        600_000_000,
+                    );
                     sent_at[k] = clock.tick;
                     phase[k] = 1;
                 }
