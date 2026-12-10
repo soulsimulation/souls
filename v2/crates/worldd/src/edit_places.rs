@@ -246,6 +246,17 @@ impl Projection {
     /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
     /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
     /// box is walked to and risen from, as the same table's is in a world seeded with it.
+    /// The things whose places this edit registers again (made, moved or removed), as the commit names them (#7688).
+    pub fn things(&self, names: &BTreeMap<u64, Id>) -> BTreeSet<Id> {
+        self.0
+            .iter()
+            .filter_map(|d| match d.0 {
+                Ref::Node(id) => Some(id),
+                Ref::New(n) => names.get(&n).copied(),
+            })
+            .collect()
+    }
+
     pub fn install(
         self,
         slots: &mut Slots,

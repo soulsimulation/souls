@@ -862,6 +862,9 @@ pub struct Config {
     /// The forms of the world's things whose walk point no body reaches (#7365, [`crate::no_reach`]), which an act
     /// reads as its clients do.
     pub no_reach: Arc<crate::no_reach::NoReach>,
+    /// Which body classes cannot take each place (#7671, [`crate::place_classes`]), as served: judged again where a
+    /// god's edit touches it, and its file written again (#7688).
+    pub place_classes: Option<crate::place_classes::Served>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
     pub closed: crate::closed::Closed,
@@ -1157,6 +1160,7 @@ impl Config {
             public_names: Arc::new(Default::default()),
             stocks: Arc::default(),
             no_reach: Arc::default(),
+            place_classes: None,
             library_words: Arc::default(),
             closed: Default::default(),
             follow: None,
@@ -1502,6 +1506,8 @@ struct Clock {
     roots: Option<File>,
     /// Whether the world changed since the last seal (the roots file's and the checkpoints').
     unsealed: bool,
+    /// The served place classes, judged again after each god's edit (#7688).
+    place_classes: Option<crate::place_classes::Served>,
     /// The nodes the roots file's seals hashed since the last checkpoint: the next checkpoint writes them too, as its
     /// own seal finds only what changed after them.
     fresh: Vec<(Hash, Vec<u8>)>,
@@ -4079,9 +4085,19 @@ impl Clock {
                 Ok((c, mine, places, before)) => {
                     let part = Arc::clone(&c.part);
                     if let Some(b) = &mut self.bodies {
+                        let replaced = places.things(&c.names);
                         if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
+                        }
+                        // #7688: the places the edit touched, and those near ground it cut again, judged again.
+                        if let Some(served) = &mut self.place_classes {
+                            let now: Vec<sim::slots::PlaceAt> =
+                                b.slots.every_place().cloned().collect();
+                            if let Err(e) = served.edited(&mut b.town, &now, &replaced) {
+                                self.faults += 1;
+                                eprintln!("worldd: place classes not written: {e}");
+                            }
                         }
                         // A seat the edit made is found by a sit by kind too (#3178).
                         b.file_seats(self.replica.tree(), c.names.values().copied());
@@ -9199,6 +9215,7 @@ pub fn start<S: Storage + 'static>(
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
+    let place_classes = cfg.place_classes.take();
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
@@ -9224,6 +9241,7 @@ pub fn start<S: Storage + 'static>(
         arrivals: cfg.arrivals,
         roots: cfg.roots,
         unsealed: false,
+        place_classes,
         fresh,
         checked: Vec::new(),
         replies: Vec::new(),
