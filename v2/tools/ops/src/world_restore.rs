@@ -48,9 +48,9 @@ use std::path::{Path, PathBuf};
 
 use archive::{R, refuse};
 use directoryd::directory::store::{Object, Store, When};
-use replica::encode::to_hex;
+use replica::encode::{Name, to_hex};
 use sim::log::{At, FileStore, Log};
-use supervisor::bucket::{Bucket, Generation};
+use supervisor::bucket::{Bucket, Generation, Under};
 use worldd::shipping::{self, Piece};
 
 use crate::world::err;
@@ -227,8 +227,8 @@ fn restore(args: &[String]) -> R<()> {
         f.checkpoint.as_ref().map(|(r, b)| (*r, b.as_slice())),
         fork,
         &f.pieces,
-        end,
         |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
+        |kind| archived(&store, instance, &world, &header, kind),
     )?;
     io(&to, std::fs::write(to.join("header"), &header))?;
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
@@ -271,23 +271,28 @@ fn restore(args: &[String]) -> R<()> {
 }
 
 /// The folder's `checkpoints/` and `log` from the shipped checkpoint (`record` and its bytes) and the pieces through
-/// `end` (`pieces` as fetched, `piece(at)` a piece starting at `at` read from the store); the record the log starts at.
+/// their end (`pieces` as fetched, `piece(at)` a piece starting at `at` read from the store); the record the log starts at.
 /// The log is kept from the checkpoint's place, which is at or before its record (`sim::checkpoint` rule 7: the log's
-/// durable place when it was sealed), or from earlier as [`kept_log`] says; a world with no checkpoint from record 0.
+/// durable place when it was sealed), or from earlier as [`kept_log`] says: for a world that is not a fork, from the
+/// part `reach(kind)` gives, its archive's closed objects' reach for the checkpoint's root kind, if that is earlier
+/// (#6761). A world with no checkpoint is kept from record 0.
 fn rebuild_log(
     to: &Path,
     world: &supervisor::World,
     checkpoint: Option<(u64, &[u8])>,
     fork: bool,
     pieces: &[Piece],
-    end: u64,
     piece: impl FnMut(u64) -> R<Option<Piece>>,
+    reach: impl FnOnce(Name) -> R<u64>,
 ) -> R<u64> {
+    let end = pieces
+        .last()
+        .map_or(0, |p| p.first + p.records.len() as u64);
     Ok(match checkpoint {
         // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint's
         // place.
         Some((record, bytes)) if fork => {
-            let place = checked_checkpoint(to, world, record, bytes)?;
+            let (place, _) = checked_checkpoint(to, world, record, bytes)?;
             write_cut_log(
                 &to.join("log"),
                 place,
@@ -296,13 +301,18 @@ fn rebuild_log(
             )?;
             place.record
         }
-        // Any other world's archive and public history resume from its first part, which a restart feeds them from
-        // the log: the whole log is kept (a log cut past part 0 stops the public history at its next start, #6761).
+        // Any other world's archive resumes at its last closed object's end and numbers parts from the cut's note: the
+        // log is kept from that part's record (or the checkpoint's place, if earlier), as the compactor keeps it. At
+        // its start the world brings its public history to that part from the archive's closed objects (#6761).
         // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
         Some((record, bytes)) => {
-            let place = checked_checkpoint(to, world, record, bytes)?;
-            let (cut, note, records) = kept_log(piece, place, end, 0)?;
-            say(&format!("log: kept from record {}", cut.record));
+            let (place, kind) = checked_checkpoint(to, world, record, bytes)?;
+            let archived = reach(kind)?;
+            let (cut, note, records) = kept_log(piece, place, end, archived)?;
+            say(&format!(
+                "log: kept from record {} (part {note}; the archive's closed objects reach part {archived})",
+                cut.record
+            ));
             write_cut_log(&to.join("log"), cut, note, &records)?;
             cut.record
         }
@@ -362,7 +372,12 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
 /// be this world's, hold `record` records and name its place in the log, at or before `record` (the log's durable
 /// place when it was sealed, often a few records behind: #7041). That place is where the log is opened from.
-fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
+fn checked_checkpoint(
+    to: &Path,
+    world: &supervisor::World,
+    record: u64,
+    bytes: &[u8],
+) -> R<(At, Name)> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
@@ -382,8 +397,13 @@ fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: 
             "the checkpoint is another world's",
         );
     }
+    let kind = r
+        .tree
+        .node(r.tree.root())
+        .map(|n| n.kind().clone())
+        .ok_or_else(|| err("restore-checkpoint-bad", "the checkpoint has no root"))?;
     match r.root.log {
-        Some(at) if at.record <= record => Ok(at),
+        Some(at) if at.record <= record => Ok((at, kind)),
         Some(at) => refuse(
             "restore-checkpoint-no-place",
             format!(
@@ -396,6 +416,22 @@ fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: 
             format!("the checkpoint at record {record} names no place in the log"),
         ),
     }
+}
+
+/// How far the world's archive in the store reaches: the part its last closed object ends at (0 with none). Read as
+/// `worldd serve`'s archiver opens it (its keys under the world's history folder), through the read-only store.
+fn archived<S: Store>(
+    store: &S,
+    instance: &str,
+    world: &supervisor::World,
+    header: &[u8],
+    kind: Name,
+) -> R<u64> {
+    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
+    let header = replica::effects::Header::read(header)?;
+    let history = Under { store, prefix };
+    let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
+    Ok(archiver.durable_cursor())
 }
 
 /// The log a restart keeps, from record 0 through `end` as `piece(at)` gives the pieces (each starting at `at`): its
@@ -799,8 +835,8 @@ mod tests {
                         Some((record, &bytes)),
                         fork,
                         &pieces,
-                        10,
                         piece,
+                        |_| Ok(0),
                     )
                     .unwrap_or_else(|e| panic!("record {record}, place {p}, fork {fork}: {e}"));
                     assert!(first <= p as u64, "kept from {first}, after the place {p}");
@@ -828,8 +864,8 @@ mod tests {
                         Some((record, &bytes)),
                         fork,
                         &pieces,
-                        10,
                         piece,
+                        |_| Ok(0),
                     );
                     assert_eq!(
                         refused.err().map(|e| e.name),
