@@ -227,8 +227,13 @@ export async function fetchHeld(seat, select, near) {
     const kinds = [select.kind].flat();
     for (const k of kinds) { id = ((await seat.cli('find', kindWords(k))).found ?? []).find((r) => r.kind === k && r.id)?.id ?? null; if (id) break; }
   } else {
-    for (const r of ((await seat.cli('inspect', near)).related?.near ?? []).slice(0, 8)) {
-      if (((await seat.cli('inspect', r.id)).offers ?? []).some((o) => o.name === 'take')) { id = r.id; break; }
+    // what lies on the things nearby (a table's parts) before those things themselves; never a holder (a thing with
+    // places or parts of its own, as a shelf whose `take` takes from it)
+    const nearby = ((await seat.cli('inspect', near)).related?.near ?? []).slice(0, 8), on = [];
+    for (const r of nearby) on.push(...((await seat.cli('inspect', r.id)).related?.parts?.rows ?? []));
+    for (const r of [...on, ...nearby].slice(0, 16)) {
+      const l = await seat.cli('inspect', r.id);
+      if ((l.offers ?? []).some((o) => o.name === 'take') && !l.slots?.length && !l.related?.parts?.rows?.length) { id = r.id; break; }
     }
   }
   if (!id) return null;
