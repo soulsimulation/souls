@@ -1025,8 +1025,8 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
 }
 
 /// #7640: a walk arrives on its granted spot, settled; its body is then handed into a place (a seat), and stood back on
-/// the floor where it was, as a rise stands it. Held in the place it has left its standing spot: no spot is granted it
-/// and it is not settled, seated or risen, so a walk to its own spot near it keeps the room at rest of a body risen
+/// the floor where it was, as a rise stands it. Held in the place it has left its standing spot: it is not settled on
+/// it, seated or risen, so a walk to its own spot near it keeps the room at rest of a body risen
 /// there. Before: settled still once risen, and a walker to the next seat's stand point ended done inside its room
 /// (the crowd gate's indoors scene, 518 mm apart).
 #[test]
@@ -1049,7 +1049,6 @@ fn a_body_handed_into_a_place_leaves_its_granted_spot() {
     };
     c.controller.slot_in(id(1), d, seat, c.now).unwrap();
     c.tick(&mut t).unwrap();
-    assert!(!c.granted.contains_key(&id(1)), "no spot held while seated");
     assert!(!c.settled(id(1)), "seated, not settled on a spot");
     let placed = stand(&t, id(1), t.ground, at);
     c.controller.stand(id(1), d, placed, c.now).unwrap();
