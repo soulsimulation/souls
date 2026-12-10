@@ -13,10 +13,9 @@
 //   client   each world's eden.mjs and /v1/config answer 200 from today's launcher (it serves a switched world's client)
 //   aliases  each old alias, at /w/<old>/ and /worlds/w/<old>/, is a same-origin 308 to /w/<slug>/ keeping the query, and
 //            lands on today's page
-//   domains  each older domain sends GET/HEAD (301 or 308) and POST (308) to the public name, path and query kept; a
-//            domain that answers otherwise with no answer from this host's front door (proxy/souls-game.caddy marks each
-//            of its answers X-Souls-Redirect) does not reach this host yet: a WARNING `domains.not-ours` (its DNS is the
-//            owner's step, #4972), not a PROBLEM; an answer from our front door that is wrong stays a PROBLEM
+//   domains  each older domain sends GET/HEAD (301 or 308) and POST (308) to the public name, path and query kept
+//            (#4972: sim.eden.art by the CDN; souls.game by this host's proxy/souls-game.caddy, which the front door's
+//            install puts in place and which marks each answer X-Souls-Redirect, shown in what was seen)
 //   sign-in  the public name is the sign-in home (#4972): the home page's list names it as `authenticationOrigin`, and
 //            /v1/auth/config answers the list's issuer
 //   headers  pages (/, /pair, each world's) refuse framing by other sites; API answers are noindex; a CSP with a fetch directive allows the counter
@@ -122,16 +121,12 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
     },
     domains: async () => {
       for (const d of old) {
-        const wrong = []; let ours = false;
         for (const [method, path, status] of [['GET', `/w/${v2 ?? 'eden'}/?view=map&x=1`, [301, 308]], ['HEAD', '/', [301, 308]], ['POST', '/w/x/v1/front-check', [308]]]) {
-          let r; try { r = await done(await get(d + path, { method })); } catch (e) { wrong.push(`${method} ${d}${path}: ${e.message}`); continue; }
+          let r; try { r = await done(await get(d + path, { method })); } catch (e) { bad('domains', `${method} ${d}${path}: ${e.message}`); continue; }
           const loc = r.headers.get('location');
-          if (r.headers.has('x-souls-redirect')) ours = true;
           seen.push(`domains: ${method} ${d}${path} -> ${r.status} ${loc ?? ''}${r.headers.has('x-souls-redirect') ? ' (our front door)' : ''}`);
-          if (!status.includes(r.status) || loc !== pub + path) wrong.push(`${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status.join(' or ')} ${pub + path}`);
+          if (!status.includes(r.status) || loc !== pub + path) bad('domains', `${method} ${d}${path}: ${r.status} ${loc ?? 'no location'}, want ${status.join(' or ')} ${pub + path}`);
         }
-        if (wrong.length && !ours) warn('domains', `domains.not-ours: ${d} does not reach this host's front door yet (no answer carries X-Souls-Redirect; pointing its DNS here is the owner's step, #4972): ${wrong.join('; ')}`);
-        else for (const w of wrong) bad('domains', w);
       }
     },
     'sign-in': async () => {

@@ -40,22 +40,17 @@ test('domains: sim.eden.art and souls.game are the old domains; GET and HEAD may
   assert.deepEqual(r.seen.map((s) => s.split(' ')[2].replace(/^(https:\/\/[^/]+).*/, '$1')).filter((v, i, a) => a.indexOf(v) === i), ['https://sim.eden.art', 'https://souls.game']);
 });
 
-test('domains: a POST that is not redirected, or a 302, is a problem when the answers are our front door\'s', async () => {
-  const r = await check(site({ redirect: { 'POST https://souls.game': 0, 'GET https://sim.eden.art': 302 }, ours: ['https://souls.game', 'https://sim.eden.art'] }), ['domains']);
+test('domains: a POST that is not redirected, or a 302, is a problem, whoever answers (#4972: 0.162\'s souls.game, GET 308 and POST 404, unmarked)', async () => {
+  const r = await check(site({ redirect: { 'POST https://souls.game': 0, 'GET https://sim.eden.art': 302 } }), ['domains']);
   assert.equal(r.problems.length, 2);
   assert.match(r.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
   assert.match(r.problems.join('\n'), /GET https:\/\/sim\.eden\.art\/w\/eden\/\?view=map&x=1: 302 .*, want 301 or 308/);
 });
 
-test('domains: a domain whose answers are not our front door\'s (0.162: souls.game GET 308, POST 404) is the warning domains.not-ours, not a problem', async () => {
-  const r = await check(site({ redirect: { 'GET https://souls.game': 308, 'HEAD https://souls.game': 308, 'POST https://souls.game': 0 } }), ['domains']);
+test('domains: our front door\'s answers (souls-game.caddy marks them) are named so in what was seen', async () => {
+  const r = await check(site({ ours: ['https://souls.game'] }), ['domains']);
   assert.deepEqual(r.problems, []);
-  assert.equal(r.warnings.length, 1);
-  assert.match(r.warnings[0], /^domains: domains\.not-ours: https:\/\/souls\.game does not reach this host's front door yet .*#4972\): POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
-  // the same answers from our front door (souls-game.caddy marks them) are a problem
-  const ours = await check(site({ redirect: { 'POST https://souls.game': 0 }, ours: ['https://souls.game'] }), ['domains']);
-  assert.deepEqual(ours.warnings, []);
-  assert.match(ours.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
+  assert.ok(r.seen.filter((l) => l.includes('https://souls.game')).every((l) => l.endsWith('(our front door)')), r.seen.join('\n'));
 });
 
 test('domains: souls-game.caddy marks every answer as our front door\'s', () => {
