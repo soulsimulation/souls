@@ -4844,3 +4844,86 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     assert!(b.forms.waits.is_empty(), "named once");
     b.clean();
 }
+
+/// #7485: a leave of a place alone (a rise, the actor handed `here`, no link written) asked by a Soul that holds no
+/// place of the thing is refused by name, `not-in-place`, and writes nothing (the field it would set on its way). The
+/// thing here is a bench, not a wardrobe; the wardrobe's and the phone box's `step_out` bind as such a leave. A leave
+/// that also unlinks a role is its role's, and is not refused so.
+#[test]
+fn i7485_a_leave_by_a_soul_not_in_the_place_is_refused_by_name() {
+    use skills::form_runner::{Args, Effect, Step, bind_effects_args, bind_with};
+    let (mut b, bench, [s1, _, _], [ada, bea, _, _]) = three_spots();
+    let stand = Step::Sit {
+        slot: s1,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(ada, bench, vec![stand], intent(ada, 0), Limits::default())
+        .expect("started");
+    b.run(5_000_000);
+    b.forms.ended.clear();
+    assert_eq!(
+        b.slots.as_ref().expect("slots").holder_in(bench, s1),
+        Some(ada)
+    );
+    let outside = leave_and_set(&mut b, bea, bench, 0);
+    println!("#7485: Bea, in no place, asks to leave: {outside:?}");
+    let Err(r) = outside else {
+        panic!("refused: {outside:?}")
+    };
+    assert_eq!(r.name, super::NOT_IN_PLACE);
+    assert!(r.detail.contains(&replica::world_model::show(bea)), "{r:?}");
+    assert!(b.forms.runs.is_empty(), "nothing runs, nothing written");
+    assert!(b.moves.is_empty());
+    // a leave that also unlinks a role of the actor's is its role's: not refused `not-in-place`
+    b.look();
+    let now = b.now;
+    let (mut w, forms) = b.world();
+    let role = forms.start(
+        &mut w,
+        bea,
+        bench,
+        intent(bea, 1),
+        vec![Step::Rise],
+        vec![
+            Effect::Unlink {
+                ty: Name::new("test:member").expect("a name"),
+                soul: true,
+                all: false,
+                to: None,
+            },
+            Effect::Here,
+        ],
+        Limits::default(),
+        now,
+    );
+    println!("#7485: a role's leave by Bea: {role:?}");
+    assert!(
+        !matches!(&role, Err(r) if r.name == super::NOT_IN_PLACE),
+        "{role:?}"
+    );
+    // Ada, in the place, leaves as before
+    let left = leave_and_set(&mut b, ada, bench, 2);
+    assert!(matches!(left, Ok(Asked::Started(_))), "{left:?}");
+    // the wardrobe's and the phone box's step_out are leaves of a place alone
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    for (file, form) in [
+        ("storage/wardrobe.json", "step_out"),
+        ("signage/phone_box.json", "step_out"),
+    ] {
+        let e = parse(&std::fs::read_to_string(root.join(file)).expect("read")).expect("JSON");
+        let (e, _) = crate::reach::targets(&e, form, &Args::new()).expect("targets");
+        let steps = bind_with(&e, form, &Args::new()).expect("binds");
+        let effects = bind_effects_args(&e, form, &Args::new()).expect("binds");
+        println!("#7485: {file} {form}: {steps:?} {effects:?}");
+        assert!(matches!(steps.first(), Some(Step::Rise)), "{file}");
+        assert!(effects.iter().any(|e| matches!(e, Effect::Here)), "{file}");
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::Link { .. } | Effect::Unlink { .. })),
+            "{file}"
+        );
+    }
+}
