@@ -16,8 +16,10 @@ forms' timers: a bell's fade, a planter's next stage). A form's timer pending wh
 back on its list from the timers the tree holds, at the first tick (#3991), and fires in a world with no bodies too;
 its form's needs are decided when it fires, and one refused is written on its thing as `souls:timer-refused`. Still for 60 s on end, with nothing due
 within 60 s (`supervisor::sleep::may_sleep`), it sleeps. A world its alarm started (the daemon answers its `awake`
-with `alarm`) is still for only 2 s after its last due change commits; anything not still after its start (an intent
-in hand, a body moving) puts the full 60 s back (#5487). Agents' sockets live in the gateway and keep no world awake.
+with `alarm <due>`) stays up until the due change it was woken for commits (a crowd's front is woken minutes early),
+then is still for only 2 s after its last due change; anything not still after its start (an intent in hand, a body
+moving) puts the full 60 s back (#5487). After the shipped wait below, it sleeps only if it is as it was read before
+that wait: still, the same next due time, no new records. Agents' sockets live in the gateway and keep no world awake.
 The order is fixed:
 
 1. its copy off the machine current (#5487): every log record landed in the bucket and no act unshipped (O3's
@@ -66,12 +68,14 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   daemon's start to the world's `awake`; a world its unit started says how long its own start took, `awake <world>
   <µs>`, so its first alarm is early enough too; at least 0.5 s), at least 5 s before the world four places after
   it in the queue of due times, and never after a world due later than it (#5487).
-- **A few at a time (#5487):** one `systemctl start` call starts at most four worlds whose time has come; the next
-  four are started when those have said `awake` or 5 s have passed. A start peaks near twice a world's settled memory,
-  and four Eden villages starting is about 4 GB. Twenty worlds due in one second are woken about 20 s early, in five
-  calls, each up before its due change. A world woken early waits; it never commits early.
-- **`awake` is answered** `alarm` when the daemon's alarm made this start, else `asked` (an intent's start, a unit's,
-  or one a restarted daemon does not know): only `alarm` shortens the world's next quiet spell.
+- **A few at a time (#5487):** at most four alarm starts are in flight; a start's place is freed by its world's
+  `awake`, or 5 s after it. A start peaks near twice a world's settled memory, and four Eden villages starting is
+  about 4 GB. Twenty worlds due in one second are woken about 20 s early, in five calls, each up before its due
+  change; worlds due at uneven times each take a free place at once. A world woken early waits; it never commits
+  early.
+- **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
+  `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
+  world's quiet spell, and only once that due change has committed.
 - **By an intent:** the gateway, started with `--wake $WORLDS_ROOT/alarms.sock --world-name <world>`, holds an
   intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`; only a world asleep is
   started); the intent goes when the world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before

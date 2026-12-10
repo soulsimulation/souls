@@ -6,8 +6,9 @@
 //!   start (#5487).
 //! - **Each second** it reads the clock's [`Quiet`]: still (no intent in hand, no body moving for one) and the next
 //!   due time over the world's due lists. Still for its quiet spell on end ([`Spell`]: [`QUIET_US`]; a world its alarm
-//!   started, [`ALARM_QUIET_US`] after its last due change commits, until anything not still puts the full spell
-//!   back), with nothing due within [`QUIET_US`] ([`may_sleep`]), the world sleeps.
+//!   started, [`ALARM_QUIET_US`] after its last due change commits and never before the change it was woken for,
+//!   until anything not still puts the full spell back), with nothing due within [`QUIET_US`] ([`may_sleep`]), the
+//!   world sleeps.
 //! - **Shipped first (#5487):** it sleeps only when its copy off the machine is current: every log record landed in
 //!   the bucket and no act unshipped (`shipping::Mark`), and the public stream's backup holding its spool's head. It
 //!   waits up to [`SHIPPED_WITHIN`] for that; past it, it stays up, says `staying awake: unshipped` with why, and
@@ -28,7 +29,7 @@ use std::time::Duration;
 
 use sim::log::Durable;
 use supervisor::sleep::{
-    ALARM_QUIET_US, EXIT_ASLEEP, QUIET_US, awake, awake_after, may_sleep, sleep,
+    ALARM_QUIET_US, EXIT_ASLEEP, QUIET_US, Started, awake, awake_after, may_sleep, sleep,
 };
 use worldd::answers::{Quiet, Real};
 use worldd::shipping::Mark;
@@ -61,21 +62,27 @@ fn stream_asleep(stream: &Sender<Ask>, next_due: Option<i64>) -> Result<(), Stri
 }
 
 /// A world's quiet spell (#5487), read once each [`LOOK`] in world time: [`QUIET_US`] still on end; for a world its
-/// alarm started, [`ALARM_QUIET_US`] still after its last due change committed (its next due time moved), until any
-/// read not still (an intent, a body moving) puts the full spell back for good.
+/// alarm started, [`ALARM_QUIET_US`] still after its last due change committed (its next due time moved), and never
+/// while the due change it was woken for is still to come (a crowd's front is woken minutes early: asleep again before
+/// its change, it would be woken again and again), until any read not still (an intent, a body moving) puts the full
+/// spell back for good.
 #[derive(Debug)]
 pub struct Spell {
-    alarm: bool,
+    /// The due time its alarm woke it for, while that start's short spell holds.
+    alarm: Option<i64>,
     since: Option<i64>,
     next: Option<Option<i64>>,
     moved: i64,
 }
 
 impl Spell {
-    /// A spell for a world its alarm started (`alarm`), or any other.
-    pub fn new(alarm: bool) -> Spell {
+    /// A spell for a world started as `started` says.
+    pub fn new(started: Started) -> Spell {
         Spell {
-            alarm,
+            alarm: match started {
+                Started::Alarm(due) => Some(due),
+                Started::Asked => None,
+            },
             since: None,
             next: None,
             moved: i64::MIN,
@@ -90,14 +97,15 @@ impl Spell {
         self.next = Some(next);
         if !still {
             self.since = None;
-            self.alarm = false;
+            self.alarm = None;
             return false;
         }
         let since = *self.since.get_or_insert(t);
-        let enough = if self.alarm {
-            t - since.max(self.moved) >= ALARM_QUIET_US
-        } else {
-            t - since >= QUIET_US
+        let enough = match self.alarm {
+            // Its change not committed yet: it is up for it.
+            Some(due) if next.is_some_and(|n| n <= due) => false,
+            Some(_) => t - since.max(self.moved) >= ALARM_QUIET_US,
+            None => t - since >= QUIET_US,
         };
         enough && may_sleep(t, next, still)
     }
@@ -105,8 +113,14 @@ impl Spell {
     /// A sleep that failed: the next try is a full quiet spell on.
     pub fn stayed(&mut self) {
         self.since = None;
-        self.alarm = false;
+        self.alarm = None;
     }
+}
+
+/// Whether the world is as it was read before a wait (#5487 review): still, with the same next due time and the same
+/// log records. Records that came during the wait, or anything not still, are no sleep on the old read.
+fn unchanged(before: (bool, Option<i64>, u64), now: (bool, Option<i64>, u64)) -> bool {
+    now.0 && now == before
 }
 
 /// Whether the world's copy off the machine is current (#5487), waited for up to `within`: every record of its log
@@ -180,6 +194,10 @@ pub fn watch(
                     spell.stayed();
                     continue;
                 }
+                // The wait may have taken seconds: sleep only on a read that is still true.
+                if !unchanged((still, next, records), quiet.read()) {
+                    continue;
+                }
                 let made_durable = || {
                     durable
                         .wait(records)
@@ -235,7 +253,7 @@ mod tests {
     /// #5487 A2: a world its alarm started, up before its due change, sleeps within 5 s of that change committing.
     #[test]
     fn a_world_its_alarm_started_sleeps_again_just_after_its_due_change() {
-        let mut spell = Spell::new(true);
+        let mut spell = Spell::new(Started::Alarm(100_000_000));
         let slept = first_sleep(&mut spell, 90_000_000, 400_000_000, hourly, |_| false);
         let after = slept.expect("it sleeps") - 100_000_000;
         assert!(
@@ -247,7 +265,7 @@ mod tests {
     /// #5487 A2: an intent after an alarm's start puts the full spell back; so does any world not started by its alarm.
     #[test]
     fn an_intent_after_an_alarm_start_waits_the_full_spell() {
-        let mut spell = Spell::new(true);
+        let mut spell = Spell::new(Started::Alarm(100_000_000));
         // An intent in hand at 102 s, two seconds after the due change: the world is not still for that second.
         let slept = first_sleep(&mut spell, 90_000_000, 400_000_000, hourly, |t| {
             t == 102_000_000
@@ -257,7 +275,7 @@ mod tests {
             Some(103_000_000 + QUIET_US),
             "a full spell from the last read not still"
         );
-        let mut spell = Spell::new(false);
+        let mut spell = Spell::new(Started::Asked);
         let slept = first_sleep(&mut spell, 90_000_000, 400_000_000, hourly, |_| false);
         assert_eq!(
             slept,
@@ -269,7 +287,7 @@ mod tests {
     /// #5487: a due change still within a minute keeps any world up, its alarm's too (`may_sleep`'s other half).
     #[test]
     fn nothing_due_within_a_minute_still_binds_an_alarm_start() {
-        let mut spell = Spell::new(true);
+        let mut spell = Spell::new(Started::Alarm(0));
         assert!(!spell.look(true, Some(30_000_000), 0));
         assert!(!spell.look(true, Some(30_000_000), 10_000_000));
         assert!(
@@ -280,6 +298,42 @@ mod tests {
             spell.look(true, None, 14_000_000),
             "nothing due: 2 s after the due list moved"
         );
+    }
+
+    /// #5487 review: a crowd's front is woken minutes before its due change (its place in the queue). It stays up
+    /// until that change commits, then sleeps within 5 s: before, it slept at once (nothing due within a minute), was
+    /// planned at the front again and woken again, taking a start's place from the worlds behind it.
+    #[test]
+    fn a_world_woken_minutes_early_stays_up_for_its_due_change() {
+        let due = 300_000_000;
+        let mut spell = Spell::new(Started::Alarm(due));
+        let next = |t: i64| Some(if t < due { due } else { due + 3_600_000_000 });
+        let slept = first_sleep(
+            &mut spell,
+            due - 120_000_000,
+            due + 120_000_000,
+            next,
+            |_| false,
+        );
+        let after = slept.expect("it sleeps") - due;
+        assert!(
+            (ALARM_QUIET_US..=5_000_000).contains(&after),
+            "{after} µs after its due change"
+        );
+    }
+
+    /// #5487 review: records that came while the world waited for shipping, a moved due time, or anything not still
+    /// is no sleep on the read before the wait.
+    #[test]
+    fn a_read_changed_during_the_wait_is_no_sleep() {
+        let before = (true, Some(5), 10);
+        assert!(unchanged(before, (true, Some(5), 10)));
+        assert!(!unchanged(before, (true, Some(5), 11)), "records came");
+        assert!(
+            !unchanged(before, (true, Some(6), 10)),
+            "the due list moved"
+        );
+        assert!(!unchanged(before, (false, Some(5), 10)), "not still");
     }
 
     /// #5487 A1 (the wait): a mark with an act not shipped is waited for, then said; once shipped, it passes at once.

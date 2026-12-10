@@ -2853,7 +2853,7 @@ fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
 }
 
 /// The machine's alarm daemon, standing in at `at`: every alarm acknowledged, and `awake` answered `awake_says`
-/// (`alarm`: the daemon's alarm made this start; `asked`: anything else, #5487).
+/// (`alarm <due>`: the daemon's alarm made this start, for that due change; `asked`: anything else, #5487).
 fn alarm_daemon(at: &Path, awake_says: &'static str) {
     use std::os::unix::net::UnixListener;
     let daemon = UnixListener::bind(at).expect("the alarm socket");
@@ -2957,6 +2957,10 @@ fn a1_5487_a_world_with_an_unshipped_act_stays_awake_until_it_ships() {
         !said.contains("the public stream did not answer"),
         "the watch heard the stream:\n{said}"
     );
+    assert!(
+        !said.contains("the public stream stopped"),
+        "the stream never stopped:\n{said}"
+    );
     assert!(said.contains("asleep: next due"), "{said}");
     let world =
         json::parse(&std::fs::read_to_string(dir.join("views/world.json")).unwrap()).unwrap();
@@ -2982,7 +2986,8 @@ fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
     let (dir, ..) = seeded(&d);
     let socket = d.join("s");
     let alarms = d.join("alarms");
-    alarm_daemon(&alarms, "alarm");
+    // Woken for a due change already behind it (world time 0): it is up for nothing still to come.
+    alarm_daemon(&alarms, "alarm 0");
     let args = [
         OsStr::new("--sleep"),
         alarms.as_os_str(),
