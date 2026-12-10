@@ -483,13 +483,7 @@ fn a2_a3_eight_nearest_clear_point_cases() {
         k, in_room,
         "every place in the room is granted before one outside it"
     );
-    assert!(
-        table
-            .places
-            .iter()
-            .filter(full)
-            .all(|p| p.holder.is_some())
-    );
+    assert!(table.places.iter().filter(full).all(|p| p.holder.is_some()));
     let r0c = [-1_900_000, 2_900_000, 100_000, 5_900_000];
     for s in c.granted.values() {
         assert!(
