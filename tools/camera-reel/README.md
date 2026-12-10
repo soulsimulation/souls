@@ -151,7 +151,7 @@ from the scripted events, not from a record's `tier`, so main and every branch a
 
 | Number | How it is counted | Target at #6513 |
 |---|---|---|
-| Social share | air time of shots with a Soul of a live social event, over the time any social event is live | 60 to 85% |
+| Social share | air time of shots with a Soul of a live social event, over the time any social event is live | 60 to 95% (the owner's pick stays with the Souls while they act, so above 85% is by design) |
 | Time to cover an event | from its start to the first shot of 4 s or more with one of its Souls (0 when one is running) | median 8 s or less, nine in ten within 15 s |
 | Repeat index | shots whose `key`, scale and side (the eye's bearing round the look point, 45° steps) all occurred in the 3 minutes before; a record opened with no cut on the same `key`, at the scale and side of the record before it, is that shot going on and not a shot of this index (#6977) | 10% or less |
 | Early returns | a set of Souls back on screen within 120 s of leaving it, no scripted event of theirs beginning between | 0 |
