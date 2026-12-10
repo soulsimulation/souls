@@ -14,7 +14,7 @@ header; which public paths go where is [`front-paths.json`](front-paths.json), a
 | `moved-install.sh` | not installed | its steps (`lines`, `render`, `install`, `undo`), run by `frontdoor-install.sh` |
 | `front-paths.json`, `front-paths.test.mjs` | not installed | what goes where, and the test that holds both files, the launcher's `AGENT_PATH` and the origin's routes to it |
 | `soul-game.caddy` | not installed on production | the local world's `soul.game`, which `v2/tools/dev/run.sh` and the cut-over rehearsal load |
-| `souls-game.caddy` | `/etc/caddy/sites/souls-game.caddy` | `souls.game` redirects to `soul.game`, path and query kept |
+| `souls-game.caddy` | `/etc/caddy/sites/souls-game.caddy`, by `frontdoor-install.sh` after `soul.game`'s file | `souls.game` redirects to `soul.game`, path and query kept (an older name, #4972); the install refuses while another file Caddy imports has a site for `souls.game`, naming it |
 | `stream-soul-game.caddy` | `/etc/caddy/sites/stream-soul-game.caddy` | `stream.soul.game`, the live stream for the CDN: `/s/*` to the viewers' origin with CORS, nothing else ([cdn](../../../../docs/operations/cdn.md#the-stream-hostname), #4159) |
 | `routes.mjs`, `souls-routes.service`, `.timer` | run each minute | the active map from the directory and the routes table: `/var/lib/souls-routes/slugs/<slug>` and `sitemap.xml` |
 | `mcp-worlds.mjs` | run by the connector's unit | the chat-app connector's worlds from the routes table |
