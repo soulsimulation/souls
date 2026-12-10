@@ -1527,13 +1527,14 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 let tree = &check.tree;
                 let node = tree.handle(f).and_then(|h| tree.node(h));
                 let parent = node
+                    .as_ref()
                     .and_then(|n| n.parent())
                     .and_then(|p| tree.handle(p))
                     .and_then(|h| tree.node(h));
                 println!(
                     "trace {seed}:{k} frame {:?}: kind {:?}, parent kind {:?}",
                     f,
-                    node.map(|n| n.kind().as_str().to_owned()),
+                    node.as_ref().map(|n| n.kind().as_str().to_owned()),
                     parent.map(|n| n.kind().as_str().to_owned())
                 );
             }
