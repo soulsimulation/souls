@@ -1530,6 +1530,7 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     const EVERY: i64 = 250_000;
     const BEYOND: i64 = 50_000;
     let mut out = Vec::new();
+    let near = waters_near(waters, &c.ring, BEYOND);
     let n = c.ring.len();
     for k in 0..n {
         let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
@@ -1547,7 +1548,7 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
             if inside(&c.ring, q) {
                 q = [p[0] - normal[0], p[1] - normal[1]];
             }
-            if wet(waters, q) {
+            if wet(near.iter().copied(), q) {
                 return false;
             }
             let ground = raw.height_at(q[0], q[1]).unwrap_or(0);
@@ -1578,8 +1579,43 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
 }
 
 /// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
-fn wet(waters: &[Water], q: Xz) -> bool {
-    waters.iter().any(|w| {
+/// The waters of `waters` that can be [`wet`] at a point within `by` of ring `ring`'s edge or inside it: a water whose
+/// bounds come that near (its ring's, or its line's grown by half its width, each with a margin for the rounding in
+/// [`wet`]). [`high_edges`] asks only these at every sample round a cover's edge, not every water (#7650).
+fn waters_near<'a>(waters: &'a [Water], ring: &[Xz], by: i64) -> Vec<&'a Water> {
+    let grow = |b: [i64; 4], by: i64| [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
+    let reach = grow(xz_bounds(ring), by + 16);
+    waters
+        .iter()
+        .filter(|w| {
+            let ring = w.ring.len() >= 3 && meets(xz_bounds(&w.ring), reach);
+            let line =
+                w.line.len() >= 2 && meets(grow(xz_bounds(&w.line), w.width / 2 + 16), reach);
+            ring || line
+        })
+        .collect()
+}
+
+/// The bounds of `pts`, `[min x, min z, max x, max z]`; nothing for no points.
+fn xz_bounds(pts: &[Xz]) -> [i64; 4] {
+    pts.iter()
+        .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        })
+}
+
+/// Whether bounds `a` and `b` meet (edges included).
+fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
+    waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
             || w.line.windows(2).any(|s| {
                 let (a, b) = (s[0], s[1]);
@@ -3025,5 +3061,76 @@ mod tops_moved {
         );
         let twice = raw.with_tops(&[low.clone(), low.clone()]);
         assert_eq!(twice.tops_moved(&raw.with_tops(&[low])).len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod waters_near_edges {
+    //! #7650: [`high_edges`] asks only the waters near a cover ([`waters_near`]); at every point it can ask, those give
+    //! the same answer as every water.
+    use super::*;
+
+    #[test]
+    fn the_waters_near_a_cover_answer_as_every_water_does() {
+        let water = |ring: Vec<Xz>, line: Vec<Xz>, width: i64| Water {
+            place: Id::new(Scope([0; 16]), 1).unwrap(),
+            ring,
+            line,
+            width,
+            level: 0,
+        };
+        let square = |x: i64, z: i64, s: i64| vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
+        // A cover 4 m square, and waters about it: a pond touching it, one just beyond reach, one far off; a river
+        // passing its corner, one passing just beyond reach and one far off.
+        let cover: Vec<Xz> = square(0, 0, 4_000_000);
+        let waters = vec![
+            water(square(4_020_000, 1_000_000, 2_000_000), vec![], 0),
+            water(square(4_050_000 + 17, 0, 1_000_000), vec![], 0),
+            water(square(90_000_000, 0, 1_000_000), vec![], 0),
+            water(
+                vec![],
+                vec![[-3_000_000, 5_000_000], [5_000_000, -3_000_000]],
+                600_000,
+            ),
+            water(
+                vec![],
+                vec![[-2_000_000, 4_400_000], [6_000_000, 4_400_000]],
+                700_000,
+            ),
+            water(
+                vec![],
+                vec![[0, 70_000_000], [9_000_000, 70_000_000]],
+                900_000,
+            ),
+        ];
+        let near = waters_near(&waters, &cover, 50_000);
+        assert!(
+            near.len() < waters.len(),
+            "{} of {} near",
+            near.len(),
+            waters.len()
+        );
+        // Every point within 50 mm of the cover's edge, inside or out, every 10 mm along it and every 5 mm across.
+        let mut asked = 0;
+        for k in 0..4 {
+            let (a, b) = (cover[k], cover[(k + 1) % 4]);
+            for i in 0..=400 {
+                let p = [
+                    a[0] + (b[0] - a[0]) * i / 400,
+                    a[1] + (b[1] - a[1]) * i / 400,
+                ];
+                for off in (-50_000..=50_000).step_by(5_000) {
+                    for q in [[p[0] + off, p[1]], [p[0], p[1] + off]] {
+                        assert_eq!(wet(near.iter().copied(), q), wet(&waters, q), "at {q:?}");
+                        asked += 1;
+                    }
+                }
+            }
+        }
+        assert!(asked > 30_000);
+        assert!(
+            waters.iter().any(|w| wet([w], [4_030_000, 1_500_000])),
+            "a near water is wet at the edge"
+        );
     }
 }
