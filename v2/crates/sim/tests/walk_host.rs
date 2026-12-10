@@ -509,8 +509,8 @@ fn a_walker_boxed_in_between_two_rows_goes_out_through_an_opening() {
     let ended = w.ended();
     println!("ended: {ended:?}; nearest {} mm", w.nearest / 1000);
     assert!(
-        w.nearest >= 300_000,
-        "never into a body's space: nearest {} µm",
+        w.nearest >= 315_000,
+        "never into a body's space (two radii and slack): nearest {} µm",
         w.nearest
     );
     let (at, how) = ended.get(&id(1)).cloned().expect("the walk ends");
