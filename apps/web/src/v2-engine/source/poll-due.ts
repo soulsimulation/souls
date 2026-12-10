@@ -10,8 +10,9 @@
 
 /** The fixed cadence, used with no part due. */
 export const POLL_MS = 250;
-/** While a due part has not come. */
-export const RETRY_MS = 100;
+/** While a due part has not come: a part found on a retry is at most this much past its time, so two parts stay within
+ *  LATE_PART_MS (600 ms) of each other (100 ms put them at 601 to 619 ms, measured). */
+export const RETRY_MS = 50;
 /** How long after a part was due the reads keep RETRY_MS. */
 export const OVERDUE_MS = 300;
 /** How many of the newest lags the least is taken from: a change of anchor or of the world's pace is followed. */
