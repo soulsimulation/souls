@@ -1010,13 +1010,35 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
         return refuse(404, "no-view-key");
     };
     let owned = match app.store.grants(&a.account) {
-        Ok(g) if !g.is_empty() => g
-            .into_iter()
-            .filter(|(grant, _)| {
-                !grant.starts_with("creator-")
-                    || creator_worlds_of(grant, app).is_some_and(|worlds| !worlds.is_empty())
-            })
-            .collect::<Vec<_>>(),
+        Ok(g) if !g.is_empty() => {
+            // #7591: the list is read once for all of the account's creator grants, not once a grant.
+            let creator = |grant: &str| {
+                super::prayers::addressed(grant).and_then(|p| super::principal_from_text(&p))
+            };
+            let creators: Vec<_> = g
+                .iter()
+                .filter(|(grant, _)| grant.starts_with("creator-"))
+                .filter_map(|(grant, _)| creator(grant))
+                .collect();
+            let created = app
+                .worlds
+                .as_ref()
+                .filter(|_| !creators.is_empty())
+                .map(|w| w.created_by_each(&creators));
+            g.into_iter()
+                .filter(|(grant, _)| {
+                    !grant.starts_with("creator-")
+                        || match &created {
+                            Some(Ok(each)) => creator(grant)
+                                .and_then(|c| each.get(&c))
+                                .is_some_and(|worlds| !worlds.is_empty()),
+                            Some(Err(_)) => false,
+                            None => creator_worlds_of(grant, app)
+                                .is_some_and(|worlds| !worlds.is_empty()),
+                        }
+                })
+                .collect::<Vec<_>>()
+        }
         Ok(_) => Vec::new(),
         Err(_) => return refuse(500, "store"),
     };
