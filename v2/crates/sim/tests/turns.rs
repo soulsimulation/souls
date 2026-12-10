@@ -1427,9 +1427,10 @@ fn c7549_six_sent_up_one_ordinary_stair_at_once_all_arrive() {
 /// #7549, review: the free-spot path. With no turns, a first walker comes in from the ground through the town's widest
 /// doorway (the hall's, wide as those of `a2_4`'s) and rests where the crossing landed it; a second, sent to the same
 /// point, asks to cross while the first is carried. A body stands where its crossing lands, and the doorway's end has
-/// room beside it, so it lands on a free spot along the end at once: `LANDING_ROOM` or more from the first, never held,
-/// never carried back. Its landing is a point of its own on the hall's floor (`Track::arrive`): on main no spot along
-/// such an end was offered, so it was held `LANDING_WAIT`, set down on the first and stepped out.
+/// room beside it, so it lands on a free spot along the end at once, out of the first's room (both radii; #7708: a spot
+/// only `LANDING_ROOM` off was inside it), never held, never carried back. Its landing is a point of its own on the
+/// hall's floor (`Track::arrive`): on main no spot along such an end was offered, so it was held `LANDING_WAIT`, set
+/// down on the first and stepped out.
 #[test]
 fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     use sim::links::turns::narrow;
@@ -1504,7 +1505,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     let w = stand(&t, first, ground, a);
     let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
     ladder.add(first, first, SPEED, f0, landing.1, legs);
-    let room = sim::host::LANDING_ROOM;
+    let room = 2 * sim::ground::HUMAN_RADIUS * 1000;
     let apart = |c: &Runner| {
         let (p, q) = (
             c.controller.body(first).expect("the first"),
@@ -1563,7 +1564,7 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
     assert!(landed.is_some(), "the second crosses");
     assert!(
         landed.is_some_and(|(_, d)| d.is_some_and(|d| d >= room)),
-        "it lands {room} µm or more from the body at rest"
+        "it lands out of the body at rest's room, {room} µm or more from it"
     );
     assert!(!held, "never held");
     assert!(!again, "never carried back");

@@ -1004,6 +1004,12 @@ fn w17_current_creator_confirmation_archive_restore_and_reservations_survive_rel
         "archive-confirmation"
     );
     let phase = archive::begin(&store, "garden", Some(person(2)), "garden", false).unwrap();
+    // #7677: the row alone, before any host's archive sets a fence, already blocks the world's start (the launch
+    // guard, and so a release's move, read it)
+    assert!(matches!(
+        archive::instance_blocked(&store, &phase.lineage, phase.zone),
+        Ok(true)
+    ));
     assert_eq!(phase.creator, person(2));
     assert_eq!(phase.creator_generation, 1);
     assert_eq!(

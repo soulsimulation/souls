@@ -112,8 +112,18 @@ export function hatPieces(kind: Look['hat'], fit: HeadFit, headBone: number): Pi
   return [cloth(at(crown, 0, rim, cz)), cloth(at(band, 0, rim + 0.011, cz), 'gearDark'), cloth(at(brim, 0, rim, cz, -Math.PI / 2, 0, 0))];
 }
 
-/** Glasses on the eye line: frames (accent colour), and dark lenses for shades. */
-export function glassesPieces(kind: Look['glasses'], fit: HeadFit, headBone: number): Piece[] {
+/** The face part's half-width at height y between z0 (front) and z1 (back): the widest skin there, or null. */
+function sideX(face: THREE.BufferGeometry | undefined, y: number, z0: number, z1: number) {
+  if (!face) return null;
+  const P = face.attributes.position; let w = 0;
+  for (let i = 0; i < P.count; i++) { const z = P.getZ(i); if (z <= z0 && z >= z1 && Math.abs(P.getY(i) - y) < 0.015) w = Math.max(w, Math.abs(P.getX(i))); }
+  return w > 0 ? w : null;
+}
+
+/** Glasses on the eye line: frames (accent colour), and dark lenses for shades. The hinges sit at the face's outer
+ *  corner and the temples run back along the side of the head into the ear, fitted to `face` (the face part as drawn);
+ *  without it, to the landmarks. */
+export function glassesPieces(kind: Look['glasses'], fit: HeadFit, headBone: number, face?: THREE.BufferGeometry): Piece[] {
   if (kind === 'none') return [];
   const [, ey, ez] = fit.eye, z = ez + 0.016, ex = Math.max(0.03, fit.eyeX - 0.018), lr = 0.021, t = 0.0032;
   const frame = (geo: THREE.BufferGeometry): Piece => ({geo, slot: 'accent', role: ROLE.trinket, rough: .36, bone: headBone});
@@ -133,10 +143,13 @@ export function glassesPieces(kind: Look['glasses'], fit: HeadFit, headBone: num
         out.push(frame(at(new THREE.BoxGeometry(bw, bh, tb * 2), sx * ex + dx, ey + dy, z)));
     }
     if (kind === 'shades') out.push({geo: at(new THREE.PlaneGeometry(lr * 2.05, lr * 1.7), sx * ex, ey, z - 0.001), slot: 'lens', role: ROLE.eye, rough: .15, bone: headBone});
-    // temple arm back to the ear
-    const back = fit.cz - 0.01, len = z - back, tx = sx * (Math.max(fit.templeX, ex + lr) + 0.003);
-    out.push(frame(at(new THREE.BoxGeometry(t * 2, t * 2, len), tx, ey + 0.004, back + len / 2)));
-    out.push(frame(at(new THREE.BoxGeometry(Math.abs(tx - sx * (ex + lr)) + t, t * 2, t * 2), (tx + sx * (ex + lr)) / 2, ey + 0.004, z)));
+    // the hinge at the face's outer corner, then the temple back along the side of the head to the ear
+    const rim = ex + lr, corner = Math.max(rim, (sideX(face, ey, ez - 0.01, ez - 0.045) ?? rim) + 0.004);
+    // the temple tapers out a little to the ear and ends inside it: never wider than the skull beside the eye
+    const earZ = ez - 0.075, ear = face ? corner + 0.006 : Math.max(corner, fit.templeX + 0.003);
+    const hinge = new THREE.Vector3(sx * corner, ey + 0.004, z), end = new THREE.Vector3(sx * ear, ey + 0.004, earZ);
+    if (corner > rim) out.push(frame(at(new THREE.BoxGeometry(corner - rim + t, t * 2, t * 2), sx * (rim + corner) / 2, ey + 0.004, z)));
+    out.push(frame(bar(hinge, end, t * 2, t * 2, new THREE.Vector3(0, 1, 0))));
   }
   out.push(frame(at(new THREE.BoxGeometry(Math.max(0.006, 2 * (ex - lr)), t * 2, t * 2), 0, ey + 0.006, z)));
   if (kind === 'aviator') out.push(frame(at(new THREE.BoxGeometry(Math.max(0.006, 2 * (ex - lr)) + 0.01, t * 1.6, t * 1.6), 0, ey + lr * 0.78, z)));

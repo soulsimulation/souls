@@ -2034,16 +2034,36 @@ impl Controller {
             let taken = |q: Vec3, landings: &[(Id, Id, Vec3)]| {
                 stands(q) || (s.along.is_some() && lands(q, landings))
             };
+            // #7708: a spot it moves its landing to is clear of every body's room there (both radii, as
+            // `Size::room_mm` keeps them), not only of LANDING_ROOM: it never lands beside a body inside its room. A
+            // seated body is near too (`mark_held`): its size is read where it rests.
+            let mine = s.build.size;
+            let roomy = |q: Vec3| {
+                let far = mine.room_mm(Size::Giant) * 1000;
+                !self
+                    .near
+                    .bodies_within(t.to, [q.x, q.z], far)
+                    .iter()
+                    .any(|&(o, d)| {
+                        o != *id
+                            && d < mine
+                                .room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
+                                * 1000
+                    })
+            };
             if left <= reach && taken(at, &landings) {
-                // Taken in turns: the first spot along the end no body stands on or lands on. An ordinary link's
-                // crossing (#7549): the same, of the spots along its end ([`Controller::land_along`]).
+                // Taken in turns: the first spot along the end no body's room takes in and no carry lands on. An
+                // ordinary link's crossing (#7549): the same, of the spots along its end ([`Controller::land_along`]).
                 let spot = match &s.along {
-                    Some(along) => along.iter().copied().find(|q| !taken(q.stand, &landings)),
+                    Some(along) => along
+                        .iter()
+                        .copied()
+                        .find(|q| roomy(q.stand) && !taken(q.stand, &landings)),
                     None => s
                         .ends
                         .iter()
                         .copied()
-                        .find(|q| !stands(q.stand) && !lands(q.stand, &landings)),
+                        .find(|q| roomy(q.stand) && !lands(q.stand, &landings)),
                 };
                 match spot {
                     Some(q) => {
