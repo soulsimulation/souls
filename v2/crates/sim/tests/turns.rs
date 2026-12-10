@@ -1212,3 +1212,120 @@ fn c6911_walled_in_walkers_at_one_end_never_hold_the_other_for_long() {
         "the walled-in never move"
     );
 }
+
+/// #7549: a crossing does not land a body where another rests. With no turns on the stair, a first walker crosses to the
+/// stair's landing and stays there at rest; a second asks to cross from the stair's foot while the first is carried. The
+/// second does not land on the body at rest: it waits at the stair's foot, standing and visible, never carried onto it;
+/// once that body walks off, it crosses, lands APART from every body and arrives.
+#[test]
+fn c7549_a_crossing_waits_while_its_landing_is_taken_or_being_landed_on() {
+    let (t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the stair")
+        .clone();
+    let (first, second) = (id(1), id(2));
+    let (a, goal, off) = (spots(&t0, f0)[0], spots(&t0, f1)[20], spots(&t0, f1)[30]);
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let quiet = || {
+        let (mut t, _) = town();
+        t.turns = None;
+        t
+    };
+    // Where the stair takes the first walker from, and where it lands it, with nobody in the way.
+    let (foot, landing) = {
+        let mut t = quiet();
+        let mut c = Runner::new(TICK);
+        let w = stand(&t, first, f0, a);
+        walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+        (0..2_000)
+            .find_map(|_| {
+                let at = c.controller.body(first).expect("the walker").pose.position;
+                c.tick(&mut t).expect("a tick");
+                (c.controller.carrying(first) == Some(l.id))
+                    .then(|| c.controller.lands_at(first).map(|p| (at, p)))
+                    .flatten()
+            })
+            .expect("the walker crosses the stair")
+    };
+    let mut t = quiet();
+    let mut c = Runner::new(TICK);
+    // The first walks to the landing itself and rests there.
+    let w = stand(&t, first, f0, a);
+    walk(&mut c, &mut t, w, SPEED, f1, landing.1).expect("a plan");
+    let room = sim::host::LANDING_ROOM;
+    let rest_of = |c: &Runner, who: Id| {
+        let w = *c.controller.body(who).expect("the walker");
+        c.controller
+            .bodies()
+            .filter(|o| o.id != who && sim::walk::node_of(o) == sim::walk::node_of(&w))
+            .map(|o| flat(o.pose.position, w.pose.position))
+            .min()
+    };
+    let (mut carried, mut asked, mut rested, mut waited, mut landed) =
+        (0, None, None, 0, Vec::new());
+    for k in 0..4_000 {
+        // Half a second into the first's crossing, the second stands at the stair's foot and asks to go upstairs.
+        if asked.is_none() && c.controller.carrying(first).is_some() {
+            carried += 1;
+            if carried == 10 {
+                let w = stand(&t, second, f0, foot);
+                walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+                asked = Some(k);
+            }
+        }
+        let was = asked.and(c.controller.carrying(second));
+        c.tick(&mut t).expect("a tick");
+        let now = asked.and(c.controller.carrying(second));
+        if was.is_some() && now.is_none() {
+            let d = rest_of(&c, second);
+            assert!(
+                d.is_none_or(|d| d >= room),
+                "the second is set down {:?} mm from a body at rest",
+                d.map(|d| d / 1000)
+            );
+            landed.push(d);
+        }
+        if rested.is_none() && arrived(&c, first).is_some() {
+            rested = Some(k);
+        }
+        if rested.is_some_and(|r| k > r && k < r + 200) && now.is_none() {
+            waited += 1;
+        }
+        // 10 s after the first came to rest on the landing, it walks off.
+        if rested.is_some_and(|r| k == r + 200) {
+            assert!(
+                !c.ended.contains_key(&second),
+                "the second's walk goes on while it waits"
+            );
+            let f = *c.controller.body(first).expect("the first");
+            walk(&mut c, &mut t, f, SPEED, f1, off).expect("a plan");
+        }
+        if arrived(&c, second).is_some() && rested.is_some_and(|r| k > r + 200) {
+            break;
+        }
+    }
+    println!(
+        "#7549: the second asked at tick {asked:?}, the first rested at tick {rested:?}; the second waited uncarried \
+         {waited} of the first's 200 ticks at rest, landed {:?} mm from the nearest body, arrived {:?}",
+        landed
+            .iter()
+            .map(|d| d.map(|d| d / 1000))
+            .collect::<Vec<_>>(),
+        arrived(&c, second)
+    );
+    assert!(rested.is_some(), "the first comes to rest on the landing");
+    assert!(
+        waited >= 190,
+        "the second waits uncarried at the stair's foot while the body rests on its landing"
+    );
+    assert!(
+        landed.iter().all(|d| d.is_none_or(|d| d >= room)),
+        "the second lands APART from every body"
+    );
+    assert!(arrived(&c, second).is_some(), "the second arrives");
+}
