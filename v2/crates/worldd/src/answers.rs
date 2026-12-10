@@ -852,6 +852,9 @@ pub struct Config {
     /// The world's stock (#4837, [`crate::stock`]): its stocked containers, which a take from one reads, and its
     /// libraries' words by reference, served beside the records that hold them as public words are.
     pub stocks: Arc<sim::forms::Stocks>,
+    /// The forms of the world's things whose walk point no body reaches (#7365, [`crate::no_reach`]), which an act
+    /// reads as its clients do.
+    pub no_reach: Arc<crate::no_reach::NoReach>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
     pub closed: crate::closed::Closed,
@@ -1139,6 +1142,7 @@ impl Config {
             text: None,
             public_names: Arc::new(Default::default()),
             stocks: Arc::default(),
+            no_reach: Arc::default(),
             library_words: Arc::default(),
             closed: Default::default(),
             follow: None,
@@ -2156,6 +2160,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+/// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
+pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -3407,7 +3413,7 @@ impl Clock {
                     &part_of(self.replica.header(), &effects)?,
                 )?;
                 let at = effects.last().map_or(0, |effect| effect.envelope.at);
-                engine.resting_solids(&tree, at)
+                engine.resting_geometry(&tree, at)
             })();
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
@@ -6333,6 +6339,16 @@ impl Clock {
         for (id, run) in self.forms.started_late() {
             self.form_started(id, run, now);
         }
+        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
+        // what is in the way, and its act is due by its intent's expiry.
+        for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_OUT_BLOCKED, None, now);
+            self.form_started(id, run, now);
+        }
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
@@ -8843,7 +8859,7 @@ pub fn start<S: Storage + 'static>(
                 engine_scope,
             )
             .with_loads(&engine_entries);
-            let mut effects = engine.resting_solids(world.tree(), body_start)?;
+            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }
@@ -9056,6 +9072,7 @@ pub fn start<S: Storage + 'static>(
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
+            acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
             acts

@@ -369,7 +369,7 @@ reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
-(`dance_together`) offered to several takes up to eight.
+(`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
 A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
 they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
 two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
@@ -973,7 +973,12 @@ for `aim`) and `phases` in whole microseconds:
 `start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
 `locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
-slot holds standing is refused it `move-needs-ground`. `uses_held: true` (#7243) marks a move made with what the hand
+slot holds standing is refused it `move-needs-ground`. `round: {side, turn_us}` (#7374) makes a move go once round
+its contact: from contact the hand on `side` (`left` or `right`) keeps hold of the point while the world's mover takes
+the body round it at the distance it stood, in `turn_us` (1 to 8 s; never faster than a walk). A round claims
+`locomotion` (every leg), reaches with a `hand` and ends in `hold_us`, which the round ends: `done` once round,
+`round-blocked` where something stops the body, `out-of-reach` when the point itself, not just the thing, is beyond
+`reach_mm` (`swing_round`, on a lamp post's `grip` or a path light's `cap`). `uses_held: true` (#7243) marks a move made with what the hand
 holds (a toast raises the cup): where the step is given the body's empty hands (a form's or an activity's move), a
 one-hand move takes a hand that holds a thing when one does, never an empty one in its place; with none, or where no
 empty hands are given (a form that needs a thing in the hand), the first free, as before; the record names that hand, so the page draws the move on it and the thing

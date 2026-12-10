@@ -87,7 +87,9 @@ async function inactive(run,id) {
     await run('/usr/bin/systemctl',['stop',unit]);
     const code=await run('/usr/bin/systemctl',['show',unit,'--property=ActiveState','--property=MainPID']);
     const status=typeof code==='string'?Object.fromEntries(code.trim().split('\n').map(line=>line.split('='))):{};
-    if(status.ActiveState!=='inactive'||status.MainPID!=='0')fail('archive-stop-pending');
+    // A unit that failed (it gave up restarting, or ran out of starts) and has no process is as stopped as an inactive
+    // one, and `stop` leaves it `failed`: a world already down is no obstacle to its own archive (#7507).
+    if(!['inactive','failed'].includes(status.ActiveState)||status.MainPID!=='0')fail('archive-stop-pending');
   }
 }
 async function system(program,args) {

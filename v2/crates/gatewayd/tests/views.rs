@@ -153,7 +153,7 @@ async fn start(name: &str, receipts: Receipts) -> Running {
 
 /// As [`start`], with the world's view tier running `hub` (one that reads utterances' words, C6).
 async fn start_with(name: &str, receipts: Receipts, hub: Hub) -> Running {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("v-{name}.views"));
+    let path = std::env::temp_dir().join(format!("v-{name}-{}.views", std::process::id()));
     let feed = served::start_with(hub).unwrap();
     served::listen(feed.clone(), &path).unwrap();
     let mut tokens = Tokens::default();

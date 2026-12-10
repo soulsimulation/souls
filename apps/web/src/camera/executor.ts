@@ -202,6 +202,10 @@ export class Rig {
     this.begin(shot, 0);
   }
 
+  /** #5389: the viewer's hand changed the running shot (a drag or a zoom in Follow): its numbers are set at once, with
+   *  no blend, so the next frame shows the view the hand made. It is no cut: the limiter does not count it. */
+  steer(shot: Shot): void { this.begin(shot, 0); }
+
   /** Bearing, distance and height of the camera round the carrier as it was `dt` ago, and their speeds (this
    *  frame's step then carries the camera on from there, with no step in its speed). */
   private toTravel(dt: number): void {
