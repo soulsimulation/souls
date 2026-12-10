@@ -12,6 +12,7 @@ use replica::encode::Name;
 use replica::ids::Id;
 use replica::pose::{Frame, Vec3};
 use sim::host::Runner;
+use sim::unstick::{Ladder, Rung};
 use sim::walk::World;
 use sim::walk::town::Town;
 
@@ -295,5 +296,122 @@ fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
     assert!(
         closest.iter().all(|(_, (d, _))| *d >= 300_000),
         "two through one doorway from its two sides came within 300 mm: {closest:?}"
+    );
+}
+
+/// #6719 review: a wide doorway is taken in turns while anyone is inside it, so a crossing let in under its turns is
+/// held at its end while its landing is taken (#6263), now at any wide link. The hold has a bound: on N2's test world
+/// two walk in through the doorway one behind the other, the second is carried while the first is inside, and a body
+/// then comes to stand, for good, where the second lands (its goal). The second lands within `HOLD_MAX` ticks, its walk
+/// ends by name (N10's `goal-unreachable`, its goal taken), and it is stepped out of every body's room: carried by
+/// nothing, held by nothing, on a surface.
+#[test]
+fn i6719_a_crossing_let_in_under_a_wide_links_turns_is_never_held_for_good() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let leg = legs.iter().find(|l| l.link.is_some()).expect("a doorway");
+    let (link, outer) = (leg.link.expect("its link"), leg.to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs
+        .iter()
+        .find(|l| l.link == Some(link))
+        .expect("the same doorway")
+        .to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| {
+        toward(
+            outer,
+            Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z),
+            m,
+        )
+    };
+    let mut c = Runner::new(TICK);
+    // The ladder steps a carry landed by the bound out of every body's room, as a world's does (#6263).
+    let mut ladder = Ladder::new();
+    let (first, second, blocker) = (id(1), id(2), id(3));
+    let a = stand(&t, first, ground, out(1_000_000));
+    let b = stand(&t, second, ground, out(1_700_000));
+    let (goal_a, goal_b) = (toward(inner, inside, 3_000_000), inner);
+    let legs = walk(&mut c, &mut t, a, SPEED, floor, goal_a).expect("the first walk in");
+    ladder.add(first, first, SPEED, floor, goal_a, legs);
+    let legs = walk(&mut c, &mut t, b, SPEED, floor, goal_b).expect("the second walk in");
+    ladder.add(second, second, SPEED, floor, goal_b, legs);
+    let mut in_turns = false;
+    let lands = (0..1_200)
+        .find_map(|_| {
+            ladder.step(&mut c, &mut t).expect("a step");
+            in_turns |= t
+                .turns
+                .as_ref()
+                .is_some_and(|s| s.wide_in_turns.contains(&link));
+            (c.controller.carrying(second) == Some(link))
+                .then(|| c.controller.lands_at(second))
+                .flatten()
+        })
+        .expect("the second is carried across the doorway");
+    assert!(
+        in_turns,
+        "the doorway is taken in turns while the first is inside it"
+    );
+    c.add_body(humanoid(), stand(&t, blocker, lands.0, lands.1))
+        .expect("a body");
+    c.stay(blocker);
+    let bound = i64::from(sim::controller::HOLD_MAX) + 40;
+    let held = (0..bound).take_while(|_| {
+        ladder.step(&mut c, &mut t).expect("a step");
+        c.controller.carrying(second).is_some()
+    });
+    let held = held.count() as i64;
+    // Then the ladder's own end: a walk held from its goal ends by name (N10) and is stepped out of every body's room.
+    for _ in 0..100 {
+        ladder.step(&mut c, &mut t).expect("a step");
+    }
+    let ended: Vec<String> = ladder
+        .log
+        .iter()
+        .filter(|r| r.who == second)
+        .filter_map(|r| match &r.rung {
+            Rung::Ended { name, .. } => Some(name.to_string()),
+            _ => None,
+        })
+        .collect();
+    let w = *c.controller.body(second).expect("the second");
+    let nearest = c
+        .controller
+        .bodies()
+        .filter(|o| o.id != second && sim::walk::node_of(o) == sim::walk::node_of(&w))
+        .map(|o| {
+            let (p, q) = (o.pose.position, w.pose.position);
+            (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+        })
+        .min();
+    println!(
+        "#6719 review: held at the doorway's end {held} ticks (bound {}), walk ended {ended:?}, nearest body {:?} mm",
+        sim::controller::HOLD_MAX,
+        nearest.map(|d| d / 1000)
+    );
+    assert!(
+        held < bound,
+        "landed within HOLD_MAX ticks, never held for good"
+    );
+    assert!(!ended.is_empty(), "its walk ended by name, its goal taken");
+    assert!(!c.controller.held(second), "held by nothing");
+    assert_eq!(
+        sim::walk::node_of(&w),
+        floor,
+        "on the floor it was carried to"
+    );
+    assert!(
+        matches!(w.pose.support, replica::pose::Support::Surface { .. }),
+        "on a surface"
+    );
+    assert!(
+        nearest.is_none_or(|d| d >= 2 * sim::ground::HUMAN_RADIUS * 1000),
+        "out of every body's room"
     );
 }

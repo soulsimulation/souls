@@ -1404,19 +1404,23 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         m.first_move_p95_s = first_moves[first_moves.len() * 95 / 100] as f64 / TPS as f64;
     }
     // Bars 4 and 5, and the radii pairs: tick by tick over the ticks with rows.
-    // Each body's orders by the tick sent: what it was doing at a tick is its last one sent by then (#6719).
-    let mut sent: Vec<Vec<(i64, Verb)>> = vec![Vec::new(); n];
+    // Each body's orders by the tick sent, to the tick answered: what it is doing at a tick is the order it was sent
+    // by then and that is not yet answered (#6719); a body that rose, or whose sit was refused, does nothing until its
+    // next order.
+    let mut sent: Vec<Vec<(i64, i64, Verb)>> = vec![Vec::new(); n];
     for o in orders {
-        sent[o.body].push((o.sent, o.verb));
+        let until = o.answered.as_ref().map_or(end, |(t, _)| *t);
+        sent[o.body].push((o.sent, until, o.verb));
     }
     for v in &mut sent {
-        v.sort_by_key(|(t, _)| *t);
+        v.sort_by_key(|(t, _, _)| *t);
     }
     let doing = |k: usize, t: i64| -> Option<Verb> {
         let v = &sent[k];
-        v.partition_point(|(s, _)| *s <= t)
+        v.partition_point(|(s, _, _)| *s <= t)
             .checked_sub(1)
-            .map(|i| v[i].1)
+            .filter(|&i| t < v[i].1)
+            .map(|i| v[i].2)
     };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
@@ -1466,8 +1470,11 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         let rising = [a, b]
                             .iter()
                             .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)));
-                        // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`).
+                        // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`), past a
+                        // body still for [`STILL_TICKS`] (a walker's one-tick pause is no still body).
+                        let still_one = if moving[a] { b } else { a };
                         let squeezing = moving[a] != moving[b]
+                            && t - moved_at[still_one] >= STILL_TICKS
                             && d >= skills::route::ROOM + skills::route::SLACK;
                         if pair_traced().is_some_and(|p| (p.1.min(p.2), p.1.max(p.2)) == (a, b)) {
                             m.pair_close.get_or_insert(t);

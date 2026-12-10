@@ -4070,12 +4070,12 @@ impl World for Town {
                     .iter()
                     .any(|m| m.waiting.map(|w| w.0) == Some(id) || m.crossing == Some(id));
                 if !busy {
-                    if turns.crowded.remove(&id) {
+                    if turns.wide_in_turns.remove(&id) {
                         turns.forget(l);
                     }
                     continue;
                 }
-                turns.crowded.insert(id);
+                turns.wide_in_turns.insert(id);
             }
             let mut f = Facts::default();
             for m in marks {
@@ -5254,7 +5254,7 @@ fn link_seen(
     link: Id,
 ) -> Option<Seen> {
     let l = find_link(link_at, buildings, link)?;
-    if !narrow(l) && !turns.is_some_and(|t| t.crowded.contains(&link)) {
+    if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
     let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
