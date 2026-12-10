@@ -356,7 +356,10 @@ async fn a7427_a_member_keeps_its_height_until_it_leaves() {
         socket_end(&mut h.s)
     };
     let short = look(&mut h, r#"{"height":1.5}"#);
-    assert_eq!(short.kind, 1, "a free body takes a look's height: {short:?}");
+    assert_eq!(
+        short.kind, 1,
+        "a free body takes a look's height: {short:?}"
+    );
     h.send(
         "activity:propose",
         w.ground,
@@ -377,7 +380,9 @@ async fn a7427_a_member_keeps_its_height_until_it_leaves() {
     );
     let got = socket_end(&mut h.s);
     assert_eq!(got.kind, 1, "joined as the proposer: {got:?}");
-    wait("one member, not started (a guest is needed)", || members(&w, a) == (1, false));
+    wait("one member, not started (a guest is needed)", || {
+        members(&w, a) == (1, false)
+    });
     // Standing at its place between moves: only its membership holds it.
     std::thread::sleep(Duration::from_secs(4));
     let taller = look(&mut h, r#"{"height":1.9}"#);
@@ -402,7 +407,10 @@ async fn a7427_a_member_keeps_its_height_until_it_leaves() {
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    assert_eq!(taller.kind, 1, "once it has left, the new height is put on: {taller:?}");
+    assert_eq!(
+        taller.kind, 1,
+        "once it has left, the new height is put on: {taller:?}"
+    );
     drop(process);
 }
 

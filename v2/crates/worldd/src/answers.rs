@@ -4067,7 +4067,10 @@ impl Clock {
                 b.check_height(body, build).map_err(|r| r.name)?;
                 // A new height never shrinks a body under a hold it keeps or a part it plays (leave is always accepted).
                 if b.height_changes(body, build)
-                    && self.engine.as_ref().is_some_and(|e| e.takes_part(tree, body))
+                    && self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| e.takes_part(tree, body))
                 {
                     return Err("body-change-in-use");
                 }
