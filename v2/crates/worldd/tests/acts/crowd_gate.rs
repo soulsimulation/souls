@@ -2252,3 +2252,89 @@ fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
         p.seats.len()
     );
 }
+
+/// #7688: how long judging the place classes again takes after a god's edit that moves a building on Eden (the cafe,
+/// 1 m east), as the edit checker's thread runs it ([`worldd::place_classes::PlaceClasses::edited`] on a town with the
+/// edit installed, as the running world installs it), and how many places it judged again.
+#[test]
+#[ignore = "needs Eden's facts"]
+fn place_classes_after_a_building_moves() {
+    use replica::effects::{
+        Actor as A, Body as B, Cause, Change, ChangeRec, Effect, Envelope, Rest,
+    };
+    let e = eden();
+    let mut live = Replica::start(e.header.stored()).expect("a replica");
+    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
+        .expect("Eden as imported");
+    let next = live.tree().next();
+    let (mut town, _) = towns(&e, live.tree().frozen(), next);
+    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
+    let mut fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats);
+    let (cafe, _) = things_named(&e, &["int-cafe"]).remove(0);
+    let thing = e.nodes[&cafe];
+    let n = town.tree.node(town.tree.handle(thing).unwrap()).unwrap();
+    let place = n.place().unwrap();
+    let from = Frame {
+        node: n.parent().unwrap(),
+        slot: n.slot(),
+    };
+    let pose = Pose {
+        frame: from,
+        position: Vec3::new(
+            place.position.x + 1_000_000,
+            place.position.y,
+            place.position.z,
+        ),
+        orientation: place.orientation,
+        support: place.support,
+    };
+    let who = |k: u64| Id::new(Scope([0x7c; 16]), k).unwrap();
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: town.doors.next,
+            at: 0,
+            cause: Cause::Intent(who(1)),
+            actor: A::Creator(who(2)),
+            audience: Audience::Everyone,
+            node: thing,
+        },
+        body: B::Changes(vec![ChangeRec {
+            change: Change::Reparent {
+                node: thing,
+                from,
+                pose,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(town.doors.header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    let p = Part::read(&bytes).unwrap();
+    let mut base = town.tree.frozen();
+    let (header, versions, basis) = (
+        town.doors.header.clone(),
+        town.versions.clone(),
+        town.basis(),
+    );
+    let r =
+        Town::rebuild_on(&mut base, &header, town.ground, &versions, &basis, &p).expect("rebuilt");
+    println!("the cafe moved 1 m: ground built whole {}", r.whole());
+    town.install(r, &p)
+        .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+    let t0 = std::time::Instant::now();
+    let changed = fact.edited(&mut town, &e.kinds, &seats, &BTreeSet::from([thing]));
+    println!(
+        "place classes judged again after the cafe moved: {} ms for {} places; changed {changed}",
+        t0.elapsed().as_millis(),
+        seats.len()
+    );
+    let fresh = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats)
+        .to_json()
+        .to_json();
+    assert_eq!(fact.to_json().to_json(), fresh, "as a start would judge it");
+}

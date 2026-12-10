@@ -11,7 +11,8 @@
 //! one `souls-no-reach/1` record naming each form of a thing whose walk point no body reaches, and why
 //! (`no-place-to-stand`, `not-reached`), so a client leaves that offer out or shows it with its reason.
 //!
-//! Then the world's `place-classes.json` (#7671, written at each start beside it): one `souls-place-classes/1` record
+//! Then the world's `place-classes.json` (#7671, written at each start beside it, and again after a god's edit that
+//! changes it, #7688): one `souls-place-classes/1` record
 //! naming the body classes judged and each place to sit or lie some of them cannot take, with those classes (certain;
 //! a class not named is not proved able), so a client does not offer its body a place its class cannot walk to.
 //!
