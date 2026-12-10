@@ -6338,6 +6338,9 @@ impl Clock {
         // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
         // what is in the way, and its act is due by its intent's expiry.
         for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
             self.words_next = Some(words);
             self.note(id, WAY_OUT_BLOCKED, None, now);
             self.form_started(id, run, now);

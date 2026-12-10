@@ -4665,6 +4665,90 @@ fn i7472_a_leave_is_accepted_while_another_run_holds_the_thing() {
     );
 }
 
+/// #7472 review: a leave holds only the place it frees. Ada stands in a place; Bea's run to take that same place is
+/// under way (accepted: a place a body is already in is the sit step's to refuse). Ada's leave was refused
+/// `place-taken`, naming Bea; it is accepted, and Ada is out of her place.
+#[test]
+fn i7472_a_leave_is_accepted_while_another_run_is_on_its_way_to_the_place() {
+    use skills::form_runner::Step;
+    let (mut b, floor, [s1, _, _], [ada, bea, _, _]) = three_spots();
+    let stand = Step::Sit {
+        slot: s1,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(
+        ada,
+        floor,
+        vec![stand.clone()],
+        intent(ada, 0),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(5_000_000);
+    b.forms.ended.clear();
+    assert_eq!(
+        b.slots.as_ref().expect("slots").holder_in(floor, s1),
+        Some(ada)
+    );
+    let at = b
+        .slots
+        .as_ref()
+        .and_then(|s| s.place_in(floor, s1))
+        .and_then(|p| p.stand().ok())
+        .expect("a stand point");
+    let walk = Step::WalkTo {
+        point: Name::new("stand").expect("a name"),
+        at,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    b.snap.things.insert(floor, (Vec3::ZERO, BTreeMap::new()));
+    let toward = b.steps(
+        bea,
+        floor,
+        vec![walk, stand],
+        intent(bea, 0),
+        Limits::default(),
+    );
+    assert!(matches!(toward, Ok(Asked::Started(_))), "{toward:?}");
+    assert_eq!(
+        b.forms.seat_holders(floor, s1),
+        vec![bea],
+        "Bea's run is on its way"
+    );
+    let left = leave_and_set(&mut b, ada, floor, 1);
+    println!("#7472: Ada leaves while Bea's run is on its way to her place: {left:?}");
+    assert!(
+        matches!(left, Ok(Asked::Started(_))),
+        "not place-taken: {left:?}"
+    );
+    b.run(b.now + 10_000_000);
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .map(|e| (e.body, e.how.as_str().to_owned()))
+        .collect();
+    println!("#7472: ended {hows:?}");
+    assert!(hows.contains(&(ada, "done".to_owned())), "{hows:?}");
+    // Bea's run goes on, and ends by name: here her sit step finds Ada still in the place, `place-taken`
+    assert!(
+        hows.iter()
+            .any(|(who, how)| *who == bea && ["done", "place-taken"].contains(&how.as_str())),
+        "{hows:?}"
+    );
+    let slots = b.slots.as_ref().expect("slots");
+    assert_ne!(
+        slots.holder_in(floor, s1),
+        Some(ada),
+        "Ada is out of her place"
+    );
+    assert_eq!(slots.held_by(ada), None);
+}
+
 /// #7472: a body standing in a place whose every exit spot is taken (here the floor is cut back, so the stand point,
 /// every point out along its exit and any floor it could climb out to are off it) asks to leave. The leave is
 /// accepted: its rise does not start, the body stays standing in its place, held, and the run waits, named once

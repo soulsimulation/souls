@@ -1988,8 +1988,10 @@ impl Forms {
         {
             return Err(reserved(node, holder));
         }
-        for &(thing, slot) in &taken {
-            if !leaves && let Some(holder) = whole_holder(self, thing) {
+        // A leave holds only the place it frees: nothing another run holds or is on its way to refuses it, neither the
+        // thing whole nor that place (#7472).
+        for &(thing, slot) in taken.iter().filter(|_| !leaves) {
+            if let Some(holder) = whole_holder(self, thing) {
                 return Err(reserved(thing, holder));
             }
             // A seat is taken once another run reserves each of its places (one, or a slot's `most`, E16): the
@@ -2839,7 +2841,10 @@ impl Forms {
                 // A body held standing in a place whose every exit spot is taken, by bodies or solids (#7472), is never
                 // refused its leave: the rise waits, the body standing in its place, named once ([`WAY_OUT_BLOCKED`]),
                 // due by its intent's expiry, and is asked again each tick until a spot clears.
-                if let Err(r) = places.slots.way_out(w.controller, places.floors, body, now) {
+                // Any other refusal is the rise's own, as before.
+                if let Err(r) = places.slots.way_out(w.controller, places.floors, body, now)
+                    && r.name == "off-surface"
+                {
                     self.rise_way.insert(run);
                     if self.blocked.insert(run) {
                         fr.due = fr.intent.expiry;
