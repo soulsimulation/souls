@@ -2615,3 +2615,63 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
     );
     assert!(acts.ties.is_empty(), "the tie is over");
 }
+
+/// #7352: a planned walk's move is measured once a second at most, on the node it stands on: how far it moved across
+/// the floor and how far its gait would have taken it. Before its route is planned, or while it does not run, nothing.
+#[test]
+fn a_walks_move_is_measured_against_its_gait_once_a_second() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let place = |town: &Town, at: Vec3| {
+        town.surfaces[&ground]
+            .place(id, frame, at, Quat::IDENTITY)
+            .unwrap()
+    };
+    let start = place(&town, Vec3::new(-20_000_000, 0, 50_000_000));
+    let mut b = Bodies::new(town, 50_000).unwrap();
+    let legs = |n: &str| replica::bodies::Resource {
+        name: Name::new(n).unwrap(),
+        class: replica::bodies::Class::Locomotion,
+        slot: None,
+    };
+    let family = replica::bodies::Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: vec![legs("souls:leg-left"), legs("souls:leg-right")],
+    };
+    b.add_body(family.clone(), start).unwrap();
+    let mut walk = Walk::new(
+        id,
+        Id::new(Scope([0xc9; 16]), 2).unwrap(),
+        crate::bodies::WALK,
+    );
+    // Not planned, not running: nothing.
+    assert_eq!(walk.measure(&b, 0), None);
+    b.runner.start(id, Box::new(Holds)).unwrap();
+    assert_eq!(walk.measure(&b, 0), None, "its route is not planned yet");
+    walk.planned = true;
+    // The first look only marks where it stands.
+    assert_eq!(walk.measure(&b, 1_000_000), None);
+    let stand = |b: &mut Bodies, x: i64| {
+        let moved = place(&b.town, Vec3::new(x, 0, 50_000_000));
+        b.runner.controller.remove(id);
+        b.runner.controller.add(family.clone(), moved).unwrap();
+    };
+    // 0.7 m in half a second: not looked at yet; then 0.7 m by the second's end, against the gait's 1.4 m.
+    stand(&mut b, -19_300_000);
+    assert_eq!(walk.measure(&b, 1_500_000), None, "once a second at most");
+    let s = walk.measure(&b, 2_000_000).expect("a second on");
+    assert_eq!((s.node, s.moved, s.could), (ground, 700_000, 1_400_000));
+    // Its moved distance never counts above its gait's.
+    stand(&mut b, -10_000_000);
+    let s = walk.measure(&b, 3_000_000).expect("another second on");
+    assert_eq!((s.moved, s.could), (1_400_000, 1_400_000));
+}

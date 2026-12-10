@@ -195,6 +195,9 @@ fn route_metrics_belong_only_to_the_current_order_and_clear_on_end() {
     r.tick_planned(&mut t, &old).1.unwrap();
     assert_eq!(r.route_metrics(who, order), Some(*expected));
     assert!(r.route_metrics(who, id(99_999)).is_none());
+    // #7352: the plan's legs are bound as its metrics are.
+    assert!(r.route_legs(who, order).is_some_and(|l| !l.is_empty()));
+    assert!(r.route_legs(who, id(99_999)).is_none());
 
     let next = id(20_000);
     r.send(
@@ -215,6 +218,7 @@ fn route_metrics_belong_only_to_the_current_order_and_clear_on_end() {
     assert!(r.route_metrics(who, next).is_some());
     r.end_order(who);
     assert!(r.route_metrics(who, next).is_none());
+    assert!(r.route_legs(who, next).is_none());
 }
 
 /// K18d: one FIFO worker installs committed connectivity before later questions. Map controls are not batches;

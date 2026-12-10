@@ -180,18 +180,21 @@ impl Pace {
         }
     }
 
-    /// The pace, per mille of the gait, of way `way` (points on node `node`, in its frame): each stretch's length at
-    /// the pace of the walks moving within [`PACE_NEAR`] of its middle, over the way's whole length. A stretch whose
-    /// walks moved less than [`PACE_SEEN`] is at the gait; none is slower than [`PACE_SLOWEST`]. Near is across the
-    /// node's floor, its height left out; each walk counts by its own gait's distance. 1000 for a way of no length.
-    pub(crate) fn along(&self, node: Id, way: &[Vec3]) -> u64 {
+    /// What the crowd adds to way `way` (points on node `node`, in its frame), mm: each stretch's length again over
+    /// at the pace of the walks moving within [`PACE_NEAR`] of its middle, less its length. A stretch whose walks moved
+    /// less than [`PACE_SEEN`] adds nothing; none is slower than [`PACE_SLOWEST`] (at most its length again). Near is
+    /// across the node's floor, its height left out; each walk counts by its own gait's distance.
+    pub(crate) fn adds(&self, node: Id, way: &[Vec3]) -> u64 {
         let flat = |a: Vec3, b: Vec3| {
             let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
             (dx * dx + dz * dz).isqrt()
         };
         let here: Vec<&Step> = self.steps.iter().filter(|s| s.node == node).collect();
+        if here.is_empty() {
+            return 0;
+        }
         let near = i128::from(PACE_NEAR) * i128::from(PACE_NEAR);
-        let (mut length, mut at_pace) = (0i128, 0i128);
+        let mut added = 0i128;
         for pair in way.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let leg = flat(a, b);
@@ -213,30 +216,17 @@ impl Pace {
                         could = could.saturating_add(s.could);
                     }
                 }
-                let pace = if could < PACE_SEEN {
-                    1000
-                } else {
-                    u64::try_from(u128::from(moved) * 1000 / u128::from(could)).unwrap_or(1000)
+                if could >= PACE_SEEN {
+                    let pace = u64::try_from(u128::from(moved) * 1000 / u128::from(could))
+                        .unwrap_or(1000)
+                        .clamp(PACE_SLOWEST, 1000);
+                    added += piece * i128::from(1000 - pace) / i128::from(pace);
                 }
-                .clamp(PACE_SLOWEST, 1000);
-                length += piece;
-                at_pace += piece * 1000 / i128::from(pace);
                 done += piece;
             }
         }
-        if length == 0 {
-            return 1000;
-        }
-        u64::try_from(length * 1000 / at_pace.max(1))
-            .unwrap_or(1000)
-            .clamp(PACE_SLOWEST, 1000)
+        u64::try_from((added + 999) / 1000).unwrap_or(u64::MAX)
     }
-}
-
-/// `t` at a pace of `per_mille` of the gait: longer when slower, rounded up.
-fn at_pace(t: Micros, per_mille: u64) -> Micros {
-    let p = i128::from(per_mille.clamp(1, 1000));
-    i64::try_from((i128::from(t) * 1000 + p - 1) / p).unwrap_or(Micros::MAX)
 }
 
 /// #7352: the way a walk's legs take it on the node it starts on, from where it stands: its legs' ends up to and with
@@ -281,7 +271,8 @@ fn travel_time(length_mm: u64, speed: i64) -> Micros {
 }
 
 /// A gateway walk planned: when it is due at the latest ([`walk_span`]: the deadline the act is held to), and when it
-/// is expected to end, its route at its gait's speed with no margin (#6621: the time a client tells its agent).
+/// is expected to end, its route at its gait's speed with no margin (#6621: the time a client tells its agent), and
+/// what the crowd's measured pace on its way adds to that (#7352, [`Pace::adds`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Planned {
     pub(crate) due: Micros,
@@ -332,14 +323,17 @@ impl Walk {
                 .controller
                 .body(self.body)
                 .map(|m| (m.pose.frame.node, m.pose.position));
-            let at_gait = travel_time(metrics.walked_mm, self.speed);
-            let per_mille = match (from, b.runner.route_legs(self.body, self.order)) {
-                (Some((node, p)), Some(legs)) => pace.along(node, &way_on_start(p, legs)),
-                _ => 1000,
+            // #7352: the stretch on the node it starts on is walked at the crowd's pace there; the rest at its gait.
+            let added = match (from, b.runner.route_legs(self.body, self.order)) {
+                (Some((node, p)), Some(legs)) => pace.adds(node, &way_on_start(p, legs)),
+                _ => 0,
             };
             planned = Some(Planned {
                 due: now.saturating_add(walk_span(metrics.length_mm, metrics.links, self.speed)),
-                expected: now.saturating_add(at_pace(at_gait, per_mille)),
+                expected: now.saturating_add(travel_time(
+                    metrics.walked_mm.saturating_add(added),
+                    self.speed,
+                )),
             });
             self.planned = true;
         }
@@ -4846,8 +4840,8 @@ mod gateway_walk_tests {
 
     /// #7352: a walk through a crowd is told a longer expected time than the same walk alone. Its way is measured
     /// stretch by stretch: a crowd moving at half its gait on the middle of a straight 100 m way (where neither its
-    /// start nor its goal is) slows those stretches; walks off its way, on another node or older than the window change
-    /// nothing; a way past its first crossing is not measured on the start node's frame.
+    /// start nor its goal is) adds the length of the stretches it is on, and only theirs; walks off its way, on another
+    /// node or older than the window add nothing; a way past its first crossing is not measured on the start node.
     #[test]
     fn a_walk_through_a_crowd_is_told_a_longer_time_than_alone() {
         let id = |n| Id::new(Scope([0x73; 16]), n).unwrap();
@@ -4861,36 +4855,42 @@ mod gateway_walk_tests {
             could: 1_240_000,
         };
         let way = [at(0, 0), at(100, 0)];
-        let route = travel_time(100_000, crate::bodies::WALK);
+        let walk = crate::bodies::WALK;
         let alone = Pace::default();
-        assert_eq!(alone.along(ground, &way), 1000);
-        assert_eq!(at_pace(route, alone.along(ground, &way)), route);
-        // A crowd 40 m to 60 m along the way, 3 m to its side, each walk making half its gait once a second for 30 s.
+        assert_eq!(alone.adds(ground, &way), 0);
+        // A crowd 45 m to 55 m along the way, 3 m to its side, each walk making half its gait once a second for 30 s.
         let mut crowd = Pace::default();
         for t in 0..30 {
             let now = t * 1_000_000;
-            crowd.add((40..=60).map(|x| step(now, ground, at(x, 3), 620_000)), now);
+            crowd.add((45..=55).map(|x| step(now, ground, at(x, 3), 620_000)), now);
         }
         let now = 29 * 1_000_000;
-        let through = crowd.along(ground, &way);
+        let added = crowd.adds(ground, &way);
+        // The two stretches with the crowd within 8 m of their middles (40 m to 60 m) are walked at half the gait, the
+        // others at the gait: 20 m more, not the whole way again.
+        assert_eq!(added, 20_000, "the crowd's stretches walked twice over");
         assert!(
-            through < 1000 && through > PACE_SLOWEST,
-            "the middle stretches are slower: {through}"
+            travel_time(100_000 + added, walk) > travel_time(100_000, walk),
+            "longer than alone"
         );
-        assert!(at_pace(route, through) > route, "a longer time than alone");
-        // Its start and goal see nothing: a way of the first 20 m, or of the last 20 m, is at the gait.
-        assert_eq!(crowd.along(ground, &[at(0, 0), at(20, 0)]), 1000);
-        assert_eq!(crowd.along(ground, &[at(80, 0), at(100, 0)]), 1000);
+        // A way that goes on 200 m past the crowd is told only the same 20 m more.
+        assert_eq!(
+            crowd.adds(ground, &[at(0, 0), at(100, 0), at(100, 200)]),
+            added
+        );
+        // Its start and goal see nothing: a way of the first 20 m, or of the last 20 m, adds nothing.
+        assert_eq!(crowd.adds(ground, &[at(0, 0), at(20, 0)]), 0);
+        assert_eq!(crowd.adds(ground, &[at(80, 0), at(100, 0)]), 0);
         // Off its way, or on another node: the crowd is not on its way.
-        assert_eq!(crowd.along(ground, &[at(0, 40), at(100, 40)]), 1000);
-        assert_eq!(crowd.along(floor, &way), 1000);
+        assert_eq!(crowd.adds(ground, &[at(0, 40), at(100, 40)]), 0);
+        assert_eq!(crowd.adds(floor, &way), 0);
         // A crowd that has stopped mattering: its moves are older than the window.
         crowd.add([], now + PACE_WINDOW + 1);
-        assert_eq!(crowd.along(ground, &way), 1000);
-        // Never told more than twice its way at its gait, however slow the crowd.
+        assert_eq!(crowd.adds(ground, &way), 0);
+        // However slow the crowd, a stretch is never walked more than twice over.
         let mut stuck = Pace::default();
         stuck.add((0..=100).map(|x| step(0, ground, at(x, 0), 0)), 0);
-        assert_eq!(stuck.along(ground, &way), PACE_SLOWEST);
+        assert_eq!(stuck.adds(ground, &way), 100_000);
         // The way on the start node ends at its first crossing.
         let leg = |x, link| sim::walk::Leg { to: at(x, 0), link };
         assert_eq!(
