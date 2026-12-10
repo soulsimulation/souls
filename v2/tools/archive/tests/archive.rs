@@ -1821,9 +1821,9 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
 #[test]
 #[ignore = "needs a recorded fork's folder"]
 fn m20_recorded_fork_archived_and_made_again() {
-    let Ok(dir) = std::env::var("ARCHIVE_WORLD") else {
-        return;
-    };
+    // Run by hand with the variable set; without it the test fails rather than passing having checked nothing (#7684).
+    let dir = std::env::var("ARCHIVE_WORLD")
+        .expect("ARCHIVE_WORLD names a recorded fork's folder (see the doc above)");
     let dir = std::path::Path::new(&dir);
     let header = std::fs::read(dir.join("header")).unwrap();
     let ckpt = std::fs::read(dir.join("checkpoints/ckpt-00000000000000000000")).unwrap();
