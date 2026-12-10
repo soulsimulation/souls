@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Can use it (#6217 A3): on a local Eden with the showcase plans applied (fake minds), every kind the plans place is
+// found by search and one of its uses succeeds; each that fails is listed with why.
+//
+//   node tools/playtest/eden-showcase/use-check.mjs --dir .local/<fresh> [--only <area>] [--seats 8] [--kinds a,b]
+//     [--out <table.json>] [--md <table.md>]
+//
+// The world comes up as every-act.mjs's sweep brings one up (the pinned client, the engine's shared build); its
+// creator (test person Ada, rack-bay.mjs `pairCreator`) applies each plan, as showcase.mjs does; then the sweep tries
+// every act of each placed kind, on the plan's own thing first (`find <its name>`). A kind passes when `find <the
+// kind's words>` names a thing of it and one of its acts is done. Fake minds, loopback, everything under --dir.
+import { existsSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { isMain } from '../../lib/is-main.mjs';
+import { sleep } from '../lib/clock.mjs';
+import { pairCreator } from '../rack-bay/rack-bay.mjs';
+import { applyPlan, plansIn, PATCHES } from './showcase.mjs';
+import { run as sweep, summary as sweepSummary, markdown as sweepMarkdown } from '../../client-eval/every-act.mjs';
+
+/** The kinds the plans place, each with the names of its placed things in plan order. → Map kind → [{name, area}] */
+export function placedKinds(plans) {
+  const kinds = new Map();
+  for (const p of plans) for (const op of p.batch.ops ?? []) {
+    if (op.op !== 'place' || !op.kind) continue;
+    if (!kinds.has(op.kind)) kinds.set(op.kind, []);
+    kinds.get(op.kind).push({ name: op.name, title: op.title ?? null, area: p.area });
+  }
+  return kinds;
+}
+
+/** One verdict per placed kind from the sweep's rows and catalog. → [{kind, areas, found, used, verdict, why}] */
+export function verdicts(placed, rows, catalog) {
+  const listed = new Map((catalog ?? []).map((k) => [k.kind, k]));
+  return [...placed].map(([kind, things]) => {
+    const areas = [...new Set(things.map((t) => t.area))];
+    const mine = rows.filter((r) => r.kind === kind), k = listed.get(kind);
+    const base = { kind, areas, placed: things.length };
+    if (!k) return { ...base, found: false, used: false, verdict: 'fail', why: 'not in the catalog' };
+    const acts = (k.offers ?? []).filter((o) => o !== 'walk');
+    if (!acts.length) return { ...base, found: null, used: false, verdict: 'no act', why: 'offers no act (scenery)' };
+    const found = mine.length > 0 && !mine.some((r) => (r.notes ?? []).some((n) => /^find ".*" names no /.test(n)));
+    const done = mine.find((r) => r.result === 'done');
+    const own = done ? !!done.preferred : null;
+    const used = !!done;
+    const why = used ? `${done.act} done${own ? ' on the plan\'s own' : ''}` : (mine.map((r) => `${r.act}: ${r.code ?? r.why ?? r.result}${r.walk ? ` (walk ${r.walk})` : ''}`).join('; ') || 'not tried');
+    return { ...base, found, used, own, verdict: found && used ? 'pass' : 'fail', why };
+  }).sort((a, b) => (a.verdict === b.verdict ? a.kind.localeCompare(b.kind) : a.verdict === 'fail' ? -1 : 1));
+}
+
+export function verdictMarkdown(list) {
+  const n = (v) => list.filter((x) => x.verdict === v).length;
+  const esc = (t) => String(t ?? '').replace(/\s*\(?[0-9a-f]{32}-\d+\)?/g, '').replace(/\|/g, '\\|');
+  return [`Placed kinds ${list.length}: pass ${n('pass')}, fail ${n('fail')}, offer no act ${n('no act')}.`, '',
+    '| kind | areas | found | used | verdict | why |', '|---|---|---|---|---|---|',
+    ...list.map((v) => `| ${v.kind} | ${v.areas.join(', ')} | ${v.found === null ? '-' : v.found ? 'yes' : 'no'} | ${v.used ? 'yes' : 'no'} | ${v.verdict} | ${esc(v.why)} |`)].join('\n') + '\n';
+}
+
+/** The creator applies every plan once the world is up. → {plans: [{folder, ok, counts}], stop} */
+const applying = (plans) => async ({ world, dir, log }) => {
+  const god = await pairCreator({ world, worldDir: world.dir, dir });
+  for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
+  const out = [];
+  for (const p of plans) {
+    const a = await applyPlan(god, p.file);
+    out.push({ folder: p.folder, ok: !!a.ok, counts: a.counts ?? null, tries: a.tries, code: a.code ?? null });
+    log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`} ${JSON.stringify(a.counts ?? '')}`);
+  }
+  return { plans: out, stop: () => god.quit() };
+};
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+  if (!opt('dir')) { console.error('usage: use-check.mjs --dir .local/<fresh> [--only <area>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md]'); process.exit(2); }
+  const dir = resolve(opt('dir'));
+  if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
+  const plans = plansIn(PATCHES, opt('only') ?? null), placed = placedKinds(plans);
+  const kinds = opt('kinds')?.split(',') ?? [...placed.keys()];
+  for (const k of [...placed.keys()]) if (!kinds.includes(k)) placed.delete(k);
+  const prefer = new Map([...placed].map(([k, t]) => [k, t.map((x) => x.name)]));
+  const t = await sweep({ dir, seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) });
+  const list = verdicts(placed, t.rows, t.catalog);
+  const s = sweepSummary(t.rows);
+  const n = (v) => list.filter((x) => x.verdict === v).length;
+  console.log(JSON.stringify({ kinds: list.length, pass: n('pass'), fail: n('fail'), noAct: n('no act'), plans: t.set?.plans?.filter((p) => !p.ok).map((p) => p.folder) ?? [] }));
+  if (opt('out')) writeFileSync(opt('out'), JSON.stringify({ schema: 'souls-showcase-use/1', date: new Date().toISOString().slice(0, 10), ran_s: Math.round(t.ms / 1000), plans: t.set?.plans ?? [], kinds: list, sweep: { summary: s, rows: t.rows } }, null, 2) + '\n');
+  if (opt('md')) writeFileSync(opt('md'), verdictMarkdown(list) + '\n## Every try\n\n' + sweepMarkdown(t.rows, s));
+  process.exit(0);
+}

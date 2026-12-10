@@ -9,9 +9,10 @@ import { toJpeg } from '../lib/platform.mjs';
 import { DEFAULT_RUNS_ROOT, esc as esc0, chip, md2html, listRuns, loadBundle } from './booklet.mjs';
 import { computeMetrics } from './metrics.mjs';
 import { similar } from './reviewer.mjs';
+import { PHYSICAL } from './oracles.mjs';
 
 export const DEFAULT_NIGHT_LOG = process.env.PLAYTEST_NIGHT_LOG ?? null; // an optional coordinator night log (markdown)
-const PHYS = new Set(['inside-solid', 'no-progress', 'stuck-receipt']);
+const PHYS = new Set(PHYSICAL);
 const CLASSES = ['O1', 'O2', 'O3', 'O4', 'O5'];
 
 // Absolute home paths never reach the page text (only Developer-draft links may carry a path).
@@ -61,7 +62,7 @@ export function pickShot(b, ev) {
   return files.length ? join(dir, files.at(-1).f) : (idx.sort((a, z) => a.ms - z.ms).at(-1)?.file ?? null);
 }
 
-/** Every W and every inside-solid / stuck oracle fail across runs; physical fails first, then newest run first. */
+/** Every W and every failed physical oracle (intent, arrival, posture) across runs; physical fails first, then newest run first. */
 export function egregiousAll(bundles) {
   const out = [];
   for (const b of bundles) for (const ev of b.run.evidence) {
@@ -176,7 +177,7 @@ ${failedStarts ? `<p class="small mute">${failedStarts} failed or unfinished sta
 }
 
 function scorecardSection(bundles) {
-  const row = (cls, first, seats, k, c) => `<tr class="${cls}"><td data-l="run">${first}</td><td data-l="seats" class="small">${seats}</td><td data-l="walks asked / arrived" class="n">${k ? `${k.walkRequests ?? '—'} / ${k.walksArrived ?? '—'}${k.walksArrivalKnown ? ` <span class="mute">(${pct(k.walkArrivalRate)}${k.walksArrivalKnown < k.walkRequests ? ` of ${k.walksArrivalKnown} known` : ''})</span>` : ''}` : '—'}</td><td data-l="body moved in budget" class="n">${k ? `${k.bodyMovedInBudget ?? '—'} / ${k.requests ?? '—'}` : '—'}</td><td data-l="ack median" class="n">${k?.ackMedianSec == null ? '—' : n1(k.ackMedianSec) + ' s'}</td><td data-l="stuck" class="n">${k?.stuck ?? '—'}</td><td data-l="inside-solid" class="n">${k?.insideSolid ?? '—'}</td><td data-l="W" class="n">${c.W ? chip(String(c.W), 'fW') : '0'}</td><td data-l="H" class="n">${c.H}</td></tr>`;
+  const row = (cls, first, seats, k, c) => `<tr class="${cls}"><td data-l="run">${first}</td><td data-l="seats" class="small">${seats}</td><td data-l="walks asked / arrived" class="n">${k ? `${k.walkRequests ?? '—'} / ${k.walksArrived ?? '—'}${k.walksArrivalKnown ? ` <span class="mute">(${pct(k.walkArrivalRate)}${k.walksArrivalKnown < k.walkRequests ? ` of ${k.walksArrivalKnown} known` : ''})</span>` : ''}` : '—'}</td><td data-l="body moved in budget" class="n">${k ? `${k.bodyMovedInBudget ?? '—'} / ${k.requests ?? '—'}` : '—'}</td><td data-l="resolved" class="n">${k?.resolved == null ? '—' : `${k.resolved} / ${k.requests ?? '—'}`}</td><td data-l="stuck" class="n">${k?.stuck ?? '—'}</td><td data-l="inside-solid" class="n">${k?.insideSolid ?? '—'}</td><td data-l="W" class="n">${c.W ? chip(String(c.W), 'fW') : '0'}</td><td data-l="H" class="n">${c.H}</td></tr>`;
   const rows = []; const seatRows = [];
   for (const b of bundles.filter((x) => x.metrics?.basics)) {
     const hi = isBasics(b); const c = fid(b.ledger);
@@ -200,7 +201,7 @@ function scorecardSection(bundles) {
   const concl = parts.length ? `${pool.some((r) => r.basics) ? 'Basics batteries' : 'All seats'}: ${parts.join('. ')}.` : 'No seat had enough scored requests for a conclusion.';
   return `<h2 id="basics">Basics scorecard across runs</h2><p class="conclusion">${esc(concl)}</p>
 <p class="small mute">The two basics-walk-act batteries (12 identical walk/act requests per seat, scripted, oracle-scored) are highlighted with a row per seat. The first battery sent requests on a clock while seat turns took 200–300 s, so several of its W are request pile-up; the second waited for each request to close. Arrival is the strict arrival oracle (at the named spot by the cutoff); stopping short counts as not arrived.</p>
-<div class="scroll"><table class="cards"><tr><th>run</th><th>seats (adapter, model)</th><th class="n">walks asked / arrived</th><th class="n">body moved in budget</th><th class="n">ack median</th><th class="n">stuck</th><th class="n">inside-solid</th><th class="n">W</th><th class="n">H</th></tr>${rows.join('')}</table></div>`;
+<div class="scroll"><table class="cards"><tr><th>run</th><th>seats (adapter, model)</th><th class="n">walks asked / arrived</th><th class="n">body moved in budget</th><th class="n">resolved</th><th class="n">stuck</th><th class="n">inside-solid</th><th class="n">W</th><th class="n">H</th></tr>${rows.join('')}</table></div>`;
 }
 
 function egregiousSection(bundles, { outFile, assetsDir, maxShots, thumb }) {
@@ -214,7 +215,7 @@ function egregiousSection(bundles, { outFile, assetsDir, maxShots, thumb }) {
 ${e.reason ? `<p class="small"><strong>Reviewer:</strong> ${esc(cut(e.reason, 200))}</p>` : ''}</div></li>`;
   });
   const rest = all.slice(maxShots);
-  return `<h2 id="egregious">Egregious failures</h2><p class="small mute">${all.length} in all: every W and every inside-solid or stuck oracle fail. Physical fails first, then newest run first; the picture is the seat's latest shot before the request closed.</p>
+  return `<h2 id="egregious">Egregious failures</h2><p class="small mute">${all.length} in all: every W and every failed physical oracle (intent, arrival, posture). Physical fails first, then newest run first; the picture is the seat's latest shot before the request closed.</p>
 ${items.length ? `<ul class="egr">${items.join('')}</ul>` : '<p class="mute">None.</p>'}
 ${rest.length ? `<details><summary>${rest.length} more</summary><ul class="small">${rest.map((e) => `<li>${e.why.map((w) => esc(w)).join(', ')}: "${esc(e.text)}" <span class="mute">${esc(e.b.run.scenario?.name ?? e.run)} · ${esc(e.seat)} · ${esc(e.requestId)}</span></li>`).join('')}</ul></details>` : ''}`;
 }

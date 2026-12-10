@@ -2,7 +2,7 @@
 # Places a seeded world on this machine (Engine v2 C1, #3365): `worldd seed` made the folder; this puts it where
 # `supervisor launch <name>` finds it and writes what its two units read. Runbook: v2/docs/runbook/install.md.
 #
-#   bash place-world.sh <seeded folder> --port <gateway port> [--build <hex>] [--start]
+#   bash place-world.sh <seeded folder> --port <gateway port> [--build <hex>] [--sleep] [--start]
 #   (W3b's placement adds --configuration-only --instance --creator --directory, and --folder-store when the
 #   directory's store is its folder rather than a bucket; a world.json naming a creator gets the creator's exchange,
 #   --creator <it> --directory <--directory, else 127.0.0.1:7310> --creator-authority-required, either way)
@@ -23,6 +23,10 @@
 #                                                 and last its kept inbox (--inbox-dir <folder>/inbox, #6535): words
 #                                                 said to a Soul whose owner's agent is away, kept for it to read later
 #   /etc/systemd/system/worldd@<name>.service.d/place.conf   WORLDD_SOCKET, the socket worldd serve binds
+#   /etc/systemd/system/worldd@<name>.service.d/60-sleep.conf   with --sleep (#6586) only: SOULS_SLEEP=1, the drop-in
+#                                                 `sleep-rollout.sh apply` writes, so the world sleeps from its first
+#                                                 quiet spell (its gateway always has --wake). Off again: remove the
+#                                                 file and restart the world (sleep-rollout.sh undo needs its own backup)
 #   /etc/systemd/system/multi-user.target.wants/{worldd,souls-gateway}@<name>.service   the instances, enabled
 #   /var/lib/souls/views/w/<name>/{views,history}  links the origin serves, so the page's ?world=<name> finds them
 # It refuses, changing nothing, when the world is already placed. With --start (as root, PLACE_ROOT unset) it runs
@@ -38,7 +42,7 @@ die() {
 
 R=${PLACE_ROOT:-}
 SRC='' NAME='' CREATOR='' PORT='' BUILD=unpinned START=0 RESUME=0 DIRECTORY=''
-DATA_ONLY=0 CONFIG_ONLY=0 FOLDER_STORE=0
+DATA_ONLY=0 CONFIG_ONLY=0 FOLDER_STORE=0 SLEEP=0
 if [ "${1:-}" = --configuration-only ]; then CONFIG_ONLY=1; shift
 else SRC=${1:-}; [ -n "$SRC" ] || die "a seeded folder is needed"; shift; fi
 while [ $# -gt 0 ]; do
@@ -52,6 +56,7 @@ while [ $# -gt 0 ]; do
     --creator) CREATOR=$2; shift 2 ;;
     --directory) DIRECTORY=$2; shift 2 ;;
     --folder-store) FOLDER_STORE=1; shift ;;
+    --sleep) SLEEP=1; shift ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -81,6 +86,7 @@ SOCKET=$DATA/run/$NAME.sock
 ENV=/etc/souls/gateway-$NAME.env
 UNITS=/etc/systemd/system
 DROPIN=$UNITS/worldd@$NAME.service.d/place.conf
+SLEEP_DROPIN=$UNITS/worldd@$NAME.service.d/60-sleep.conf
 WANTS=$UNITS/multi-user.target.wants
 LINKS=$DATA/views/w/$NAME
 
@@ -108,9 +114,9 @@ if [ "$CONFIG_ONLY" = 0 ]; then
 fi
 if [ "$DATA_ONLY" = 0 ]; then
   # Configuration-only never reads or mutates DATA. Every identity above comes from the protected descriptor.
-  for p in "$ENV" "$DROPIN"; do
+  for p in "$ENV" "$DROPIN" "$SLEEP_DROPIN"; do
     [ ! -L "$R$p" ] || die "unit configuration path is a symlink"
-    if [ "$RESUME" = 0 ]; then [ ! -e "$R$p" ] || die "already placed: unit configuration exists"; fi
+    if [ "$RESUME" = 0 ] && [ "$p" != "$SLEEP_DROPIN" ]; then [ ! -e "$R$p" ] || die "already placed: unit configuration exists"; fi
   done
   mkdir -p "$R/etc/souls" "$R$(dirname "$DROPIN")" "$R$WANTS"
   EXCHANGE=''; STORE=''
@@ -153,6 +159,12 @@ if [ "$DATA_ONLY" = 0 ]; then
   DROP_TEXT=$(printf '# Written by place-world.sh (C1, #3365).\n[Service]\nEnvironment=WORLDD_SOCKET=%s%s' "$SOCKET" "$STORE")
   if [ -e "$R$ENV" ]; then [ "$(cat "$R$ENV")" = "$ENV_TEXT" ] || die "gateway configuration differs"; else printf '%s\n' "$ENV_TEXT" > "$R$ENV"; fi
   if [ -e "$R$DROPIN" ]; then [ "$(cat "$R$DROPIN")" = "$DROP_TEXT" ] || die "world configuration differs"; else printf '%s\n' "$DROP_TEXT" > "$R$DROPIN"; fi
+  # --sleep (#6586): before the first start, so the world sleeps from its first quiet spell. One already there (a
+  # resumed placement, or sleep-rollout.sh's) is kept; without --sleep none is written or removed.
+  if [ "$SLEEP" = 1 ] && [ ! -e "$R$SLEEP_DROPIN" ]; then
+    printf '# Written by place-world.sh --sleep (#6586), as sleep-rollout.sh apply writes it: the world sleeps when quiet.\n[Service]\nEnvironment=SOULS_SLEEP=1\n' > "$R$SLEEP_DROPIN"
+    chmod 644 "$R$SLEEP_DROPIN"
+  fi
   unit_link() { if [ -L "$2" ]; then [ "$(readlink "$2")" = "$1" ] || die "unit link differs"; elif [ -e "$2" ]; then die "unit link occupied"; else ln -s "$1" "$2"; fi; }
   unit_link "$UNITS/worldd@.service" "$R$WANTS/worldd@$NAME.service"
   unit_link "$UNITS/souls-gateway@.service" "$R$WANTS/souls-gateway@$NAME.service"

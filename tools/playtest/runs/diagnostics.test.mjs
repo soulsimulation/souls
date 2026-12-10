@@ -105,7 +105,7 @@ test('a preload that does not load is refused before play; the fixture tap loads
 
 test('a run with diagnostics links its trace from the receipt; diagnostics off writes no diagnostics at all', async () => {
   const root = toolsRoot(), out = mkdtempSync(join(tmpdir(), 'sr-diag-life-')), serverRoot = join(out, 'root');
-  for (const f of ['apps/server/src/main.ts', 'apps/web/dist/index.html', 'tools/world-launcher/soul/eden.mjs', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), '{}'); }
+  for (const f of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), '{}'); }
   const scenarioFile = join(out, 'scenario.json');
   writeFileSync(scenarioFile, JSON.stringify({ name: 'diag-fixture', version: 1, seed: 1, providers: { allowed: [] }, world: { kind: 'dev', genesis: 'g.json', slug: 'pt-diag', port: 43391 }, durationSec: 10,
     seats: [{ id: 'bo', adapter: 'scripted-owner', soulName: 'Bo', script: { rules: [{ match: 'x', do: [['here']] }] } }], god: null, director: { mode: 'scripted', sequential: false, script: [{ seat: 'bo', atSec: 1, channel: 'card', text: 'x', budgetSec: 5 }] },

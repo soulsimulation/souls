@@ -71,8 +71,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
      is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
-4. **Move.** The canary world (input `canary`, default the first by name) by `deploy`: rehearsal, pin, restart, the
-   canary watch, a rollback by itself on a fault. Then every other world, one at a time; then the gateway by
+4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
+   restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
+   world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started
+   (`MovedAsleep`, counted apart in the move's output), and runs the build at its next wake (#6586); then the gateway by
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
@@ -105,6 +107,9 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    warning) and `news`' output as `left as it is: not serving before the move`, and `news` announces the release
    without it. A world that served before the move and fails after it still stops the release. A dead canary refuses
    the move (`release.canary-not-serving`); name another.
+   A world asleep (#6586: its unit inactive, last exit 75) is not asked whether it serves (its socket is closed while it
+   sleeps): it is deployed `--leave-asleep` as above. The mailbox check after the move asks awake worlds and the
+   canary, asleep or not, and fails when it asked no gateway at all.
    **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or

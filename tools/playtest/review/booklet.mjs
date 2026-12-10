@@ -12,9 +12,10 @@ import { loadSpecs } from './report.mjs';
 import { buildStory } from './story.mjs'; // story (worker S)
 import { renderStoryHtml } from './story-html.mjs'; // story (worker S)
 import { outsideCheckout } from '../arena/seat-home.mjs';
+import { PHYSICAL } from './oracles.mjs';
 
 export const DEFAULT_RUNS_ROOT = process.env.PLAYTEST_RUNS_ROOT ?? outsideCheckout('souls-playtest-runs');   // #1098 arm B2: live seats never inside a checkout
-const PHYS = new Set(['inside-solid', 'no-progress', 'stuck-receipt']);
+const PHYS = new Set(PHYSICAL);
 
 // ---------- small helpers
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -115,7 +116,7 @@ export function egregious(b, L) {
     const why = []; const v = b.verdict(ev.requestId);
     if (v?.fidelity === 'W') why.push(`W${v.class ? ' ' + v.class : ''}`);
     b.oracles.filter((o) => o.requestId === ev.requestId && PHYS.has(o.id) && o.status === 'fail').forEach((o) => why.push(`${o.id} fail`));
-    if (!ev.ackAt && !bodyMoved(ev)) why.push('no ack, no body movement');
+    if (!ev.resultAt && !bodyMoved(ev)) why.push('message never closed, no body movement');
     if (why.length) out.push({ run: b.name, seat: ev.seat, requestId: ev.requestId, text: ev.text, why, shot: firstShot(ev, L), reason: v?.reason ?? '' });
   }
   return out;
@@ -159,7 +160,7 @@ function storySection(b, outDir) {
 // ---------- index
 function scorecard(m) {
   const b = m?.basics; if (!b) return '<span class="mute">no metrics</span>';
-  return `walk ${pct(b.walkArrivalRate)} (${b.walksArrived ?? 0}/${b.walksArrivalKnown ?? 0}) · moved ${b.bodyMovedInBudget ?? 0}/${b.requests ?? 0} · ack ${b.ackMedianSec == null ? '—' : num(b.ackMedianSec, 1) + ' s'} · stuck ${b.stuck ?? 0} · wrong ${b.wrong ?? 0} · hits ${b.hits ?? 0}`;
+  return `walk ${pct(b.walkArrivalRate)} (${b.walksArrived ?? 0}/${b.walksArrivalKnown ?? 0}) · moved ${b.bodyMovedInBudget ?? 0}/${b.requests ?? 0} · resolved ${b.resolved ?? 0} · stuck ${b.stuck ?? 0} · wrong ${b.wrong ?? 0} · hits ${b.hits ?? 0}`;
 }
 
 export function renderIndex(allBundles, outDir) {
@@ -222,8 +223,8 @@ function outcomeHtml(b, ev, L) {
   const shots = (ev.shots ?? []).map(L).filter(Boolean); const pick = shots.length <= 3 ? shots : [shots[0], shots[Math.floor(shots.length / 2)], shots.at(-1)];
   return `<div class="ev req" id="${esc(ev.requestId)}"><span class="t">${fmtT(at(b, ev.cutoffAt) ?? at(b, ev.sentAt))}</span><strong>${esc(ev.requestId)} closed</strong> <span class="mute small">(${esc(ev.cutoffReason ?? '?')}, sent ${fmtT(at(b, ev.sentAt))} by ${esc(ev.seat)} on ${esc(ev.channel)})</span> ${fidChip(v)}
 <div class="mono">"${esc(ev.text)}"</div>
-<ul class="small"><li>card ack: ${ev.ackText ? `<span class="mono">"${esc(ev.ackText)}"</span> after ${secsBetween(ev.sentAt, ev.ackAt)} s` : '<span class="mute">none</span>'}</li>
-<li>${ev.channel === 'chat' ? 'chat reply' : 'card result'}: ${ev.resultText ? `<span class="mono">"${esc(ev.resultText)}"</span> after ${secsBetween(ev.sentAt, ev.resultAt)} s` : '<span class="mute">none</span>'}</li>
+<ul class="small"><li>verdict: ${(v?.restsOn || v?.verdict?.rests) ? `${String(v.resolved ?? v.verdict?.resolved) === 'true' ? 'resolved' : 'unresolved'}, rests on <span class="mono">${esc(v.restsOn || v.verdict.rests)}</span>` : '<span class="mute">none</span>'}</li>
+<li>${ev.channel === 'chat' ? 'chat reply' : 'message closed'}: ${ev.resultText ? `<span class="mono">"${esc(ev.resultText)}"</span> after ${secsBetween(ev.sentAt, ev.resultAt)} s` : '<span class="mute">none</span>'}</li>
 <li>body: ${esc(bodySummary(ev))}${last ? ` · at cutoff: ${esc(last.place ?? '?')}, ${esc(last.posture ?? '?')}, ${esc(last.activity ?? last.doing ?? '?')}` : ''}${ev.firstBodyChangeAt ? ` · first change after ${secsBetween(ev.sentAt, ev.firstBodyChangeAt)} s` : ''}</li></ul>
 <div>${ors.map(oracleChip).join('') || '<span class="small mute">no oracle results</span>'}</div>
 ${v ? `<p class="small"><strong>Reviewer:</strong> ${esc(v.reason ?? '')}${v.vetoed ? ` <em>(${esc(v.vetoed)})</em>` : ''}</p>` : ''}
