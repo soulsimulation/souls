@@ -4064,18 +4064,20 @@ impl World for Town {
             let Some(l) = find_link(link_at, buildings, id) else {
                 continue;
             };
-            // A wide link is taken in turns while anyone waits for it or is inside it on its turn (A2-4).
+            // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
+            // track whatever its width, so a walker coming to its other end waits its turn outside the mouth, not on
+            // the spot the one inside lands on, nor walks onto the line toward it).
             if !narrow(l) {
-                let busy = marks.iter().any(|m| m.waiting.map(|w| w.0) == Some(id))
-                    || (turns.crowded.contains(&id)
-                        && marks.iter().any(|m| m.crossing == Some(id)));
+                let busy = marks
+                    .iter()
+                    .any(|m| m.waiting.map(|w| w.0) == Some(id) || m.crossing == Some(id));
                 if !busy {
-                    if turns.crowded.remove(&id) {
+                    if turns.wide_in_turns.remove(&id) {
                         turns.forget(l);
                     }
                     continue;
                 }
-                turns.crowded.insert(id);
+                turns.wide_in_turns.insert(id);
             }
             let mut f = Facts::default();
             for m in marks {
@@ -5254,7 +5256,7 @@ fn link_seen(
     link: Id,
 ) -> Option<Seen> {
     let l = find_link(link_at, buildings, link)?;
-    if !narrow(l) && !turns.is_some_and(|t| t.crowded.contains(&link)) {
+    if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
     let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
