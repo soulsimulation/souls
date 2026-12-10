@@ -119,8 +119,8 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
         "the walk, its way walled off, ends blocked"
     );
     assert!(
-        gap(b, front_1()) < 50_000,
-        "the second Soul stayed on the stand point"
+        gap(b, second()) < 50_000,
+        "the second Soul stayed where it stood"
     );
     assert_eq!(asides.len(), 1, "one step aside written on the first Soul");
     assert!(
