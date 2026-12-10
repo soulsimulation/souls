@@ -4878,11 +4878,13 @@ fn i7494_a_leave_while_walking_into_the_place_stops_the_walk() {
         .clone();
     let stand = place.stand().expect("a stand point");
     let from = b.c.body(bea).expect("Bea").pose.position;
+    // the bench's tree has no bench: the walk's point is read on its root, at the world's origin
+    let root = b.tree.node(b.tree.root()).expect("the root").id();
     let entering = vec![
         Step::WalkTo {
             point: Name::new("seat").expect("a name"),
             at: stand,
-            on: None,
+            on: Some(root),
             approach: false,
             face: None,
         },
