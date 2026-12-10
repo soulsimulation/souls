@@ -1363,8 +1363,7 @@ pub fn slot_places(entry: &Json, n: u64) -> Option<Vec<[i64; 3]>> {
     let (_, s) = entry
         .get("slots")?
         .obj()?
-        .iter()
-        .nth(usize::try_from(n.checked_sub(1)?).ok()?)?;
+        .get(usize::try_from(n.checked_sub(1)?).ok()?)?;
     match s.get("places_mm").and_then(Json::arr) {
         Some(rows) => rows.iter().map(point).collect(),
         None => Some(vec![point(s.get("at_mm")?)?]),
@@ -1377,8 +1376,7 @@ pub fn slot_at(entry: &Json, n: u64) -> Option<[i64; 3]> {
     let (_, s) = entry
         .get("slots")?
         .obj()?
-        .iter()
-        .nth(usize::try_from(n.checked_sub(1)?).ok()?)?;
+        .get(usize::try_from(n.checked_sub(1)?).ok()?)?;
     let a = s.get("at_mm")?.arr()?;
     let whole = |k: usize| match a.get(k) {
         Some(Json::Int(v)) => i64::try_from(*v).ok(),
@@ -1392,7 +1390,7 @@ pub fn slot_hangs(entry: &Json, n: u64) -> bool {
     entry
         .get("slots")
         .and_then(Json::obj)
-        .and_then(|o| o.iter().nth(usize::try_from(n.checked_sub(1)?).ok()?))
+        .and_then(|o| o.get(usize::try_from(n.checked_sub(1)?).ok()?))
         .is_some_and(|(_, s)| matches!(s.get("hang"), Some(Json::Bool(true))))
 }
 
