@@ -73,10 +73,16 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   about 4 GB. Twenty worlds due in one second are woken about 20 s early, in five calls, each up before its due
   change; worlds due at uneven times each take a free place at once. A world woken early waits; it never commits
   early.
-- **Not while going down (#5487):** an alarm the plan would wake within 5 s is refused (`no wake-near`) and the world
-  stays up, asking again later: a world still going down is a unit still up, and `systemctl start` leaves that as it
-  is, so its start would be lost. A crowd's front, and a world whose next due change is seconds after the one it was
-  woken for, stay up rather than sleep for a moment.
+- **Not while going down (#5487):** a world is going down for 20 s after its alarm is accepted (its last word to the
+  public stream, up to 5 s, and its unit's stop, up to 10 s). A world still going down is a unit still up, and
+  `systemctl start` leaves that as it is, so a start then would be lost. An alarm the plan would wake within 20 s is
+  refused (`no wake-near`) and the world stays up, asking again later: a crowd's front, and a world whose next due
+  change is seconds after the one it was woken for, stay up rather than sleep for a moment. Alarms set later can
+  move a world's wake earlier; the daemon holds a world back until its 20 s are up, which is never later than the
+  wake it was accepted with.
+- **A start with no `awake` within 30 s is made again (#5487):** the first was lost, or the unit is still starting and
+  the second start leaves it as it is. A start measured over 30 s is not counted in the lead, so one lost start
+  answered hours later never sets it.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
   world's quiet spell, and only once that due change has committed.
