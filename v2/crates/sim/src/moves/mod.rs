@@ -50,7 +50,7 @@ fn name(s: &'static str) -> Name {
 }
 
 /// How far a body sees a thing an aimed move is made at from afar (#5063), µm: the client's sight by day outdoors
-/// (`client/src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
+/// (soul's `src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
 pub const SIGHT: i64 = 60_000_000;
 
 /// A side of a body: the hand on it (P4e R3).
@@ -201,7 +201,8 @@ fn to_empty(
     empty: &[Name],
 ) -> Option<replica::bodies::SkillShape> {
     let one_hand = Want::One(Class::Manipulator);
-    if !matches!(mv.effector, Effector::Held | Effector::Aim)
+    if mv.uses_held
+        || !matches!(mv.effector, Effector::Held | Effector::Aim)
         || mv.claims.iter().filter(|w| **w == one_hand).count() != 1
     {
         return None;
@@ -349,6 +350,13 @@ impl Moves {
         }
     }
 
+    /// Writes on move `instance`'s record the line of holds it climbs and its contacts ([`MoveRecord::holds`], #7373).
+    pub fn hold_line(&mut self, instance: Instance, line: replica::moves::HoldLine) {
+        if let Some(l) = self.live.get_mut(&instance) {
+            l.record.holds = Some(line);
+        }
+    }
+
     /// The move a timer the due list handed back belongs to, before [`Moves::fire`] runs it.
     pub fn instance_of(&self, t: &Timer) -> Option<Instance> {
         self.by_timer.get(&t.id).copied()
@@ -451,6 +459,25 @@ impl Moves {
             && claims.family().resources.iter().any(|r| r.name == hand)
             && claims.holder(&hand).is_none()
             && empty.contains(&hand)
+            && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+        {
+            *w = Want::Named(hand);
+        }
+        // #7243: a move made with what the hand holds (`uses_held`: a toast raises what is held) takes a hand that holds a
+        // thing, one not of `empty`, when no running move holds it; with none, the first free as before. It is never
+        // given an empty hand in its place ([`to_empty`]).
+        let holding = claims
+            .family()
+            .resources
+            .iter()
+            .filter(|r| r.class == Class::Manipulator && r.slot.is_some())
+            .map(|r| &r.name)
+            .find(|h| !empty.contains(h) && claims.holder(h).is_none())
+            .cloned();
+        if mv.uses_held
+            && !empty.is_empty()
+            && let Some(hand) = holding
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
             && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
         {
             *w = Want::Named(hand);

@@ -139,13 +139,14 @@ crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, wh
 leave), again only when who stands there changes.
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
-break-off no walk leads, such as a carry found after a restart), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
+break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
 down, then for a carrier gone the four nearest clear places beside, in order. The crew holds the load meanwhile, and
 a last member's leave waits for the answer as it waits for a lowering. A set-down asked that would be refused is
 refused by the guard's rule (`edit.would-cut-off`, naming the Soul); with no place clear, a carrier gone takes the
-no-clear-ground path above, said the same way. A break-off that stops a led walk (carriers apart, a blocked step) and a
-member's leave (judged by #7250) still come straight down and their landing waits for its guard, held and on the
-walkers' map. A last carrier retiring while its landing is still
+no-clear-ground path above, said the same way. A break-off that stops a led walk (carriers apart, a blocked step)
+stops it at once with its reason and words, the load kept held until its landing is judged clear; refused, the crew
+keeps holding it, told why, and a walk of the crew carries it on (#7408). The world is not still while a landing is
+judged, so its answer is read without another act to wake it. A last carrier retiring while its landing is still
 judged leaves nobody to hold it: it comes straight down as before when no body outside the crew is under it. A load
 lowered and waiting for its landing's commit is on the walkers' map at once, so nobody walks through it.
 

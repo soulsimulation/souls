@@ -1,7 +1,7 @@
 //! The code hatch in the world process (Engine v2 F8, #2823). The kit's chess table binds its move form's hatch through
 //! the form runner, and a chess-move check (`hatch/chess-move`, built by its `build.sh`) runs on 1,000 generated cases
 //! in `replica`'s interpreter. The cases and the world's answers are written for the daemon's and the page's runs of
-//! the same WASM build (`v2/client/src/hatch`, `v2/web/src/hatch`, both run by v2/tools/ci.sh), which must give the
+//! the same WASM build (soul's `src/hatch` in its CI, `v2/web/src/hatch` run by v2/tools/ci.sh), which must give the
 //! same verdicts at the same counted steps. Over its budget a hatch ends `hatch-over-budget`; a module with a float
 //! instruction or an import is refused at load; a fault is contained in its call. A hatch may answer several fields
 //! (#3713): an echo module's words come back as the chess table's own values, enums by name, and a word that does not

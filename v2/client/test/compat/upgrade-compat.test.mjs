@@ -14,10 +14,13 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { frozenWorld } from './frozen-world.mjs';
-import { readSeat, soulsWithTokens } from '../../src/home/home.mjs';
+import { pinnedClient } from './pinned/source.mjs';
 
 const RELEASED = fileURLToPath(new URL('./released/', import.meta.url));
-const UPGRADE = new URL('../../src/upgrade/upgrade.mjs', import.meta.url);
+// today's client is the one people are served (v2/client/release.json; #7364): its home and its `upgrade`
+const pinned = await pinnedClient();
+const { readSeat, soulsWithTokens } = await pinned.module('home/home.mjs');
+const UPGRADE = pathToFileURL(join(pinned.src, 'upgrade/upgrade.mjs'));
 // 2.36.1: exact deployed public artifacts, verified against /v1/config. 2.36.2: source snapshot prepared
 // for0.131 (SOURCES.json at7bc4a175a), retained compatibility coverage, not today's deployed client.
 const RECORDED = {

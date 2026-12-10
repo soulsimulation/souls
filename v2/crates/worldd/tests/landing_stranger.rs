@@ -838,6 +838,16 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
 /// west, where the crate held across its mouth would close it. The stranger stands inside; the crew carries the crate
 /// to the mouth. µm.
 fn pen(tag: &str) -> (Case, Id, Vec3, Vec3) {
+    pen_at(tag, 4 * M)
+}
+
+/// [`pen`], the crew carrying the crate `east` µm toward the pen before the case goes on.
+fn pen_at(tag: &str, east: i64) -> (Case, Id, Vec3, Vec3) {
+    pen_with(tag, east, &[])
+}
+
+/// [`pen_at`] with more boxes `more` (name, where, half sizes, height).
+fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Id, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -854,16 +864,17 @@ fn pen(tag: &str) -> (Case, Id, Vec3, Vec3) {
         ("pen_east", Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050]),
     ];
     let mut c = Case::new_with(tag, |d, text| {
-        let boxes: Vec<_> = walls
+        let mut boxes: Vec<_> = walls
             .iter()
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
+        boxes.extend_from_slice(more);
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
     c.walk(2, inside);
     let crew = c.crew("crate", at, &crate_entry());
-    c.carry(Vec3::new(4 * M, 0, 0));
+    c.carry(Vec3::new(east, 0, 0));
     (c, crew, at, inside)
 }
 
@@ -1066,5 +1077,145 @@ fn both_carriers_leaving_the_world_at_once_set_the_load_down() {
     assert!(
         rest.y < 100_000,
         "set down, not left where it was held: {rest:?}"
+    );
+}
+
+/// #7408: a member's leave at the pen's mouth. Its break-off is judged before the load goes down: straight down and
+/// each place beside would cut the stranger off, so the remaining carrier keeps holding it (`edit.would-cut-off` said
+/// on the crew), nothing rests across the mouth, the leave is answered. The last carrier's leave then leaves it where
+/// it was held, never brought down there, and the world goes on.
+#[test]
+fn a_leave_at_a_pen_mouth_never_rests_the_load_across_it() {
+    let (mut c, crew, _, inside) = pen("leave-mouth");
+    let first = logged(&c.w).len();
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the leave is answered: {got:?}");
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the crate rested across the mouth"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = waiting_words(&c, first);
+    assert!(
+        said.iter()
+            .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
+        "the crew is told why it keeps holding, by the guard's rule: {said:?}"
+    );
+    // The last carrier leaves too, its landing refused: nobody holds it, and it is left where it was held, never
+    // brought down across the mouth.
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the last leave is answered: {got:?}");
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+        assert!(
+            at.y > 100_000,
+            "the crate came down across the mouth: {at:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
+    );
+}
+
+/// #7408: a carry blocked at the pen's mouth. The crew walks the crate east into the mouth; its ends meet the pen's
+/// walls, so the carry breaks off there, its walk stopped with its reason. Its landing across the mouth would cut the
+/// stranger off, so the crate is kept held, never rested there, the crew is told why (`edit.would-cut-off`), and the
+/// world goes on.
+#[test]
+fn a_carry_blocked_at_a_pen_mouth_never_rests_the_load_across_it() {
+    let (mut c, _, _, inside) = pen_at("blocked-mouth", 3 * M);
+    let first = logged(&c.w).len();
+    let f = c.at(0);
+    let got = c.aim(0, Vec3::new(f.x + 2 * M, 0, f.z));
+    assert!(
+        got.why.contains("souls:carry-blocked"),
+        "the walk stops with its reason: {got:?}"
+    );
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the crate rested across the mouth"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = waiting_words(&c, first);
+    assert!(
+        said.iter()
+            .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
+        "the crew is told why it keeps holding, by the guard's rule: {said:?}"
+    );
+    let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
+    );
+}
+
+/// #7408: carriers apart at the pen's mouth. A low post (500 mm, under the held load) stands just north of the back
+/// carrier; the front's walk north along the mouth is sent again and again, the back held up by the post each time,
+/// until the carry breaks off `souls:carriers-apart`. Its landing across the mouth would cut the stranger off, so the
+/// crate is kept held, never rested there, the crew is told why (`edit.would-cut-off`), and the world goes on.
+#[test]
+fn carriers_apart_at_a_pen_mouth_never_rest_the_load_across_it() {
+    let at = p(0, 8 * M);
+    let [back, _] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places();
+    let post = Vec3::new(at.x + 4 * M, 0, at.z + back + 600_000);
+    let (mut c, _, _, inside) = pen_with("apart-mouth", 4 * M, &[("post", post, [150, 150], 500)]);
+    let first = logged(&c.w).len();
+    let mut ends = Vec::new();
+    for _ in 0..12 {
+        let f = c.at(0);
+        let got = c.aim(0, Vec3::new(f.x, 0, f.z + 3 * M));
+        c.settle();
+        let apart = got.why.contains("carriers-apart");
+        ends.push(got.why);
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the crate rested: walks ended {ends:?}"
+        );
+        if apart {
+            break;
+        }
+    }
+    assert!(
+        ends.last().is_some_and(|w| w.contains("carriers-apart")),
+        "pushed on, the carry breaks off: {ends:?}"
+    );
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_ne!(
+            parent,
+            Some(c.w.ground),
+            "the crate rested across the mouth"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = waiting_words(&c, first);
+    assert!(
+        said.iter()
+            .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
+        "the crew is told why it keeps holding, by the guard's rule: {said:?}"
+    );
+    let got = c.aim(2, Vec3::new(inside.x + 500_000, 0, inside.z));
+    assert!(
+        matches!(got.kind, 1 | 2),
+        "the stranger's walk is answered: {got:?}"
     );
 }

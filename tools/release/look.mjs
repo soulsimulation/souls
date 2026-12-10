@@ -15,6 +15,8 @@
 // `POST /v1/sign_in_tokens`): CLERK_SECRET_KEY and SIM_FIRST_DAY_USER (the test person's provider user id) from the
 // environment. Neither is ever printed. Without them the first day is `not set up` and names what is missing; it does
 // not fail the look. --first-day test-person:<name> is a local world's dev sign-in (the page's Sign in asks a name).
+// One run at a time holds the test person: another run signed in as it (a playtest's approver, a second look) sees and
+// can answer this look's card first (#7446).
 //
 // A step that fails fails the run (exit 1) and is named in the table; `unproved` (nothing to see, such as no Soul
 // walking on its own) and `not set up` do not fail it, and say so. Steps after a failed first-day step are `skipped`.
@@ -178,6 +180,31 @@ export async function look({ origin, world, browser, out, log = console.log }) {
   return rows;
 }
 
+/** Run in the page: which of the Approve buttons for `code` is the one to press, the one shown in a pending card,
+ *  as {i, of}; null while none shows. A card for another code (an earlier run's request) is never pressed. */
+export function approveAt(code, doc = document) {
+  const buttons = [...doc.querySelectorAll('[data-pair-approve]')].filter((b) => b.dataset.pairApprove === code);
+  const i = buttons.findIndex((b) => b.getClientRects().length > 0 && !b.disabled && !!b.closest('[data-pair-state="pending"]'));
+  return i >= 0 ? { i, of: buttons.length } : null;
+}
+
+/** #2516: a world page loads the provider's script only when a sign-in is asked for, so a visitor's page never has
+ *  `window.Clerk` (the release look of 0.160 waited 30 s for it). Ask as a person does: the page's Sign in, and its own
+ *  dialog's Sign in when it shows one; once the script has loaded, its sign-in form is closed again, so the ticket
+ *  signs in instead. → whether the script loaded within `ms`. */
+export async function askProvider(page, ms = 30_000) {
+  const loaded = (within) => until(() => page.evaluate(() => !!window.Clerk?.loaded), within);
+  await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
+  let ok = await loaded(Math.min(10_000, ms));
+  if (!ok) {
+    const again = page.locator('[role=dialog] button:has-text("Sign in"), dialog button:has-text("Sign in")').first();
+    if (await again.count().catch(() => 0)) await again.click({ timeout: 5000 }).catch(() => {});
+    ok = await loaded(ms);
+  }
+  if (ok) await page.evaluate(() => window.Clerk.closeSignIn?.()).catch(() => {});
+  return !!ok;
+}
+
 /** The scripted first day, signed in as the test person. `signIn`: {kind: 'ticket', ticket} | {kind: 'test-person', name}.
  *  → rows */
 export async function firstDay({ origin, world, browser, signIn, out, log = console.log, installHome }) {
@@ -209,8 +236,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         page.once('dialog', (d) => d.accept(signIn.name).catch(() => {}));
         await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
       } else {
-        const loaded = await until(() => page.evaluate(() => !!window.Clerk?.loaded), 30_000);
-        if (!loaded) return ['fail', 'the provider\'s script did not load in 30 s'];
+        if (!await askProvider(page)) return ['fail', 'the provider\'s script did not load in 30 s'];
         const err = await page.evaluate(async (ticket) => {
           try {
             const s = await window.Clerk.client.signIn.create({ strategy: 'ticket', ticket });
@@ -233,16 +259,13 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       return asked.step === 'approve' && code ? ['pass', 'the client asks the owner\'s approval'] : ['fail', `pair asked no approval: ${asked.code ?? asked.step ?? JSON.stringify(asked).slice(0, 80)}`];
     });
     await run('approve on the page', async () => {
-      const card = await until(async () => {
-        const c = await page.evaluate((code) => {
-          const el = [...document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')].find((x) => x.dataset.pairRequest === code && x.getClientRects().length);
-          return el ? `[data-pair-approve="${code}"]` : null;
-        }, code);
-        return c;
-      }, LIMITS.approve * 1000);
+      // the Approve of the look's own pending card, as shown (approveAt); an earlier request's card is never pressed
+      const at = await until(() => page.evaluate(approveAt, code), LIMITS.approve * 1000);
       await shot('first-day-card');
-      if (!card) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
-      await page.locator(card).first().click({ timeout: 5000 });
+      if (!at) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
+      const button = page.locator(`[data-pair-approve="${code}"]`).nth(at.i);
+      const err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
+      if (err) return ['fail', `Approve (${at.i + 1} of ${at.of}) did not take the click: ${err}`];
       return ['pass', 'the card\'s Approve clicked'];
     });
     await run('see the Soul', async () => {
@@ -277,6 +300,9 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     let result = 'pass';
     if (home && code) {
       try {
+        // its own request, when no Approve answered it, is declined: left waiting, its card was the next look's first
+        // card and that look's own request waited behind it (#7446)
+        const declined = (await account('/v1/pair/decline', { code })).status === 200;
         const listed = await account('/v1/account/souls', {});
         const rows2 = Array.isArray(listed.body?.souls) ? listed.body.souls.filter((r) => r.name === SOUL_NAME) : [];
         let retired = 0;
@@ -284,7 +310,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         const left = await account('/v1/account/souls', {});
         const still = Array.isArray(left.body?.souls) ? left.body.souls.filter((r) => r.name === SOUL_NAME).length : null;
         result = still === 0 ? 'pass' : 'fail';
-        note = still === 0 ? `retired ${retired}; the account lists no ${SOUL_NAME}` : `retired ${retired}; ${still ?? 'unknown'} left on the account`;
+        note = (still === 0 ? `retired ${retired}; the account lists no ${SOUL_NAME}` : `retired ${retired}; ${still ?? 'unknown'} left on the account`) + (declined ? '; its unanswered request declined' : '');
       } catch (e) { result = 'fail'; note = String(e?.message ?? e).split('\n')[0].slice(0, 200); }
       await home.cli('quit').catch(() => {});
     }

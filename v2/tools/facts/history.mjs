@@ -1,13 +1,17 @@
 // R16's `history` checked against V10's fact sheet (Engine v2 R16b, #3480, A1). `cargo run -p facts -- record <dir>
 // <seconds>` writes a recording's bundles and, from the same effects, V4's public event index under `history/`;
 // `facts sheet <dir> history 0 <seconds> <sheet>` reads the bundles into a sheet. Questions by place, thing and Soul,
-// each asked of the index through R16's own `history` (client/src/history/history.mjs), must find the sheet's acts
+// each asked of the index through R16's own `history` (the pinned client release's src/history/history.mjs, #7364),
+// must find the sheet's acts
 // for it: the same count and kinds, and the same rows to the µs.
 // Usage: node tools/facts/history.mjs <dir> <sheet> <seconds>. Prints one line per question; exits 1 on a difference.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decodeFast, history, scan } from "../../client/src/history/history.mjs";
+import { pinnedClient } from "../../client/test/compat/pinned/source.mjs";
+
+// the client people are served (v2/client/release.json), fetched by hash and unpacked once (gh's sign-in or GH_TOKEN)
+const { decodeFast, history, scan } = await (await pinnedClient()).module("history/history.mjs");
 
 const [dir, sheetFile, seconds] = process.argv.slice(2);
 const id = (v) => `${Buffer.from(v[0]).toString("hex")}-${v[1]}`;

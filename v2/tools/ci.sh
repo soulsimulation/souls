@@ -400,7 +400,7 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
 client_steps() {
 # #6739: every client this leg drives is the one people are served, the `soul` release v2/client/release.json pins,
 # fetched by hash through pin.mjs and unpacked as it unpacks for a person (client/test/compat/pinned/source.mjs); never
-# the older copy under client/src, whose own tests are soul's and run in its CI.
+# an older copy (the one this repository carried is gone, #7364; its tests are soul's and run in its CI).
 # The pinned client walks this checkout's world (#6399): the pinned release (and each one it lists as supported), from
 # its served set in an empty folder, pairs, looks, finds, acts and answers its owner, in the shape its served skill.md
 # gives, and gets words kept for it while it was stopped (#6535).
@@ -503,7 +503,7 @@ step facts-history bash -c 'cargo run -p facts --release --locked --quiet -- rec
 hatch() {
 # The code hatch (F8, #2823): the world's 1,000 chess-move cases (crates/sim/tests/hatch.rs, in the tests step) through
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
-step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
+step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/src/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
 # the nightly tests (tests_worldd_nightly) and the speed bars.

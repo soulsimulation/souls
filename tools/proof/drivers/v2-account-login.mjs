@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { pinnedClient } from '../../lib/pinned-client.mjs';
 
 let owned;
 const delay=(ms,signal)=>new Promise((ok,fail)=>{const done=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);};const abort=()=>{done();fail(signal.reason);};const timer=setTimeout(()=>{done();ok();},ms);if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});});
@@ -11,9 +12,10 @@ const requireThat=(ok,name)=>{if(!ok)throw Error(`account-proof.${name}`);};
 const secret=value=>/sacct_[A-Za-z0-9_-]+|soul-[a-f0-9]{32}-\d+\.[A-Za-z0-9_-]+/.test(value);
 async function command(home,args,probe=false){
   const s=owned;s.signal.throwIfAborted();
+  const cli=(await pinnedClient()).cli;
   const result=await new Promise((ok)=>{
-    const entry=probe?'tools/proof/v2-account-fixture.mjs':'v2/client/src/cli/souls.mjs';
-    const child=execFile(process.execPath,[join(s.recipe.checkout,entry),...args],{cwd:probe?s.paths.data:s.recipe.checkout,env:{...process.env,SOULS_HOME:home},signal:s.signal,timeout:probe?2500:15_000,maxBuffer:1<<20},(error,stdout,stderr)=>ok({pid:child.pid??null,purpose:probe?'presence-observation':'client-command',entry,error:error?{name:error.name,code:error.code,killed:error.killed??false}:null,exitCode:child.exitCode,signal:child.signalCode,stdout,stderr}));
+    const entry=probe?'tools/proof/v2-account-fixture.mjs':'pinned:src/cli/souls.mjs';   // the client the worlds serve (#7364)
+    const child=execFile(process.execPath,[probe?join(s.recipe.checkout,entry):cli,...args],{cwd:probe?s.paths.data:s.recipe.checkout,env:{...process.env,SOULS_HOME:home},signal:s.signal,timeout:probe?2500:15_000,maxBuffer:1<<20},(error,stdout,stderr)=>ok({pid:child.pid??null,purpose:probe?'presence-observation':'client-command',entry,error:error?{name:error.name,code:error.code,killed:error.killed??false}:null,exitCode:child.exitCode,signal:child.signalCode,stdout,stderr}));
     s.commands.add(child);child.once('close',()=>s.commands.delete(child));
   });
   if(secret(result.stdout)||secret(result.stderr)){
