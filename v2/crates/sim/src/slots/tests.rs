@@ -2135,6 +2135,61 @@ fn a_rise_keeps_the_classes_distance_from_a_body_standing_near_the_stand_point()
     );
 }
 
+/// #7469: a crowd stands round the chair, every point of the floor within reach of it nearer some body than two
+/// bodies keep apart at rest ([`Size::apart_mm`]), none within [`crate::controller::LANDING_ROOM`] of the stand point:
+/// the rise is not refused `off-surface` (the Soul kept seated for good, as a large one was in the crowd gate's
+/// indoors scene), it lands on the floor clear of every body by LANDING_ROOM and the seat is let go.
+#[test]
+fn a_rise_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    // A grid 600 mm apart, its squares centred on the stand point (0, 300 mm): no point lies more than 424 mm from a
+    // body, under two standard bodies' 540 mm.
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
+    let second = w.c.body(w.bodies[1]).unwrap().pose.position;
+    let mut crowd = vec![w.bodies[1]];
+    for i in -7..=6i64 {
+        for j in -6..=7i64 {
+            let at = Vec3::new(300_000 + 600_000 * i, stand.y, 600_000 * j);
+            let (dx, dz) = (at.x - second.x, at.z - second.z);
+            if dx * dx + dz * dz < 300_000 * 300_000 {
+                continue;
+            }
+            let other = w.mint.mint().expect("id");
+            let placed = w.floors[&fixture(1)]
+                .place(other, frame, at, Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+            crowd.push(other);
+        }
+    }
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
+    let p = landing(&mut w, b);
+    run_near(&mut w, i64::MAX);
+    assert_ne!(
+        w.c.body(b).unwrap().pose.support,
+        Support::Slot,
+        "out of its seat"
+    );
+    for o in crowd {
+        let q = w.c.body(o).unwrap().pose.position;
+        let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
+        assert!(
+            d >= crate::controller::LANDING_ROOM,
+            "lands {d} µm from {}",
+            show(o)
+        );
+    }
+}
+
 /// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
 /// keeps it: the rise lands at least two standard bodies apart from where that one is going. Before: on the stand
 /// point, where the other came to rest a moment later (two bodies at rest 50 mm apart in the crowd gate).
