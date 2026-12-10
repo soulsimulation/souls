@@ -2135,31 +2135,52 @@ fn a_rise_keeps_the_classes_distance_from_a_body_standing_near_the_stand_point()
     );
 }
 
-/// #7469: a crowd stands round the chair, every point of the floor within reach of it nearer some body than two
-/// bodies keep apart at rest ([`Size::apart_mm`]), none within [`crate::controller::LANDING_ROOM`] of the stand point:
-/// the rise is not refused `off-surface` (the Soul kept seated for good, as a large one was in the crowd gate's
-/// indoors scene), it lands on the floor clear of every body by LANDING_ROOM and the seat is let go.
+/// #7469: a large body seated, a crowd standing round the chair, every point of the floor within reach of it nearer
+/// some body than the classes' distance apart ([`Size::apart_mm`], and than two standard bodies' 560 mm), none within
+/// [`crate::controller::LANDING_ROOM`] of the stand point: the rise is not refused `off-surface` (the Soul kept seated
+/// for good, as a large one was in the crowd gate's indoors scene), it lands on the floor clear of every body by
+/// LANDING_ROOM, the slot is let go, and its legs are free for a walk.
 #[test]
-fn a_rise_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
-    let mut w = world(chair());
-    let b = w.bodies[0];
-    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
-    run_near(&mut w, i64::MAX);
+fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
+    let chair = chair();
+    let point = Vec3::new(0, chair.height, 0);
+    // The world's first body stands 2 m out, clear of the crowd; the large one takes the chair.
+    let mut w = world_with(chair, point, -5_000, 2_000_000);
     let frame = Frame {
         node: fixture(1),
         slot: None,
     };
+    let large = replica::kinds::sizes::Build {
+        size: Size::Large,
+        height_mm: 1_750,
+        hover_mm: 0,
+    };
+    let b = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(b, frame, Vec3::new(-100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add_built(family(), placed, large).expect("added");
+    w.slots.admit(b, large);
+    w.bodies.push(b);
+    assert!(w.sit(&[2], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
     // A grid 600 mm apart, its squares centred on the stand point (0, 300 mm): no point lies more than 424 mm from a
-    // body, under two standard bodies' distance apart (560 mm), and the stand point is past LANDING_ROOM from each.
+    // body, and the stand point is past LANDING_ROOM from each.
     let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
     assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
-    let second = w.c.body(w.bodies[1]).unwrap().pose.position;
-    let mut crowd = vec![w.bodies[1]];
+    let mut crowd: Vec<Id> = w.bodies[..2].to_vec();
+    let fixed: Vec<Vec3> = crowd
+        .iter()
+        .map(|o| w.c.body(*o).unwrap().pose.position)
+        .collect();
     for i in -7..=6i64 {
         for j in -6..=7i64 {
             let at = Vec3::new(300_000 + 600_000 * i, stand.y, 600_000 * j);
-            let (dx, dz) = (at.x - second.x, at.z - second.z);
-            if dx * dx + dz * dz < 300_000 * 300_000 {
+            if fixed.iter().any(|q| {
+                let (dx, dz) = (at.x - q.x, at.z - q.z);
+                dx * dx + dz * dz < 300_000 * 300_000
+            }) {
                 continue;
             }
             let other = w.mint.mint().expect("id");
@@ -2174,10 +2195,12 @@ fn a_rise_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
     let p = landing(&mut w, b);
     run_near(&mut w, i64::MAX);
-    assert_ne!(
-        w.c.body(b).unwrap().pose.support,
-        Support::Slot,
-        "out of its slot, on the floor"
+    let me = w.c.body(b).unwrap();
+    assert_ne!(me.pose.support, Support::Slot, "out of its slot, on the floor");
+    assert_eq!(w.slots.holder(w.chair), None, "let go");
+    assert!(
+        w.c.claim(b, &walk_shape()).is_ok(),
+        "a walk takes its legs"
     );
     for o in crowd {
         let q = w.c.body(o).unwrap().pose.position;
