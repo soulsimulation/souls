@@ -2949,6 +2949,194 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     );
 }
 
+/// #7427: a look's height is the body's reach, through the real write. A place 1.80 m up that the standard body takes
+/// is refused `place-out-of-reach` once the Soul wears a 1.50 m look; while it sits, a look with a new height is
+/// refused `body-change-in-use` and one at the same height is put on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a7427_a_looks_height_is_the_reach_a_place_is_judged_by() {
+    use replica::kinds::defined;
+    let (text, _) = seat_world();
+    let (x, z) = clear_row(&text);
+    let d = scratch("a7427-look");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, 1, (x, z), Some(&entries));
+    let (c, actor) = creator(0xc8);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut creator = sign_in(&url, &tokens[0]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+    let record = |name: &str, bounds: &str, seat: &str, front: &str| {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"mine:{name}","owner":"thing","points":{{"front":{{"role":"stand","at_mm":{front},"yaw_mdeg":180000}}}},"slots":{{"seat":{{"admits":"body","posture":"sit","most":1,"at_mm":{seat},"stand":"front"}}}},"geometry":{{"bounds_mm":{bounds}}},"forms":{{"sit":{{"who":"anyone","starts":"act","takes":{{"seat":{{"type":"slot","select":{{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}}}}},"needs":[{{"need":"slot_free","slot":{{"arg":"seat"}}}}],"steps":[{{"step":"walk_to","point":{{"arg":"seat"}}}},{{"step":"sit","slot":{{"arg":"seat"}}}}],"effects":[{{"change":"reparent","what":"actor","into":{{"arg":"seat"}},"event":"sat_down"}}]}}}},"text":{{"name":"{name}"}}}}"#
+        )
+    };
+    // A perch 1.80 m up: under the standard body's 2.06 m reach, over a 1.50 m body's 1.77 m.
+    let perch = record("perch", "[1200,1900,1200]", "[0,1800,0]", "[0,0,900]");
+    let define = |r: &str| Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(r.as_bytes().to_vec()))]),
+    };
+    let full = |r: &str| defined::read(r.as_bytes(), &|_| false).unwrap().full;
+    let (got, _) = send(&mut creator, edit_intent(&w, actor, 1, 0, define(&perch))).await;
+    assert_eq!(got.kind, 1, "the perch's definition commits: {got:?}");
+    let (placed, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            2,
+            got.version,
+            Op::Place {
+                name: 1,
+                kind: Name::new(&full(&perch)).unwrap(),
+                parent: Ref::Node(w.ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x + 3) * M, 0, z * M - 900_000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+    )
+    .await;
+    assert_eq!(placed.kind, 1, "the perch is placed: {placed:?}");
+    let perch_id = placed.names[&1];
+    let ask = |sequence, verb: &str, target: Option<Id>, look: Option<&str>| {
+        encode(
+            &Intent {
+                actor: Actor::Soul(w.souls[0]),
+                verb: Name::new(verb).unwrap(),
+                target: target.map(Target::Node),
+                parameters: look
+                    .map(|l| (1, Value::Bytes(l.as_bytes().to_vec())))
+                    .into_iter()
+                    .collect(),
+                sequence,
+                basis: basis(w.root.scope(), placed.version),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            }
+            .to_value(),
+        )
+        .unwrap()
+    };
+    let sat = send_ended(&mut soul, ask(1, "eden:sit", Some(perch_id), None)).await;
+    assert_eq!(sat.kind, 1, "the standard body takes the perch: {sat:?}");
+    let rose = send_ended(&mut soul, ask(2, "eden:rise", None, None)).await;
+    assert_eq!(rose.kind, 1, "it rises: {rose:?}");
+    let short = r#"{"hair":"bob","height":1.5}"#;
+    // Put on once the body stands free: just risen, it may still be stepping down (`body-change-in-use`).
+    let mut sequence = 3;
+    let looked = loop {
+        let got = send_ended(&mut soul, ask(sequence, "life:look", None, Some(short))).await;
+        sequence += 1;
+        if got.reason != "body-change-in-use" || sequence > 40 {
+            break got;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(looked.kind, 1, "the 1.50 m look is put on: {looked:?}");
+    let high = send_ended(&mut soul, ask(sequence, "eden:sit", Some(perch_id), None)).await;
+    sequence += 1;
+    println!(
+        "a7427 the perch for a 1.50 m look: {} {:?}",
+        high.reason, high.entries
+    );
+    assert_eq!(
+        (high.kind, high.reason.as_str()),
+        (2, "place-out-of-reach"),
+        "the perch is above the 1.50 m body's reach: {high:?}"
+    );
+    // Seated (a 1.50 m body reaches the chair-high seat of the world's own chair), a new height waits.
+    let low = record("stool", "[440,900,440]", "[0,450,10]", "[0,0,500]");
+    let (got, _) = send(
+        &mut creator,
+        edit_intent(&w, actor, 3, placed.version, define(&low)),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the stool's definition commits: {got:?}");
+    let (stool, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            4,
+            got.version,
+            Op::Place {
+                name: 1,
+                kind: Name::new(&full(&low)).unwrap(),
+                parent: Ref::Node(w.ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x + 1) * M, 0, z * M - 500_000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+    )
+    .await;
+    assert_eq!(stool.kind, 1, "the stool is placed: {stool:?}");
+    let sat = send_ended(
+        &mut soul,
+        ask(sequence, "eden:sit", Some(stool.names[&1]), None),
+    )
+    .await;
+    assert_eq!(sat.kind, 1, "the 1.50 m body sits on the stool: {sat:?}");
+    let taller = send_ended(
+        &mut soul,
+        ask(sequence + 1, "life:look", None, Some(r#"{"height":1.6}"#)),
+    )
+    .await;
+    assert_eq!(
+        (taller.kind, taller.reason.as_str()),
+        (2, "body-change-in-use"),
+        "a new height waits until the body is free: {taller:?}"
+    );
+    let same = send_ended(
+        &mut soul,
+        ask(
+            sequence + 2,
+            "life:look",
+            None,
+            Some(r#"{"hair":"bun","height":1.5}"#),
+        ),
+    )
+    .await;
+    assert_eq!(
+        same.kind, 1,
+        "a look at the same height is put on while seated: {same:?}"
+    );
+    drop(served);
+}
+
 /// #6877: a kind a creator defines whose record declares a seat (a god's adopted chair) gets its seat's place when a
 /// thing of it is placed, as a boot chair does, so a Soul sits on it by the record's own `sit` form; before, the edit
 /// checker read places from the boot kinds only and the form was refused `arg-missing: seat`. A seat above a body's
@@ -6892,18 +7080,20 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
-    stand_crew_env(tag, souls, bay_at, entries, build, &[], false)
+    stand_crew_env(tag, souls, bay_at, entries, build, &[], [None; 2])
 }
 
-/// The one preset of the Small class a world offers when its crew is small ([`stand_crew_env`]): a body of a Small
-/// class's radius and a standard height, so it reaches a frame's grips as a standard body does.
+/// The presets a world offers when its crew wears one ([`stand_crew_env`]): a body of the Small class's radius, and one
+/// of the Large class's, each of a standard height, so it reaches a frame's grips as a standard body does.
 const SMALL: &str = "small";
+const LARGE: &str = "large";
 
-/// The Soul of `hand`, standing, puts on the world's Small body ([`SMALL`]), asked again while its last change is stale.
-fn wear_small(hand: &mut Hand) {
+/// The Soul of `hand`, standing, puts on the world's body `preset` ([`SMALL`], [`LARGE`]), asked again while its last
+/// change is stale.
+fn wear_preset(hand: &mut Hand, preset: &str) {
     let words = BTreeMap::from([(
         worldd::words::WORDS,
-        Value::Bytes(SMALL.as_bytes().to_vec()),
+        Value::Bytes(preset.as_bytes().to_vec()),
     )]);
     let worn = (0..10)
         .map(|_| {
@@ -6916,12 +7106,12 @@ fn wear_small(hand: &mut Hand) {
         })
         .find(|got| got.reason != "body-change-stale")
         .unwrap();
-    assert_eq!(worn.kind, 1, "SETUP: in a small body: {worn:?}");
+    assert_eq!(worn.kind, 1, "SETUP: in a {preset} body: {worn:?}");
 }
 
-/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). With `small`, the crew's two put
-/// on a body of the Small class ([`SMALL`]) at the frame's edges, before the crew is made (#7221): a walker stops at
-/// its own class's cut, inside the standard body's cut a put judges, so such a crew can take a part short.
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks). Each of the crew's two named in
+/// `worn` puts on that preset ([`SMALL`], [`LARGE`]) at the frame's edges, before the crew is made (#7221, #7566): a
+/// walker stops at its own class's cut, and a put judges each carrier by its own class's cut too.
 fn stand_crew_env(
     tag: &str,
     souls: u64,
@@ -6929,19 +7119,20 @@ fn stand_crew_env(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
     envs: &[(&str, &str)],
-    small: bool,
+    worn: [Option<&str>; 2],
 ) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
     let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
-    if small {
-        // A catalogue of the one preset (the world prepares its class's ground at its start).
+    if worn.iter().any(Option::is_some) {
+        // A catalogue of the presets (the world prepares each class's ground at its start).
         std::fs::write(
             w.dir.join("bodies.json"),
             format!(
-                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
-                "53".repeat(32)
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{SMALL}","hash":"{}","size":"small","height":1750,"hover":0}},{{"preset":"{LARGE}","hash":"{}","size":"large","height":1750,"hover":0}}]}}"#,
+                "53".repeat(32),
+                "54".repeat(32)
             ),
         )
         .unwrap();
@@ -7047,6 +7238,12 @@ fn stand_crew_env(
     );
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    // A large body is put on where it was made, on open ground: beside the stand it would not fit.
+    for (hand, preset) in hands.iter_mut().zip(worn) {
+        if preset == Some(LARGE) {
+            wear_preset(hand, LARGE);
+        }
+    }
     let (fa, (front, back)) = match other {
         Some((load, f, b)) => (load, (f, b)),
         None => (fa, frame_ends(where_is(&w, fa).2)),
@@ -7055,8 +7252,10 @@ fn stand_crew_env(
     hands[1].walk_to(g, back);
     let (x, y) = (socket_end(&mut hands[0].s), socket_end(&mut hands[1].s));
     assert_eq!((x.kind, y.kind), (1, 1), "to frame A's edges: {x:?} {y:?}");
-    for hand in hands.iter_mut().take(2).filter(|_| small) {
-        wear_small(hand);
+    for (hand, preset) in hands.iter_mut().zip(worn) {
+        if let Some(preset) = preset.filter(|p| *p != LARGE) {
+            wear_preset(hand, preset);
+        }
     }
     let (fb, bb) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
     let got = hands[0].act(

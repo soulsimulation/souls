@@ -2552,7 +2552,7 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
-                    let reach = slots.reach_of(front).min(slots.reach_of(back));
+                    let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
                     let bodies: &Controller = c;
@@ -2619,11 +2619,11 @@ impl Engine {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
                             Some((lies, bodies.build(b)?))
                         },
-                        clear: &|t, a, b| {
+                        clear: &|t, a, b, r| {
                             seated
                                 .get_or_init(|| fixed_seated(t, loads, ground).ok())
                                 .as_ref()
-                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b))
+                                .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b, r))
                         },
                     };
                     // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
@@ -2800,7 +2800,7 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.reach_of(front).min(slots.reach_of(back)),
+                        slots.shared_reach(&[front, back]),
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
@@ -4534,7 +4534,13 @@ impl Engine {
             && s.setting_in()
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            s.due(tr, &self.activities, &mut self.mint, now);
+            // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
+            let radius = |b: Id| {
+                c.build(b)
+                    .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+                    .radius_mm()
+            };
+            s.due(tr, &self.activities, &mut self.mint, now, &radius);
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
@@ -5756,7 +5762,7 @@ impl Engine {
             (f, k),
             ground,
             false,
-            slots.reach_of(front).min(slots.reach_of(back)),
+            slots.shared_reach(&[front, back]),
             crew.as_ref(),
         )?;
         Ok((load, "part:take"))
@@ -7473,6 +7479,19 @@ impl Engine {
         }
     }
 
+    /// Whether `body` takes part in a live activity now (#7427): a member of one, or a holder in the holds one keeps on
+    /// its node ([`holds_on`]), between moves too. A change to its build waits until it has left.
+    pub fn takes_part(&self, live: &Tree, body: Id) -> bool {
+        self.activities
+            .memberships()
+            .any(|(_, _, m)| m.iter().any(|m| m.body == body))
+            || self
+                .activities
+                .ids()
+                .into_iter()
+                .any(|a| holds_on(live, a).is_some_and(|h| h.holds.iter().any(|h| h.body == body)))
+    }
+
     /// Whether `body` is a member of `activity` now.
     fn member(&self, activity: Id, body: Id) -> bool {
         self.activities
@@ -7544,18 +7563,18 @@ impl Engine {
             .filter(|k| k.ground == node && !k.lowering() && !k.lifting())?;
         let (at, turn) = carry.track.last().map(|(_, p, q)| (*p, *q))?;
         let members = self.activities.members(a)?;
-        // #7315: the crew's node and each end's place where the walk ends are measured from the carry's own span about
-        // the walker's goal, as its keepers' places are ([`crew_place`]), never from where the walker and the ends
+        // #7315: each end's place where the walk ends is measured from the carry's own span about the walker's goal, as
+        // its keepers' places are ([`crew_place`]), and the crew's node from those places as the carry holds it
+        // ([`Carry::node_at`], off its carriers' middle after a take, #6152), never from where the walker and the ends
         // stand now: after a walk that took them beyond, they stand beyond already, and the next walk in would put the
         // node, and every place and hold judged from it, that much off.
         let (fe, be) = carry.ends().ok()??;
         let heading = [fe[0] - be[0], fe[1] - be[1]];
+        if heading == [0, 0] {
+            return None;
+        }
         let leader = members.iter().position(|m| m.body == body)?;
         let lead = crew_place(carry, leader, body, 0)?;
-        let to = {
-            let d = on_plan(lead, heading);
-            Vec3::new(goal.x - d[0], at.y, goal.z - d[1])
-        };
         // Each member's place where the walk ends, its ends `out` beyond theirs.
         let place_at = |k: usize, e: &crate::assembly::Carrier, out: i64| -> Option<Vec3> {
             let own = crew_place(carry, k, e.body, out)?;
@@ -7569,6 +7588,13 @@ impl Engine {
             .map(|e| carriers.iter().find(|x| x.body == e).copied());
         let [Some(front), Some(back)] = ends else {
             return None;
+        };
+        let to = {
+            let n = carry
+                .node_at(place_of(0, &front)?, place_of(1, &back)?)
+                .ok()?
+                .0;
+            Vec3::new(n.x, at.y, n.z)
         };
         // Each end at its place where the walk ends, and the point `least` or more beyond it (within a step of
         // `least`) whose straight way from where it stands is ground and from which it reaches its hold.

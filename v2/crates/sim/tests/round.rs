@@ -124,3 +124,24 @@ fn i7374_a_round_into_a_solid_ends_round_blocked_with_the_body_on_the_ground() {
     );
     assert!(p.x < 75_000_000 - 11_000_000, "not in the solid: {p:?}");
 }
+
+/// #7569: what blocks a round is never the thing it holds. Beside the ring's solid middle the middle is the nearest
+/// thing in the way, and is named; passed over (`blocker_but`, as a round passes over what it holds), it is not.
+#[test]
+fn i7569_the_blocker_passes_over_the_thing_held() {
+    let (t, nodes) = common::town(b"souls/round-7374/blocked");
+    let ground = nodes["ground"];
+    let here = [75_000_000 - 11_800_000, -500_000];
+    let words = sim::walk::stall::blocker(&t.tree, ground, here);
+    let (name, &middle) = nodes
+        .iter()
+        .find(|(_, id)| words.contains(&format!(" {},", replica::world_model::show(**id))))
+        .unwrap_or_else(|| panic!("a named thing in the way: {words}"));
+    let past = sim::walk::stall::blocker_but(&t.tree, ground, here, &[middle]);
+    println!("{name}: {words} / passed over: {past}");
+    assert!(
+        !past.contains(&replica::world_model::show(middle)),
+        "passed over: {past}"
+    );
+    assert_ne!(past, words);
+}

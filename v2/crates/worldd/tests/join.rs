@@ -1524,23 +1524,20 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
 
 /// #7561: a Soul paired with a look is born wearing it. The directory's file names it (`look <grant> <params hex>`);
 /// the Soul's first act births its body with the look on it (field 33), in the birth's own entry, so its first drawn
-/// frame shows it. A Soul already born is left as it is, and a line that is not a look is passed over.
+/// frame shows it. A line that is not a look is passed over. (A Soul born before its line: #7565's test below.)
 #[test]
 fn t7561_a_soul_paired_with_a_look_is_born_wearing_it() {
     let (run, mut a, mut b) = serve("t7561");
     a.act(JOIN, None, p(&[(1, words("Ada"))]))
         .expect("Ada joins");
-    let ada_body = run.body_of(ada()).expect("born");
     let params = br##"{"height":1.82,"hair":{"style":"bob","color":"#3a2a1a"}}"##;
     let hex = replica::encode::to_hex;
     let _ = tell(
         &run,
         &format!(
-            "# the directory's file\nlook {} {}\nlook {} {}\n",
+            "# the directory's file\nlook {} {}\n",
             grant(bo()),
             hex(params),
-            grant(ada()),
-            hex(params)
         ),
     );
     // the world has the file before Bo's first act, as it has it before the token that act needs: its clock thread takes
@@ -1569,11 +1566,6 @@ fn t7561_a_soul_paired_with_a_look_is_born_wearing_it() {
         Some(Value::Bytes(params.to_vec())),
         "born wearing it"
     );
-    assert_eq!(
-        look_of(ada_body),
-        None,
-        "a body already born is left as it is"
-    );
     // the birth's own entry carries it: no later write of the look
     let created_with_look = run.log().iter().flat_map(|p| p.effects.clone()).any(|e| match &e.body {
         replica::effects::Body::Changes(cs) => cs.iter().any(|c| matches!(&c.change,
@@ -1590,6 +1582,329 @@ fn t7561_a_soul_paired_with_a_look_is_born_wearing_it() {
     let d = worldd::directory::Directory::read(&format!("look {} {}\n", grant(bo()), hex(b"[1]")));
     assert!(d.looks.is_empty());
     run.stop();
+}
+
+/// #7565: a Soul born before its paired look's line came takes that look when the line arrives, once, by the change its
+/// own `life:look` makes: an entry of its own intent, answered as the directory's word. Read again, the line writes
+/// nothing more, and a look the Soul chose since is kept.
+#[test]
+fn t7565_a_soul_born_before_its_look_line_wears_it_when_the_line_arrives() {
+    let (run, mut a, mut b) = serve("t7565a");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let ada_body = run.body_of(ada()).expect("born");
+    let params = br##"{"height":1.7,"hair":{"style":"bob","color":"#3a2a1a"}}"##;
+    let file = format!(
+        "look {} {}\n",
+        grant(ada()),
+        replica::encode::to_hex(params)
+    );
+    let answered = told(&tell(&run, &file));
+    let look_of = |run: &Run| {
+        let r = run.replay();
+        let t = r.tree();
+        t.node(t.handle(ada_body).expect("the body"))
+            .expect("the body")
+            .fields()
+            .get(&skills::wear::LOOK)
+            .cloned()
+    };
+    assert_eq!(
+        look_of(&run),
+        Some(Value::Bytes(params.to_vec())),
+        "wears it once the line arrives: {answered}"
+    );
+    // The named change: one entry of Ada's own intent writing field 33 on her body, as `life:look` writes it.
+    let wrote: Vec<Effect> = run
+        .log()
+        .iter()
+        .flat_map(|p| p.effects.clone())
+        .filter(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field, .. }
+                    if *node == ada_body && *field == skills::wear::LOOK)
+            }),
+            _ => false,
+        })
+        .collect();
+    assert_eq!(wrote.len(), 1, "one write of the look");
+    assert_eq!(wrote[0].envelope.actor, Actor::Soul(ada()));
+    assert!(matches!(wrote[0].envelope.cause, Cause::Intent(_)));
+    let Body::Changes(cs) = &wrote[0].body else {
+        unreachable!()
+    };
+    assert_eq!(
+        cs[0].change,
+        skills::wear::look_change(ada_body, params),
+        "the change `life:look` makes"
+    );
+    // Once: a look Ada chooses herself is kept when the directory's file is read again.
+    let own = br#"{"frame":"fem","preset":"punk"}"#;
+    a.act(
+        skills::wear::LOOK_VERB,
+        None,
+        p(&[(1, Value::Bytes(own.to_vec()))]),
+    )
+    .expect("her own look");
+    let _ = tell(&run, &file);
+    // Bo's birth is a tick after the file was taken, so the world has passed the directory's word since.
+    let (states, taken) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::States(states))
+        .unwrap();
+    taken.recv_timeout(Duration::from_secs(20)).unwrap();
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    assert_eq!(
+        look_of(&run),
+        Some(Value::Bytes(own.to_vec())),
+        "the line is taken once"
+    );
+    run.stop();
+}
+
+/// A lockstep world as the join tests build it, told the directory's look for a Soul and births.json's when given,
+/// fed `script` (each intent at its tick) and run to tick 20: its log, and each intent's answer.
+fn lockstep_run(
+    directory: Option<(Id, &[u8])>,
+    births: Option<(Id, &[u8])>,
+    script: Vec<(i64, Vec<u8>)>,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    if let Some((soul, look)) = births {
+        cfg.wear = Some(answers::Wearing {
+            catalogue: skills::wear::Catalogue::read(
+                r#"{"format": "souls/bodies/1", "bodies": []}"#,
+            )
+            .expect("a catalogue"),
+            born: BTreeMap::new(),
+            looks: BTreeMap::from([(soul, look.to_vec())]),
+        });
+    }
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    cfg.join = Some(Join {
+        entry: (ground(), entry()),
+        family: humanoid(),
+        kind: name(&fullname(BODY)),
+        per_tick: 8,
+    });
+    let rules = Rules {
+        kinds: entries().into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let store = Mem::with(Vec::new());
+    let w = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    if let Some((soul, look)) = directory {
+        let (reply, _) = std::sync::mpsc::channel();
+        let d = worldd::directory::Directory::read(&format!(
+            "look {} {}\n",
+            grant(soul),
+            replica::encode::to_hex(look)
+        ));
+        w.events
+            .send(answers::Event::Directory(Box::new((d, reply))))
+            .unwrap();
+    }
+    let mut replies = Vec::new();
+    for (tick, bytes) in script {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        replies.push(rx);
+    }
+    let (done, rx) = std::sync::mpsc::channel();
+    w.events
+        .send(answers::Event::RunTo { tick: 20, done })
+        .unwrap();
+    rx.recv().unwrap();
+    let answers = replies
+        .iter()
+        .map(|rx| rx.recv_timeout(Duration::from_secs(20)).expect("an answer"))
+        .collect();
+    w.stop();
+    let log = store.0.lock().unwrap().bytes.clone();
+    (log, answers)
+}
+
+/// An intent of `soul`'s, as a lockstep script sends it.
+fn soul_intent(soul: Id, verb: &str, parameters: BTreeMap<u64, Value>) -> Vec<u8> {
+    let intent = Intent {
+        actor: Actor::Soul(soul),
+        verb: name(verb),
+        target: None,
+        parameters,
+        sequence: 1,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: 1_000_000_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&intent.to_value()).unwrap()
+}
+
+/// The world as built with every part of `log` applied.
+fn replayed(log: &[u8]) -> Replica {
+    let mut r = world();
+    for rec in recover(log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if !p.effects.is_empty() {
+            r.apply(&p).expect("the log replays");
+        }
+    }
+    r
+}
+
+/// #7565 (the read of #7572): a Soul born by another first act than a join wears births.json's look for it; its paired
+/// look, told before, takes its place at the next directory word, by its own `life:look`. A join whose look is not
+/// one is refused `look.malformed`, never born with it dropped.
+#[test]
+fn t7565_a_paired_look_takes_the_place_of_births_json_and_a_bad_join_look_is_refused() {
+    let soul = Id::new(Scope([0x5b; 16]), 8).unwrap();
+    let paired = br##"{"height":1.6,"hair":{"style":"long","color":"#222222"}}"##;
+    let births = br#"{"frame":"masc","preset":"plain"}"#;
+    let describe = soul_intent(
+        soul,
+        answers::DESCRIBE,
+        BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(WORDS, Value::Bytes(b"Cy".to_vec()))])),
+        )]),
+    );
+    let (log, _) = lockstep_run(
+        Some((soul, paired)),
+        Some((soul, births)),
+        vec![(2, describe)],
+    );
+    let r = replayed(&log);
+    let t = r.tree();
+    let body = t
+        .links_at(soul)
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .find_map(|e| Some(t.link(e.link)?.1[0]))
+        .expect("born by its describe");
+    let look = t
+        .node(t.handle(body).unwrap())
+        .unwrap()
+        .fields()
+        .get(&skills::wear::LOOK)
+        .cloned();
+    assert_eq!(
+        look,
+        Some(Value::Bytes(paired.to_vec())),
+        "the paired look, not births.json's"
+    );
+    let bad = soul_intent(
+        soul,
+        JOIN,
+        BTreeMap::from([(answers::JOIN_LOOK, Value::Bytes(b"[1]".to_vec()))]),
+    );
+    let (log, answers) = lockstep_run(None, None, vec![(2, bad)]);
+    assert!(
+        worldd::directory::show(&answers[0]).contains("look.malformed"),
+        "{}",
+        worldd::directory::show(&answers[0])
+    );
+    let r = replayed(&log);
+    assert!(
+        r.tree().links_at(soul).is_empty(),
+        "no body born for a join refused"
+    );
+}
+
+/// #7565: a paired look is a recorded input. A lockstep world told the directory's look line births a Soul wearing it;
+/// the world's recorded inputs, fed to the same world with no directory at all, write the same birth entry. So does a
+/// look births.json gives it, fed to a world whose births.json no longer names it.
+#[test]
+fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
+    let soul = Id::new(Scope([0x5b; 16]), 7).unwrap();
+    let params = br##"{"height":1.9,"hair":{"style":"crop","color":"#111111"}}"##;
+    let run = |directory: bool, births: bool, script: Vec<(i64, Vec<u8>)>| {
+        lockstep_run(
+            directory.then_some((soul, &params[..])),
+            births.then_some((soul, &params[..])),
+            script,
+        )
+        .0
+    };
+    let join = soul_intent(soul, JOIN, BTreeMap::new());
+    let live = run(true, false, vec![(2, join.clone())]);
+    // The recorder's inputs as a script: each intent, its bytes as the world recorded them, at the tick that took it.
+    let script = |log: &[u8]| {
+        let records = recover(log).unwrap().records;
+        let mut sent = BTreeMap::new();
+        for r in records.iter().filter(|r| !sim::recorder::is_input(r)) {
+            let part = Part::read(r).unwrap();
+            let Some(Value::Array(rows)) = part.rest.get(&answers::ANSWERED) else {
+                continue;
+            };
+            for row in rows {
+                let Value::Map(m) = row else { continue };
+                if let (Some(id), Some(i)) = (m.get(&3), m.get(&5)) {
+                    sent.insert(replica::effects::read_id(id).unwrap(), encode(i).unwrap());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (tick, inputs) in sim::recorder::inputs(&records).unwrap() {
+            for i in inputs {
+                if let sim::recorder::Input::Intent { id, .. } = i {
+                    out.push((tick as i64, sent[&id].clone()));
+                }
+            }
+        }
+        out
+    };
+    let creates = |log: &[u8]| -> Vec<Change> {
+        recover(log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| Part::read(r).unwrap().effects)
+            .flat_map(|e| match e.body {
+                Body::Changes(cs) => cs.into_iter().map(|c| c.change).collect(),
+                _ => Vec::new(),
+            })
+            .filter(|c| matches!(c, Change::Create { .. }))
+            .collect()
+    };
+    let born = creates(&live);
+    assert!(
+        born.iter()
+            .any(|c| matches!(c, Change::Create { fields, .. }
+            if fields.get(&skills::wear::LOOK) == Some(&Value::Bytes(params.to_vec())))),
+        "born wearing the paired look: {born:?}"
+    );
+    let replayed = run(false, false, script(&live));
+    assert_eq!(creates(&replayed), born, "the replay births the same body");
+    let from_births = run(false, true, vec![(2, join.clone())]);
+    assert_eq!(
+        creates(&from_births),
+        born,
+        "births.json's look, the same body"
+    );
+    let replayed = run(false, false, script(&from_births));
+    assert_eq!(
+        creates(&replayed),
+        born,
+        "births.json's look is in the recorded join"
+    );
 }
 
 #[path = "join/base_forms.rs"]
