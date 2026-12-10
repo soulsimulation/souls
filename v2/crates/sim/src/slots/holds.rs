@@ -45,7 +45,8 @@ pub const ARM_OVER_FEET: i64 = 1_400_000;
 pub const HAND_OVER_FEET: i64 = 600_000;
 
 /// How far above its feet a climbing body's hand takes a hold (#7502), µm: [`HAND_OVER_FEET`] to
-/// [`ARM_OVER_FEET`] for the standard 1.75 m body, scaled by its build's height; a hovering body's is the standard one.
+/// [`ARM_OVER_FEET`] for the standard 1.75 m body, scaled by its build's height; a hovering body's is the standard one
+/// (as its standing reach is, [`super::standing_reach`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandReach {
     pub low: i64,
