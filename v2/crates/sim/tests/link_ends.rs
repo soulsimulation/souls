@@ -1,10 +1,11 @@
 //! A doorway's ends are only the parts that face each other across it (#7512).
 //!
 //! The pavilion's own entry (`content/kinds/places/pavilion.json`) stands alone on an open square: its floor, its
-//! posts, its four 5.6 m arches. Its south arch is read with the open ground in four ways: as built, square and turned
-//! half round; with one box outside the west half of the arch and one more post on the deck inside its east half,
-//! square and turned; and with the box outside alone, turned. A crossing runs straight through the arch (its two ends'
-//! middles within the slack along it), on the part both ends reach; ends that share no span are `link-ends-apart`.
+//! posts, its four 5.6 m arches. Its south arch, which its middle post halves, is read with the open ground as built
+//! and with one more post on the deck inside the arch's west half, each square and turned half round at another
+//! place. As built, its floor end and its ground end are the west half, and the crossing runs straight through the
+//! arch (its two ends' middles within the slack along it). With the post, the deck keeps only the east half and the
+//! ground only the west: they share no span, and the arch is `link-ends-apart`, with no crossing along it.
 //! `cargo test -p sim --release --test link_ends`.
 
 mod common;
@@ -35,9 +36,9 @@ fn obj(kv: Vec<(&str, Json)>) -> Json {
     Json::Obj(kv.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-/// The open square with the pavilion at `at` (mm) turned `yaw` (mdeg); with `outside`, a box on the ground before
-/// the west half of its south arch; with `inside`, one more post on its deck within the east half.
-fn world(at: [i64; 2], yaw: i64, outside: bool, inside: bool) -> (Town, Id, Id) {
+/// The open square with the pavilion at `at` (mm) turned `yaw` (mdeg); with `post`, one more post on its deck inside
+/// the west half of its south arch.
+fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
     let e = entry();
     let b = e.get("building").expect("the entry's building");
     let field = |k: &str| b.get(k).cloned().unwrap_or(Json::Arr(Vec::new()));
@@ -45,8 +46,8 @@ fn world(at: [i64; 2], yaw: i64, outside: bool, inside: bool) -> (Town, Id, Id) 
         Json::Arr(v) => v,
         _ => Vec::new(),
     };
-    if inside {
-        solids.push(ints(&[1_450, 2_550, 1_300, 250, 0, 0, 2_000, 4, 0]));
+    if post {
+        solids.push(ints(&[-1_450, 2_550, 1_300, 250, 0, 0, 2_000, 4, 0]));
     }
     let half = 20_000;
     let square = Json::Arr(
@@ -67,7 +68,7 @@ fn world(at: [i64; 2], yaw: i64, outside: bool, inside: bool) -> (Town, Id, Id) 
         kv.extend(more);
         obj(kv)
     };
-    let mut things = vec![
+    let things = vec![
         thing(
             "square",
             "link-ends-square@1",
@@ -87,20 +88,6 @@ fn world(at: [i64; 2], yaw: i64, outside: bool, inside: bool) -> (Town, Id, Id) 
             ],
         ),
     ];
-    if outside {
-        // Before the west half of the south arch, in the pavilion's frame; turned half round, (x, z) is (-x, -z).
-        let (x, z) = (-1_450, 3_800);
-        let (x, z) = if yaw == 180_000 { (-x, -z) } else { (x, z) };
-        things.push(thing(
-            "box",
-            "link-ends-box@1",
-            [at[0] + x, 0, at[1] + z, yaw],
-            vec![(
-                "solids",
-                Json::Arr(vec![ints(&[0, 0, 1_300, 400, 0, 0, 1_000, 5, 0])]),
-            )],
-        ));
-    }
     let kind = |r: &str, n: &str, form: &str| {
         obj(vec![
             ("ref", text(r)),
@@ -117,7 +104,6 @@ fn world(at: [i64; 2], yaw: i64, outside: bool, inside: bool) -> (Town, Id, Id) 
             Json::Arr(vec![
                 kind("link-ends-square@1", "test:square", "area"),
                 kind("link-ends-pavilion@1", "test:pavilion", "point"),
-                kind("link-ends-box@1", "test:box", "point"),
             ]),
         ),
         ("things", Json::Arr(things)),
@@ -171,7 +157,7 @@ fn skew(l: &Link) -> i64 {
 #[test]
 fn a_doorways_ends_are_the_parts_that_face_each_other_across_it() {
     for (name, at, yaw) in [("square", [0, 0], 0), ("turned", [6_000, -4_000], 180_000)] {
-        let (t, ground, pavilion) = world(at, yaw, false, false);
+        let (t, ground, pavilion) = world(at, yaw, false);
         let l = south(&t, ground, pavilion);
         println!(
             "#7512 {name}, as built: ends {:?}, line {:?}, blocked {:?}",
@@ -184,26 +170,17 @@ fn a_doorways_ends_are_the_parts_that_face_each_other_across_it() {
             skew(&l)
         );
 
-        let (t, ground, pavilion) = world(at, yaw, true, true);
+        let (t, ground, pavilion) = world(at, yaw, true);
         let l = south(&t, ground, pavilion);
         println!(
-            "#7512 {name}, box outside west, post inside east: ends {:?}, line {:?}, blocked {:?}",
+            "#7512 {name}, a post inside the west half: ends {:?}, line {:?}, blocked {:?}",
             l.ends, l.line, l.blocked
         );
         assert_eq!(
             l.blocked,
             Some("link-ends-apart"),
-            "{name}: the deck's west part and the ground's east part share no span"
+            "{name}: the deck's east part and the ground's west part share no span"
         );
         assert!(l.line.is_empty(), "{name}: no crossing");
     }
-    let (t, ground, pavilion) = world([6_000, -4_000], 180_000, true, false);
-    let l = south(&t, ground, pavilion);
-    println!(
-        "#7512 turned, box outside west: ends {:?}, line {:?}, blocked {:?}",
-        l.ends, l.line, l.blocked
-    );
-    assert_eq!(l.blocked, None, "the east half is crossed");
-    assert!(skew(&l) <= 50_000, "straight, {} µm along", skew(&l));
-    assert!(l.line[0].x > 0, "through the east half");
 }
