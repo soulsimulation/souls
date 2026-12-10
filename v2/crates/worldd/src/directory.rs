@@ -79,7 +79,11 @@ impl Directory {
 
     /// Every Soul the file names.
     pub fn souls(&self) -> impl Iterator<Item = Id> + '_ {
-        self.retired.iter().chain(self.words.keys()).copied()
+        self.retired
+            .iter()
+            .chain(self.words.keys())
+            .chain(self.looks.keys())
+            .copied()
     }
 }
 

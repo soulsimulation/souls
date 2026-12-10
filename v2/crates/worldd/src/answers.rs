@@ -921,7 +921,7 @@ pub struct Wearing {
     pub catalogue: skills::wear::Catalogue,
     pub born: BTreeMap<Id, [u8; 32]>,
     /// A look each of these Souls' bodies is born wearing on the default body (`skills::wear::LOOK`): births.json's.
-    /// A Soul paired with a look has the directory's first (#7561, `Clock::paired_looks`).
+    /// A Soul paired with a look has the directory's first when it joins (#7561, `Clock::paired_looks`).
     pub looks: BTreeMap<Id, Vec<u8>>,
 }
 
@@ -939,6 +939,10 @@ pub struct Join {
 
 /// A Soul's join (C3): its first intent, whose words name its body.
 pub const JOIN: &str = "life:join";
+/// A join's look (#7565): the params its body is born wearing (field 33), checked as `life:look`'s parameter 1 is. The
+/// world puts a paired Soul's look here as it takes the join, so the join it records carries it and a replay of the
+/// recorded inputs births the same body.
+pub const JOIN_LOOK: u64 = 3;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
 /// A Soul's saved words given to its body (W11b): a describe (V1b), its name parameter 1, its description 2.
@@ -1647,7 +1651,8 @@ struct Clock {
     directory: Option<(Directory, Reply)>,
     told: BTreeSet<Id>,
     /// The look each Soul paired with one is born wearing (#7561): the directory's file's `look` lines, as last read.
-    /// Read only at a birth, so a Soul already born is left as it is.
+    /// Read at a birth by a join, into the join the world records ([`JOIN_LOOK`]); a Soul born before its line came, or
+    /// by another first act, takes it as the directory's word instead ([`Clock::notices`], #7565).
     paired_looks: BTreeMap<Id, Vec<u8>>,
     /// #3784: the gateway connections told of the Souls' wind-down words, and the words they were last told (an
     /// embodied Soul that is idle, a zombie or asleep; none is awake).
@@ -2239,6 +2244,14 @@ const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
 /// An answered intent as its row logs it. The writer runs the reader's check (#3765): an intent holding a text that
 /// is not a name, which every intake refuses first, is logged as its encoded bytes, never as a text the log's reader
 /// refuses, and named.
+/// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
+fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
+    let look = parameters.get(&JOIN_LOOK)?;
+    skills::wear::look_params(&BTreeMap::from([(1, look.clone())]))
+        .ok()
+        .map(<[u8]>::to_vec)
+}
+
 fn logged_intent(intent: Value) -> Value {
     match replica::effects::not_a_name(&intent) {
         None => intent,
@@ -4378,7 +4391,8 @@ impl Clock {
 
     /// The directory's word, at a tick's start after its births (W11b): each Soul told of since the last tick that has
     /// a body here is retired when the directory retired it, or given its saved words when its body's differ, by an
-    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone.
+    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone. A Soul
+    /// paired with a look whose body wears none yet (born before the line came) is given it by `life:look` (#7565).
     ///
     /// A body's words are compared as the store reads them, which is once they are on the disk (#4134): each Soul
     /// waits, a tick at a time, until the words queued when it was first put off (its own birth's name among them)
@@ -4404,62 +4418,102 @@ impl Clock {
             }
         }
         for soul in ready {
-            let (verb, parameters) = if d.retired.contains(&soul) {
-                (LEAVE, BTreeMap::new())
-            } else if let Some(w) = d.words.get(&soul) {
-                let said = |n: &Option<Vec<u8>>| {
-                    n.as_ref().map(|b| {
-                        Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
-                    })
-                };
-                let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
-                    .into_iter()
-                    .filter_map(|(k, v)| Some((k, v?)))
-                    .collect();
-                (DESCRIBE, p)
+            let mut told: Vec<(&str, BTreeMap<u64, Value>)> = Vec::new();
+            if d.retired.contains(&soul) {
+                told.push((LEAVE, BTreeMap::new()));
             } else {
-                continue;
-            };
-            let Some(verb) = Name::new(verb) else {
-                continue;
-            };
-            let mut intent = Intent {
-                actor: Actor::Soul(soul),
-                verb,
-                target: None,
-                parameters,
-                sequence: 0,
-                basis: self.version(),
-                expiry: now.saturating_add(self.deadline),
-                resources: Vec::new(),
-                fallbacks: Vec::new(),
-                replaces: None,
-                body: None,
-                reflex: false,
-            };
-            // Only a Soul with a body here (its link after a restart included); the directory never births one.
-            if self.unborn(&intent).is_some() {
-                continue;
+                if let Some(w) = d.words.get(&soul) {
+                    let said = |n: &Option<Vec<u8>>| {
+                        n.as_ref().map(|b| {
+                            Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
+                        })
+                    };
+                    let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
+                        .into_iter()
+                        .filter_map(|(k, v)| Some((k, v?)))
+                        .collect();
+                    told.push((DESCRIBE, p));
+                }
+                // #7565: a Soul born before its paired look came takes it now, once, by the change its own `life:look`
+                // makes; a body that wears a look or a preset already is left as it is.
+                if let Some(look) = d.looks.get(&soul) {
+                    told.push((
+                        skills::wear::LOOK_VERB,
+                        BTreeMap::from([(1, Value::Bytes(look.clone()))]),
+                    ));
+                }
             }
-            if intent.verb.as_str() == DESCRIBE {
-                let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+            for (verb, parameters) in told {
+                self.notice(soul, verb, parameters, &d, &reply, now);
+            }
+        }
+    }
+
+    /// One word of the directory's for `soul`, taken as an intent of its own under [`notice_key`]; passed over when
+    /// `soul` has no body here or its body already agrees.
+    fn notice(
+        &mut self,
+        soul: Id,
+        verb: &str,
+        parameters: BTreeMap<u64, Value>,
+        d: &Directory,
+        reply: &Reply,
+        now: Micros,
+    ) {
+        let Some(verb) = Name::new(verb) else {
+            return;
+        };
+        let mut intent = Intent {
+            actor: Actor::Soul(soul),
+            verb,
+            target: None,
+            parameters,
+            sequence: 0,
+            basis: self.version(),
+            expiry: now.saturating_add(self.deadline),
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        // Only a Soul with a body here (its link after a restart included); the directory never births one.
+        if self.unborn(&intent).is_some() {
+            return;
+        }
+        let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+        match intent.verb.as_str() {
+            DESCRIBE => {
                 if intent.parameters.is_empty()
                     || body.is_some_and(|b| self.says(b, &d.words[&soul]))
                 {
-                    continue;
+                    return;
                 }
             }
-            let key = notice_key(soul);
-            intent.sequence = self
-                .sequences
-                .kept()
-                .find(|(k, _, _)| *k == key.as_slice())
-                .map_or(1, |(_, last, _)| last + 1);
-            let Ok(bytes) = encode(&intent.to_value()) else {
-                continue;
-            };
-            self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
+            skills::wear::LOOK_VERB => {
+                let tree = self.replica.tree();
+                let wears = body
+                    .and_then(|b| tree.handle(b).and_then(|h| tree.node(h)))
+                    .is_none_or(|n| {
+                        n.fields().contains_key(&skills::wear::LOOK)
+                            || n.fields().contains_key(&skills::wear::BODY)
+                    });
+                if wears {
+                    return;
+                }
+            }
+            _ => {}
         }
+        let key = notice_key(soul);
+        intent.sequence = self
+            .sequences
+            .kept()
+            .find(|(k, _, _)| *k == key.as_slice())
+            .map_or(1, |(_, last, _)| last + 1);
+        let Ok(bytes) = encode(&intent.to_value()) else {
+            return;
+        };
+        self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
     }
 
     /// Whether `body`'s public name and description already read as the saved words `w` (a word not saved agrees).
@@ -4545,10 +4599,7 @@ impl Clock {
                     {
                         fields.insert(skills::wear::BODY, Value::Bytes(hash.to_vec()));
                     } else if *node == x.body
-                        && let Some(look) = self
-                            .paired_looks
-                            .get(&x.soul)
-                            .or_else(|| self.wear.as_ref().and_then(|w| w.looks.get(&x.soul)))
+                        && let Some(look) = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul))
                     {
                         fields.insert(skills::wear::LOOK, Value::Bytes(look.clone()));
                     }
@@ -4635,7 +4686,15 @@ impl Clock {
                 let fresh = matches!(self.sequences.seen(&k, i.sequence), Seen::Fresh);
                 (i, k, fresh)
             }) {
-                Some((intent, key, true)) if !expired(intent.expiry, now) => {
+                Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
+                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records.
+                    if !intent.parameters.contains_key(&JOIN_LOOK)
+                        && let Some(look) = self.paired_looks.get(&x.soul)
+                    {
+                        intent
+                            .parameters
+                            .insert(JOIN_LOOK, Value::Bytes(look.clone()));
+                    }
                     let mut kept = Vec::new();
                     let value = words::keep(
                         intent.to_value(),
@@ -4647,8 +4706,15 @@ impl Clock {
                     if let (Ok(value), Some(id)) = (value, Id::new(self.lineage, self.next_intent))
                     {
                         self.next_intent += 1;
-                        if let Some(Change::Create { fields, .. }) = changes.first_mut() {
+                        if let Some(Change::Create { node, fields, .. }) = changes.first_mut() {
                             fields.extend(words::naming(&value));
+                            // A body that wears a preset by hash wears no look (`skills::wear::look`).
+                            if *node == x.body
+                                && !fields.contains_key(&skills::wear::BODY)
+                                && let Some(look) = join_look(&intent.parameters)
+                            {
+                                fields.insert(skills::wear::LOOK, Value::Bytes(look));
+                            }
                         }
                         cause = (Cause::Intent(id), intent.actor);
                         self.inputs.push(Input::Intent {
