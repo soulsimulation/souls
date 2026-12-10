@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -93,11 +93,15 @@ fn has(hay: &[u8], needle: &str) -> bool {
 
 type Following = Arc<Mutex<Option<JoinHandle<Result<Writer, Refusal>>>>>;
 
+/// Whether the stream writer's clock is held: while it is, the writer takes no more frames and cuts no stretch.
+type Held = Arc<(Mutex<bool>, Condvar)>;
+
 struct Run {
     log: Mem,
     store: Arc<Store>,
     stop: Arc<AtomicBool>,
     writer: Following,
+    held: Held,
     pairs: Vec<(Id, Id)>,
     world: answers::World,
     /// The world's header, as a world's folder keeps it (W7's command reads it).
@@ -136,11 +140,18 @@ fn run_with(name: &str, prep: impl FnOnce(&mut toggles::World)) -> Run {
     let www = d.join("www");
     let stop = Arc::new(AtomicBool::new(false));
     let writer: Following = Arc::default();
+    let held: Held = Arc::default();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.tick = Duration::from_millis(10);
     cfg.measures = false;
     cfg.text = Some(store.clone());
-    let (s, wr, root, st) = (stop.clone(), writer.clone(), www.clone(), store.clone());
+    let (s, wr, root, st, h) = (
+        stop.clone(),
+        writer.clone(),
+        www.clone(),
+        store.clone(),
+        held.clone(),
+    );
     cfg.follow = Some(Box::new(move |durable| {
         let tier = Tier::start(
             header.clone(),
@@ -151,7 +162,13 @@ fn run_with(name: &str, prep: impl FnOnce(&mut toggles::World)) -> Run {
         .unwrap();
         let sub = tier.subscribe(vec![key], 1 << 16);
         let w = Writer::fork_with_text(&root, &header, &key, (0, 0), &start, Some(st)).unwrap();
-        *wr.lock().unwrap() = Some(follow(w, sub, s, answers::now));
+        // The writer reads its clock after each frame it takes: held, it waits there (`Run::hold_writer`).
+        let now = move || {
+            let (held, freed) = &*h;
+            drop(freed.wait_while(held.lock().unwrap(), |h| *h).unwrap());
+            answers::now()
+        };
+        *wr.lock().unwrap() = Some(follow(w, sub, s, now));
         Box::new(move |n, b| tier.offer(n, b))
     }));
     let log = Mem::default();
@@ -161,6 +178,7 @@ fn run_with(name: &str, prep: impl FnOnce(&mut toggles::World)) -> Run {
         store,
         stop,
         writer,
+        held,
         pairs,
         world,
         header: stored,
@@ -168,9 +186,18 @@ fn run_with(name: &str, prep: impl FnOnce(&mut toggles::World)) -> Run {
 }
 
 impl Run {
+    /// Holds (`true`) or frees the stream writer's clock. Held, the writer takes at most the frame it is reading and no
+    /// stretch is cut, by a later frame or by the time: what it writes then is read from the store after it is freed.
+    fn hold_writer(&self, hold: bool) {
+        let (held, freed) = &*self.held;
+        *held.lock().unwrap() = hold;
+        freed.notify_all();
+    }
+
     /// Stops the world, then the writer once it has read every tick: its stream's directory.
     fn end(self, before_flush: impl FnOnce(&Store, &[Said])) -> (Vec<u8>, PathBuf) {
         self.world.stop();
+        self.hold_writer(false);
         let log = self.log.0.lock().unwrap().bytes.clone();
         before_flush(&self.store, &said(&log));
         self.stop.store(true, Ordering::Relaxed);
@@ -353,12 +380,15 @@ fn a2_a4_public_words_beside_each_part_and_no_whisper() {
     .iter()
     .enumerate()
     {
+        // The hidden sentence is removed before the stretch holding its say is written: the writer cuts a stretch when
+        // a frame of a later 500 ms period arrives or its clock passes the period, and reads the store then. A removal
+        // left until the end raced the describe's record (#3443); one made as soon as the say was answered still raced
+        // a test thread held past the period on a loaded machine (#7470). The writer's clock is held from before the
+        // say until its removal, so every text file holding the say is written after it.
+        if s == 2 {
+            r.hold_writer(true);
+        }
         assert_eq!(kind(&send(w, i)).0, 1, "intent {s} answered with a receipt");
-        // The hidden sentence is removed as soon as its say is answered (its record is on the disk by then), before
-        // the next intent: the writer cuts a stretch when a record of a later 500 ms period arrives, so a removal left
-        // until the end raced the describe's record, which could close the say's stretch first and write its text
-        // file before the removal (seen once under CI load, #3443). Removed here, every text file is written after
-        // it, and the writer reads the store when it writes the file.
         if s == 2 {
             let log = r.log.0.lock().unwrap().bytes.clone();
             let said = said(&log);
@@ -368,6 +398,7 @@ fn a2_a4_public_words_beside_each_part_and_no_whisper() {
                 "the public say, the whisper and the hidden say"
             );
             r.store.remove(said[2].words, b1, 0, Grade::Hidden).unwrap();
+            r.hold_writer(false);
         }
     }
     let mut whisper_ref = None;
