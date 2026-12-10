@@ -1,7 +1,7 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
-import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-actuator.ts';
+import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
