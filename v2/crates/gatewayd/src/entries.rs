@@ -11,9 +11,9 @@
 //! one `souls-no-reach/1` record naming each form of a thing whose walk point no body reaches, and why
 //! (`no-place-to-stand`, `not-reached`), so a client leaves that offer out or shows it with its reason.
 //!
-//! Then the world's `seat-classes.json` (#7671, written at each start beside it): one `souls-seat-classes/1` record
-//! naming the body classes judged and each seat some of them cannot take, with the classes that take it, so a client
-//! offers its body only the seats its class can walk to.
+//! Then the world's `place-classes.json` (#7671, written at each start beside it): one `souls-place-classes/1` record
+//! naming the body classes judged and each place to sit or lie some of them cannot take, with the classes that take
+//! it, so a client offers its body only the places its class can walk to.
 //!
 //! It is signed in like the stream: `Authorization: Bearer <token>` with a token of the tokens file (read again if it
 //! changed, so a client fetching straight after its pairing is known); a page's view token is refused. Entries hold the world's rules (forms, slots, geometry, cards), not anything private.
@@ -50,13 +50,13 @@ pub const ACTIVITIES: &str = "activities.json";
 /// The forms of the world's things whose walk point no body reaches (`souls-no-reach/1`, #7365), beside the
 /// activities; served after them.
 pub const NO_REACH: &str = "no-reach.json";
-/// Which body classes each seat takes (`souls-seat-classes/1`, #7671), beside the activities; served last.
-pub const SEAT_CLASSES: &str = "seat-classes.json";
+/// Which body classes each place to sit or lie takes (`souls-place-classes/1`, #7671), beside the activities; served last.
+pub const PLACE_CLASSES: &str = "place-classes.json";
 /// The world's own records served after its entries, in order: each file beside the entries folder, and its format.
 const SERVED: [(&str, &str); 3] = [
     (ACTIVITIES, "souls-activities/1"),
     (NO_REACH, "souls-no-reach/1"),
-    (SEAT_CLASSES, "souls-seat-classes/1"),
+    (PLACE_CLASSES, "souls-place-classes/1"),
 ];
 /// Where a creator's client fetches the world's kinds text.
 pub const KINDS_PATH: &str = "/v2/kinds";
@@ -322,17 +322,17 @@ mod tests {
             String::from_utf8(raw).unwrap(),
             r#"[{"format":"souls-entry/1","kind":"x:a"},{"format":"souls-activities/1","activities":[]},{"format":"souls-no-reach/1","uses":[]}]"#
         );
-        // #7671: the seats' body classes, last.
+        // #7671: the places' body classes, last.
         std::fs::write(
-            world.join(SEAT_CLASSES),
-            r#"{"format":"souls-seat-classes/1","classes":["standard"],"seats":[]}"#,
+            world.join(PLACE_CLASSES),
+            r#"{"format":"souls-place-classes/1","classes":["standard"],"places":[]}"#,
         )
         .unwrap();
         let now = e.current();
         let raw = miniz_oxide::inflate::decompress_to_vec(&now.gz[10..now.gz.len() - 8]).unwrap();
         assert!(
             String::from_utf8(raw).unwrap().ends_with(
-                r#"{"format":"souls-no-reach/1","uses":[]},{"format":"souls-seat-classes/1","classes":["standard"],"seats":[]}]"#
+                r#"{"format":"souls-no-reach/1","uses":[]},{"format":"souls-place-classes/1","classes":["standard"],"places":[]}]"#
             )
         );
         let _ = std::fs::remove_dir_all(&world);

@@ -10,7 +10,7 @@
 //! - `mingle-24`: each body walks to a thing within 150 m, waits 10 to 20 s, and goes again;
 //! - `event-60`: as mingle, and every 60 to 120 s a third are sent to one meetup point: the bandstand, then the dome;
 //! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library) that its class can take
-//!   (the world's `souls-seat-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again.
+//!   (the world's `souls-place-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again.
 //!
 //! At the end every body is sent 5 m away, to a point a short walk reaches (#7351). The measures and their bars are [`BARS`]; a bar changes only with one line
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
@@ -293,7 +293,7 @@ struct Places {
     meetups: Vec<(String, Id)>,
     /// The seats of the named rooms: `(room name, thing)`, each thing a registered place to sit.
     seats: Vec<(String, Id)>,
-    /// The things with a seat a class cannot take, by the world's published fact (#7671, `souls-seat-classes/1`): the
+    /// The things with a seat a class cannot take, by the world's published fact (#7671, `souls-place-classes/1`): the
     /// thing as the fact names it, and the class's name.
     not_for: BTreeSet<(String, String)>,
 }
@@ -316,7 +316,7 @@ impl Places {
     }
 }
 
-/// The things with a seat a judged class cannot take, read from the world's `souls-seat-classes/1` fact.
+/// The things with a seat a judged class cannot take, read from the world's `souls-place-classes/1` fact.
 fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
     let names = |v: Option<&Json>| -> Vec<String> {
         v.and_then(Json::arr)
@@ -327,7 +327,7 @@ fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
     };
     let classes = names(fact.get("classes"));
     let mut out = BTreeSet::new();
-    for seat in fact.get("seats").and_then(Json::arr).unwrap_or(&[]) {
+    for seat in fact.get("places").and_then(Json::arr).unwrap_or(&[]) {
         let (Some(thing), takes) = (
             seat.get("thing").and_then(Json::str),
             names(seat.get("takes")),
@@ -556,7 +556,7 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
     worldd::places::register(&mut check, &e.kinds);
     let runs = worldd::places::runs(&town, &e.kinds, &seats);
     // The seats' body classes as `worldd serve` publishes them (#7671), the scene's seat choice read from the fact.
-    let fact = worldd::seat_classes::SeatClasses::of(&mut town, &e.kinds, &seats).to_json();
+    let fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats).to_json();
     let places = places(e, &town, &seats, &fact);
     let centre = things_named(e, &["eden-bandstand"])
         .first()
@@ -2090,7 +2090,7 @@ fn crowd_gate() {
 /// A smoke run for the harness itself: one short mingle (`CROWD_GATE_SMOKE_TICKS`).
 /// #7671: the cafe seat a large body was sent to in indoors-12 (seed 1, `cd:8450`), whose sit was refused
 /// `souls:no-way` (no ground for the large class at its stand point), is not offered to a large body, by the world's
-/// published fact (`souls-seat-classes/1`), and is offered to a medium one.
+/// published fact (`souls-place-classes/1`), and is offered to a medium one.
 #[test]
 #[ignore = "needs Eden's facts"]
 fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
@@ -2101,7 +2101,7 @@ fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
     let next = live.tree().next();
     let (mut town, _) = towns(&e, live.tree().frozen(), next);
     let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
-    let fact = worldd::seat_classes::SeatClasses::of(&mut town, &e.kinds, &seats).to_json();
+    let fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats).to_json();
     let p = places(&e, &town, &seats, &fact);
     let (room, seat) = p
         .seats
@@ -2110,6 +2110,20 @@ fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
         .cloned()
         .expect("the cafe seat cd:8450 among the named rooms' seats");
     assert_eq!(room, "int-cafe");
+    let named = format!("{}-{}", to_hex(&seat.scope().0), seat.counter());
+    for listed in fact.get("places").and_then(Json::arr).unwrap_or(&[]) {
+        if listed.get("thing").and_then(Json::str) == Some(named.as_str()) {
+            println!("cd:8450 as published: {}", listed.to_json());
+        }
+    }
+    for p in seats.iter().filter(|p| p.thing == seat) {
+        println!(
+            "cd:8450 slot {}: stand {:?} on {}",
+            p.place.slot,
+            p.stand(),
+            replica::world_model::show(p.floor)
+        );
+    }
     let none = BTreeSet::new();
     assert!(
         !p.offered(&room, Size::Large, &none).contains(&seat),
