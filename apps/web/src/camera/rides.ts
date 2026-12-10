@@ -9,7 +9,6 @@
 //   as the place it is in: the whole ride is the framing for when it travels (`Carried` says which);
 // - the ride's future, from its course's places as far as the page holds them;
 // - the ride's own bounds, so neither the map nor the drawn scene counts it as a wall (`OwnSpace`, `ownHit`);
-// - the camera's clock on a ride (`RideClock`): the world's time as the page plays it.
 //
 // Plain data: no page, no three.js.
 import { DIRS, type ViewRoses } from './space-map/rose.ts';
@@ -47,23 +46,6 @@ export class RidePlaces {
     keepPlaces(this.held, more, newest - 60_000_000);
   }
   clear(): void { this.held.clear(); }
-}
-
-/** The camera's clock on a ride: the world's time as the page plays it, not the frames' own. The page's clock runs
- *  unevenly (it stops at the end of the part it holds when the next one is late, then runs fast to catch up), and what
- *  it draws moves with it: a rider's place is exact in that time. A camera eased in real time kept gliding while its
- *  rider stood, and was caught up again: at a balloon's 6 m/s, half a metre to and fro against the rider about once a
- *  second (the balloon's zigzags on the reel). On this clock the camera stands when the ride does. */
-export class RideClock {
-  private at: number | null = null;
-  /** `world`: the shown moment, seconds; `real`: seconds since the last frame. The step the camera takes on a ride:
-   *  the world's, or the frame's own when the world's time was moved (a seek, a tab that was hidden). Call every frame. */
-  step(world: number, real: number): number {
-    const d = this.at === null ? real : world - this.at;
-    this.at = world;
-    return d >= 0 && d <= 0.5 ? d : real;
-  }
-  reset(): void { this.at = null; }
 }
 
 /** A ride carries its rider from this speed (m/s), and is at rest again below `REST[0]` for `REST[1]` seconds (a

@@ -62,3 +62,24 @@ test('a light standing on an upper floor lights from that floor up; one standing
  assert.equal(w.halos()?.length,3);
  w.living.dispose();
 });
+
+test('#7613: many lights standing high over heavy ground are probed for their floor a few a frame, never all in one frame, and still land on their floor',()=>{
+ // 50 lamps 3 m up on a slab, over a ground of 180,000 triangles that every probe tests (as Eden's terrain did): the scan
+ // probed every lamp's floor at once, and again every 10 s, and the page stood still about a second each time
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200,300,300).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());
+ const slab=new THREE.Mesh(new THREE.BoxGeometry(60,.2,60),new THREE.MeshBasicMaterial());slab.position.set(0,2.9,0);
+ let casts=0;const cast=ground.raycast.bind(ground);ground.raycast=(r,out)=>{casts++;cast(r,out);};
+ const lamps:E[]=Array.from({length:50},(_,i)=>({id:'l'+i,def:'lamp',state:{on:true},in:{parent:'world'},p:[(i%10)*5-22,3,Math.floor(i/10)*5-10]}));
+ const w=world(lamps,[ground,slab]);
+ const upstairs=()=>w.pools().filter(s=>s.layer===1&&+(s.base??0).toFixed(2)===3).length;
+ w.step();
+ assert.ok(casts<50,`the first scan probed ${casts} of 50 floors in one frame`);
+ for(let i=0;i<200&&upstairs()<50;i++)w.step();
+ assert.equal(upstairs(),50,'each lamp lights from its floor up, once its floor is probed');
+ // the 10 s refresh probes them all again, a few a frame, and keeps every pool where it is meanwhile
+ let most=0,now=0;const living=w.living as unknown as {update(n:number,d:number):void};
+ now=1e6;for(let i=0;i<200;i++){const c=casts;living.update(now+=(i===0?10_001:16),0);most=Math.max(most,casts-c);assert.equal(upstairs(),50);}
+ assert.ok(most<50,`the refresh probed at most ${most} floors in one frame`);
+ assert.ok((w.living as unknown as {floorProbes:number}).floorProbes>=100,'and it did probe them all again');
+ w.living.dispose();
+});

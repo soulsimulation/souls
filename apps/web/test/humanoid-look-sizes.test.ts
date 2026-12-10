@@ -2,6 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
 
 const range = (k: string) => { const f = L.HUMANOID_PARAMS[k] as {min: number; max: number; default: number}; return [f.min, f.max, f.default]; };
 test('ranges: height 1.50–2.00, thin to heavy, face shape; defaults are today\'s body', () => {
@@ -29,13 +30,16 @@ test('describeLook names size and face in words', () => {
   assert.match(L.describeLook(L.resolveLook({height: 1.55, weight: 0.84})), /short, 1\.55 m, thin/);
 });
 test('seeded looks spread height, weight, shape and face; masc taller than fem', () => {
-  const looks = Array.from({length: 1000}, (_, i) => L.appearanceFromSeed(i)), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  const looks = Array.from({length: 1000}, (_, i) => LS.appearanceFromSeed(i)), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
   const h = (f: string) => looks.filter(l => l.frame === f).map(l => l.height);
   assert.ok(Math.abs(mean(h('masc')) - 1.77) < 0.01 && Math.abs(mean(h('fem')) - 1.65) < 0.01, `means ${mean(h('masc')).toFixed(3)} / ${mean(h('fem')).toFixed(3)}`);
   const w = looks.map(l => l.weight), mid = w.filter(x => x >= 0.9 && x <= 1.15).length / w.length;
-  assert.ok(mid > 0.8 && mid < 0.97, `weight mostly 0.9–1.15 (${mid})`); assert.ok(w.some(x => x > 1.2) && w.some(x => x < 0.88), 'thin tails both ways');
+  // #7546: a quarter of seeded looks are fuller (to 1.6) and a few slight, so the middle is about two thirds
+  assert.ok(mid > 0.6 && mid < 0.8, `weight mostly 0.9–1.15 (${mid})`); assert.ok(w.some(x => x > 1.45) && w.some(x => x < 0.88), 'tails both ways, the full range reached');
+  const fuller = looks.filter(l => l.weight > 1.25), slim = looks.filter(l => l.weight < 0.95), avg = (a: L.Look[], k: 'hips' | 'faceWidth') => mean(a.map(l => l[k]));
+  assert.ok(avg(fuller, 'hips') > avg(slim, 'hips') + 0.08 && avg(fuller, 'faceWidth') > avg(slim, 'faceWidth') + 0.02, 'girth and face follow weight');
   for (const k of [...L.SHAPE_KEYS, ...L.FACE_KEYS]) { const v = looks.map(l => l[k]); assert.ok(new Set(v).size > 8, k + ' varies'); assert.deepEqual(L.checkLook({[k]: Math.min(...v)}), {[k]: Math.min(...v)}); }
-  for (const k of L.FACE_KEYS) assert.ok(looks.every(l => Math.abs(l[k] - 1) <= 0.06 + 1e-9), k + ' within ±0.06');
+  for (const k of L.FACE_KEYS) assert.ok(looks.every(l => L.checkLook({[k]: l[k]})), k + ' within the def'); // #7546: face shape follows frame and weight, not a flat ±0.06
   assert.ok(mean(looks.filter(l => l.frame === 'masc').map(l => l.shoulders)) > mean(looks.filter(l => l.frame === 'fem').map(l => l.shoulders)) + 0.03, 'shoulders follow frame');
   assert.ok(mean(looks.filter(l => l.frame === 'fem').map(l => l.hips)) > mean(looks.filter(l => l.frame === 'masc').map(l => l.hips)) + 0.04, 'hips follow frame');
 });

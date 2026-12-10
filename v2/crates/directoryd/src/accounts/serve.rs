@@ -823,12 +823,8 @@ fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
     let mut worlds = match &app.worlds {
         None => super::prayers::creator_worlds(grant, &[])?,
         Some(worlds) => worlds
-            .creators()
-            .ok()?
-            .into_iter()
-            .filter(|(_, owner)| owner == &principal)
-            .map(|(lineage, _)| lineage)
-            .collect(),
+            .created_by(super::principal_from_text(&principal)?)
+            .ok()?,
     };
     if app.worlds.is_none() || !worlds.is_empty() {
         worlds.push(principal);
@@ -965,6 +961,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
         ("OPTIONS", _) => return (204, Value::Null, "preflight".into()),
         ("GET" | "POST", "/v1/worlds") => return crate::worlds::list::http::route(req, app),
         ("POST", "/v1/worlds/settings") => return crate::worlds::list::http::settings(req, app),
+        ("POST", "/v1/worlds/mine") => return crate::worlds::list::http::mine(req, app),
         ("POST", "/v1/worlds/welcome") => return crate::worlds::list::http::welcome(req, app),
         ("POST", "/v1/worlds/visitors") => return crate::worlds::list::http::visitors(req, app),
         ("POST", "/v1/worlds/archive") => return crate::worlds::list::http::archive(req, app),
@@ -1014,13 +1011,36 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
         return refuse(404, "no-view-key");
     };
     let owned = match app.store.grants(&a.account) {
-        Ok(g) if !g.is_empty() => g
-            .into_iter()
-            .filter(|(grant, _)| {
-                !grant.starts_with("creator-")
-                    || creator_worlds_of(grant, app).is_some_and(|worlds| !worlds.is_empty())
-            })
-            .collect::<Vec<_>>(),
+        Ok(g) if !g.is_empty() => {
+            // #7591: the list is read once for all of the account's creator grants, not once a grant.
+            let creator = |grant: &str| {
+                super::prayers::addressed(grant).and_then(|p| super::principal_from_text(&p))
+            };
+            let creators: Vec<_> = g
+                .iter()
+                .filter(|(grant, _)| grant.starts_with("creator-"))
+                .filter_map(|(grant, _)| creator(grant))
+                .collect();
+            let created = app
+                .worlds
+                .as_ref()
+                .filter(|_| !creators.is_empty())
+                .map(|w| w.created_by_each(&creators));
+            g.into_iter()
+                .filter(|(grant, _)| {
+                    !grant.starts_with("creator-")
+                        || match &created {
+                            // A creator whose worlds cannot be read loses its own grant here, no other.
+                            Some(Ok(each)) => creator(grant)
+                                .and_then(|c| each.get(&c))
+                                .is_some_and(|worlds| worlds.as_ref().is_ok_and(|w| !w.is_empty())),
+                            Some(Err(_)) => false,
+                            None => creator_worlds_of(grant, app)
+                                .is_some_and(|worlds| !worlds.is_empty()),
+                        }
+                })
+                .collect::<Vec<_>>()
+        }
         Ok(_) => Vec::new(),
         Err(_) => return refuse(500, "store"),
     };
@@ -1763,6 +1783,395 @@ mod w16_current_account_tests {
             200,
             "the creator still holds the world"
         );
+    }
+}
+
+#[cfg(test)]
+mod view_token_reads_tests {
+    use super::*;
+    use crate::directory::store::{Memory, Object, R, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::{
+        encode::{Name, to_hex},
+        ids::{Id, Scope},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The directory's bucket as the page meets it: each read takes the bucket's measured median (0.14 s, s3.rs's
+    /// `HEDGE` note), and is counted.
+    struct Bucket {
+        objects: Memory,
+        reads: AtomicUsize,
+        /// Reads of the list's own object (#7591).
+        lists: AtomicUsize,
+    }
+
+    const READ: Duration = Duration::from_millis(140);
+
+    impl ObjectStore for Bucket {
+        fn get(&self, key: &str) -> R<Option<Object>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if key == crate::worlds::list::KEY {
+                self.lists.fetch_add(1, Ordering::SeqCst);
+            }
+            std::thread::sleep(READ);
+            self.objects.get(key)
+        }
+        fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+            self.objects.put(key, bytes, when)
+        }
+        fn delete(&self, key: &str) -> R<()> {
+            self.objects.delete(key)
+        }
+    }
+
+    /// #7586: a view token for a creator reads the list and that creator's own worlds, never every world's record: 40
+    /// other creators' worlds on the list cost its exchange nothing.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // The exchange's time on a bucket of the measured speed is wall time.
+    fn i7586_a_view_token_reads_the_list_and_the_creators_own_worlds_alone() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let creator = super::super::view::grant_text("creator", a.principal);
+        accounts.own(&a.account, &creator, None).unwrap();
+        let mut rows = Vec::new();
+        for n in 0..41u8 {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                // The last world is the account's; the 40 before it another creator's each.
+                creator: if n == 40 {
+                    a.principal
+                } else {
+                    Id::new(Scope([n; 16]), 0).unwrap()
+                },
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let started = Instant::now();
+        let (status, body, _) = route(&request, &app);
+        let took = started.elapsed();
+        eprintln!(
+            "#7586 view token: {} bucket reads, {:.2} s",
+            bucket.reads.load(Ordering::SeqCst),
+            took.as_secs_f64()
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"], json!([{"grant": creator, "follow": null}]));
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            2,
+            "the list, and the account's one world's record"
+        );
+    }
+
+    /// #7591 review: one creator's world whose ownership cannot be read (no name record: a torn or bad row) drops that
+    /// creator's grant from the view token alone; the other creator keeps its grant.
+    #[test]
+    fn i7591_a_bad_row_drops_only_its_own_creators_grant() {
+        let objects = Memory::default();
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let (good, bad) = (
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        );
+        for g in [&good, &bad] {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let record = NameRecord {
+            name: "world-1".into(),
+            lineage: [1; 16],
+            zone: Id::new(Scope([1; 16]), 1).unwrap(),
+            creator: a.principal,
+            source: [8; 16],
+        };
+        objects
+            .put(
+                &NameRecord::key(&record.name),
+                &record.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        // The other creator's world is on the list with no name record: its ownership cannot be read.
+        let rows = json!([
+            {"name": record.name, "lineage": to_hex(&record.lineage), "zone": principal_text(record.zone),
+             "creator": principal_text(a.principal)},
+            {"name": "world-2", "lineage": to_hex(&[2; 16]),
+             "zone": principal_text(Id::new(Scope([2; 16]), 1).unwrap()), "creator": principal_text(other)},
+        ]);
+        objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = Box::leak(Box::new(objects));
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["owned"],
+            json!([{"grant": good, "follow": null}]),
+            "the good creator keeps its grant; the bad row's creator alone loses its"
+        );
+    }
+
+    /// #7591: a view token for an account with two creator grants reads the list once, and each grant's own world's
+    /// record: never the list once a grant.
+    #[test]
+    fn i7591_a_view_token_for_two_creator_grants_reads_the_list_once() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let grants = [
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        ];
+        for g in &grants {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let mut rows = Vec::new();
+        for (n, creator) in [(1u8, a.principal), (2, other)] {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                creator,
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"].as_array().map(Vec::len), Some(2), "{body}");
+        assert_eq!(bucket.lists.load(Ordering::SeqCst), 1, "the list, once");
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            3,
+            "the list, and each grant's one world's record"
+        );
+    }
+}
+
+#[cfg(test)]
+mod own_worlds_tests {
+    use super::*;
+    use crate::directory::store::{Memory, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::{
+        encode::{Name, to_hex},
+        ids::{Id, Scope},
+    };
+
+    /// #7589: `POST /v1/worlds/mine` lists the signed-in creator's own worlds, an unlisted one too, and nobody else's;
+    /// signed out it is refused.
+    #[test]
+    fn i7589_own_worlds_are_the_callers_unlisted_ones_too() {
+        let memory: &'static (dyn ObjectStore + Send + Sync) =
+            Box::leak(Box::new(Memory::default()));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let b = accounts.sign_in(TEST_ISSUER, "next", 0).unwrap();
+        let mut rows = Vec::new();
+        for (n, name, creator, unlisted) in [
+            (1u8, "garden", a.principal, false),
+            (2, "fd-god-a", a.principal, true),
+            (3, "elsewhere", b.principal, true),
+        ] {
+            let record = NameRecord {
+                name: name.into(),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                creator,
+                source: [8; 16],
+            };
+            memory
+                .put(
+                    &NameRecord::key(name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(json!({"name": name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(creator), "unlisted": unlisted}));
+        }
+        memory
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(memory, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let mine = |bearer: Option<&str>| {
+            let (status, body, _) = route(
+                &Request {
+                    method: "POST".into(),
+                    path: "/v1/worlds/mine".into(),
+                    bearer: bearer.map(str::to_string),
+                    soul: None,
+                    creator: None,
+                    body: Vec::new(),
+                },
+                &app,
+            );
+            let names: Vec<String> = body["worlds"]
+                .as_array()
+                .map(|w| {
+                    w.iter()
+                        .filter_map(|r| r["name"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (status, names, body)
+        };
+        let (status, names, _) = mine(Some("test:first"));
+        assert_eq!(
+            (status, names),
+            (200, vec!["garden".into(), "fd-god-a".into()])
+        );
+        let (_, names, _) = mine(Some("test:next"));
+        assert_eq!(names, vec!["elsewhere".to_string()]);
+        let (status, _, body) = mine(None);
+        assert_eq!((status, body), (401, json!({"refused": "token-missing"})));
     }
 }
 
