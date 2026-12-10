@@ -3,7 +3,7 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -225,6 +225,7 @@ export class V2Bridge {
   }
 
   start(stream: string, make: () => Worker): void {
+    void seededLooksReady(); // #7620: loaded while the stream starts, for the Souls with no look of their own
     this.worker = make();
     this.worker.onmessage = (e: MessageEvent<Msg>) => this.receive(e.data);
     this.worker.onerror = (e) => { this.view.error = e.message || 'the v2 reader stopped'; };

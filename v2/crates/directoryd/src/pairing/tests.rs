@@ -3849,7 +3849,7 @@ fn t7620_an_unreadable_imported_look_leaves_the_list_whole() {
         None,
     )
     .expect("a pairing path");
-    assert_eq!(status, 200, "{text}");
+    assert_eq!(status, 200, "the list is answered");
     let listed: Value = serde_json::from_str(&text).unwrap();
     let row = listed["souls"]
         .as_array()

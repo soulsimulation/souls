@@ -5,7 +5,8 @@ import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {V2Bridge,soulIdOf} from './bridge.ts';
-import {entityWithLook,defaultLookOf,seededLookOf} from './take-bodies.ts';
+import {entityWithLook,defaultLookOf,seededLookOf,seededLooksReady} from './take-bodies.ts';
+await seededLooksReady();
 import {sampleTake} from '../../../../mars/viewer/engine/take/replay.ts';
 import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
 import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
@@ -39,7 +40,7 @@ async function template(name:'casual'|'woman') {
 }
 /** #7620: the presenter is a Soul with no look of its own, so it wears its seeded look; the views draw that look on the
  *  template under test. */
-const presenterTemplates=(source:Template)=>new Map([[String(seededLookOf(soulIdOf('fixture-presenter')).model),source]]);
+const presenterTemplates=(source:Template)=>new Map([[String(seededLookOf(soulIdOf('fixture-presenter'))!.model),source]]);
 function player(f:ReturnType<typeof projection>,source:Template) {
   // #7620: the presenter, a Soul with no look of its own, wears its seeded look; drawn here on the template under test
   const p=new TakePeople(f.takes[0]);p.setTemplates([source]);p.setBodyTemplates(presenterTemplates(source));p.setWaterHistory(f.takes);

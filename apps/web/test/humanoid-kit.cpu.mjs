@@ -10,7 +10,7 @@ const {templateFromGltf,createRig}=await import(M+'app/engine-view/people.ts');
 const {BODY_MODEL}=await import(M+'app/engine-view/rig.ts');
 const {applyHumanFinish}=await import(M+'app/engine-view/content/details/human-presets/finish.ts');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
-const L=await import('../src/humanoid/look.ts');
+const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
 const kitDir=M+'public/modular/humanoid/';
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const manifest=JSON.parse(readFileSync(kitDir+'kit.json','utf8'));

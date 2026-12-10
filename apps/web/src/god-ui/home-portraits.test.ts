@@ -3,7 +3,8 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { HomeSoul } from './HomeSouls.tsx';
 const { grantOf, keepHomePortraits, lookToDraw, portraitsToDraw } = await import('./home-portraits.ts');
-const { seededLookOf } = await import('../v2-engine/take-bodies.ts');
+const { seededLookOf, seededLooksReady } = await import('../v2-engine/take-bodies.ts');
+await seededLooksReady();
 const { soulIdOf } = await import('../v2-engine/bridge.ts');
 
 const at = [{ slug: 'eden', name: 'Eden', url: '/w/eden/' }];
@@ -24,10 +25,10 @@ test('every new-engine Soul with no photo is drawn, one with no look of its own 
 
 test('#7620: a Soul with no look is drawn in the seeded look the world page dresses it in, by the same id', () => {
   const grant = 'soul-53db9cb75a8e6efed9b117fcac835ee3-0', id = soulIdOf(grant);
-  const seeded = (soulId: string) => seededLookOf(soulId).params as Record<string, unknown>;
+  const seeded = (soulId: string) => seededLookOf(soulId)!.params as Record<string, unknown>;
   // the world page: a Soul node with no body kind and no look of its own (bridge.ts) wears seededLookOf(soulIdOf(grant))
-  assert.deepEqual(lookToDraw(soul(id, { body: null }), seeded), seededLookOf(id).params);
-  assert.notDeepEqual(lookToDraw(soul(soulIdOf('soul-aa-1'), { body: null }), seeded), seededLookOf(id).params, 'another Soul, another face');
+  assert.deepEqual(lookToDraw(soul(id, { body: null }), seeded), seededLookOf(id)!.params);
+  assert.notDeepEqual(lookToDraw(soul(soulIdOf('soul-aa-1'), { body: null }), seeded), seededLookOf(id)!.params, 'another Soul, another face');
   assert.deepEqual(lookToDraw(soul(id), seeded), look.params, 'its own look wins');
 });
 

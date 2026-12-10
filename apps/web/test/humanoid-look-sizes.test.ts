@@ -2,6 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
 
 const range = (k: string) => { const f = L.HUMANOID_PARAMS[k] as {min: number; max: number; default: number}; return [f.min, f.max, f.default]; };
 test('ranges: height 1.50–2.00, thin to heavy, face shape; defaults are today\'s body', () => {
@@ -29,7 +30,7 @@ test('describeLook names size and face in words', () => {
   assert.match(L.describeLook(L.resolveLook({height: 1.55, weight: 0.84})), /short, 1\.55 m, thin/);
 });
 test('seeded looks spread height, weight, shape and face; masc taller than fem', () => {
-  const looks = Array.from({length: 1000}, (_, i) => L.appearanceFromSeed(i)), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  const looks = Array.from({length: 1000}, (_, i) => LS.appearanceFromSeed(i)), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
   const h = (f: string) => looks.filter(l => l.frame === f).map(l => l.height);
   assert.ok(Math.abs(mean(h('masc')) - 1.77) < 0.01 && Math.abs(mean(h('fem')) - 1.65) < 0.01, `means ${mean(h('masc')).toFixed(3)} / ${mean(h('fem')).toFixed(3)}`);
   const w = looks.map(l => l.weight), mid = w.filter(x => x >= 0.9 && x <= 1.15).length / w.length;
