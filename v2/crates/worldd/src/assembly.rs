@@ -1558,13 +1558,17 @@ impl Crew<'_> {
         let Some((c, role, name, to, _)) = farthest.or(first) else {
             return Err(r);
         };
-        // Where it holds the load, on the plan, with the crew's node at `node`.
-        let g = node
-            .1
-            .rotate(c.grip)
-            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
-        let grip = [node.0.x + g.x, node.0.z + g.z];
-        let off = plan([c.feet.x, c.feet.z], grip);
+        // Where it holds the load, on the plan, with the crew's node at `node`: an authored pair's farther hand (#7755).
+        let mut held_at = Vec::new();
+        for h in c.hands.unwrap_or([c.grip; 2]) {
+            let g = node
+                .1
+                .rotate(h)
+                .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+            let p = [node.0.x + g.x, node.0.z + g.z];
+            held_at.push((plan([c.feet.x, c.feet.z], p), p));
+        }
+        let (off, grip) = held_at.into_iter().max().expect("two hands");
         if off <= i128::from(GRIP_REACH) && farthest.is_none() {
             // Out of reach above it, not on the plan: no place on the ground reaches it.
             return Err(r);
@@ -6389,9 +6393,9 @@ mod tests {
         }
     }
 
-    /// Racks first, never racks only (#7755): the timber rail, a shade's part, authors its pair of hands along it, 0.1 m
+    /// Racks first, never racks only (#7755): the timber rail, a shade's part, authors its pair of hands along it, 50 mm
     /// either side of each grip. Its crew at its own places reaches both hands; a front stepped back until its hold's
-    /// middle is 650 mm off is refused by name for its farther hand, 750 mm off, though its middle alone would pass.
+    /// middle is 680 mm off is refused by name for its farther hand, 730 mm off, though its middle alone would pass.
     #[test]
     fn a_timber_rails_authored_pair_is_reached_hand_by_hand() {
         let e = replica::rules::json::parse(include_str!(
@@ -6424,11 +6428,11 @@ mod tests {
         assert!(placed.iter().all(|c| c.hands.is_some()), "authored pairs");
         assert_eq!(out_of_reach(&placed, node), Ok(()));
         let hold = placed.iter().find(|c| c.body == id(1)).unwrap().grip;
-        let back_off = carriers(hold.x + 650_000);
+        let back_off = carriers(hold.x + 680_000);
         let r = out_of_reach(&back_off, node).expect_err("its farther hand");
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert!(
-            r.detail.contains(&show(id(1))) && r.detail.contains("750 mm"),
+            r.detail.contains(&show(id(1))) && r.detail.contains("730 mm"),
             "{}",
             r.detail
         );
