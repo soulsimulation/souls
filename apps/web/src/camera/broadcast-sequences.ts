@@ -134,6 +134,9 @@ export const SEQUENCES = {
   whole: 40, big: 3,
   /** #6883 (#6507 bound 1): Souls that left the screen are not filmed again within this long (seconds). */
   again: 120,
+  /** #7739 (the reel's repeat index): within one choice, a step that would film the same lead at the same scale within
+   *  this long is passed over for the next; with none left the shot on screen holds (seconds). */
+  repeat: 180,
 };
 
 
@@ -195,6 +198,9 @@ export class Sequences {
   private forcedAt = -Infinity; private startedAt = -Infinity;
   /** #6883: when each set of Souls (`souls`) was last on screen (seconds); kept `again` seconds. */
   private readonly onAt = new Map<string, number>();
+  /** #7739: when each scene (else choice) last filmed each lead at each scale (`scene|lead|scale`, seconds). */
+  private readonly made = new Map<string, number>();
+  private repeats(key: string, lead: string, scale: Scale, t: number): boolean { return t - (this.made.get(`${key}|${lead}|${scale}`) ?? -Infinity) < SEQUENCES.repeat; }
   /** #6510: the choice whose place beat was filmed (once a choice). */
   private placed: string | null = null;
   /** #6509: what the stage knew of the Souls at the last call. */
@@ -298,6 +304,7 @@ export class Sequences {
     if (b.scene) this.shownAt.set(b.scene, t);
     if (b.kind === 'scene' && b.scene) this.wholeAt.set(b.scene, t);
     this.onAt.set(this.souls(b), t);
+    this.made.set(`${b.scene ?? b.key}|${b.lead}|${b.scale}`, b.at); // (#7739: from when it began, as the reel counts)
     return b;
   }
 
@@ -437,6 +444,7 @@ export class Sequences {
       if (this.threes(step.scale)) continue;
       if (step.on === 'group') {
         if (cur.kind !== 'scene' && this.back(souls(group.members), t)) continue;
+        if (this.repeats(group.id, group.id, step.scale, t)) continue; // (#7739)
         return this.held(t, choice, step, i, cur.n + 1, 'scene', group.id, group.id, cur.order, 'scene');
       }
       // (#7010: an onlooker is cut to only when a member can be filmed after it: with every member just on screen (#6883)
@@ -445,7 +453,7 @@ export class Sequences {
       const lead = step.on === 'speaker' ? this.speaker(cur, group, drawn, t) : step.on === 'listener' ? this.listener(cur, group, drawn, t) ?? (this.free(cur, group, drawn, t) ? this.onlooker(group, drawn, t) : null)
         : step.on === 'onlooker' ? this.onlooker(group, drawn, t) : cur.kind === 'scene' || !group.members.includes(cur.lead) ? null : cur.lead;
       // (a sequence moves between scales: never the Soul on screen again at its scale)
-      if (!lead || !drawn(lead) || (lead !== cur.lead && this.back(lead, t)) || (lead === cur.lead && step.scale === cur.scale)) continue;
+      if (!lead || !drawn(lead) || (lead !== cur.lead && this.back(lead, t)) || (lead === cur.lead && step.scale === cur.scale) || this.repeats(group.id, lead, step.scale, t)) continue;
       return this.held(t, choice, step, i, cur.n + 1, 'member', lead, group.id, cur.order, 'scene');
     }
     return null;
