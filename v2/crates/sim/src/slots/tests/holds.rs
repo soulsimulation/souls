@@ -1,0 +1,461 @@
+//! #7373: a place reached by a line of holds. A stepladder's top and a bunk's upper berth are the same rule: the body
+//! climbs through each hold in turn into its place and back down, never straight across, never faster than
+//! [`HOLD_RATE`] along the line, and each climb's record publishes the line and which hold each hand and foot is on.
+
+use super::*;
+use crate::slots::holds::{ARM_OVER_FEET, HOLD_RATE};
+
+/// A standing place 1.55 m up (a stepladder's top step), its stand point 0.7 m out along +z, and three holds below it
+/// at 350, 750 and 1150 mm, leaning back toward the place (offsets from its point, µm).
+const TOP: i64 = 1_550_000;
+const STEPS: [[i64; 3]; 3] = [
+    [0, 350_000 - TOP, 290_000],
+    [0, 750_000 - TOP, 215_000],
+    [0, 1_150_000 - TOP, 145_000],
+];
+
+/// The chair's place `height` up with `holds`, its stand point 0.7 m out along +z; body 0 at that stand point (100 mm
+/// west of it), body 1 well out of the way. The floor starts at z -0.1 m, so body 1 stands 1.2 m east.
+fn line_world(height: i64, holds: &[[i64; 3]]) -> World {
+    let mut w = world_with(
+        Place {
+            height,
+            stand: [0, 700_000],
+            ..chair()
+        },
+        Vec3::new(0, height, 0),
+        -100,
+        700_000,
+    );
+    let holds = holds.iter().map(|h| Vec3::new(h[0], h[1], h[2])).collect();
+    w.slots.set_holds(w.chair, 1, holds);
+    w
+}
+
+/// The holds' points on the floor's frame and the place's point.
+fn line_of(w: &World) -> (Vec<Vec3>, Vec3) {
+    let at = w.slots.place(w.chair).expect("the chair").clone();
+    let pts = super::super::holds::points(&at, w.slots.holds_of(w.chair, 1)).expect("points");
+    (pts, at.point)
+}
+
+/// How far `q` is from the nearest point of the line through `pts`, µm.
+fn off_line(pts: &[Vec3], q: Vec3) -> i128 {
+    pts.windows(2)
+        .map(|s| {
+            let (a, b) = (s[0], s[1]);
+            let u = [b.x - a.x, b.y - a.y, b.z - a.z].map(i128::from);
+            let v = [q.x - a.x, q.y - a.y, q.z - a.z].map(i128::from);
+            let uu = u.iter().map(|x| x * x).sum::<i128>().max(1);
+            let t = (u.iter().zip(&v).map(|(x, y)| x * y).sum::<i128>()).clamp(0, uu);
+            let e: Vec<i128> = (0..3).map(|i| v[i] - u[i] * t / uu).collect();
+            e.iter().map(|x| x * x).sum::<i128>().isqrt()
+        })
+        .min()
+        .unwrap_or(i128::MAX)
+}
+
+/// No step of `path` moves farther than [`HOLD_RATE`] allows in a 50 ms tick (35 mm), and none climbs more.
+fn within_holds_rate(what: &str, path: &[Vec3]) {
+    let most = i128::from(HOLD_RATE) / 20 + 2;
+    for (i, s) in path.windows(2).enumerate() {
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        let step = (d(s[0].x, s[1].x) + d(s[0].y, s[1].y) + d(s[0].z, s[1].z)).isqrt();
+        assert!(step <= most, "{what}, tick {i}: {step} µm in a tick");
+    }
+}
+
+/// The holds each limb takes, in order, from a record's contacts: `(limb, hold)` for each with a hold.
+fn taken(line: &replica::moves::HoldLine, limb: &str) -> Vec<Option<u32>> {
+    line.contacts
+        .iter()
+        .filter(|c| c.limb.as_str() == limb)
+        .map(|c| c.hold)
+        .collect()
+}
+
+#[test]
+fn a_place_with_holds_is_climbed_through_each_hold_and_its_contacts_are_published() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let start = w.c.body(b).expect("a body").pose.position;
+    let n = get_on(&mut w, "souls:rise");
+    let rec = w.moves.record(n).expect("in progress").clone();
+    let contact = rec.contact_at();
+    let (pts, top) = line_of(&w);
+    let mut way = vec![start];
+    way.extend(pts.iter().copied());
+    way.push(top);
+    assert_eq!(
+        contact,
+        super::super::holds::up_time(&way),
+        "the start-up is the climb's"
+    );
+    assert!(contact > 3_000_000, "{contact} µs: climbed, not lifted");
+    // What the world publishes: the line (each hold, then the place) on the floor's frame, and the contacts.
+    let line = rec
+        .holds
+        .clone()
+        .expect("the record carries its line of holds");
+    assert_eq!(line.on, fixture(1));
+    assert_eq!(line.line[..3], pts[..]);
+    assert_eq!(line.line[3], top);
+    let v = rec.to_value();
+    let Value::Map(m) = &v else { panic!("a map") };
+    assert!(m.contains_key(&11), "field 11 is the line of holds");
+    // Its legs take each hold in turn, then both stand on the place at contact; its hands hold at or above its feet.
+    assert_eq!(
+        taken(&line, "souls:leg-left"),
+        [Some(0), Some(2), Some(3)],
+        "{:?}",
+        line.contacts
+    );
+    assert_eq!(taken(&line, "souls:leg-right"), [Some(1), Some(3)]);
+    assert!(line.contacts.windows(2).all(|c| c[0].at <= c[1].at));
+    assert!(line.contacts.iter().all(|c| (0..=contact).contains(&c.at)));
+    let mut feet = 0;
+    for c in &line.contacts {
+        match (c.limb.as_str(), c.hold) {
+            (l, Some(k)) if l.starts_with("souls:leg") && k < 3 => feet = feet.max(k),
+            (l, Some(k)) if l.starts_with("souls:hand") => {
+                assert!(
+                    k >= feet && k < 3,
+                    "a hand on hold {k} with a foot on {feet}"
+                );
+                assert!(line.line[k as usize].y <= line.line[feet as usize].y + ARM_OVER_FEET);
+            }
+            (l, None) => panic!("{l} lets go on the way up"),
+            _ => {}
+        }
+    }
+    // The body passes along the line, never across it, and is in the place from contact.
+    let mut path = vec![start];
+    let mut t = 0;
+    while t < contact + 500_000 {
+        let (q, in_slot) = tick_on(&mut w, b, t);
+        assert_eq!(in_slot, t >= contact, "at {t} µs: in the slot");
+        if !in_slot {
+            assert!(
+                off_line(&way, q) <= 2,
+                "at {t} µs, {q:?}: off the line of holds"
+            );
+        }
+        path.push(q);
+        t += 50_000;
+    }
+    within_holds_rate("up", &path);
+    for h in &pts {
+        assert!(
+            path.iter()
+                .any(|q| off_line(&[*h, *h], *q) <= i128::from(HOLD_RATE) / 20),
+            "passes hold {h:?}"
+        );
+    }
+    assert_eq!(w.c.input(b).expect("a body").stance, Stance::Stand);
+    assert_eq!(w.slots.holder(w.chair), Some(b));
+}
+
+#[test]
+fn a_body_climbs_down_its_places_holds_to_the_foot_and_lets_go_there() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let n = get_on(&mut w, "souls:rise");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    while t < contact + 500_000 {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    let rise = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            b,
+            &mv("souls:rise"),
+            t,
+        )
+        .expect("rising");
+    let down_at = w.moves.record(rise).expect("in progress").contact_at();
+    while t < down_at {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    run_near_until(&mut w, down_at + 1);
+    let rec = w.moves.record(rise).cloned();
+    let (pts, top) = line_of(&w);
+    let stand = w
+        .slots
+        .place(w.chair)
+        .expect("the chair")
+        .stand()
+        .expect("a stand point");
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.frame.node, p.position),
+        (fixture(1), top),
+        "handed out at its place, its height kept"
+    );
+    assert!(w.c.carried(b), "carried down by the world");
+    let rec = rec.expect("the rise's record");
+    let line = rec.holds.clone().expect("the climb down's line");
+    let land = rec.land.expect("where and when it lands");
+    assert_eq!(line.line[..3], pts[..]);
+    assert_eq!(
+        taken(&line, "souls:leg-left"),
+        [Some(3), Some(2), Some(0), None]
+    );
+    assert_eq!(taken(&line, "souls:leg-right"), [Some(3), Some(1), None]);
+    assert!(
+        line.contacts
+            .iter()
+            .all(|c| (down_at..=land.at).contains(&c.at))
+    );
+    let mut way = vec![top];
+    way.extend(pts.iter().rev().copied());
+    way.push(land.position);
+    assert_eq!(
+        w.slots.climbing_on(&w.c, w.chair),
+        Some(b),
+        "on the thing while it climbs down"
+    );
+    let mut path = vec![top];
+    while w.c.carried(b) {
+        assert!(t < down_at + 10_000_000, "down within 10 s");
+        let (q, _) = tick_on(&mut w, b, t);
+        assert!(
+            off_line(&way, q) <= 2,
+            "at {t} µs, {q:?}: off the line of holds"
+        );
+        path.push(q);
+        t += 50_000;
+    }
+    within_holds_rate("down", &path);
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.position.x, p.position.y, p.position.z),
+        (stand.x, 0, stand.z)
+    );
+    assert_eq!(land.position, p.position);
+    assert!(
+        (land.at - t).abs() <= 100_000,
+        "lands when its record says: {} vs {t}",
+        land.at
+    );
+    assert!(matches!(p.support, Support::Surface { .. }));
+    assert_eq!(w.slots.holder(w.chair), None, "the place is free");
+    assert_eq!(
+        w.slots.climbing_on(&w.c, w.chair),
+        None,
+        "off the thing at the foot"
+    );
+}
+
+/// A place above the body's standing reach is refused without holds and climbed to with them: its lowest hold is what
+/// the body reaches from the floor.
+#[test]
+fn a_place_above_reach_is_reached_by_its_holds() {
+    let high = 2_300_000;
+    let steps: Vec<[i64; 3]> = [350_000, 750_000, 1_150_000, 1_550_000, 1_950_000]
+        .iter()
+        .map(|y| [0, y - high, 200_000])
+        .collect();
+    let m = mv("souls:rise");
+    for holds in [&[][..], &steps[..]] {
+        let mut w = line_world(high, holds);
+        let req = Request {
+            body: w.bodies[0],
+            thing: w.chair,
+            slot: None,
+            mv: &m,
+            stance: Stance::Stand,
+        };
+        let r = w
+            .slots
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &[req],
+                0,
+            )
+            .remove(0)
+            .1;
+        match holds.len() {
+            0 => assert_eq!(r.expect_err("above reach").name, "place-out-of-reach"),
+            _ => assert!(r.is_ok(), "{r:?}"),
+        }
+    }
+}
+
+/// Not a stepladder: a berth 1.43 m up reached by a straight ladder at its side (a bunk's upper berth), lain in. The
+/// same rule climbs it through each rung, and at the top the hands let go and the legs are on the place.
+#[test]
+fn a_berth_reached_by_a_ladder_is_climbed_the_same_way() {
+    let berth = 1_430_000;
+    let rungs: Vec<[i64; 3]> = [300_000, 700_000, 1_100_000]
+        .iter()
+        .map(|y| [0, y - berth, 400_000])
+        .collect();
+    let mut w = line_world(berth, &rungs);
+    let b = w.bodies[0];
+    let start = w.c.body(b).expect("a body").pose.position;
+    let lie = mv("souls:lie");
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &lie,
+        stance: Stance::Lie,
+    };
+    let n = w
+        .slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1
+        .expect("into the berth");
+    let rec = w.moves.record(n).expect("in progress").clone();
+    let contact = rec.contact_at();
+    let line = rec.holds.expect("its line of holds");
+    assert_eq!(
+        taken(&line, "souls:hand-left").last(),
+        Some(&None),
+        "hands let go to lie"
+    );
+    assert_eq!(taken(&line, "souls:leg-right").last(), Some(&Some(3)));
+    let (pts, top) = line_of(&w);
+    let mut way = vec![start];
+    way.extend(pts.iter().copied());
+    way.push(top);
+    let mut path = vec![start];
+    let mut t = 0;
+    while t < contact {
+        let (q, in_slot) = tick_on(&mut w, b, t);
+        if !in_slot {
+            assert!(off_line(&way, q) <= 2, "at {t} µs, {q:?}: off the ladder");
+        }
+        path.push(q);
+        t += 50_000;
+    }
+    within_holds_rate("up the ladder", &path);
+    run_near_until(&mut w, contact + 1);
+    assert_eq!(w.slots.holder(w.chair), Some(b));
+}
+
+/// A climb cut part-way up comes back down through the holds below it, never straight across, and the place is free.
+#[test]
+fn a_climb_cut_part_way_up_comes_back_down_the_holds() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let start = w.c.body(b).expect("a body").pose.position;
+    let n = get_on(&mut w, "souls:rise");
+    let (pts, top) = line_of(&w);
+    let mut path = vec![start];
+    let mut t = 0;
+    while t < 2_500_000 {
+        path.push(tick_on(&mut w, b, t).0);
+        t += 50_000;
+    }
+    let high = *path.last().expect("a tick");
+    assert!(high.y > pts[1].y, "{high:?} past the second hold");
+    let left = w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:left").expect("a name"),
+    );
+    assert_eq!(left, Some(false), "the place is given back");
+    let mut way = vec![start];
+    way.extend(pts.iter().copied());
+    way.push(top);
+    while w.c.carried(b) {
+        assert!(t < 15_000_000, "down within the climb's time");
+        let q = tick_on(&mut w, b, t).0;
+        assert!(
+            off_line(&way, q) <= 2,
+            "at {t} µs, {q:?}: off the line of holds"
+        );
+        path.push(q);
+        t += 50_000;
+    }
+    within_holds_rate("cut", &path);
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(p.position, start, "back where it began");
+    assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// A body at the top whose legs a later claim takes (a walk) is handed out of its place down the holds, never set at
+/// its stand point at once; the cancelled move's record, which the world writes again, carries the line and the
+/// landing, and the thing stays in use until it lands.
+#[test]
+fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let n = get_on(&mut w, "souls:rise");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    while t <= contact {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    let _walk = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+    let mut cancelled = None;
+    while let Some(timer) = w.due.fire(i64::MAX) {
+        let w = &mut w;
+        if let Some((crate::moves::Fired::Cancelled(r), _)) = w.slots.fire(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &timer,
+        ) {
+            cancelled = Some(r);
+        }
+    }
+    let r = cancelled.expect("the move is cancelled by the walk's claim");
+    let line = r
+        .holds
+        .expect("the cancelled record carries the climb down");
+    let land = r.land.expect("and where it lands");
+    assert_eq!(taken(&line, "souls:leg-left").last(), Some(&None));
+    assert!(w.c.carried(b), "carried down the holds");
+    assert_eq!(w.slots.climbing_on(&w.c, w.chair), Some(b));
+    let (pts, top) = line_of(&w);
+    let mut way = vec![top];
+    way.extend(pts.iter().rev().copied());
+    way.push(land.position);
+    while w.c.carried(b) {
+        assert!(t < 20_000_000, "down within the climb's time");
+        assert!(w.c.step(&w.floors, 50_000, t + 50_000).refused.is_empty());
+        let q = w.c.body(b).expect("a body").pose.position;
+        assert!(
+            off_line(&way, q) <= 2,
+            "at {t} µs, {q:?}: off the line of holds"
+        );
+        t += 50_000;
+    }
+    assert_eq!(w.c.body(b).expect("a body").pose.position, land.position);
+    assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
+}
