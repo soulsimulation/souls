@@ -769,7 +769,7 @@ fn a_creators_load_is_never_a_top_placed_or_made() {
 }
 
 /// A creator's kind with a timed field: a fountain whose `level` (field 28) holds 2,000,000 and runs down 10 a second.
-const FOUNTAIN: &str = r##"{"format":"souls-entry/1","kind":"gene:fountain","owner":"thing",
+const FOUNTAIN: &str = r##"{"format":"souls-entry/1","kind":"garden:fountain","owner":"thing",
   "state":{"level":{"n":28,"type":"timed","unit":"mg","default":{"value":2000000,"per_s":-10,"set_us":0},"min":0,"max":2000000,"audience":{"rule":"everyone"}}},
   "geometry":{"bounds_mm":[800,900,800]},"text":{"name":"fountain"}}"##;
 
@@ -833,7 +833,7 @@ fn a_creators_kind_has_its_timed_fields_set_at_the_place() {
         &table,
     );
     // A second kind, defined and placed in one edit.
-    let pond = FOUNTAIN.replace("gene:fountain", "gene:pond");
+    let pond = FOUNTAIN.replace("garden:fountain", "garden:pond");
     let pond_full = defined::read(pond.as_bytes(), &|_| false)
         .expect("a record")
         .full;
@@ -889,5 +889,93 @@ fn a_creators_kind_has_its_timed_fields_set_at_the_place() {
     assert_eq!(
         replica::hash::state_hash(fresh.tree()).expect("a hash"),
         replica::hash::state_hash(w.live.tree()).expect("a hash")
+    );
+}
+
+/// #7636: a timed field the world cannot read is refused by name when its kind is defined, never left out at the make:
+/// no default, a default whose numbers are not whole, an `n` that is not, a bound that is not.
+#[test]
+fn a_creators_kind_with_a_malformed_timed_field_is_refused_at_define() {
+    let mut w = W::new();
+    let root = w.root;
+    for state in [
+        r#""level":{"n":28,"type":"timed","min":0,"max":10}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":1.5,"per_s":-1,"set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":"down","set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1}}"#,
+        r#""level":{"n":"28","type":"timed","default":{"value":10,"per_s":-1,"set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1,"set_us":0},"max":0.5}"#,
+    ] {
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"garden:basin","owner":"thing","state":{{{state}}},"geometry":{{"bounds_mm":[800,900,800]}}}}"#
+        );
+        assert_eq!(
+            w.code(vec![define_op(1, root, &record)]),
+            "kind.timed-malformed",
+            "{state}"
+        );
+    }
+    w.define(1, FOUNTAIN)
+        .expect("a well-formed timed field is defined");
+}
+
+/// #7636: a form's `create` (the forms runner's make, `forms::amounts`) of a kind the world defines starts its timed
+/// field at the make, read from the record the tree holds.
+#[test]
+fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
+    use replica::timed::Timed;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let mut w = W::new();
+    let (_, fountain) = w.define(1, FOUNTAIN).expect("defined");
+    let table = crate::timed::defaults_of(&replica::rules::json::Value::object([]));
+    let now = 30 * DAY;
+    let tree = w.live.tree();
+    let reserved: Vec<Id> = Vec::new();
+    // A body the tree does not hold: a make into its hand reads only its free slot.
+    let maker = Id::new(Scope([0x0b; 16]), 2).expect("an id");
+    let out = crate::forms::amounts::Cx {
+        view: crate::forms::amounts::View { tree, out: &[] },
+        limits: &Default::default(),
+        defs: &Default::default(),
+        header: None,
+        body: maker,
+        soul: maker,
+        hands: &[1],
+        controller: &crate::controller::Controller::new(),
+        node: w.room,
+        reserved: &reserved,
+        now,
+        stocks: &Default::default(),
+        timed: &table,
+        within_reach: &|_| None,
+    }
+    .entries(
+        &mut Minter::new(Scope([0x63; 16])),
+        &skills::form_runner::Effect::Make {
+            kind: full(&fountain),
+            into: skills::form_runner::Place::Hand,
+            set: Vec::new(),
+        },
+    )
+    .expect("made");
+    let made = out
+        .into_iter()
+        .flat_map(|(_, _, body)| match body {
+            replica::effects::Body::Changes(cs) => cs,
+            _ => Vec::new(),
+        })
+        .find_map(|c| match c.change {
+            replica::effects::Change::Create { fields, .. } => Some(fields),
+            _ => None,
+        })
+        .expect("a create");
+    assert_eq!(
+        made.get(&28).and_then(Timed::from_value),
+        Some(Timed {
+            value: 2_000_000,
+            per_s: -10,
+            set_us: now
+        }),
+        "the fountain's level, full and running down from the make"
     );
 }
