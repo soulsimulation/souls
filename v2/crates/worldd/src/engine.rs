@@ -2636,9 +2636,9 @@ impl Engine {
                                 1 => [-carry.span / 2, 0],
                                 _ => carry.sides.iter().find(|(b, _)| *b == m.body)?.1,
                             };
-                            Some((m.body, carry.place_from_node(p).ok()?))
+                            Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
-                        .collect();
+                        .collect::<Result<_, _>>()?;
                     let (effects, walks) = asm.put(
                         &mut tree,
                         &self.activities,

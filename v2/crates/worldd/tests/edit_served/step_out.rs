@@ -909,9 +909,19 @@ fn panel_crew(
     more: &dyn Fn(&Path),
     then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
 ) -> (StandCrew, i64) {
+    panel_crew_from(tag, PANEL_TAKE, more, then)
+}
+
+/// [`panel_crew`], each carrier `half` µm from the panel's middle.
+fn panel_crew_from(
+    tag: &str,
+    half: i64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
     let (c, span) = short_crew(
         tag,
-        PANEL_TAKE,
+        half,
         &|d| {
             std::fs::write(d.join("yard_panel.json"), PANEL).unwrap();
             std::fs::write(d.join("yard_panel_cap.json"), PANEL_CAP).unwrap();
@@ -928,7 +938,7 @@ fn panel_crew(
             let panel = edit(vec![op])[&1];
             then(edit, &y);
             let beside = |d: i64| v3(x + d, 0, z);
-            Some((panel, beside(PANEL_TAKE), beside(-PANEL_TAKE)))
+            Some((panel, beside(half), beside(-half)))
         },
     );
     let (copy, _) = served_copy(&c.w);
@@ -1025,20 +1035,139 @@ fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
         assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
         close_window(&c, "a refused put");
     }
-    let got = c.hands[1].act("carry:set-down", crew, BTreeMap::new());
-    say!("not proof of safety: the back's set-down: {got:?}");
+    // #7579: never the same put. No body of any class stands clear of the panel there along its line within reach
+    // (the block is in the way out, and no class is smaller): the next is another place. Followed: carried 1 m
+    // west, the put goes in, the front stepped clear of the panel and of the block.
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    let next = got.detail.split_once("next: ").map(|(_, n)| n.to_owned());
+    say!("the next: {next:?}");
+    assert_eq!(
+        next.as_deref(),
+        Some(
+            format!(
+                "carry {} to another place, then part put there: no body of any class can stand clear of it at {} \
+                 59.000,-26.000",
+                show(crew),
+                show(crew)
+            )
+            .as_str()
+        ),
+        "{got:?}"
+    );
+    close_window(&c, "a refused put");
+    let west = Goes {
+        at: v3(GOAL.0 - 1_000_000, 0, GOAL.1),
+        ..goes
+    };
+    let (feet, places) = carried_to(&mut c, span, &west, [Size::Small; 2]);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &west, &feet, &places);
+    assert_eq!(got.kind, 1, "put at another place: {got:?}");
+    stepped_clear(&c, &west, &feet, &places, &held, [Size::Small; 2]);
+    both_walk_off(&mut c, west.at);
+    no_window_left_open();
+}
+
+/// `x,z` (metres) as the engine prints a point, µm.
+fn printed_point(text: &str) -> Vec3 {
+    let (x, z) = text.split_once(',').expect("x,z");
+    let m = |t: &str| {
+        let (whole, mm) = t.split_once('.').expect("metres");
+        let sign = if whole.starts_with('-') { -1 } else { 1 };
+        sign * (whole.trim_start_matches('-').parse::<i64>().unwrap() * M
+            + mm.parse::<i64>().unwrap() * 1000)
+    };
+    v3(m(x), 0, m(z))
+}
+
+/// #7579: a small panel crew whose places are 150 mm inside its cut where the panel goes, beyond the step's cap. The
+/// put is refused, and its next is not the same put: set down, each carrier walks to the point it names, then the crew
+/// takes the panel again and puts it. Followed to the letter: the set-down leaves both carriers on their class's
+/// ground, clear of the panel lying there; each walk ends clear; the take keeps each where it stood; and the same put
+/// goes in, nobody stepped.
+#[test]
+fn step_out_a_panel_crew_past_the_cap_follows_its_next_and_puts_it() {
+    let half = 1_011_000;
+    let (mut c, span) = panel_crew_from("p7579r", half, &|_| {}, &mut |_, _| {});
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let crew = c.crew;
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the front puts it: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "site.occupied"));
+    assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
+    close_window(&c, "a refused put");
+    let _ = places;
+    let next = got
+        .detail
+        .split_once("next: ")
+        .expect("a next")
+        .1
+        .to_owned();
+    let (crew_s, part_s) = (show(crew), show(c.fa));
+    let (set_down, rest_of) = next.split_once(", then ").expect("a set-down, then walks");
+    assert_eq!(set_down, format!("carry set-down {crew_s}"), "{next}");
+    let tail = format!(", then part take {crew_s} {part_s}, then the same put");
+    let walks = rest_of.strip_suffix(tail.as_str()).expect(&next);
+    let mut to = [None, None];
+    for w in walks.split(", ") {
+        let (body, point) = w.split_once(" walk to ").expect(w);
+        let k = [c.fb, c.bb]
+            .iter()
+            .position(|b| show(*b) == body)
+            .expect(body);
+        to[k] = Some(printed_point(point));
+    }
+    say!("the next: {next}; walks {to:?}");
+    let g = c.g;
+    // Set down: straight down, the panel lying where it was held, and both carriers still on their class's ground.
+    let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "set down: {got:?}");
     let at = rest(&c.w, &[c.fb, c.bb]);
-    let (copy, rules) = served_copy(&c.w);
-    let town = committed_town(&copy, rules, c.g);
-    for (k, p) in at.iter().enumerate() {
-        let holds = town.surfaces[&c.g].holds([p.x, p.z]);
-        say!(
-            "not proof of safety: carrier {k} at {p:?}; ground built again from the log holds it: {holds}"
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(g),
+        "the panel lies on the ground"
+    );
+    {
+        let (copy, rules) = served_copy(&c.w);
+        let mut town = committed_town(&copy, rules, g);
+        town.prepare_classes([Size::Small]).unwrap();
+        for (k, p) in at.iter().enumerate() {
+            assert!(
+                town.surfaces_for(Size::Small).unwrap()[&g].holds([p.x, p.z]),
+                "carrier {k} is on its class's ground after the set-down: {p:?}"
+            );
+        }
+    }
+    for (k, p) in to.iter().enumerate() {
+        if let Some(p) = p {
+            c.hands[k].walk_to(g, *p);
+            let got = socket_end(&mut c.hands[k].s);
+            assert_eq!(got.kind, 1, "carrier {k} walks to {p:?}: {got:?}");
+        }
+    }
+    let stood = rest(&c.w, &[c.fb, c.bb]);
+    let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, c.fa.to_value())]));
+    assert_eq!(got.kind, 1, "taken again: {got:?}");
+    let feet2 = rest(&c.w, &[c.fb, c.bb]);
+    assert_eq!(feet2, stood, "a take moves nobody");
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the put again: {got:?}");
+    assert_eq!(got.kind, 1, "the put goes in: {got:?}");
+    let ends = rest(&c.w, &[c.fb, c.bb]);
+    for (k, end) in ends.iter().enumerate() {
+        say!("carrier {k}: {} µm from the middle", plan(*end, goes.at));
+        assert!(
+            !goes.cuts(&c.w, c.fa, *end, Size::Small.radius_mm()),
+            "carrier {k} ends beyond its own class's cut"
         );
     }
-    for s in said_of_all(&c.w, &entries_now(&c.w)) {
-        say!("not proof of safety: the world said: {}", s.text());
-    }
+    close_window(&c, "the put");
+    both_walk_off(&mut c, goes.at);
     no_window_left_open();
 }
 
