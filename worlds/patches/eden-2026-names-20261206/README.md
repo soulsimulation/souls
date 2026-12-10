@@ -152,6 +152,24 @@ On a freshly seeded Eden with the about batch only, every op of the seven files 
 `names check <file>` passes on each file, and `names check` with no file reports the same 8 errors as before, all the
 about batch's `Old Town North/South Arcade 1-4` (below).
 
+### Ids moved to today's Eden (souls#7596)
+
+Eden's template changed after 8 December (the ladder, the watering can, the kitchens, the arcade and the other forms
+work) and its rows were renumbered: a Soul's copy has 10,375 rows. Each op's `id` was moved to today's row by the
+row's import origin (field 1): every row these files name is in today's world, of the same kind, and 554 of the 709
+ops have a new id; no other word changed. The shores are found by their ids again, and the deck's area is the area.
+On souls main `d50e328` (local Eden, fake minds, the client yardstick at client main `0360ed1` with its set moved the
+same way):
+
+| | About batch only | All seven files |
+| --- | --- | --- |
+| Right at the first row, of 40 | 35 (name 10, use 8, place 8, incidental 9) | **36** (name 10, use 9, place 9, incidental 8) |
+| find, median / 95th percentile | 4.04 / 12.3 ms | 5.29 / 15.14 ms |
+
+On a freshly seeded Eden with the about batch only, every op of the seven files was `ready` on a dry run (709 of
+709), was applied (709 of 709), and was `already` on a dry run after (709 of 709). The runner for the second column
+was the set's own with the same two local changes as the third measure.
+
 ## Not here
 
 - The 8 `Old Town North/South Arcade 1-4` titles are five words (rule 1, an error in `names check` with no file).
