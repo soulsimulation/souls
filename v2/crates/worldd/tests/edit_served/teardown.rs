@@ -938,7 +938,8 @@ fn take_apart_entry(entries: &Path) {
 /// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
 ///
 /// Gap: nothing takes a part out for a joined member. On main no runner reads `state.member_steps` (it lands with
-/// #6494); the runner there only fills empty places, from `Structure::waits`. The joins are accepted and no part moves.
+/// #6494); the runner there only fills empty places, from `Structure::waits`. The propose and the four joins are
+/// accepted and no part moves: "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
 #[test]
 #[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
