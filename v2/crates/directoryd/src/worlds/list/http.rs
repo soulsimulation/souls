@@ -348,7 +348,14 @@ pub fn archive(req: &Request, app: &App) -> Answer {
                         .find(|r| r.get("name").and_then(Value::as_str) == Some(world))
                 });
             match super::archive::enqueue(worlds.hosts.as_ref(), row.as_ref(), &phase.request) {
-                Ok(()) => (
+                // The last run of this archive was refused (#7507): its step's name, as a refusal. The world stays
+                // fenced and off the list; this ask has started the request again, and the next reads that run.
+                Ok(Some(name)) => (
+                    409,
+                    json!({"refused": name, "world": world}),
+                    "archive-refused".into(),
+                ),
+                Ok(None) => (
                     202,
                     json!({"pending":true,"world":world}),
                     "archive-pending".into(),

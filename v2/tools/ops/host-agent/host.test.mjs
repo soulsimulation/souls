@@ -58,6 +58,21 @@ test('A1 request: a placement or an archive request is run, once at a time, and 
   } finally { await f.close(); }
 });
 
+test('#7507 request: a request whose step throws is answered with that step\'s name on the next ask, until a run succeeds', async () => {
+  const fails = [Error('archive-stop-pending'), Error('placement-command-failed: systemctl stop worldd@x | a private tail'),
+    Object.assign(Error('ENOENT: no such file or directory, open \'/a/private/path\''), { code: 'ENOENT' }), null];
+  const f = await fixture({ archive: async () => { const error = fails.shift(); if (error) throw error; return true; } });
+  try {
+    const one = 'a'.repeat(64), ask = async () => { const { body } = await f.call('request', { request: one }); await f.agent.idle(); return body; };
+    assert.deepEqual(await ask(), { request: one, accepted: true }, 'the first ask has no run behind it yet');
+    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'archive-stop-pending' }, 'the step that stopped the first run');
+    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'placement-command-failed' }, 'a name, never a command\'s output');
+    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'request-failed-enoent' }, 'a code, never a path');
+    assert.deepEqual(await ask(), { request: one, accepted: true }, 'the run that succeeded cleared it');
+    assert.deepEqual((await f.call('request', { request: 'b'.repeat(64) })).body, { request: 'b'.repeat(64), accepted: true }, 'another request has its own');
+  } finally { await f.close(); }
+});
+
 test('A1 status: by name and lineage, as directoryd reads it: placed, still placing, or none', async () => {
   const f = await fixture();
   try {
