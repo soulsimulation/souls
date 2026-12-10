@@ -874,7 +874,16 @@ pub fn load(text: &str) -> R<Import> {
 /// reader, `replica::kinds::entry`), with what it admits. Entries that do not read are left to the facts. An entry whose
 /// `children` name kinds (a frame admitting the crew that holds it, 0.135 A2) joins too, and those kinds are its
 /// children beside a thing.
-type Joining = BTreeMap<String, (BTreeMap<u64, Vec<String>>, Vec<String>)>;
+///
+/// #7657: every other entry's slots that admit a thing are kept too (`joins` false), for a kind whose facts give it no
+/// slots: a seeded thing is given its entry's slot points at start (#7496), so its kind admits a thing at them by the
+/// same numbers. A slot that admits a body is not the kinds table's (a seat is admitted by its form).
+type Joining = BTreeMap<String, Joined>;
+struct Joined {
+    slots: BTreeMap<u64, Vec<String>>,
+    children: Vec<String>,
+    joins: bool,
+}
 fn joining_slots(entries: &[(String, String)]) -> Joining {
     use replica::rules::json::Value as J;
     let mut out = BTreeMap::new();
@@ -882,11 +891,20 @@ fn joining_slots(entries: &[(String, String)]) -> Joining {
         let Ok(mut e) = replica::rules::json::parse(text) else {
             continue;
         };
-        // The kind's admission only: its forms and timed fields are not read here (as `worldd` loads its forms).
+        // The kind's admission only: the sections a kind is read from, its forms, timed and scheduled fields and
+        // every other section (a vehicle's, a stock) left out, so an entry with one is not skipped whole (#7657).
         if let J::Obj(o) = &mut e {
-            o.retain(|(k, _)| k != "forms" && k != "roles");
+            o.retain(|(k, _)| {
+                [
+                    "format", "kind", "owner", "state", "links", "points", "slots", "children",
+                    "closed",
+                ]
+                .contains(&k.as_str())
+            });
             if let Some((_, J::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
-                state.retain(|(_, f)| f.get("type").and_then(J::str) != Some("timed"));
+                state.retain(|(_, f)| {
+                    !matches!(f.get("type").and_then(J::str), Some("timed" | "schedule"))
+                });
             }
         }
         let Ok(kind) = replica::kinds::entry::entry_to_kind(&e.to_json()) else {
@@ -909,15 +927,24 @@ fn joining_slots(entries: &[(String, String)]) -> Joining {
                 .filter(|c| c.contains(':'))
                 .cloned()
                 .collect();
-            if def.links.is_empty() && !names_kinds && children.is_empty() {
-                continue;
-            }
-            let slots = def
+            let joins = !def.links.is_empty() || names_kinds || !children.is_empty();
+            let slots: BTreeMap<u64, Vec<String>> = def
                 .slots
                 .iter()
+                .filter(|(_, sl)| joins || !sl.admits.contains("body"))
                 .map(|(n, sl)| (*n, sl.admits.iter().cloned().collect()))
                 .collect();
-            out.insert(plain(def.name.as_str()).to_owned(), (slots, children));
+            if !joins && slots.is_empty() {
+                continue;
+            }
+            out.insert(
+                plain(def.name.as_str()).to_owned(),
+                Joined {
+                    slots,
+                    children,
+                    joins,
+                },
+            );
         }
     }
     out
@@ -1278,14 +1305,17 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     }
     for k in need(&f, "kinds")?.arr() {
         let r = s(k, "ref")?;
-        // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them.
+        // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them; a kind the
+        // facts give no slots takes its entry's (#7657).
         let mut by_n: BTreeMap<i64, Vec<String>> = slots_of
             .get(r)
             .map(|ns| ns.iter().map(|n| (*n, vec!["thing".to_owned()])).collect())
             .unwrap_or_default();
-        let own = joining.get(kind_name(s(k, "name")?).as_str());
-        if let Some((own, _)) = own {
-            for (n, admits) in own {
+        let own = joining
+            .get(kind_name(s(k, "name")?).as_str())
+            .filter(|j| j.joins || by_n.is_empty());
+        if let Some(own) = own {
+            for (n, admits) in &own.slots {
                 if let Ok(n) = i64::try_from(*n) {
                     by_n.insert(n, admits.clone());
                 }
@@ -1303,7 +1333,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         if has_floors.contains(r) || with_ways.contains_key(plain(s(k, "name")?)) {
             children.push(FLOOR.to_owned());
         }
-        children.extend(own.map(|(_, c)| c.clone()).unwrap_or_default());
+        children.extend(own.map(|j| j.children.clone()).unwrap_or_default());
         let children = format!(
             "[{}]",
             children
