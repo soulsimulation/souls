@@ -40,8 +40,8 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-// #5453 (#7792) moves every trace again: the lift from rest writes the load's origin (`F_ORIGIN`) in its part, one field
-// on the load; nothing else in the trace changes. Before it: a9253aad (rack_upright), e1fb5271 (12ft), 1e8467e5 (6m),
+// #5453 (#7792) moves every trace again: the lift or take from rest writes the load's origin (`F_ORIGIN`) in its part,
+// one field on the load; the physical checks are unchanged and pass. Before it: a9253aad (rack_upright), e1fb5271 (12ft), 1e8467e5 (6m),
 // 960a2957 (timber_bent), baa6b7a2 (take/put).
 const MAIN_TRACE_SHA: &str = "0c7c93184458fb16d0b82596df71278b8017f52cb4c59a8da99631ff02cf71a3";
 
@@ -71,7 +71,7 @@ const REMAINING: [Entry; 3] = [
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
         // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
-        expected_trace_sha: "1e8467e5477f9d954ed14153ab3b38990da59a6040d2a13f89405edc96768096",
+        expected_trace_sha: "a5ccf4466f34aff7482b79e2fe39d89b70ed22a38014b2d29dd22340e0f9cd89",
     },
     Entry {
         label: "timber_bent",
