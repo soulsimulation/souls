@@ -1784,7 +1784,7 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     let (m0, m1, m2) = (root.join("m0"), root.join("m1"), root.join("m2"));
     let (hosts, stand_in) =
         crate::host::stand_in::hosts(&[("m1", &m1, true), ("m0", &m0, false), ("m2", &m2, true)]);
-    w.starter = placement::starter(hosts.clone(), None);
+    w.starter = placement::starter(hosts.clone(), None, || 10 * DAY);
     w.hosts = Some(hosts);
     let numbers = |worlds: u64| json!({"anon": worlds * 19 * GIB / 10, "cap": cap, "tasks": 100, "tasks_max": 4096});
     stand_in
@@ -2012,4 +2012,70 @@ fn i7591_a_list_is_answered_while_another_request_waits_on_a_record_read() {
         let own = first.join().unwrap().expect("her list");
         assert_eq!(own["worlds"][0]["name"], "mine");
     });
+}
+
+/// #7105: a create's request carries what its machine places it from (the stored create, the name's record and the
+/// list row's four fields), so no machine reads the directory's store, and when rule 10 may end it, so the starter
+/// bounds the records' time when it sends them.
+#[test]
+fn t7105_a_create_sends_its_records_with_the_request_and_when_rule_10_may_end_it() {
+    let (store, gets) = (Memory::default(), AtomicUsize::new(0));
+    let mut w = worlds(&store, &gets, Arc::new(AtomicUsize::new(0)));
+    type Sent = (Option<Json>, Option<u64>);
+    let sent: Arc<std::sync::Mutex<Vec<Sent>>> = Arc::default();
+    let seen = sent.clone();
+    w.starter = Box::new(move |s: &Start| {
+        assert!(!s.probe);
+        seen.lock().unwrap().push((s.records.cloned(), s.place_by));
+        refuse("world-starting", "pending")
+    });
+    let t = 10 * DAY;
+    let click = ask("lab-click", "my-mars-lab", "Mars Lab");
+    for at in [t, t + PLACE_WITHIN - 1] {
+        assert_eq!(
+            w.create(&click, person(1), 0, at).unwrap_err().name,
+            "world-starting"
+        );
+    }
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    let records = sent[0].0.clone().expect("records with the first click");
+    let intent: Json = serde_json::from_slice(
+        &store
+            .get(&format!(
+                "world-create/{}",
+                records["intent"]["request"].as_str().unwrap()
+            ))
+            .unwrap()
+            .expect("the stored create")
+            .bytes,
+    )
+    .unwrap();
+    assert_eq!(records["intent"], intent, "the create as stored");
+    assert_eq!(
+        records["name"],
+        to_hex(
+            &store
+                .get(&NameRecord::key("my-mars-lab"))
+                .unwrap()
+                .unwrap()
+                .bytes
+        ),
+        "the name's record as stored"
+    );
+    let row = &intent["row"];
+    assert_eq!(
+        records["row"],
+        json!({"name": "my-mars-lab", "lineage": row["lineage"], "zone": row["zone"], "creator": row["creator"]})
+    );
+    assert_eq!(
+        sent[0].1,
+        Some(t + PLACE_WITHIN),
+        "rule 10's end, from made"
+    );
+    assert_eq!(
+        sent[1],
+        (Some(records), Some(t + PLACE_WITHIN)),
+        "the same click asked again"
+    );
 }
