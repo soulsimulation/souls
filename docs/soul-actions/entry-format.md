@@ -460,7 +460,8 @@ of three whole numbers, `{"value", "per_s", "set_us"}`: the value in that unit, 
 world time it was set, in microseconds. A thing a creator places or a form's `create` makes has each timed field of
 its kind written at the make: the default's value and rate, set at the make's time, so it counts from when it was made,
 never from world time zero ([#6371](https://github.com/soulsimulation/souls/issues/6371)); a field the make sets itself
-keeps the make's value. A slow process takes a small unit so its rate stays a whole number a second:
+keeps the make's value. A kind a creator defines in the world follows the same rule, its defaults read from its record
+as the world holds it ([#6780](https://github.com/soulsimulation/souls/issues/6780)). A slow process takes a small unit so its rate stays a whole number a second:
 the planter's water (SA-V4a) is in mg and dries at 15 mg a second (54 g an hour), and its stages come from timers a
 world day apart. A range need reads it at the state's time; the arithmetic is
 `packages/form-rules/README.md` ("A timed value").
