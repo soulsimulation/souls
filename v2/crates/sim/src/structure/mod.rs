@@ -76,8 +76,8 @@ const UP_MOST: usize = 3;
 const STARTED: u64 = 2;
 /// A crew's field (0.135 A2): the holders its hold still counts for after its last holder left the world and setting
 /// its part down would have left another hanging. The hold is kept until another crew holds the part; 0 or absent is
-/// none.
-pub const F_KEPT: u64 = 5;
+/// none. Numbered with the activity node's own fields ([`replica::activity::F_KEPT`]).
+pub const F_KEPT: u64 = replica::activity::F_KEPT;
 /// An assembly's field (#5374, T4 of #5269; E201): what each of its empty places waits on, by this rule
 /// ([`Structure::waits`]): a map of each empty place's number to the empty places' numbers it waits on, sorted. An empty
 /// list: a part that fits would be held up there now. A filled place is not in it; a full assembly holds the empty map.
