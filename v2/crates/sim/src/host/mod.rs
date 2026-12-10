@@ -597,9 +597,8 @@ pub fn carry(
     carry_past(staged, controller, links, at, &BTreeSet::new())
 }
 
-/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215), or
-/// another carry under way lands there (#7549); a crossing of a link taken in turns is held while any other body stands
-/// or lands there (#6263).
+/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215); a
+/// crossing of a link taken in turns is held while any other body stands or lands there (#6263).
 pub fn carry_past(
     staged: &Staged,
     controller: &mut Controller,
@@ -674,26 +673,16 @@ pub fn carry_past(
                     )
                 }
             }
-            // Any other crossing begins only while nobody rests where it lands, and no carry under way lands there
-            // (#7549): it would wait at its end on the ramp, then be set down on that body. It waits at its start
-            // instead, standing, and asks again.
-            Ok(Some(t))
-                if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
-                    && t.arrive.or_else(|| t.line.last().copied()).is_none_or(|p| {
-                        let landed = landings.get_or_insert_with(|| {
-                            controller
-                                .ids()
-                                .filter_map(|o| controller.lands_at(o).map(|(n, p)| (o, n, p)))
-                                .collect()
-                        });
-                        !lands_near(landed, body, t.to, p)
-                    }) =>
-            {
+            // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
+            // where it lands ([`Controller::land_along`]).
+            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
                 let lands = links.lands_on(body);
+                let ends = along_end(links, &b, link, &t);
                 let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
-                // Where it lands, for a crossing asked after it this tick.
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                    .and_then(|()| controller.land_along(body, ends));
+                // Where it lands, for a crossing taken in turns asked after it this tick.
                 if let Some(landed) = landings.as_mut()
                     && let Some((n, p)) = controller.lands_at(body)
                 {
@@ -725,26 +714,19 @@ fn landing_free(
     node: Id,
     at: Vec3,
 ) -> bool {
+    let room = i128::from(LANDING_ROOM).pow(2);
+    let apart = |p: Vec3| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) >= room;
     !controller
         .near()
         .bodies_within(node, [at.x, at.z], LANDING_ROOM)
         .iter()
         .any(|&(o, _)| o != body)
-        && !lands_near(landings, body, node, at)
+        && landings
+            .iter()
+            .all(|&(o, n, p)| o == body || n != node || apart(p))
 }
 
-/// Whether a carry other than `body`'s, of `landings` (body, node, point), lands within [`LANDING_ROOM`] of `at` on
-/// `node` (x and z).
-fn lands_near(landings: &[(Id, Id, Vec3)], body: Id, node: Id, at: Vec3) -> bool {
-    let room = i128::from(LANDING_ROOM).pow(2);
-    landings.iter().any(|&(o, n, p)| {
-        o != body
-            && n == node
-            && i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) < room
-    })
-}
-
-/// The other spots along `link`'s far end that `track` could land `body` on (#6263), nearest the end's middle first,
+/// The other spots along `link`'s far end that `track` could land `body` on (#6263, and #7549 for any link), nearest the end's middle first,
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
