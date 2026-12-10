@@ -20,7 +20,10 @@
 #   --bodies the world's body catalogue (`souls/bodies/1`, a placed world's bodies.json) to seed it with. Read only when
 #           the folder holds no world yet.
 #
-# The world is at <url>/w/dev/ and, signed in as the test person Ada, its creator, at <url>/w/dev/?as=Ada (any other
+# The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
+# The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
+# `tools/playtest/arena/new-engine/old-page.mjs` runs this command with the launcher and the front door in front of it
+# (#7508; docs/development.md, "A local world on the new engine"). Its creator is the test person Ada (any other
 # name is a test person who owns nothing). V2_SEED_SOULS=<n> seeds n test Souls on its open ground (a viewer bench's
 # bodies; default 0). V2_CREATOR=<name> makes another test person the creator in Ada's place, read only when the folder
 # holds no world yet (the old page's dev sign-in gives lower-case names: old-page.mjs --create --maker). Otherwise no
