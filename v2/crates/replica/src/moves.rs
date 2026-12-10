@@ -102,7 +102,7 @@ pub struct Move {
     /// keeps its hash.
     pub ground: bool,
     /// Made with what the hand holds (#7243: a toast raises what is held): a one-hand move takes a hand that holds a thing
-    /// when one does (`sim::moves`), never an empty one in its place. Written `{12: 1}`, and only when set, so a move
+    /// when one does and its empty hands are known (`sim::moves`), never an empty one in its place. Written `{12: 1}`, and only when set, so a move
     /// without it keeps its hash.
     pub uses_held: bool,
 }

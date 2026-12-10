@@ -974,8 +974,9 @@ for `aim`) and `phases` in whole microseconds:
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
 `locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
 slot holds standing is refused it `move-needs-ground`. `uses_held: true` (#7243) marks a move made with what the hand
-holds (a toast raises the cup): a one-hand move is given a hand that holds a thing when one does, never an empty one in
-its place, and with none, the first free; the record names that hand, so the page draws the move on it and the thing
+holds (a toast raises the cup): where the step is given the body's empty hands (a form's or an activity's move), a
+one-hand move takes a hand that holds a thing when one does, never an empty one in its place; with none, or where no
+empty hands are given (a form that needs a thing in the hand), the first free, as before; the record names that hand, so the page draws the move on it and the thing
 held moves with it. Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
 point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
