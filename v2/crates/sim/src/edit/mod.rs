@@ -39,7 +39,7 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
-use replica::pose::Frame;
+use replica::pose::{Frame, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
@@ -692,10 +692,25 @@ fn effects(
                 frames.insert(names[name], (p, spot.slot));
                 let mut made = fields.clone();
                 timed.fill(kind.as_str(), &mut made, at, &held);
+                let mut pose = spot.pose(p);
+                // #7503: a thing put in another thing with neither a slot nor a support named, standing inside one of
+                // that thing's boxes (a toast at a table's origin), rests on its top, as a set-down on it would. A
+                // parent placed in the same edit is left as written: its boxes are not in the tree yet, and a new
+                // building's own parts (floors, doors) are placed in it this way.
+                if spot.slot.is_none()
+                    && spot.support == Support::None
+                    && let Some(y) = crate::setdown::rest_on(tree, p, pose.position)
+                {
+                    pose.position.y = y;
+                    pose.support = Support::Surface {
+                        surface: p,
+                        height: 0,
+                    };
+                }
                 let change = Change::Create {
                     node: names[name],
                     kind: kind.clone(),
-                    pose: spot.pose(p),
+                    pose,
                     audience: *audience,
                     fields: made,
                 };
@@ -1145,6 +1160,211 @@ mod doorway_lowering_tests {
         assert_eq!(saw, (true, true, true, true));
         println!(
             "G1f lowered Part canonical reader PASS; qualified eden:door row, exact link endpoints, leaf backlink and owned geometry present"
+        );
+    }
+}
+
+#[cfg(test)]
+mod on_top_tests {
+    use super::*;
+    use crate::ground::scene::F_SOLIDS;
+    use replica::edit::{Edit, Spot};
+    use replica::effects::{Actor, Envelope};
+    use replica::pose::{Pose, Quat, Vec3};
+
+    /// A cabinet that is not a table, put on the test world's ground (of the kind of its ring, which the ground
+    /// admits), its boxes in mm: a base 0 to 450 high with a shelf board 1200 to 1250 over it; 2 m east a block turned a
+    /// quarter, 600 by 200 before its turn, 0 to 700; 2 m west two boxes stacked, 0 to 500 and 500 to 900.
+    fn cabinet() -> (Tree, Id) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let ring = im.nodes["ring"];
+        let ring = im.tree.node(im.tree.handle(ring).unwrap()).unwrap();
+        let (kind, ground) = (ring.kind().clone(), ring.parent().unwrap());
+        let row = |r: [i64; 7]| {
+            Value::Array(
+                r.iter()
+                    .map(|n| match u64::try_from(*n) {
+                        Ok(u) => Value::Uint(u),
+                        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+                    })
+                    .collect(),
+            )
+        };
+        let solids = Value::Array(vec![
+            row([0, 0, 400, 200, 0, 0, 450]),
+            row([0, 0, 400, 200, 0, 1200, 1250]),
+            row([2000, 0, 300, 100, 90_000, 0, 700]),
+            row([-2000, 0, 300, 300, 0, 0, 500]),
+            row([-2000, 0, 300, 300, 0, 500, 900]),
+        ]);
+        let node = Id::new(Scope([0xca; 16]), 1).unwrap();
+        let create = Change::Create {
+            node,
+            kind,
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::new(-30_000_000, 0, -30_000_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_SOLIDS, solids)]),
+        };
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: im.tree.to_state().next,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: create,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(vec![effect.to_value()])),
+        ])))
+        .unwrap();
+        let mut r = Replica::restored(header, im.tree, 0);
+        r.apply(&Part::read(&bytes).unwrap()).expect("the cabinet");
+        (r.tree().frozen(), node)
+    }
+
+    /// The pose a place in `parent` at `position` (mm) lowers to, as its point (mm) and support.
+    fn lowered(
+        tree: &Tree,
+        parent: Ref,
+        position: [i64; 3],
+        slot: Option<u64>,
+        support: Support,
+    ) -> ([i64; 3], Support) {
+        let mm = |v: i64| v * 1000;
+        let checked = Checked {
+            edit: Edit {
+                claim: None,
+                intent: Id::new(Scope([0xec; 16]), 1).unwrap(),
+                actor: Actor::Creator(Id::new(Scope([0xed; 16]), 1).unwrap()),
+                planned: 0,
+                ops: vec![Op::Place {
+                    name: 1,
+                    // Any kind: the lowering reads only the parent's boxes.
+                    kind: tree.node(tree.root()).unwrap().kind().clone(),
+                    parent,
+                    at: Spot {
+                        slot,
+                        position: Vec3::new(mm(position[0]), mm(position[1]), mm(position[2])),
+                        orientation: Quat::IDENTITY,
+                        support,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+            },
+            reads: Vec::new(),
+            parents: Vec::new(),
+            geometry: BTreeMap::new(),
+        };
+        let made = Id::new(Scope([0xee; 16]), 1).unwrap();
+        let mut names = BTreeMap::from([(1, made)]);
+        if let Ref::New(n) = parent {
+            names.insert(n, Id::new(Scope([0xef; 16]), 1).unwrap());
+        }
+        effects(tree, 0, &checked, &names, 0, &Defaults::default())
+            .iter()
+            .find_map(|e| match &e.body {
+                Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                    Change::Create { pose, .. } => Some((
+                        [
+                            pose.position.x / 1000,
+                            pose.position.y / 1000,
+                            pose.position.z / 1000,
+                        ],
+                        pose.support,
+                    )),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the create")
+    }
+
+    /// #7503: a creator's place in another thing, naming neither a slot nor a support, standing inside one of that
+    /// thing's boxes, rests on its top, supported by it: out of the cabinet's base (not up to the shelf board over it),
+    /// out of the turned block where its turned footprint holds the point, and out of two stacked boxes onto the upper.
+    /// Beside every box, between the base and the board, above all, with a slot or a support named, or in a parent the
+    /// same edit places, the place is as written.
+    #[test]
+    fn a_thing_placed_in_a_thing_with_no_slot_rests_on_its_top() {
+        let (tree, cabinet) = cabinet();
+        let on = Support::Surface {
+            surface: cabinet,
+            height: 0,
+        };
+        let none = Support::None;
+        let at = |p: [i64; 3]| lowered(&tree, Ref::Node(cabinet), p, None, none);
+        assert_eq!(
+            at([0, 0, 0]),
+            ([0, 450, 0], on),
+            "out of the base, not up to the board"
+        );
+        assert_eq!(
+            at([100, 200, -100]),
+            ([100, 450, -100], on),
+            "from inside the base"
+        );
+        assert_eq!(
+            at([0, 600, 0]),
+            ([0, 600, 0], none),
+            "between the base and the board"
+        );
+        assert_eq!(at([0, 1300, 0]), ([0, 1300, 0], none), "above all");
+        assert_eq!(
+            at([2000, 0, 250]),
+            ([2000, 700, 250], on),
+            "in the turned block"
+        );
+        assert_eq!(
+            at([2250, 0, 0]),
+            ([2250, 0, 0], none),
+            "beside the turned block"
+        );
+        assert_eq!(
+            at([-2000, 0, 0]),
+            ([-2000, 900, 0], on),
+            "out of both stacked boxes"
+        );
+        assert_eq!(at([5000, 0, 0]), ([5000, 0, 0], none), "beside every box");
+        assert_eq!(
+            lowered(&tree, Ref::Node(cabinet), [0, 0, 0], Some(1), none).0,
+            [0, 0, 0],
+            "a slot named"
+        );
+        let named = Support::Surface {
+            surface: cabinet,
+            height: 0,
+        };
+        assert_eq!(
+            lowered(&tree, Ref::Node(cabinet), [0, 0, 0], None, named),
+            ([0, 0, 0], named),
+            "a support named"
+        );
+        assert_eq!(
+            lowered(&tree, Ref::New(2), [0, 0, 0], None, none),
+            ([0, 0, 0], none),
+            "a parent the same edit places"
         );
     }
 }

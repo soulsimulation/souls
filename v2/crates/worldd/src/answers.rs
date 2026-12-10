@@ -1472,7 +1472,8 @@ struct Tick {
     ran: Option<(Sender<Ran>, Ran)>,
     /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
     size: u64,
-    /// #6893: the world time its tick ends at (its records are all earlier); none for a lockstep run's report.
+    /// #6893: what its tick has handed ([`handed_after`]: no later tick writes a record before it); none for a
+    /// lockstep run's report.
     to: Option<Micros>,
 }
 
@@ -7751,7 +7752,7 @@ impl Clock {
                 words: self.text.marks().0,
                 ran: None,
                 size,
-                to: Some(now + self.tick_us),
+                to: Some(handed_after(now)),
             });
         }
         self.records += written;
@@ -8322,16 +8323,25 @@ fn answer_loop<S: Storage + 'static>(
     }
 }
 
+/// #6893: how far the world has handed its records once the tick at `now` is: every record stamped before `now`. Not
+/// the tick's end: a timer fires in the first tick at or after its due time and its entries keep that time (#3991,
+/// #5730), so the next tick still writes entries stamped in (`now`, `now` + tick]; the sky's and loose things' are
+/// stamped at or after `now` too. Said as the tick's end, a stream cut on it (PublicWriter::reached) found such a
+/// record late for a half second it had already written.
+pub(crate) const fn handed_after(now: Micros) -> Micros {
+    now
+}
+
 /// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
 const PROGRESS_EVERY: Duration = Duration::from_millis(10);
 
-/// The clock's newest tick's end, and [`Config::synced_to`].
+/// How far the clock's newest tick has handed ([`handed_after`]), and [`Config::synced_to`].
 type SyncedProgress = (
     Arc<std::sync::atomic::AtomicI64>,
     Arc<std::sync::atomic::AtomicI64>,
 );
 
-/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// #6893: after a batch (`to`, what its newest tick has handed, its records sent) or a wait with no tick: raises `synced_to` to
 /// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
 /// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
 fn pass_progress(
@@ -9569,7 +9579,7 @@ pub fn start<S: Storage + 'static>(
                         if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
                             c.tick(n, s);
                             thread_ticked
-                                .fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                                .fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                         }) {
                             eprintln!("worldd: {}", e.name());
                             stop = true;
@@ -9602,7 +9612,7 @@ pub fn start<S: Storage + 'static>(
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
                 if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
                     c.tick(n, s);
-                    thread_ticked.fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                    thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                 }) {
                     eprintln!("worldd: {}", e.name());
                     break;
