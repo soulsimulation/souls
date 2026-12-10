@@ -86,6 +86,26 @@ test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s 
   assert.equal(k.next(layer, 4), null, 'nothing more once the layer dropped them');
 });
 
+test('#7496: a creator\'s thing in a raised slot of the world\'s own thing is drawn at the slot point the world publishes, height and turn included', () => {
+  const k = new CreatorKinds();
+  const bench = { id: 'e_bench1', def: 'core/bench@1', in: { parent: 'world' }, p: [1, 0, 1] };
+  const layer = { seq: 3, model: { entities: new Map<string, { id: string }>([['e_bench1', bench]]), defs: new Map<string, unknown>() } };
+  // a washing line of the world's own, turned a quarter, its slot 1.5 m up and 0.2 m along it (field 13, mm); a
+  // creator hangs a thing on it (a kind the world has, so the page has its def)
+  const turn = [Math.round(Math.cos(Math.PI / 4) * Q), 0, Math.round(Math.sin(Math.PI / 4) * Q), 0] as [number, number, number, number];
+  const line = node('ll.1', 'eden:laundry_line@1220aa', [33_500_000, 0, 20_600_000], { origin: 'e_line1', rot: turn, slots: [[1, 200, 1500, 0, 0, 2]] });
+  k.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), line,
+    node('hh.9', 'eden:bench', [0, 0, 0], { parent: 'll.1', slot: 1 })], []);
+  const [hung] = k.next(layer, 1)!.diff.upserts as { p: number[] }[];
+  // the line's +x is the world's -z once it is turned a quarter
+  assert.ok([33.5, 1.5, 20.4].every((v, i) => Math.abs(hung.p[i] - v) < 1e-6), `at the slot point, 1.5 m up: ${hung.p}`);
+  // a world that publishes no point for the slot: the page does not guess one (no offset per kind); the world's fix
+  const bare = new CreatorKinds();
+  bare.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), { ...line, slots: undefined },
+    node('hh.9', 'eden:bench', [0, 0, 0], { parent: 'll.1', slot: 1 })], []);
+  assert.deepEqual((bare.next(layer, 1)!.diff.upserts as { p: number[] }[])[0].p, [33.5, 0, 20.6]);
+});
+
 test('W2: a creator\'s thing of a kind nothing in the world shows is drawn by its library def, sent with the diff', () => {
   const k = new CreatorKinds();
   const layer = { seq: 5, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
