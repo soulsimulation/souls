@@ -13,7 +13,6 @@ import { castPolicy, castToScenario, loadCast } from './cast.mjs';
 import { plan as makePlan } from './planner.mjs';
 import { createSwarm } from './orchestrator.mjs';
 import { parseScript, stdinConsole } from './console.mjs';
-import { worldTruth } from './truth.mjs';
 import { verifyRun } from './verify.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { readFinalCards, writeFinalCards } from '../../runs/final-cards.mjs';
@@ -73,13 +72,17 @@ export async function cmdDirect(a, hooks = null, { log = (...x) => console.error
   const pick = async (k, p) => (mods[k] !== undefined ? mods[k] : import(p));
   const provision = await pick('provision', '../../arena/provision.mjs');
   const seatMod = await pick('seat', '../../arena/seat.mjs');
-  const owner = await pick('owner', '../../arena/owner.mjs');
+  // the owner's messages: the engine module's own (the new engine's mailbox; the old card API went with #7806)
+  const owner = mods.owner;
+  if (!owner) throw new Error('swarm: the engine module gives no owner');
   // the evidence packs' samples come from the engine's own truth (the new engine's swarmTruth; none when it gives none)
   const truthMod = mods.truth ?? null;
   const evidence = await pick('evidence', '../../observer/evidence.mjs');
   // The observer browser is optional, as in playtest.mjs loadModules: an import failure (#633) plays without cameras.
   const browserMod = await pick('browser', '../../observer/browser.mjs').catch((e) => { log(`observer browser unavailable: ${String(e.message).split('\n')[0]}`); return null; });
-  const swarmTruth = mods.swarmTruth ?? worldTruth;
+  // the seats' place and speech: the engine's own truth (#7806: no fallback to the old public Soul page)
+  const swarmTruth = mods.swarmTruth;
+  if (typeof swarmTruth !== 'function') throw new Error('swarm: the engine module gives no swarmTruth');
 
   let world = null, browser = null, sw = null, consoleIn = null; const seats = {}; const cameras = {};
   let code = 0;

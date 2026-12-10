@@ -207,7 +207,7 @@ export async function cmdRun(a, hooks = null) {
       if (scenario.record !== false) {
         try {
           const { finishRunRecord } = await import('./record/record.mjs');
-          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, folder: s.folder, dir: s.dir, soulId: infoOf(s).soulId })), log });
+          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, folder: s.folder, dir: s.dir, soulId: infoOf(s).soulId, commands: s.commands?.() ?? null })), log });
           closed.record = { ok: true, seats: rr.index.seats.map((x) => ({ id: x.id, bundle: !!x.bundle, records: x.records })), episodes: rr.index.episodes.length };
           process.stdout.write(rr.md);
         } catch (e) { closed.record = { ok: false, error: String(e.message).slice(0, 300) }; log('run record failed', e.message); }
