@@ -620,3 +620,48 @@ fn a4_6940_a_holder_is_stepped_aside_for_the_one_it_holds() {
         "the walk ended: {ended:?}"
     );
 }
+
+/// #7756: a holder whose claim does not run (a crew restored after a restart without its claims still holds its part)
+/// is never stepped aside for a form's stalled walk (`Ladder::make_way_for`): the world's contacts say it holds
+/// ([`sim::host::Runner::holders`]). The ringed walker is stalled behind the still body in the gap ([`stalled`]), which
+/// holds no claim. Held by the contacts, the make-way steps nobody aside and it never moves, and the walk ends; not
+/// held, it is stepped aside as any still body.
+#[test]
+fn a_holder_with_no_running_claim_is_not_stepped_aside_for_a_form_walk() {
+    for holding in [true, false] {
+        let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+        let (mut b, mut ended, mut entries) = stalled(far, None);
+        assert!(
+            b.runner
+                .controller
+                .claims(still())
+                .is_some_and(|k| k.running().is_empty()),
+            "no claim of the still body's runs"
+        );
+        if holding {
+            b.runner.holders(BTreeSet::from([still()]));
+        }
+        let made = b.make_way(w1()).len();
+        let mut moved = 0;
+        for _ in 0..1_200 {
+            tick(&mut b, &mut ended, &mut entries);
+            moved = moved.max(gap_of(place(&b, still()), gap()));
+            if ended.iter().any(|(i, _)| *i == id(6188)) {
+                break;
+            }
+        }
+        println!(
+            "#7756 (held by its contacts: {holding}): stepped {made} aside, moved {moved} um, {ended:?}"
+        );
+        if holding {
+            assert_eq!(made, 0, "the make-way steps nobody aside");
+            assert_eq!(moved, 0, "the holder never moves");
+            assert!(
+                ended.iter().any(|(i, _)| *i == id(6188)),
+                "the walk ended: {ended:?}"
+            );
+        } else {
+            assert_eq!(made, 1, "a still body holding nothing is stepped aside");
+        }
+    }
+}

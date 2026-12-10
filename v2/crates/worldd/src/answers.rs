@@ -6124,12 +6124,17 @@ impl Clock {
                 beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
             );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
-            for (activity, members) in e.activity_groups() {
+            let groups = e.activity_groups();
+            b.runner
+                .holders(actual_holders(self.replica.tree(), &groups));
+            for (activity, members) in groups {
                 for body in members {
                     memberships.entry(body).or_default().insert(activity);
                 }
             }
             b.runner.activity_memberships(memberships);
+        } else {
+            b.runner.holders(BTreeSet::new());
         }
         let mut ended = b.step(now);
         self.follow_walks.ended(&ended);
@@ -10962,6 +10967,26 @@ fn io(e: std::io::Error) -> Refusal {
     }
 }
 
+/// The bodies holding something now (#7756): the current members of each activity (`groups`) its contacts name, while
+/// they are not released. Membership alone holds nothing; a released contact stays in the tree for the page, and a
+/// contact can outlive its member: neither keeps a body from being stepped aside.
+fn actual_holders(tree: &replica::tree::Tree, groups: &[(Id, Vec<Id>)]) -> BTreeSet<Id> {
+    let mut holders = BTreeSet::new();
+    for (activity, members) in groups {
+        if let Some(holds) = engine::holds_on(tree, *activity)
+            && holds.phase != sim::activity::carry::grips::RELEASED
+        {
+            holders.extend(
+                holds
+                    .holds
+                    .iter()
+                    .filter_map(|h| members.contains(&h.body).then_some(h.body)),
+            );
+        }
+    }
+    holders
+}
+
 #[cfg(test)]
 mod read_back_tests {
     use super::*;
@@ -13710,6 +13735,73 @@ pub const MADE_WAY: &str = "souls:made-way";
 #[cfg(test)]
 mod made_way_tests {
     use super::*;
+
+    #[test]
+    fn actual_holders_exclude_released_and_stale_contacts_and_plain_members() {
+        use sim::activity::carry::grips::{self, Hold, Holds};
+        let mut imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let activity = imported.nodes["world"];
+        let id = |n| Id::new(Scope([0x4c; 16]), n).unwrap();
+        let (holder, departed, member) = (id(1), id(2), id(3));
+        let groups = vec![(activity, vec![holder, member])];
+        assert!(
+            actual_holders(&imported.tree, &groups).is_empty(),
+            "membership is not holding"
+        );
+        let header = import_eden::header(activity, &imported.rules).unwrap();
+        let mut contacts = Holds {
+            load: imported.nodes["building"],
+            phase: grips::HELD.into(),
+            since: 0,
+            until: None,
+            holds: [holder, departed]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "test".into(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO; 2],
+                })
+                .collect(),
+        };
+        for phase in [grips::HELD, grips::RELEASED, grips::CARRY] {
+            contacts.phase = phase.into();
+            let mut envelope = Clock::own(activity, 0);
+            envelope.sequence = imported.tree.next();
+            let effect = Effect {
+                envelope,
+                body: Body::Changes(recs_of(vec![Change::Set {
+                    node: activity,
+                    by: None,
+                    field: grips::F_GRIPS,
+                    to: Value::Map(contacts.fields(activity).unwrap()),
+                }])),
+                events: None,
+                rest: Rest::new(),
+            };
+            imported
+                .tree
+                .apply(&header, &part_of(&header, &[effect]).unwrap())
+                .unwrap();
+            let got = actual_holders(&imported.tree, &groups);
+            if phase == grips::RELEASED {
+                assert!(
+                    got.is_empty(),
+                    "release retains contact data but removes protection"
+                );
+            } else {
+                assert_eq!(
+                    got,
+                    [holder].into(),
+                    "stale departed contact and plain member are not holders"
+                );
+            }
+            assert!(
+                actual_holders(&imported.tree, &[]).is_empty(),
+                "ended activity's contacts are stale"
+            );
+        }
+    }
 
     /// 0.132 A2-3: the entry for a body the world stepped aside names the world as its actor and cause, is on the
     /// body moved, and its event names the body, the walker it made way for, and where it stood and goes.

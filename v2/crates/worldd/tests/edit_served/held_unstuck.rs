@@ -200,15 +200,13 @@ fn native_unstuck_keeps_a_seated_frames_sole_holder_in_contact() {
         });
     }
     println!("HELD_UNSTUCK completed_holder_steps={}", completed.len());
-    for h in completed {
-        assert!(
-            reach_um(&h) <= sim::activity::carry::GRIP_REACH,
-            "Unstuck moved a canonical sole holder beyond its unchanged actual contacts: {} um > {} um; {h:?}",
-            reach_um(&h),
-            sim::activity::carry::GRIP_REACH
-        );
-    }
-    assert!(pending.is_empty(), "every observed step-aside completed");
+    // #7756: not one `souls:step-aside` names a holder, done or under way (staying in reach is not enough).
+    assert!(
+        completed.is_empty() && pending.is_empty(),
+        "a holder was stepped aside: {} done, {} under way",
+        completed.len(),
+        pending.len()
+    );
     for (k, before) in initial.iter().enumerate() {
         let after = holding(
             final_copy.tree(),
@@ -301,6 +299,24 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
             "HELD_RECOVERY paused_holder={k} reach_um={}",
             reach_um(&now)
         );
+    }
+    // #7756: each walker that arrived stands at least a holder's room (`spots::HOLDER_ROOM`) from every holder.
+    for ((k, _), got) in approaches.iter().zip(&answers) {
+        if got.kind != 1 {
+            continue;
+        }
+        let at = on_ground(
+            paused.tree(),
+            b.w.ground,
+            &rows[&body_of(&b.w, b.w.souls[*k])],
+        );
+        for h in &initial {
+            assert!(
+                plan(at, h.feet) >= sim::spots::HOLDER_ROOM,
+                "Soul {k} arrived {} um from a holder",
+                plan(at, h.feet)
+            );
+        }
     }
     let clear = Bay::at(-3_000, 4_000); // Existing teardown::clear destination for Soul 0.
     b.walk(
@@ -642,11 +658,31 @@ fn a_two_soul_carrys_holders_are_never_stepped_aside_for_a_stranger() {
         "the holders never move"
     );
     assert_eq!(contacts(&c.w), held, "the crew's contacts are unchanged");
-    let stranger = body_of(&c.w, c.w.souls[2]);
-    println!("HELD_RAIL the stranger ends {} um from the front", {
-        let p = rows[&stranger].position;
-        (i128::from(p.x - front.x).pow(2) + i128::from(p.z - front.z).pow(2)).isqrt()
-    });
+    // The stranger arrived at another place, at least a holder's room (`spots::HOLDER_ROOM`) from each holder.
+    let stranger = rows[&body_of(&c.w, c.w.souls[2])].position;
+    for holder in [front, back] {
+        assert!(
+            plan(stranger, holder) >= sim::spots::HOLDER_ROOM,
+            "the stranger ends {} um from a holder",
+            plan(stranger, holder)
+        );
+    }
+}
+
+/// Where `pose` stands, on the ground's frame.
+fn on_ground(tree: &replica::tree::Tree, ground: Id, pose: &replica::pose::Pose) -> Vec3 {
+    let gh = tree.handle(ground).unwrap();
+    let frame =
+        sim::ground::scene::xform_to(tree, tree.handle(pose.frame.node).unwrap(), gh).unwrap();
+    frame
+        .pos
+        .plus(frame.rot.rotate(pose.position).unwrap())
+        .unwrap()
+}
+
+/// How far apart `a` and `b` are on the plan, um.
+fn plan(a: Vec3, b: Vec3) -> i64 {
+    i64::try_from((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt()).unwrap()
 }
 
 // Ground geometry deliberately reads F_SLOTS only. A carried rider's published frame uses F_RIDES instead.

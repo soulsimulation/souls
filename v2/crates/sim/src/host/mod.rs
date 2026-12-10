@@ -842,6 +842,9 @@ pub struct Runner {
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
     crews: BTreeSet<Id>,
+    /// The bodies the world's contacts say hold something now (#7756): a current member of an activity its contacts
+    /// name, never membership alone. Set by the world each tick ([`Runner::holders`]).
+    holders: BTreeSet<Id>,
     /// All current activity memberships by body, supplied by the authoritative world each tick.
     activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
     /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
@@ -1468,6 +1471,7 @@ impl Runner {
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
             crews: BTreeSet::new(),
+            holders: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
             held_pairs: BTreeSet::new(),
             places_of: BTreeMap::new(),
@@ -1875,6 +1879,17 @@ impl Runner {
     /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
     pub fn crews(&mut self, bodies: BTreeSet<Id>) {
         self.crews = bodies;
+    }
+
+    /// The bodies holding something now, as the world's contacts say (#7756): each is never stepped aside, whether or
+    /// not a claim of its runs (a crew restored after a restart without its claims still holds its part).
+    pub fn holders(&mut self, bodies: BTreeSet<Id>) {
+        self.holders = bodies;
+    }
+
+    /// Whether the world's contacts last said `body` holds something ([`Runner::holders`]).
+    pub fn holding(&self, body: Id) -> bool {
+        self.holders.contains(&body)
     }
 
     /// Replace live memberships, retaining every activity a body belongs to. The walk-map tree can predate a

@@ -1,4 +1,4 @@
 ---
-type: internal
+type: fix
 ---
-A body holding a part is shown never stepped aside on served worlds: a seated frame's sole holder while other Souls walk past and through it, and a two-Soul timber rail carry a stranger is sent into (rack cut 2f).
+A body the world's contacts say holds a part is never stepped aside, even when none of its claims runs (a crew restored after a restart without its claims); tests show it on a rack bay, a timber rail carry and a form's stalled walk (rack cut 2f).
