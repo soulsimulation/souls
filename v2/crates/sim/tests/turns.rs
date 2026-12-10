@@ -764,6 +764,67 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
     assert!(arrived(&c, walker).is_some(), "it arrives");
 }
 
+/// #7549: a crossing of a link not taken in turns is never set down on a body at rest where it lands. It waits at its
+/// end past LANDING_WAIT while the body stands there; once the body walks off it lands APART from every body and
+/// arrives. On main it was set down on the body after LANDING_WAIT.
+#[test]
+fn c7549_a_crossing_not_in_turns_is_never_set_down_on_a_body_at_its_landing() {
+    let (t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the stair")
+        .clone();
+    let (from, goal, off) = (spots(&t0, f0)[0], spots(&t0, f1)[0], spots(&t0, f1)[20]);
+    let (walker, blocker) = (id(1), id(2));
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let (mut t, _) = town();
+    t.turns = None;
+    let mut c = Runner::new(TICK);
+    let w = stand(&t, walker, f0, from);
+    walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+    let lands = (0..2_000)
+        .find_map(|_| {
+            c.tick(&mut t).expect("a tick");
+            (c.controller.carrying(walker) == Some(l.id))
+                .then(|| c.controller.lands_at(walker))
+                .flatten()
+        })
+        .expect("the walker crosses the stair");
+    c.add_body(humanoid(), stand(&t, blocker, lands.0, lands.1))
+        .expect("a body");
+    c.stay(blocker);
+    let room = sim::host::LANDING_ROOM;
+    let mut held = 0;
+    for _ in 0..200 {
+        c.tick(&mut t).expect("a tick");
+        let p = c.controller.body(walker).expect("the walker").pose.position;
+        if c.controller.carrying(walker).is_some() {
+            held += 1;
+        } else {
+            assert!(
+                flat(p, lands.1) >= room,
+                "never set down on the body: {} mm",
+                flat(p, lands.1) / 1000
+            );
+        }
+    }
+    println!("#7549: a body at rest at the landing; the carry held at its end {held} of 200 ticks");
+    c.staying.remove(&blocker);
+    let b = *c.controller.body(blocker).expect("the body");
+    walk(&mut c, &mut t, b, SPEED, f1, off).expect("a plan");
+    for _ in 0..2_000 {
+        c.tick(&mut t).expect("a tick");
+        if arrived(&c, walker).is_some() {
+            break;
+        }
+    }
+    assert!(arrived(&c, walker).is_some(), "it arrives");
+}
+
 /// #6263 review probes Q0–Q3: a carry taken in turns held at its end, a body staying where it lands, whatever then
 /// happens to its order: ended 3 s in (Q0), told to stay 3 s in (Q1), a second staying body on the point it began at
 /// (Q2), or one put there as it is carried back (Q3). Its hold has a bound: it ends on a surface, carried by nothing,
