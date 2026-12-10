@@ -4882,7 +4882,7 @@ fn i7494_a_leave_while_walking_into_the_place_stops_the_walk() {
     let root = b.tree.node(b.tree.root()).expect("the root").id();
     let entering = vec![
         Step::WalkTo {
-            point: Name::new("seat").expect("a name"),
+            point: Name::new("place").expect("a name"),
             at: stand,
             on: Some(root),
             approach: false,
