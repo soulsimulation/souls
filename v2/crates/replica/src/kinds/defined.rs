@@ -1351,6 +1351,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap();
                 if !text.starts_with("{\n  \"from\": ") {
                     continue;
@@ -1517,6 +1520,9 @@ mod tests {
                 .flatten()
             {
                 let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
                 let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 if entry.get("roles").is_some() || entry.get("howtos").is_some() {
                     activity_checked(&entry)

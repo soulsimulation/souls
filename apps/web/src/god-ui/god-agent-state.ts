@@ -2,10 +2,11 @@
  * is connected; not paired or away is 'off', and an inbox not known yet (loading, or its fetch failed) is 'unknown', so
  * neither ever looks connected. The words go into the button's accessible name. */
 export type GodAgentState = { live: 'on' | 'off' | 'unknown'; words: string };
-export function godAgentState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, inboxError = false, pending = 0, v2 = false): GodAgentState {
+export function godAgentState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, inboxError = false, pending = 0, v2: boolean | null = false): GodAgentState {
   // #7517: on a world the new engine runs (`v2`) only the inbox knows whether the agent is paired, so until it has said
-  // the button is 'unknown' too, never "agent not connected"
-  const live = (paired || v2) && !inboxKnows(inbox) ? 'unknown' : !paired ? 'off' : inbox?.connected ? 'on' : 'off';
+  // the button is 'unknown' too, never "agent not connected". #7583: so is a world whose status has not come yet
+  // (`v2` null): the page does not know which engine runs it, nor whether the agent is paired.
+  const live = (paired || v2 !== false) && !inboxKnows(inbox) ? 'unknown' : !paired ? 'off' : inbox?.connected ? 'on' : 'off';
   const words = live === 'on' ? 'agent connected' : live === 'off' ? 'agent not connected' : inboxError ? 'agent status unavailable' : 'agent status loading';
   return { live, words: pending ? `${words}, ${pending} pairing request${pending === 1 ? '' : 's'}` : words };
 }

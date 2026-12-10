@@ -307,6 +307,113 @@ async fn a_toast_defined_after_start_is_proposed_joined_and_left_and_again_after
     toast_round(&w, &mut hands, &activity, "after a restart");
 }
 
+/// #7427 review: a Soul joined to a live activity keeps its build: a look with a new height is refused
+/// `body-change-in-use` while it is a member, standing still between moves; once it leaves (always accepted), it is put on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a7427_a_member_keeps_its_height_until_it_leaves() {
+    let d = scratch("dact-height");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 1, (5, 5), Some(&entries));
+    let (id, actor) = creator(0xd8);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    let process = serve_with(&w, &socket, None);
+    process.line("listening ", 120);
+    let meta = json::parse(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
+    let scope: [u8; 16] =
+        replica::encode::from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let (url, tokens) = gateway(&socket, &[actor]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let (copy, _) = served_copy(&w);
+    let (got, _) = send(
+        &mut ws,
+        edit_batch_intent(&w, actor, 1, copy.version(), vec![define(&w, &toast())]),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the toast is defined: {got:?}");
+    let toast = served(&w, "party:raise_a_toast", None);
+    let mut h = Hand::new(&socket, &w, Id::new(Scope(scope), 1).unwrap());
+    h.walk_to(w.ground, v3(5_000_000, 0, 6_000_000));
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "the Soul steps: {got:?}");
+    let look = |h: &mut Hand, l: &str| {
+        h.send_to(
+            "life:look",
+            None,
+            BTreeMap::from([(1, Value::Bytes(l.as_bytes().to_vec()))]),
+        );
+        socket_end(&mut h.s)
+    };
+    let short = look(&mut h, r#"{"height":1.5}"#);
+    assert_eq!(
+        short.kind, 1,
+        "a free body takes a look's height: {short:?}"
+    );
+    h.send(
+        "activity:propose",
+        w.ground,
+        BTreeMap::from([(1, Value::Text(Name::new(&toast).unwrap()))]),
+    );
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "proposed: {got:?}");
+    let mut made = Vec::new();
+    wait("the proposed activity", || {
+        made = activities_of(&w, "party:raise_a_toast_activity@");
+        !made.is_empty()
+    });
+    let a = made[0];
+    h.send(
+        "activity:join",
+        a,
+        BTreeMap::from([(1, Value::Text(Name::new("party:proposer").unwrap()))]),
+    );
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "joined as the proposer: {got:?}");
+    wait("one member, not started (a guest is needed)", || {
+        members(&w, a) == (1, false)
+    });
+    // Standing at its place between moves: only its membership holds it.
+    std::thread::sleep(Duration::from_secs(4));
+    let taller = look(&mut h, r#"{"height":1.9}"#);
+    assert_eq!(
+        (taller.kind, taller.reason.as_str()),
+        (2, "body-change-in-use"),
+        "a member keeps its height: {taller:?}"
+    );
+    let same = look(&mut h, r#"{"hair":"bun","height":1.5}"#);
+    assert_eq!(same.kind, 1, "the same height is put on: {same:?}");
+    h.send("activity:leave", a, BTreeMap::new());
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "leave is accepted: {got:?}");
+    wait("it has left", || members(&w, a).0 == 0);
+    let mut tries = 0;
+    let taller = loop {
+        let got = look(&mut h, r#"{"height":1.9}"#);
+        tries += 1;
+        // Just left, it may still be stepping away (`body-change-in-use` from its move, not its membership).
+        if got.reason != "body-change-in-use" || tries > 40 {
+            break got;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(
+        taller.kind, 1,
+        "once it has left, the new height is put on: {taller:?}"
+    );
+    drop(process);
+}
+
 /// The world's `souls:activity-ended` events for activity `a`, why `why`: the bodies told.
 fn ended(w: &Seeded, a: Id, why: &str) -> BTreeSet<Id> {
     all_parts(w)

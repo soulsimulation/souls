@@ -85,6 +85,12 @@ test('#7517: after a reload, until the inbox has said, God Mode is checking: nev
   assert.deepEqual(godAgentState(agentPaired(0, null), null, false, 0, true), { live: 'unknown', words: 'agent status loading' });
   assert.equal(godAgentState(agentPaired(0, v2(false, true)), v2(false, true), false, 0, true).live, 'unknown');
   assert.equal(godAgentState(agentPaired(0, v2(false)), v2(false), false, 0, true).live, 'off');
+  // #7583: after a reload, before the world's status has come (null: which engine, whether paired, not known yet):
+  // loading, never "agent not connected"; once the inbox has said, its word
+  assert.deepEqual(godAgentState(agentPaired(undefined, null), null, false, 0, null), { live: 'unknown', words: 'agent status loading' });
+  assert.equal(godAgentState(agentPaired(undefined, v2(false, true)), v2(false, true), false, 0, null).live, 'unknown');
+  assert.equal(godAgentState(agentPaired(undefined, v2(true)), v2(true), false, 0, null).live, 'on');
+  assert.equal(godAgentState(agentPaired(undefined, v2(false)), v2(false), false, 0, null).live, 'off');
   // an old-engine world: paired, inbox not read yet, still checking; never paired, the line as before
   assert.equal(gatewayState(true, null, null), 'checking');
   assert.equal(gatewayState(false, null, null), 'not-paired');
