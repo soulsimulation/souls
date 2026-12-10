@@ -30,7 +30,7 @@ export function fileStep(path) {
   if (/^tools\/(?:client-eval|world-launcher\/soul)\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-client-cli' };
   if (/^tools\/world-launcher\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-launcher-unit' };
   if (/^tools\/test-harness\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-harness' };
-  if (path === 'tools/test-harness/walk/walk-gate.test.mjs') return { step: 'V3-walk' };
+  if (path === 'v2/tools/walk-gate/walk-gate.test.mjs') return { step: 'V3-walk' };
   if (/^tools\/test-harness\/bundle-budget\/(?:budget|bundle-gate)\.test\.mjs$/.test(path)) return { step: 'V3-bundle' };
   return null;
 }

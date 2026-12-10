@@ -19,11 +19,11 @@ test('inputs: ref, command and repeats are checked before anything runs', () => 
 });
 
 test('args: only each command\'s own allowlisted flags, with checked values, once each', () => {
-  assert.deepEqual(checkArgs('walk', ' --world fuzz,bench-hamlet '), ['--world', 'fuzz,bench-hamlet']);
+  assert.deepEqual(checkArgs('walk', ' --template mars-camp,pond-village '), ['--template', 'mars-camp,pond-village']);
   assert.deepEqual(checkArgs('eval-scripted', '--items bench-sit,music --warm-sec 40'), ['--items', 'bench-sit,music', '--warm-sec', '40']);
   assert.deepEqual(checkArgs('eval-scripted', '--battery hostile-v1 --seat scripted --items act-spam'), ['--battery', 'hostile-v1', '--seat', 'scripted', '--items', 'act-spam']);
   for (const [c, a] of [['eval-scripted', '--seat claude-sonnet'], ['eval-scripted', '--battery ../x'], ['eval-scripted', '--battery tools/playtest/eval/battery/m4-v1.json'], ['eval-scripted', '--battery'],
-    ['walk', '--write'], ['walk', '--from x'], ['walk', '--world nowhere'], ['walk', '--world fuzz,fuzz'], ['walk', '--world fuzz --world fuzz'], ['walk', '--world'],
+    ['walk', '--write'], ['walk', '--world fuzz'], ['walk', '--template nowhere'], ['walk', '--template empty,empty'], ['walk', '--template empty --template empty'], ['walk', '--template'],
     ['walk', '--items a'], ['eval-scripted', '--seat tools/playtest/eval/seats/claude-sonnet.json'], ['eval-scripted', '--max-usd 1'], ['eval-scripted', '--out /x'],
     ['eval-scripted', '--world https://example.org'], ['eval-scripted', '--items A;B'], ['eval-scripted', '--warm-sec 0'], ['eval-scripted', '--warm-sec 900'], ['eval-scripted', 'x --items a']])
     assert.throws(() => checkArgs(c, a), /input args/, `${c} ${a}`);
@@ -35,7 +35,7 @@ test('args: only each command\'s own allowlisted flags, with checked values, onc
 });
 
 test('command line: walk once per repeat; the eval runs its own repeats with a scripted seat, on the given port', () => {
-  assert.deepEqual(commandLine(parseInputs({ ...ENV, INPUT_ARGS: '--world fuzz' }), { out: 'o', port: 1 }), ['tools/test-harness/walk/walk.mjs', '--world', 'fuzz']);
+  assert.deepEqual(commandLine(parseInputs({ ...ENV, INPUT_ARGS: '--template mars-camp' }), { out: 'o', port: 1 }), ['v2/tools/walk-gate/walk.mjs', '--template', 'mars-camp']);
   const e = commandLine(parseInputs({ ...ENV, INPUT_COMMAND: 'eval-scripted', INPUT_REPEATS: '2' }), { out: 'o', port: 4321 });
   assert.deepEqual(e, ['tools/playtest/eval/soul-eval.mjs', 'run', '--repeats', '2', '--out', join('o', 'eval'), '--port', '4321']);
   assert.ok(!e.includes('--seat') && !e.includes('--max-usd'));

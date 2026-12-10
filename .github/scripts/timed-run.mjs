@@ -62,13 +62,14 @@ export const LOAD_GATE = 0.25;      // mean busy fraction of the runner's own co
 export const WIDE_MAX_GATE = 0.5;
 export const SETTLE_WAIT_S = 300;
 export const SAMPLE_S = 5;
-const WALK_WORLDS = ['eden-2026', 'bench-eden', 'eden-2026-genesis', 'bench-hamlet', 'fuzz'];
+// #7805: the walk gate on the new engine walks each committed template (v2/tools/walk-gate/walk.mjs `templates`).
+const WALK_TEMPLATES = ['conference-rehearsal', 'eden-2026', 'eden-district', 'empty', 'hello-hamlet', 'littlemartians-garden', 'littlemartians-two', 'mars-camp', 'mars-two', 'party-rehearsal', 'pond-village', 'shared-camp-meal', 'unified-mars-live-proof-20261027'];
 const list = (re, max) => (v) => { const xs = v.split(','); return xs.length <= max && xs.every((x) => re.test(x)) && new Set(xs).size === xs.length; };
 const int = (lo, hi) => (v) => /^[1-9]\d{0,3}$/.test(v) && Number(v) >= lo && Number(v) <= hi;
 const FLAG = true;   // a bare flag, no value
 /** Per command: each flag allowed in `args`, and the check its value must pass (FLAG: a bare flag). Nothing else is accepted. */
 export const ARG_ALLOW = {
-  walk: { '--world': (v) => v.split(',').every((w) => WALK_WORLDS.includes(w)) && new Set(v.split(',')).size === v.split(',').length },
+  walk: { '--template': (v) => v.split(',').every((w) => WALK_TEMPLATES.includes(w)) && new Set(v.split(',')).size === v.split(',').length },
   // --battery: a bare battery name (battery/<name>.json in the ref); --seat: the scripted owner only, never a live mind
   'eval-scripted': { '--battery': (v) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(v), '--seat': (v) => v === 'scripted', '--items': (v) => /^[a-z0-9][a-z0-9-]{0,60}(,[a-z0-9][a-z0-9-]{0,60}){0,20}$/.test(v), '--warm-sec': (v) => /^[1-9]\d{0,2}$/.test(v) && Number(v) <= 600 },
   'eval-load': { '--souls': list(/^(500|[1-4]\d\d|[1-9]\d?)$/, 6), '--raw-from': int(1, 500), '--shape': (v) => ['uniform', 'everyday', 'event'].includes(v), '--duration-sec': int(10, 3600), '--card-sec': int(5, 600), '--act-sec': int(1, 600), '--fault-every-sec': int(10, 600), '--hang-kill-sec': int(1, 600), '--profile': FLAG, '--menu-stats': FLAG, '--scan-census': FLAG },
@@ -191,7 +192,7 @@ export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, 'eval-load': 1, viewers:
 export function commandLine(inp, { out, port }) {
   const r = ['--repeats', String(inp.repeats)], p = String(port);
   switch (inp.command) {
-    case 'walk': return ['tools/test-harness/walk/walk.mjs', ...inp.args];
+    case 'walk': return ['v2/tools/walk-gate/walk.mjs', ...inp.args];
     case 'eval-scripted': return ['tools/playtest/eval/soul-eval.mjs', 'run', ...r, '--out', join(out, 'eval'), '--port', p, ...inp.args];
     case 'eval-load': return ['tools/playtest/eval/soul-eval.mjs', 'load', ...r, '--out', join(out, 'eval-load'), '--port', p, '--keep-data', ...inp.args];
     case 'viewers': return ['tools/bench/capacity/viewers/viewers.mjs', ...r, '--out', join(out, 'viewers'), '--port', p, ...inp.args];   // #2308

@@ -225,7 +225,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
   const cases = {
     'pnpm-lock.yaml': 'lockfile',
     'packages/conformance/conformance/0042.json': 'conformance pins',
-    'tools/test-harness/walk/baseline/eden.json': 'walk or bundle baseline',
+    'v2/tools/walk-gate/baseline/eden-2026.json': 'walk or bundle baseline',
     'tools/test-harness/bundle-budget/baseline.json': 'walk or bundle baseline',
     '.github/workflows/merge-train.yml': 'workflows',
   };
@@ -233,7 +233,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
     assert.deepEqual(landingMode({ ...GREEN, tier: 'T1', files: [f] }), { mode: 'strict', why }, f);
     assert.equal(train({ files: [f] }).run().mode_why, why, f);
   }
-  for (const f of ['packages/lockfile.ts', 'tools/test-harness/walk/walk.mjs', 'tools/test-harness/bundle-budget/budget.mjs', '.github/scripts/merge-train.mjs']) {
+  for (const f of ['packages/lockfile.ts', 'v2/tools/walk-gate/walk.mjs', 'tools/test-harness/bundle-budget/budget.mjs', '.github/scripts/merge-train.mjs']) {
     assert.equal(landingMode({ ...GREEN, tier: 'T1', files: [f] }).mode, 'nonstrict', f);
   }
 });

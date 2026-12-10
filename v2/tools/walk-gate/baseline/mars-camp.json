@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "name": "mars-camp",
+  "totals": {"things": 111, "roots": 60, "seats": 18, "unreachable": 0, "oneWay": 0, "noRoom": 0, "goalless": 1, "float": 0, "unusable": 0},
+  "places": {
+    "living-room": {"goalless": 1}
+  },
+  "unreachable": [],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [
+    ["living-room-door-1 e_bd4ff6e9", "living-room"]
+  ],
+  "float": [],
+  "unusable": []
+}
