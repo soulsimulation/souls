@@ -822,6 +822,33 @@ impl Controller {
         self.get(body).map(|s| s.build)
     }
 
+    /// Whether `body` may take `build` where only its height differs from the admitted one (#7427, a look's height):
+    /// its class and hover, so its surfaces and its place, stay, and nothing moves. Refused `body-unknown` for a body
+    /// not here and `body-change-class` for any other change, which goes through [`Controller::commit_build`].
+    pub fn check_height(&self, body: Id, build: Build) -> R<()> {
+        let Some(s) = self.get(body) else {
+            return refuse("body-unknown", "no such body");
+        };
+        if (s.build.size, s.build.hover_mm) != (build.size, build.hover_mm) {
+            return refuse(
+                "body-change-class",
+                "a height change keeps the class and hover",
+            );
+        }
+        Ok(())
+    }
+
+    /// Admits `build` checked by [`Controller::check_height`].
+    pub fn admit_height(&mut self, body: Id, build: Build) -> R<()> {
+        self.check_height(body, build)?;
+        let s = match self.bodies.get_mut(&body) {
+            Some(s) => s,
+            None => self.rested.get_mut(&body).expect("checked body"),
+        };
+        s.build = build;
+        Ok(())
+    }
+
     /// A bounded snapshot for an off-clock supported-size check.
     pub fn build_basis(&self, body: Id) -> Option<BuildBasis> {
         let s = self.get(body)?;
@@ -2613,6 +2640,47 @@ mod class_tests {
         );
         assert!(!called.get());
         assert_eq!(c.build_basis(id).unwrap(), slot);
+    }
+
+    /// #7427: a height change keeps the body where it is; a class or hover change is refused by name.
+    #[test]
+    fn a_height_is_admitted_alone_and_a_class_change_is_refused() {
+        let (id, family, surface) = fixture();
+        let frame = Frame {
+            node: id,
+            slot: None,
+        };
+        let moved = surface
+            .place(id, frame, Vec3::ZERO, Quat::IDENTITY)
+            .unwrap();
+        let mut c = Controller::new();
+        c.add(family, moved).unwrap();
+        let short = Build {
+            height_mm: 1_500,
+            ..Build::STANDARD
+        };
+        c.admit_height(id, short).unwrap();
+        assert_eq!(c.build(id), Some(short));
+        assert_eq!(c.body(id).map(|b| b.pose), Some(moved.pose));
+        for other in [
+            Build {
+                size: Size::Small,
+                ..short
+            },
+            Build {
+                hover_mm: 10,
+                ..short
+            },
+        ] {
+            let e = c.admit_height(id, other).unwrap_err();
+            assert_eq!(e.name, "body-change-class");
+        }
+        assert_eq!(c.build(id), Some(short));
+        let nobody = Id::new(id.scope(), 99).unwrap();
+        assert_eq!(
+            c.admit_height(nobody, short).unwrap_err().name,
+            "body-unknown"
+        );
     }
 
     #[test]

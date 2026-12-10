@@ -863,6 +863,21 @@ impl Slots {
         standing_reach(self.builds.get(&body).copied().unwrap_or(STANDARD_BUILD))
     }
 
+    /// The reach `bodies` share, µm: the least of theirs ([`Slots::reach_of`]), as a carry, take or raise holds a part
+    /// only where every one of its carriers reaches. No bodies share the standard body's.
+    pub fn shared_reach(&self, bodies: &[Id]) -> i64 {
+        bodies
+            .iter()
+            .map(|&b| self.reach_of(b))
+            .min()
+            .unwrap_or(STANDARD_REACH)
+    }
+
+    /// Forgets a retired `body`'s admitted build.
+    pub fn forget_build(&mut self, body: Id) {
+        self.builds.remove(&body);
+    }
+
     /// Thing `thing` moves on `course` (#3603, N12's boarding rule), its home at `home`: its seats are boarded only
     /// while it stands at its home with [`crate::links::boarding::CROSSING`] of the stop left, and left only while it
     /// stands there; else `boarding-frame-away`, and nobody moves. Called again when its course changes (a steer). A

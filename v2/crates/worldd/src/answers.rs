@@ -4022,6 +4022,11 @@ impl Clock {
                 skills::wear::Look::Worn => return Err("look.worn"),
                 skills::wear::Look::Write => {}
             }
+            // The world reads the look's height (#7427): the body's standing reach follows it from this write on.
+            let build = skills::wear::look_build(params);
+            if let Some(b) = &self.bodies {
+                b.check_height(body, build).map_err(|r| r.name)?;
+            }
             let id = Id::new(self.lineage, self.next_intent).ok_or("intent.ids-exhausted")?;
             let env = words::envelope(self.replica.version(), now, id, actor, body);
             let effect = Effect {
@@ -4037,6 +4042,10 @@ impl Clock {
                 rest: Rest::new(),
             };
             self.write_all(vec![effect]).map_err(|r| r.name)?;
+            if let Some(b) = &mut self.bodies {
+                // Checked above, on this same thread, before the write.
+                let _ = b.admit_height(body, build);
+            }
             Ok(id)
         })();
         let a = match written {
@@ -4085,9 +4094,7 @@ impl Clock {
             let body = self.body_of(intent)?;
             let record = wear_record(&self.replica, body)?;
             let w = self.wear.as_ref().ok_or("wear.off")?;
-            let old = w
-                .catalogue
-                .build_of(record.fields.get(&skills::wear::BODY))?;
+            let old = skills::wear::built(Some(&w.catalogue), &record.fields)?;
             let b = self.bodies.as_ref().ok_or("intent.no-body")?;
             let basis = b.wear_basis(body).map_err(|r| r.name)?;
             if basis.build != old {
@@ -8671,14 +8678,11 @@ pub fn start<S: Storage + 'static>(
             let node = world
                 .tree()
                 .node(world.tree().handle(body).expect("existing body"));
-            let worn = node
-                .as_ref()
-                .and_then(|n| n.fields().get(&skills::wear::BODY));
-            let build = match &cfg.wear {
-                Some(w) => w.catalogue.build_of(worn),
-                None if worn.is_none() => Ok(skills::wear::DEFAULT),
-                None => Err("body-unknown"),
-            }
+            // The preset its hash names, else its look's height (#7427), else the default body.
+            let build = skills::wear::built(
+                cfg.wear.as_ref().map(|w| &w.catalogue),
+                node.as_ref().map_or(&BTreeMap::new(), |n| n.fields()),
+            )
             .map_err(|name| Refusal {
                 name,
                 detail: "recorded body catalogue".into(),
@@ -8686,10 +8690,12 @@ pub fn start<S: Storage + 'static>(
             Ok((body, build))
         })
         .collect::<R<BTreeMap<_, _>>>()?;
+    // A world whose bodies are not class-aware takes recorded heights (a look's, #7427), never another class or hover.
+    let default = skills::wear::DEFAULT;
     if make_built.is_none()
         && recorded_builds
             .values()
-            .any(|build| *build != skills::wear::DEFAULT)
+            .any(|build| (build.size, build.hover_mm) != (default.size, default.hover_mm))
     {
         return Err(Refusal {
             name: "body-class-unprepared",
@@ -8791,6 +8797,13 @@ pub fn start<S: Storage + 'static>(
                             detail: "unknown recorded birth body".into(),
                         })
                 })
+                // A Soul born in a look on the default body is born at its look's height (#7427).
+                .chain(
+                    w.looks
+                        .iter()
+                        .filter(|(soul, _)| !w.born.contains_key(soul))
+                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
+                )
                 .collect::<R<BTreeMap<_, _>>>()
         })
         .transpose()?
@@ -9120,7 +9133,19 @@ pub fn start<S: Storage + 'static>(
             }
             let made = match (make_built, make) {
                 (Some(make), _) => Some(make(&placed, &recorded_builds)),
-                (None, Some(make)) => Some(make(&placed)),
+                // The plain maker adds every body at the default build; each recorded height is admitted after.
+                (None, Some(make)) => Some(make(&placed).and_then(|mut b| {
+                    for (&body, &build) in &recorded_builds {
+                        if b.runner
+                            .controller
+                            .build(body)
+                            .is_some_and(|had| had != build)
+                        {
+                            b.admit_height(body, build)?;
+                        }
+                    }
+                    Ok(b)
+                })),
                 _ => None,
             };
             if let Some(made) = made {
