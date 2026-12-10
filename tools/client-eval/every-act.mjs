@@ -57,6 +57,7 @@ export const RULES = {
   not_linked: 'the act needs someone in a part first (a player for white)',
   slot_taken: 'the place the act needs is taken',
   'round-blocked': 'going round a held point, something is in the way: the nearest thing, with its id and distance, or the edge of the ground, with where the Soul stopped (#7569)',
+  'no-place-to-stand': 'the world found at its start that no body can stand where the act walks to (a boat moored out on open water), so it is refused before any walk',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
 };
 
@@ -331,14 +332,24 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
   // the nearest one, by the kind's words; else the catalog's nearest (the words did not name the kind)
   const words = kindWords(k.kind);
   const found = (await seat.cli('find', words)).found ?? [];
-  let thing = found.find((r) => r.kind === k.kind && r.id) ?? null;
+  const ofKind = found.filter((r) => r.kind === k.kind && r.id);
+  let thing = ofKind[0] ?? null;
   const byWords = !!thing;
   thing ??= catalogNearest?.id ? { id: catalogNearest.id, name: catalogNearest.name } : null;
   if (!thing) return offers.map((act) => ({ ...base, thing: null, act, result: 'defect', why: 'no-thing-named', reason: `the catalog lists ${k.count ?? '?'} but points to none, and find "${words}" names none` }));
+  let looked = await seat.cli('inspect', thing.id);
+  // #7681: a thing that does not offer every act of its kind (the world's no-reach fact leaves out a boat's `board`
+  // when it lies out on open water) gives way to the nearest one `find` names that does, as an agent would choose:
+  // Eden's six sailboats out on the sea are nearer some Souls than the marina's.
+  const offersAll = (l) => offers.every((o) => (l.offers ?? []).some((x) => x.name === o));
+  for (const next of ofKind.slice(1)) {
+    if (offersAll(looked)) break;
+    const l = await seat.cli('inspect', next.id);
+    if (offersAll(l)) { thing = next; looked = l; }
+  }
   // `find <its name>` names it again (an agent told the name finds the thing)
   const again = (await seat.cli('find', thing.name ?? words)).found ?? [];
   const named = again.some((r) => r.id === thing.id);
-  const looked = await seat.cli('inspect', thing.id);
   const offered = new Map((looked.offers ?? []).map((o) => [o.name, o]));
   const parts = looked.related?.parts?.rows ?? [];
   const walk = await finish(seat, await seat.cli('act', `walk:${thing.id}`, 'gait=run', '--wait'));

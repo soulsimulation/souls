@@ -1390,6 +1390,11 @@ impl Slots {
             .is_some())
     }
 
+    /// Every registered place, by thing and slot (#7688).
+    pub fn every_place(&self) -> impl Iterator<Item = &PlaceAt> {
+        self.places.values()
+    }
+
     /// Every seat of `thing`, by slot.
     pub fn places_of(&self, thing: Id) -> impl Iterator<Item = &PlaceAt> {
         self.places

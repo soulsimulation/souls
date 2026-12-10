@@ -4467,7 +4467,12 @@ fn serve(args: &[String]) -> R<()> {
     stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
-    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    // #7671: which body classes each place to sit or lie takes, published beside the entries so an agent knows before it walks.
+    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
+    stamp("place classes judged");
+    let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    // #7681: a thing none of whose places any class can take: its sitting forms, by the place-classes fact.
+    no_reach.places_none_take(&town.tree, &kinds, &places, &place_classes);
     let (unreached, no_place, sealed) = no_reach.counts();
     println!(
         "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
@@ -4475,8 +4480,6 @@ fn serve(args: &[String]) -> R<()> {
         worldd::no_reach::NOT_REACHED
     );
     stamp("walk points judged");
-    // #7671: which body classes each place to sit or lie takes, published beside the entries so an agent knows before it walks.
-    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
     let (not_all, by_class) = place_classes.counts();
     println!(
         "places to sit or lie some body class cannot take: {not_all} ({})",
@@ -4486,7 +4489,6 @@ fn serve(args: &[String]) -> R<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    stamp("place classes judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
@@ -4555,6 +4557,8 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    // The entries that name the places' slots in the place-classes fact, kept for the edits that judge it again.
+    let slot_names = kinds.clone();
     let served_kinds: Vec<_> = built
         .activities
         .iter()
@@ -4749,10 +4753,15 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
     cfg.no_reach = Arc::new(no_reach);
     // Which body classes each place to sit or lie takes (#7671), which the gateway hands out after the entries too.
-    let place_classes_path = dir.join(worldd::place_classes::FILE);
-    let tmp = place_classes_path.with_extension("json.tmp");
-    std::fs::write(&tmp, place_classes.to_json().to_json()).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &place_classes_path).map_err(io(&place_classes_path))?;
+    // Kept by the world, which judges the places a god's edit touches again and writes it again (#7688).
+    let place_classes = worldd::place_classes::Served {
+        fact: place_classes,
+        path: dir.join(worldd::place_classes::FILE),
+        kinds: slot_names,
+        dirty: false,
+    };
+    place_classes.write().map_err(io(&place_classes.path))?;
+    cfg.place_classes = Some(place_classes);
 
     let ground = built.ground;
     cfg.join = Some(Join {
