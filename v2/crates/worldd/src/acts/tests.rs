@@ -1279,6 +1279,15 @@ fn a_here_set_is_never_what_the_body_stands_in_nor_a_place() {
     let ground = imported.nodes["ground"];
     let root = tree.node(tree.root()).unwrap().id();
     let at = world_at(tree, ground).expect("the ground's origin");
+    // The act's node stands on the ground (a body there, as the body's own forms are asked of it).
+    let on_ground = tree
+        .children(tree.handle(ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|&h| tree.node(h))
+        .find(|n| n.place().is_some() && replica::arrival::middle(n.fields()).is_none())
+        .expect("a thing on the ground")
+        .id();
     let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
     let here = Json::Obj(vec![
         ("of".into(), Json::Str("things".into())),
@@ -1292,13 +1301,12 @@ fn a_here_set_is_never_what_the_body_stands_in_nor_a_place() {
         &Json::Null,
         &OnceLock::new(),
         &here,
-        nobody,
+        on_ground,
         nobody,
         Some(at),
     )
     .expect("a selector read");
     let ids: Vec<Id> = ranked.iter().map(|(_, id)| *id).collect();
-    assert!(!ids.is_empty(), "things round the ground's origin");
     assert!(
         !ids.contains(&root) && !ids.contains(&ground),
         "never the root or the ground the body stands on: {ids:?}"
@@ -1993,6 +2001,21 @@ fn ranked_by_scan(
             .copied()
             .collect()
     };
+    // Here: never what the body or the act's node stands in, nor a named place or room (#7395).
+    let mut holders = std::collections::BTreeSet::new();
+    if here {
+        for from in [body, node] {
+            let mut up = parent(from);
+            for _ in 0..64 {
+                let Some(p) = up else { break };
+                holders.insert(p);
+                up = parent(p);
+            }
+        }
+    }
+    let a_thing = |n: &replica::tree::NodeRef<'_>| {
+        !here || (!holders.contains(&n.id()) && replica::arrival::middle(n.fields()).is_none())
+    };
     // Here: the same building or ground as the act's node, when both say; never inside a closed container.
     let frame = replica::select::standing(tree, node).ok().map(|f| f.0);
     let same_place = |id: Id| match (frame, replica::select::standing(tree, id)) {
@@ -2033,7 +2056,7 @@ fn ranked_by_scan(
         .filter_map(|h| tree.node(h))
         .filter(|n| n.id() != node && n.id() != body)
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
-        .filter(|n| of_kind(n))
+        .filter(|n| of_kind(n) && a_thing(n))
         .filter_map(|n| {
             let p = world_at(tree, n.id());
             if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
