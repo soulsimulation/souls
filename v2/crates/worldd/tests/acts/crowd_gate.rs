@@ -1517,6 +1517,26 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 );
             }
             let first = m.off_first.filter(|f| f.0 == k).map(|f| f.1);
+            // The frames it stood in while off its class's ground: each one's kind and parent's kind.
+            let frames: BTreeSet<Id> = rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 && r.tick <= t0 + 160))
+                .map(|r| r.frame)
+                .collect();
+            for f in frames {
+                let tree = &check.tree;
+                let node = tree.handle(f).and_then(|h| tree.node(h));
+                let parent = node
+                    .and_then(|n| n.parent())
+                    .and_then(|p| tree.handle(p))
+                    .and_then(|h| tree.node(h));
+                println!(
+                    "trace {seed}:{k} frame {:?}: kind {:?}, parent kind {:?}",
+                    f,
+                    node.map(|n| n.kind().as_str().to_owned()),
+                    parent.map(|n| n.kind().as_str().to_owned())
+                );
+            }
             for r in rows.iter().filter(|r| {
                 first.is_some_and(|t0| r.tick >= t0 - 200 && r.tick <= t0 + 160)
             }) {
