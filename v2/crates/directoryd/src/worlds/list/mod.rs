@@ -399,19 +399,23 @@ impl<S: Store> Worlds<S> {
             .collect()
     }
 
-    /// Every world's lineage (hex) and creator (a principal's text), unlisted ones too: whom a world's prayers go to
-    /// (G11, #3335).
-    pub fn creators(&self) -> R<Vec<(String, String)>> {
+    /// The lineages (hex) of the worlds whose current creator is `creator`, unlisted and fenced ones too: the worlds a
+    /// creator grant's prayers and view token cover (G11, #3335). A world with a handoff pending has no creator.
+    pub fn created_by(&self, creator: Id) -> R<Vec<String>> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (_, rows) = read_rows(&inner.dir.store)?;
         let mut out = Vec::new();
-        for row in rows {
-            let owner = handoff::ownership(&inner.dir.store, &row)?;
-            // Keep the lineage present while fenced: the standalone prayer fallback must not claim it.
-            out.push((
-                to_hex(&owner.lineage),
-                owner.creator.map(principal_text).unwrap_or_default(),
-            ));
+        // Only a row that names `creator` and has no handoff pending can have it as its current creator, so only
+        // those rows' name records are read (#7586: one bucket read a world on the list made a view token take
+        // seconds).
+        for row in rows.iter().filter(|r| {
+            r.get(handoff::PENDING).is_none()
+                && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
+        }) {
+            let owner = handoff::ownership(&inner.dir.store, row)?;
+            if owner.creator == Some(creator) {
+                out.push(to_hex(&owner.lineage));
+            }
         }
         Ok(out)
     }
@@ -625,9 +629,12 @@ impl<S: Store> Worlds<S> {
             if archive::active(&r).is_err() {
                 continue;
             }
+            // An unlisted row's name record is read only when the row names the viewer (#7586).
             let shown = r.get("unlisted") != Some(&Json::Bool(true))
                 || viewer.is_some_and(|v| {
-                    handoff::ownership(&inner.dir.store, &r).is_ok_and(|o| o.creator == Some(v))
+                    row_creator(&r).and_then(crate::accounts::principal_from_text) == Some(v)
+                        && handoff::ownership(&inner.dir.store, &r)
+                            .is_ok_and(|o| o.creator == Some(v))
                 });
             if shown {
                 kept.push(r);
