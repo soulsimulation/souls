@@ -704,6 +704,8 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
 /// A leave's rise that waits because every exit spot of its standing place is taken (#7472): the body stays standing
 /// in its place, and steps out once a spot clears.
 pub const WAY_OUT_BLOCKED: &str = "way-out-blocked";
+/// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
+pub const ROUND_BLOCKED: &str = "round-blocked";
 
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
 fn posture(step: &Step) -> bool {
@@ -3398,6 +3400,36 @@ impl Forms {
                 };
                 if let Some(n) = fr.mv.take() {
                     w.moves.cancel(w.controller, w.due, n, now, how.clone());
+                }
+                // Blocked (#7569): its words name what is in the way and where, as a stalled walk's do (the thing it
+                // holds is never that), so the act's answer says what to move from or round.
+                if how.as_str() == ROUND_BLOCKED {
+                    let held = fr.node;
+                    let words = w.controller.body(body).map(|b| {
+                        let here = [b.pose.position.x, b.pose.position.z];
+                        let what = crate::walk::stall::blocker_but(
+                            w.tree,
+                            crate::walk::node_of(b),
+                            here,
+                            &[held],
+                        );
+                        format!(
+                            "in the way: {what}; stopped at {}",
+                            crate::walk::stall::at(here)
+                        )
+                    });
+                    if let Some(detail) = words {
+                        self.refused(
+                            w,
+                            run,
+                            Refusal {
+                                name: ROUND_BLOCKED,
+                                detail,
+                            },
+                            now,
+                        );
+                        continue;
+                    }
                 }
                 self.wake(w, run, Woke::Moved(how), now);
                 continue;
