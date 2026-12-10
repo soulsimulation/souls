@@ -870,7 +870,10 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
         "rail 1 unseated",
     );
     for k in [0, 3] {
-        println!("rail crew {k} at {:?}", body_at(&w, w.souls[k]));
+        println!(
+            "rail crew {k} at {:?}",
+            body_at(&w, body_of(&w, w.souls[k]))
+        );
     }
     walk_all(
         &mut hands,
@@ -878,8 +881,17 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
         &[(0, at(-2_850, back)), (3, at(-2_850, front))],
         "rail 1 carried out west",
     );
-    assert_eq!(where_is(&w, rails[0]).0, Some(c), "rail 1 still rides its crew; set down: {:?}", set_downs(&w));
-    assert!(set_downs(&w).is_empty(), "nothing set down: {:?}", set_downs(&w));
+    assert_eq!(
+        where_is(&w, rails[0]).0,
+        Some(c),
+        "rail 1 still rides its crew; set down: {:?}",
+        set_downs(&w)
+    );
+    assert!(
+        set_downs(&w).is_empty(),
+        "nothing set down: {:?}",
+        set_downs(&w)
+    );
 }
 
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
@@ -1342,13 +1354,32 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         hands[0].act("part:unseat", c, part(cloth)),
         "the cloth unseated",
     );
-    for t in 0..6 {
-        std::thread::sleep(Duration::from_millis(1_000));
-        let at = bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>();
-        println!("unseat +{t}s: crew {at:?}, held {:?}", where_is(&w, c).2);
+    // The take's track (some three seconds at a set-in's pace) walks each end out past the posts' room, on its line from
+    // its hold: the crew stands square, each end farther out than its place.
+    std::thread::sleep(Duration::from_secs(4));
+    let held = where_is(&w, c).2;
+    let lead = body_at(&w, bodies[0]);
+    for (k, b) in bodies.iter().enumerate() {
+        println!(
+            "unseated: Soul {} at {:?}, the cloth held at {held:?}",
+            k + 1,
+            body_at(&w, *b)
+        );
     }
+    for (k, place) in [(0, back), (1, front)] {
+        let p = body_at(&w, bodies[k]);
+        assert!(
+            (p.x - held.x).abs() < 50_000 && (p.z - held.z).abs() > place.abs() * 1000,
+            "end {k} stepped out on its line from its hold: {p:?}"
+        );
+    }
+    // As `carry to` does: the leader walks so the cloth's middle reaches the point, keeping its own offset from it.
     for (dx, what) in [(3_500, "out beside the site"), (5_000, "to where it lay")] {
-        let goal = at(dx, back);
+        let goal = v3(
+            (x + dx) * 1000 + lead.x - held.x,
+            0,
+            z * 1000 + lead.z - held.z,
+        );
         hands[0].send(
             "eden:walk",
             g,
