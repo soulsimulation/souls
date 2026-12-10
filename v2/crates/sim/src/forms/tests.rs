@@ -4905,8 +4905,10 @@ fn i7494_a_leave_while_walking_into_the_place_stops_the_walk() {
             b.forms.runs.get(&walk).and_then(|r| r.runner.step()),
             Some(Step::WalkTo { .. })
         ),
-        "Bea is on her way in, {} µm off",
-        (i128::from(from.x - stand.x).pow(2) + i128::from(from.z - stand.z).pow(2)).isqrt()
+        "Bea is on her way in, {} µm off: her run's step {:?}, ended {:?}",
+        (i128::from(from.x - stand.x).pow(2) + i128::from(from.z - stand.z).pow(2)).isqrt(),
+        b.forms.runs.get(&walk).map(|r| r.runner.step().cloned()),
+        b.forms.ended
     );
     assert_eq!(b.slots.as_ref().expect("slots").held_by(bea), None);
     b.forms.out.clear();
