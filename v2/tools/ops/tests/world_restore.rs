@@ -598,5 +598,33 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         w.seen.join("\n")
     );
     w.kill();
+
+    // A4: the archive's reach cannot be read (its head is not one): the restore is refused by that name, and the
+    // folder it had begun is taken away.
+    let heads: Vec<PathBuf> = files(&bucket_dir)
+        .into_keys()
+        .filter(|p| p.ends_with("archive/head"))
+        .collect();
+    assert!(!heads.is_empty(), "the archive's head is in the store");
+    for h in &heads {
+        std::fs::write(bucket_dir.join(h), [1u8]).unwrap();
+    }
+    let e = d.join("e");
+    let out = Command::new(&ops)
+        .args(["world-restore", &instance, "--to"])
+        .arg(&e)
+        .arg("--from")
+        .arg(&support)
+        .args(["--store", &spec])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .envs(backup.iter().map(|(k, v)| (*k, v.as_str())))
+        .output()
+        .expect("ops runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    println!("A4: {said}");
+    assert!(!out.status.success(), "refused");
+    assert!(said.contains("ops: archive-bad: "), "{said}");
+    assert!(!e.exists(), "the refused restore's folder is taken away");
     let _ = std::fs::remove_dir_all(&d);
 }

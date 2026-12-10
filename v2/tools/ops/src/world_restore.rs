@@ -23,7 +23,8 @@
 //!    is read back by the log's own reader before the tool says it is done. Where it is kept from is where the
 //!    compactor would have kept it: a fork's from the checkpoint's place (its archive numbers by record and fills what
 //!    it lacks from the pieces); any other world's from the part its archive's closed objects reach in the store (read
-//!    as its archiver opens it), or the checkpoint if that is earlier, so the archive resumes with no gap. That reads
+//!    as its archiver opens it), or the checkpoint if that is earlier, so the archive resumes with no gap; an archive
+//!    that reaches past the pieces' last part is refused (`restore-archive-ahead`), never numbered over. That reads
 //!    the pieces from record 0, the one read beyond O12's: the place of every record is worked out as the writer made
 //!    it, and the checkpoint's must come out exactly. A world with no checkpoint shipped gets its whole log from
 //!    record 0, written by the log's own writer, with no cut.
@@ -438,7 +439,8 @@ fn archived<S: Store>(
 /// first place, the archive's part number there, and the records from there. Kept from the first record whose part
 /// number is `archived` (the parts before it are in the archive's closed objects), or from the last part's record at or
 /// before the checkpoint's `place` if that is earlier. Each record's place is worked out as the log's writer made it
-/// (offset and chain checksum), and the checkpoint's must be met exactly.
+/// (offset and chain checksum), and the checkpoint's must be met exactly. An archive whose next part is past the
+/// pieces' last is refused (`restore-archive-ahead`): the restored world would number new parts the archive holds.
 fn kept_log(
     mut piece: impl FnMut(u64) -> R<Option<Piece>>,
     place: At,
@@ -507,6 +509,15 @@ fn kept_log(
             offset: here.offset + scratch.len() as u64,
             crc,
         };
+    }
+    if archived > parts {
+        return refuse(
+            "restore-archive-ahead",
+            format!(
+                "the archive's next part is {archived}, but the shipped pieces end at part {parts} (record {end}): \
+                 the restored world would number new parts the archive already holds"
+            ),
+        );
     }
     Ok((from.0, from.1, kept))
 }
@@ -720,12 +731,21 @@ mod tests {
         let (cut, note, rest) = kept(3, places[6]).unwrap();
         assert_eq!((cut, note), (places[3], 3));
         assert_eq!(rest, records[3..].to_vec());
-        // The archive reaches past the checkpoint (record 8): kept from the record after the last part before it, 7
-        // (an input; part 6 is record 8).
-        let (cut, note, rest) = kept(9, places[8]).unwrap();
+        // The archive reaches past the checkpoint (record 8), to the pieces' end (8 parts): kept from the record after
+        // the last part before it, 7 (an input; part 6 is record 8).
+        let (cut, note, rest) = kept(8, places[8]).unwrap();
         assert_eq!((cut, note, rest.len()), (places[7], 6, 3));
-        let (cut, note, _) = kept(9, places[7]).unwrap();
+        let (cut, note, _) = kept(8, places[7]).unwrap();
         assert_eq!((cut, note), (places[7], 6));
+        // #7641: an archive past the pieces' last part is refused, naming both, never numbered over.
+        let ahead = kept(9, places[8]).expect_err("refused");
+        assert_eq!(ahead.name, "restore-archive-ahead");
+        assert!(
+            ahead.detail.contains("next part is 9")
+                && ahead.detail.contains("end at part 8 (record 10)"),
+            "{}",
+            ahead.detail
+        );
         // Nothing archived: the whole log.
         let (cut, note, rest) = kept(0, places[5]).unwrap();
         assert_eq!((cut, note, rest), (places[0], 0, records.clone()));
