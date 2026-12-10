@@ -2548,10 +2548,18 @@ fn intent_bytes(n: u64, sequence: u64, verb: &str, target: Id, p: &[(u64, Value)
 
 /// A lockstep world of the test's kinds on `store` (a restart when it holds a log), a Soul gone after 1 s away.
 fn lockstep(store: Mem) -> answers::World {
-    let (mut cfg, rules) = config(false, 1_000_000);
+    lockstep_of(store, 4, 1_000_000)
+}
+
+/// [`lockstep`] with Souls 1 to `souls` on the ground, a Soul gone after `gone_after` away (#6481 A2).
+fn lockstep_of(store: Mem, souls: u64, gone_after: Micros) -> answers::World {
+    let (mut cfg, rules) = config(false, gone_after);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_of(false, placed, souls)
+    }));
     cfg.lockstep = true;
     cfg.measures = false;
-    answers::start(world(), rules, store, cfg).expect("the world starts")
+    answers::start(world_of(souls), rules, store, cfg).expect("the world starts")
 }
 
 /// Runs a lockstep world to the end of tick `tick`.
@@ -3212,49 +3220,82 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     run.stop();
 }
 
-/// #6481 A2 on a served world: twenty Souls do jumping jacks in rows on one beat. One offers content's group jumping
-/// jacks (rows 1.5 m apart, its move on the beat) to the other nineteen, who all accept; each walks to its place in the
-/// rows (never more than 0.2 m a tick), no two nearer than the rows' 1.5 m, and every member's first move starts on the
-/// same beat. Prints each member's place and first start tick.
+/// #6481 A2: twenty Souls do jumping jacks in rows on one beat. One offers content's group jumping jacks (rows 1.5 m
+/// apart, its move on the beat) to the other nineteen, who all accept; each walks to its place in the rows (never more
+/// than 0.2 m a tick), no two nearer than the rows' 1.5 m, and every member's first move starts on the same beat.
+/// Prints each member's place and first start tick. A lockstep world, the intents at set ticks: what it shows is the
+/// world's, never a loaded machine's timing (#7470).
 #[test]
 fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
     const N: u64 = MOST_SOULS;
     const TICK: Micros = 50_000;
-    let run = serve_souls(
-        "rows",
-        Mem::with(Vec::new()),
-        false,
-        worldd::away::GONE_AFTER,
-        N,
-    );
-    let mut c: Vec<Client> = (1..=N).map(|n| run.client(n)).collect();
+    let store = Mem::with(Vec::new());
+    let w = lockstep_of(store.clone(), N, worldd::away::GONE_AFTER);
+    let run = Run {
+        world: w,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    let w = &run.world;
+    let arrive = |tick: i64, bytes: Vec<u8>| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    // The answer's kind: 1 a receipt, 2 a refusal.
+    let receipt = |rx: &std::sync::mpsc::Receiver<Vec<u8>>, what: &str| {
+        let f = rx
+            .try_recv()
+            .unwrap_or_else(|_| panic!("{what}: no answer"));
+        let Value::Map(m) = decode(&f).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "{what}: {a:?}");
+    };
     let start: BTreeMap<Id, Vec3> = (1..=N).map(|n| (soul(n), at(n))).collect();
     let asked = Value::Array((2..=N).map(|n| soul(n).to_value()).collect());
-    let offered = c[0]
-        .act(
-            "activity:offer",
-            Some(ground()),
-            &[
-                (1, Value::Text(name(&full(ROWS)))),
-                (2, Value::Text(name(GIVER))),
-                (3, asked),
-            ],
-        )
-        .expect("offered to nineteen");
-    let rows = run.created(&offered);
-    for cl in c.iter_mut().skip(1) {
-        cl.act("activity:accept", Some(rows), &[])
-            .expect("accepted");
+    let offer = [
+        (1, Value::Text(name(&full(ROWS)))),
+        (2, Value::Text(name(GIVER))),
+        (3, asked),
+    ];
+    let offered = arrive(2, intent_bytes(1, 1, "activity:offer", ground(), &offer));
+    run_to(w, 4);
+    receipt(&offered, "offered to nineteen");
+    let rows = run
+        .entries()
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str() == full(ROWS) => Some(*node),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the rows offered");
+    let accepts: Vec<_> = (2..=N)
+        .map(|n| arrive(5, intent_bytes(n, 1, "activity:accept", rows, &[])))
+        .collect();
+    run_to(w, 6);
+    for a in &accepts {
+        receipt(a, "accepted");
     }
-    // Until every member has made a move, or 40 s.
-    for _ in 0..80 {
+    // Until every member has made a move, or 40 s of world time; then 2 s more.
+    let mut tick = 6;
+    while tick < 6 + 800 {
         let moved: BTreeSet<Id> = run.starts(rows).into_iter().map(|s| s.0).collect();
         if moved.len() == N as usize {
             break;
         }
-        std::thread::sleep(Duration::from_millis(500));
+        tick += 10;
+        run_to(w, tick);
     }
-    std::thread::sleep(Duration::from_millis(2_000));
+    run_to(w, tick + 40);
     let mut step = 0;
     let mut last = start.clone();
     for (b, p) in run.poses() {
