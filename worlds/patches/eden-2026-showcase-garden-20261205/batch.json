@@ -25,7 +25,7 @@
     {"op": "place", "name": "showcase-garden-tomato-2", "kind": "eden:tomato", "in": "greenhouse-bed-5", "at": [0.0, 0.5, 0.24], "title": "Tomato"},
     {"op": "place", "name": "showcase-garden-tomato-3", "kind": "eden:tomato", "in": "greenhouse-bed-5", "at": [0.45, 0.5, 0.22], "title": "Tomato"},
     {"op": "place", "name": "showcase-garden-angling-pool", "kind": "eden:angling_pool", "in": "ground", "at": [12.5, 0, 115.5], "yaw": -1.5708, "title": "Angling pool"},
-    {"op": "place", "name": "showcase-garden-creel", "kind": "eden:creel", "in": "ground", "at": [10.9, 0, 117.4], "title": "Creel"},
+    {"op": "place", "name": "showcase-garden-creel", "kind": "eden:creel", "in": "ground", "at": [10.9, 0, 117.4], "title": "Creel", "fields": {"28": 1}},
     {"op": "place", "name": "showcase-garden-angling-bench", "kind": "eden:bench", "in": "ground", "at": [12.5, 0, 118.6], "yaw": 3.1416, "title": "Bench by the angling pool"},
     {"op": "place", "name": "showcase-garden-stone-cairn", "kind": "eden:stone_cairn", "in": "ground", "at": [55.5, 0, -10.0], "title": "Stone cairn"},
     {"op": "place", "name": "showcase-garden-sand-garden", "kind": "eden:sand_garden", "in": "ground", "at": [58.8, 0, -10.5], "title": "Sand garden"}
