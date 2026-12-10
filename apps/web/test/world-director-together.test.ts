@@ -132,3 +132,29 @@ test('#7730: with both groups together just shown and left, the floor fills its 
     assert.ok(shots.some((x) => x.t0 >= 60 && x.souls.length === 1 && 'abcd'.includes(x.souls[0])), `seed ${seed}: a member on their own: ${told}`);
   }
 });
+
+test('#7734: a member the floor has shown on their own is not shown on their own again within the bound while another member has not been', () => {
+  for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true, stories: true });
+    let before: Story[] | null = null, on: { key: string; souls: string[]; t0: number } | null = null;
+    const shots: { key: string; souls: string[]; t0: number; t1: number }[] = [];
+    for (let t = 0; t < 300; t += 0.25) {
+      // (the members keep beginning something new: a dance, a clap, in turn)
+      const act = (k: number) => (Math.floor(t / 10 + k) % 2 ? 'dance' : 'clap');
+      const input = { bodies: [body('a', 0, 0, act(0)), body('b', 1, 0, act(1)), body('c', -40, 30, act(0)), body('d', -41, 30, act(1)), body('r', 40, -5, 'read'), body('p', 30, 40, 'paint'), body('w', 10 + t * 0.5, -20, 'walk')], speaking: new Map(), now: t, landmarks: L };
+      before = stories({ activities: [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }, { id: 'y', started: true, members: [{ body: 'c' }, { body: 'd' }] }], bodies: input.bodies, speaking: input.speaking, now: t, before });
+      const c = d.choose({ ...input, stories: before }), key = c?.key ?? 'none';
+      if (on?.key !== key) {
+        if (on) { shots.push({ ...on, t1: t }); d.remember({ key: on.key, souls: on.souls, t0: on.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null }); }
+        on = { key, souls: c?.kind === 'subjects' ? [...c.members] : [], t0: t };
+      }
+    }
+    const told = shots.map((x) => `${x.key}@${x.t0}`).join(' '), lone = (x: { souls: string[] }) => x.souls.length === 1 && 'abcd'.includes(x.souls[0]);
+    for (let i = 0; i < shots.length; i++) {
+      if (!lone(shots[i])) continue;
+      const id = shots[i].souls[0], last = (s: string) => shots.slice(0, i).findLast((x) => lone(x) && x.souls[0] === s)?.t1 ?? -Infinity;
+      const again = shots[i].t0 - last(id) < RETURN, other = ['a', 'b', 'c', 'd'].find((s) => s !== id && shots[i].t0 - last(s) >= RETURN);
+      assert.ok(!(again && other), `seed ${seed}: ${id} again at ${shots[i].t0} while ${other} was not shown: ${told}`);
+    }
+  }
+});

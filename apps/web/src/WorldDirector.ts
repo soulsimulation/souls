@@ -668,7 +668,9 @@ export class WorldDirector {
       const others = all.filter(c => c.tier === 1 && c.key !== this.current?.key);
       if (others.length && !others.some(c => this.allowed(c, input) !== 1)) {
         const members = all.filter(c => c.tier === 1).flatMap(g => g.members.map((id): SubjectChoice => ({ kind: 'subjects', key: 'soul:' + id, label: g.label, score: g.score, focus: id, members: [id], phase: 'working', twoShot: false })))
-          .filter((c, i, a) => a.findIndex(x => x.key === c.key) === i && input.bodies.some(b => b.id === c.focus) && this.allowed(c, input) !== 1);
+          // (#7734: a member shown on their own within RETURN is not taken again, whatever they have begun since: the fill
+          // is a turn round the members, as any shot of that Soul counts toward the bound)
+          .filter((c, i, a) => a.findIndex(x => x.key === c.key) === i && input.bodies.some(b => b.id === c.focus) && now - this.left(c) >= RETURN && this.allowed(c, input) !== 1);
         if (members.length) { const cur = all.find(c => c.key === this.current?.key && c.tier === 1); all.length = 0; all.push(...(cur ? [cur] : []), ...members); return 'only'; }
       }
       if (!all.some(c => c.tier === 1 && this.allowed(c, input) !== 1)) return null;
