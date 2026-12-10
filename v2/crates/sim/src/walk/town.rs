@@ -6031,6 +6031,46 @@ mod probe_7512 {
         for s in shown {
             println!("#7512 probe: {s}");
         }
+        // Every floor the large class has a surface on, in its own frame: where the route map takes a point and the
+        // surface refuses it, and the reverse.
+        {
+            let (_, map, _) = t
+                .class_maps()
+                .find(|(s, ..)| *s == Size::Large)
+                .expect("the large map");
+            for (&node, sf) in t.surfaces_for(Size::Large).expect("prepared") {
+                if node == ground {
+                    continue;
+                }
+                let fr = Frame { node, slot: None };
+                let (mut m_only, mut s_only, mut both) = (0, 0, 0);
+                let mut first = None;
+                for dz in (-12_000..=12_000).step_by(250) {
+                    for dx in (-12_000..=12_000).step_by(250) {
+                        let p = Vec3::new(dx * 1000, 0, dz * 1000);
+                        let on = sf.place_built(who, fr, p, Quat::IDENTITY, build);
+                        let y = on.as_ref().map_or(0, |m| m.pose.position.y);
+                        let q = Vec3::new(p.x, y, p.z);
+                        let m = map.spot(node, q).is_some() || map.spot(node, p).is_some();
+                        match (m, on.is_ok()) {
+                            (true, true) => both += 1,
+                            (true, false) => {
+                                m_only += 1;
+                                first.get_or_insert((dx, dz, on.err().map(|e| e.name)));
+                            }
+                            (false, true) => s_only += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                if m_only + s_only > 0 {
+                    println!(
+                        "#7512 floor {}: both {both}, map only {m_only}, surface only {s_only}, first map-only {first:?}",
+                        show(node)
+                    );
+                }
+            }
+        }
         // The walk event-60 gave body 32: from where it walked at tick 11046 to street-firewood-1 (86.1, 40.4) m.
         let from = Vec3::new(56_437_000, 0, 23_542_000);
         let body = surface
