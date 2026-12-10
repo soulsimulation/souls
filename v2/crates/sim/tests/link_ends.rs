@@ -39,6 +39,17 @@ fn obj(kv: Vec<(&str, Json)>) -> Json {
 /// The open square with the pavilion at `at` (mm) turned `yaw` (mdeg); with `post`, one more post on its deck inside
 /// the west half of its south arch.
 fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
+    world_with(at, yaw, post.then_some([-1_450, 2_550, 1_300, 250]), None)
+}
+
+/// As [`world`], with `post` (x, z, half x, half z, mm, the pavilion's frame) on its deck and `outside` (the same) on
+/// the ground; turned half round, (x, z) is (-x, -z).
+fn world_with(
+    at: [i64; 2],
+    yaw: i64,
+    post: Option<[i64; 4]>,
+    outside: Option<[i64; 4]>,
+) -> (Town, Id, Id) {
     let e = entry();
     let b = e.get("building").expect("the entry's building");
     let field = |k: &str| b.get(k).cloned().unwrap_or(Json::Arr(Vec::new()));
@@ -46,8 +57,8 @@ fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
         Json::Arr(v) => v,
         _ => Vec::new(),
     };
-    if post {
-        solids.push(ints(&[-1_450, 2_550, 1_300, 250, 0, 0, 2_000, 4, 0]));
+    if let Some([x, z, hx, hz]) = post {
+        solids.push(ints(&[x, z, hx, hz, 0, 0, 2_000, 4, 0]));
     }
     let half = 20_000;
     let square = Json::Arr(
@@ -68,7 +79,7 @@ fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
         kv.extend(more);
         obj(kv)
     };
-    let things = vec![
+    let mut things = vec![
         thing(
             "square",
             "link-ends-square@1",
@@ -88,6 +99,18 @@ fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
             ],
         ),
     ];
+    if let Some([x, z, hx, hz]) = outside {
+        let (x, z) = if yaw == 180_000 { (-x, -z) } else { (x, z) };
+        things.push(thing(
+            "box",
+            "link-ends-box@1",
+            [at[0] + x, 0, at[1] + z, yaw],
+            vec![(
+                "solids",
+                Json::Arr(vec![ints(&[0, 0, hx, hz, 0, 0, 1_000, 5, 0])]),
+            )],
+        ));
+    }
     let kind = |r: &str, n: &str, form: &str| {
         obj(vec![
             ("ref", text(r)),
@@ -104,6 +127,7 @@ fn world(at: [i64; 2], yaw: i64, post: bool) -> (Town, Id, Id) {
             Json::Arr(vec![
                 kind("link-ends-square@1", "test:square", "area"),
                 kind("link-ends-pavilion@1", "test:pavilion", "point"),
+                kind("link-ends-box@1", "test:box", "point"),
             ]),
         ),
         ("things", Json::Arr(things)),
@@ -182,5 +206,25 @@ fn a_doorways_ends_are_the_parts_that_face_each_other_across_it() {
             "{name}: the deck's east part and the ground's west part share no span"
         );
         assert!(l.line.is_empty(), "{name}: no crossing");
+    }
+}
+
+#[test]
+fn probe_configs() {
+    for (name, post, out) in [
+        ("deck west z2100", Some([-1_450, 2_100, 1_300, 200]), None),
+        ("deck west z2100 + ground east z4000", Some([-1_450, 2_100, 1_300, 200]), Some([1_450, 4_000, 1_300, 300])),
+        ("ground east z4000", None, Some([1_450, 4_000, 1_300, 300])),
+        ("ground west z4000", None, Some([-1_450, 4_000, 1_300, 300])),
+        ("deck east z2100 + ground west z4000", Some([1_450, 2_100, 1_300, 200]), Some([-1_450, 4_000, 1_300, 300])),
+    ] {
+        let (t, ground, pavilion) = world_with([0, 0], 0, post, out);
+        let b = t.buildings.iter().find(|b| b.thing == pavilion).unwrap();
+        for l in b.links.iter().filter(|l| l.nodes.contains(&ground)) {
+            let f = l.ends.iter().flatten().find(|e| e.floor != ground).map(|e| e.middle());
+            if f.is_some_and(|m| m.z > 2_000_000) || l.ends.iter().flatten().count() < 2 {
+                println!("#7512 probe {name}: ends {:?}, blocked {:?}", l.ends.map(|e| e.map(|e| (e.a.x / 1000, e.b.x / 1000, e.a.z / 1000))), l.blocked);
+            }
+        }
     }
 }
