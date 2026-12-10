@@ -75,13 +75,16 @@ export const ALLOWED = {
   // W1 (#2704): RS256 checks and random ids (ring), the one-file account store (rusqlite), JWKS (serde_json, ureq).
   // W11 (#2749): a Soul's picture passes G6's check and hold point (assets).
   // W15 (#3582): socket2 bounds Unix connect; rustix supplies the monotonic lookup deadline.
-  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix'],
+  // #7520: listen binds the private listener once its address is up, the gateway's rule too.
+  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix', 'listen'],
   // O1 (#2730): the launcher reads a world's pin from its directory record.
   // O7 (#2804): the rehearsal reads a world's log and writes its scratch copy (K4's log).
   supervisor: ['replica', 'directoryd', 'sim'],
   // Uploads (G6, #2747): PNG pixel data inflated with a bound on its output; the child's rlimits on Linux; G1's commit
   // and K4's log in its tests.
   assets: ['replica', 'miniz_oxide', 'libc', 'sim'],
+  // #7520: a private listener whose address is not up yet at boot, bound once it is; std alone.
+  listen: [],
 };
 
 const rsFiles = dir => readdirSync(dir, { recursive: true }).filter(f => /\.rs$/.test(f)).map(f => join(dir, f));
