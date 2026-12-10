@@ -2777,15 +2777,63 @@ impl Engine {
                         .handle(part)
                         .and_then(|h| tree.node(h))
                         .map(|n| plain(n.kind().as_str()).to_owned());
-                    let crew = kind.as_deref().and_then(|kind| {
-                        Some(crate::assembly::Crew {
-                            grips: self.grips.get(kind)?,
-                            load: self.loads.get(kind)?,
-                            front: stood(front, f),
-                            back: stood(back, k),
-                            sides: &beside,
+                    let crew_at = |f: Vec3, k: Vec3| {
+                        kind.as_deref().and_then(|kind| {
+                            Some(crate::assembly::Crew {
+                                grips: self.grips.get(kind)?,
+                                load: self.loads.get(kind)?,
+                                front: stood(front, f),
+                                back: stood(back, k),
+                                sides: &beside,
+                            })
                         })
-                    });
+                    };
+                    let reach = slots.reach_of(front).min(slots.reach_of(back));
+                    // #7310: an unseat's end gripped at its place between what stands at the part's ends, with no way
+                    // across the part's line, is walked out on its own line from its hold as the part comes out
+                    // ([`crate::assembly::unseat_place`]), and the take is judged from where it goes.
+                    let (from_f, from_k) = (f, k);
+                    let (f, k) = match (a.verb, crew_at(f, k)) {
+                        (Verb::Unseat, Some(crew)) => {
+                            let (len, (dx, dz)) = (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
+                            let out = crew.load.half_width + sim::activity::carry::SIDE_REACH;
+                            let across = [-dz * out / len, dx * out / len];
+                            match asm.take_check(
+                                &tree,
+                                &self.activities,
+                                activity,
+                                part,
+                                (f, k),
+                                ground,
+                                true,
+                                reach,
+                                Some(&crew),
+                            ) {
+                                Ok((t, _)) => {
+                                    let to = |body: Id, at: Vec3| {
+                                        t.carriers
+                                            .iter()
+                                            .find(|e| e.body == body)
+                                            .and_then(|e| {
+                                                crate::assembly::unseat_place(
+                                                    e,
+                                                    t.to,
+                                                    across,
+                                                    &|p, q| {
+                                                        way_is_ground(c, town, ground, body, p, q)
+                                                    },
+                                                )
+                                            })
+                                            .unwrap_or(at)
+                                    };
+                                    (to(front, f), to(back, k))
+                                }
+                                Err(_) => (f, k),
+                            }
+                        }
+                        _ => (f, k),
+                    };
+                    let crew = crew_at(f, k);
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
@@ -2797,9 +2845,25 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.reach_of(front).min(slots.reach_of(back)),
+                        reach,
                         crew.as_ref(),
                     )?;
+                    for (body, from, to) in [(front, from_f, f), (back, from_k, k)] {
+                        if from != to {
+                            let w = crate::assembly::Walk {
+                                body,
+                                from,
+                                to,
+                                speed: crate::assembly::SET_IN_PACE,
+                            };
+                            if let Err(r) = c.carry(body, walk_track(ground, &w)) {
+                                eprintln!(
+                                    "worldd: {} did not walk out of its place: {r}",
+                                    show(body)
+                                );
+                            }
+                        }
+                    }
                     let (at, turn) = taken.to;
                     // #6152: a take its carriers all reach straight up holds its part there; any other at their middle.
                     let held = match taken.held {

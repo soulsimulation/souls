@@ -681,6 +681,31 @@ pub(crate) fn step_beyond(
     None
 }
 
+/// Where an unseat's end carrier `c` stands to take its part out (#7310), the crew's node holding the part at `node`:
+/// none when it may stay where it stands, its way `across` the part's line clear (each way from its feet as far as
+/// `across` says, the part's half width and a side carrier's reach beside it: where its crew's sides stand to carry it,
+/// the way the crew turns or sidesteps out). Else the first point beyond where it stands on its own line from its hold
+/// whose way across is ground and from which it reaches its hold ([`step_beyond`], as a set-in's end is stepped where it
+/// ends, #7181), its straight way there `ground` too: an end gripped at its place between what stands at the part's ends
+/// (posts, uprights) is walked out past their room as the part comes out, so the crew leaves square. None when there
+/// is no such point in reach: it stays, as before.
+pub(crate) fn unseat_place(
+    c: &Carrier,
+    node: (Vec3, Quat),
+    across: [i64; 2],
+    ground: &dyn Fn(Vec3, Vec3) -> bool,
+) -> Option<Vec3> {
+    let clear = |p: Vec3| {
+        [1, -1]
+            .into_iter()
+            .all(|s| ground(p, Vec3::new(p.x + s * across[0], p.y, p.z + s * across[1])))
+    };
+    if clear(c.feet) {
+        return None;
+    }
+    step_beyond(c, node, c.feet, &|p| ground(c.feet, p) && clear(p))
+}
+
 /// The farthest beyond its base point a carrier is stepped to be clear of the ground its crew's part will cut, µm
 /// (#5612): the world moves a body to a place its Soul did not name no farther than this.
 pub(crate) const STEP_OUT: i64 = 100_000;
@@ -3996,6 +4021,90 @@ mod tests {
         off[1].feet.z -= 400_000;
         let r = ways(&off, ends, from, east, turn, &open).expect_err("out of reach");
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
+        // #7310: an unseat's ends gripped at their places, 0.35 m beyond the grips, with a post 0.39 m wide of each
+        // place's line just inside it (a body's room round it reaching 1.89 m off the part's middle, as the shade's
+        // bents' posts do round its cloth): their way across the part's line, out to where its sides stand (1.3 m), is
+        // not ground, so each walks out on its own line from its hold to the first place past the posts' room.
+        let hold = (Vec3::new(0, HEIGHT, 0), turn);
+        let posts = |a: Vec3, b: Vec3| {
+            let n = 100;
+            (0..=n).all(|k| {
+                let (x, z) = (a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n);
+                [850_000, -850_000].iter().all(|px| {
+                    [1_500_000, -1_500_000].iter().all(|pz| {
+                        let (dx, dz) = (i128::from(x - px), i128::from(z - pz));
+                        dx * dx + dz * dz >= 390_000i128.pow(2)
+                    })
+                })
+            })
+        };
+        let across = [1_300_000, 0];
+        let cloth = [
+            c(1, 0, 1_740_000, 0, 1_390_000),
+            c(2, 0, -1_740_000, 0, -1_390_000),
+        ];
+        let out = cloth
+            .iter()
+            .map(|e| unseat_place(e, hold, across, &posts))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            out,
+            [
+                Some(Vec3::new(0, 0, 1_890_000)),
+                Some(Vec3::new(0, 0, -1_890_000))
+            ],
+            "past the posts' room, on its line from the hold"
+        );
+        // On open ground, or a side carrier: it stays.
+        let open_ground = |_: Vec3, _: Vec3| true;
+        assert_eq!(unseat_place(&cloth[0], hold, across, &open_ground), None);
+        // A rack's beam seated through its two frames, between each frame's two uprights (0.9 m deep, its line
+        // midway), 2.4 m long along x at 1.5 m up: each end's place, 0.35 m beyond its grip, is 0.2 m outside its frame's
+        // uprights, clear of their room (0.35 m round each) where it stands, but its way across the beam's line (into
+        // the bay's depth and out, 0.9 m each way) passes inside it; so it walks out along the beam's line past it.
+        let beam = [
+            Carrier {
+                body: id(5),
+                feet: Vec3::new(1_450_000, 0, 0),
+                reach: 2_060_000,
+                grip: Vec3::new(1_100_000, 0, 0),
+            },
+            Carrier {
+                body: id(6),
+                feet: Vec3::new(-1_450_000, 0, 0),
+                reach: 2_060_000,
+                grip: Vec3::new(-1_100_000, 0, 0),
+            },
+        ];
+        let high = (Vec3::new(0, 1_500_000, 0), turn);
+        let uprights = |a: Vec3, b: Vec3| {
+            let n = 100;
+            (0..=n).all(|k| {
+                let (x, z) = (a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n);
+                [1_250_000, -1_250_000].iter().all(|ux| {
+                    [450_000, -450_000].iter().all(|uz| {
+                        let (dx, dz) = (i128::from(x - ux), i128::from(z - uz));
+                        dx * dx + dz * dz >= 350_000i128.pow(2)
+                    })
+                })
+            })
+        };
+        let out = beam
+            .iter()
+            .map(|e| unseat_place(e, high, [0, 900_000], &uprights))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            out,
+            [
+                Some(Vec3::new(1_600_000, 0, 0)),
+                Some(Vec3::new(-1_600_000, 0, 0))
+            ],
+            "past the uprights' room, along the beam's line"
+        );
+        for (e, p) in beam.iter().zip(&out) {
+            let p = p.expect("a place");
+            assert!(out_of_reach(&[Carrier { feet: p, ..*e }], high).is_ok());
+        }
     }
 
     /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that
