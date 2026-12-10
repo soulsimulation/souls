@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A world's start cuts its open ground sooner: each ground cover's raised edges ask only the waters near it.
+A restarted world serves again in under 5 s: its walk map's cover edges and floor steps are found faster.
