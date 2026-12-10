@@ -472,13 +472,22 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let before = (files(&bucket_dir), files(&backup_dir));
     let b = d.join("b");
     let said = restore(&ops, &instance, &b, &support, &spec, &backup);
-    // Kept from where the archive's closed objects reach (none closed here: a world day has not ended), never after
-    // the checkpoint; cut there, as the compactor leaves a log, when that is past record 0.
+    // Kept from where the archive's closed objects reach, never after the checkpoint; cut there, as the compactor
+    // leaves a log. The seed's part closes the first object (the served world's first part falls in a later world day),
+    // so that is past part 0 and the restarts below take on a log cut past it (#6761).
     let kept: u64 = said
         .lines()
         .find_map(|l| l.strip_prefix("log: kept from record "))
         .and_then(|l| l.split(' ').next()?.parse().ok())
         .unwrap_or_else(|| panic!("{said}"));
+    // The archive's part number there (the cut's note): past part 0, the restarts below resume the public history.
+    let note: u64 = said
+        .lines()
+        .find_map(|l| l.split(" (part ").nth(1))
+        .and_then(|l| l.split(';').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{said}"));
+    println!("kept from record {kept}, part {note}");
+    assert!(kept > 0 && note > 0, "a log cut past part 0: {said}");
     assert!(kept <= checkpoint, "{said}");
     assert!(
         said.contains(&format!(
@@ -571,10 +580,20 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         1,
         "the restored world answers"
     );
-    // The archive took the restored log on with no gap: its thread never stopped.
+    // The archive took the restored log on with no gap: its thread never stopped. A log cut past part 0 (#6761) first
+    // brought its public history to the cut from the archive's closed objects.
     w.drain(Duration::from_secs(5));
     assert!(
         w.seen.iter().all(|l| !l.contains("the archiver stopped")),
+        "{}",
+        w.seen.join("\n")
+    );
+    assert_eq!(
+        w.seen.iter().any(|l| l
+            == &format!(
+                "archive: the public history resumes at part {note}, from the archive's closed objects"
+            )),
+        note > 0,
         "{}",
         w.seen.join("\n")
     );

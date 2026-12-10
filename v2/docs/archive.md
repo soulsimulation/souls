@@ -92,6 +92,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 2. **An object closes** at 64 MiB of records (some minutes of the busy load below), when a record falls in a new world
    day, or at shutdown. A packer that starts on a world already archived reads the head and the newest manifest and
    goes on after its newest object of this epoch; records it already holds are passed over, and a gap is refused.
+   The bundles and the event index are fed every record from the log's first: a log the compactor cut (#3837) starts
+   past record 0, so at the start they are first brought to the cut from this epoch's closed objects, one at a time,
+   each checked, and published as a log never cut publishes them (`Archiver::resume_public`, #6761).
 3. **The packer runs off the clock thread** (`Archiver::spawn`), handed each record once it is under K4's durable
    mark, as R3's view tier is. The objects are the archive; manifests, head, bundles and indexes can all be made
    again from them.

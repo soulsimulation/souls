@@ -203,7 +203,7 @@
     {"def": "core/hall@2", "placed": 1, "entry": "eden:hall", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
     {"def": "core/kettle@1", "placed": 1, "entry": "eden:kettle", "forms": "own", "pr": 3024, "state": {"water": "default", "heating": "default", "heat": "default"}},
     {"def": "core/kiosk@1", "placed": 1, "entry": "eden:kiosk", "forms": "own", "pr": 3038, "state": {"open": {"from": "open"}, "locked": {"from": "locked"}, "open_times": "default"}},
-    {"def": "core/ladder@1", "placed": 1, "entry": "eden:ladder", "forms": "base", "pr": 7263, "note": "carried and set down; a climb waits on a move the page draws"},
+    {"def": "core/ladder@1", "placed": 1, "entry": "eden:ladder", "forms": "own", "pr": 7263, "note": "carried and set down; climbed to its top by its line of holds (#7454; the page draws the climb's contacts in #7453)"},
     {"def": "core/lectern@1", "placed": 1, "entry": "eden:lectern", "forms": "own", "pr": 3045, "issue": 6232, "state": {"book": "default"}},
     {"def": "core/lighthouse@3", "placed": 1, "entry": "eden:lighthouse", "forms": "own", "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}, "pr": 3076},
     {"def": "core/locomotive@1", "placed": 1, "entry": "eden:locomotive", "forms": "own", "pr": 3049, "state": {"fire": {"from": "on"}, "under_way": "default"}},

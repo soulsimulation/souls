@@ -1,0 +1,20 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the green's totem pole and tells its three easels and three picnic tables apart. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 7,
+  "with_uses": 0,
+  "bytes": 235
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9219","kind":"eden:totem","at":[-74,0,-99],"node":"artists-green-totem","title":"totem pole","aliases":["carved pole","painted pole","artists-green-totem"],"what":"A carved, painted totem pole five metres tall in the middle of the green, beside the picnic tables.","long":true,"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9216","kind":"eden:picnic_table","at":[-79,0,-97],"node":"artists-green-picnic-1","title":"west picnic table","aliases":["artists-green-picnic-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9217","kind":"eden:picnic_table","at":[-74,0,-97],"node":"artists-green-picnic-2","title":"table by the totem","aliases":["middle picnic table","artists-green-picnic-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9218","kind":"eden:picnic_table","at":[-69,0,-97],"node":"artists-green-picnic-3","title":"east picnic table","aliases":["artists-green-picnic-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9989","kind":"eden:easel","at":[-82,0,-104],"node":"artists-green-easel-1","title":"west easel","aliases":["artists-green-easel-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9990","kind":"eden:easel","at":[-77,0,-106],"node":"artists-green-easel-2","title":"middle easel","aliases":["artists-green-easel-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9991","kind":"eden:easel","at":[-66,0,-104],"node":"artists-green-easel-3","title":"east easel","aliases":["artists-green-easel-3"],"merge":true}
+ ]
+}

@@ -55,6 +55,9 @@ async function pageOn(page, dir, log) {
   await tab.waitForFunction(worldArrived, null, { timeout: 240_000 });
   await tab.waitForFunction(() => !!window.__soulsShot, null, { timeout: 30_000 });
   await tab.evaluate(() => window.__soulsShot.play());
+  // a real gesture loads the page's sound (#6854): a key, not a click, which would select whatever stands there
+  await tab.keyboard.press('Shift');
+  await tab.waitForFunction(() => !!window.__edenSound, null, { timeout: 30_000 });
   log('page: on the band view');
   const canvas = tab.locator('canvas[aria-label="Live 3D view of the world"]');
   return {

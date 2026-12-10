@@ -6,7 +6,7 @@
 //   node --test v2/tools/ops/release/release.test.mjs
 
 import { strict as assert } from 'node:assert';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,17 @@ const dir = mkdtempSync(join(tmpdir(), 'souls-r13-release-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = 'a'.repeat(40);
 const exe = (path, body) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
-const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+// The world programs here are stand-ins with no socket: the move's serving probe (#7527) is off unless a test asks for it.
+const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, RELEASE_PROBE_SERVING: '0', ...env } });
+/** Worlds that serve (#7527): one process listening on `<folder>/<world>.sock` for each, by name from that folder (a
+ *  world's path is longer than a socket address allows); resolves once all listen, with the process to stop. */
+const serve = (folder, worlds) => new Promise((ok, fail) => {
+  mkdirSync(folder, { recursive: true });
+  const p = spawn(process.execPath, ['-e', 'const net = require("net"), n = process.argv.slice(1); let up = 0;'
+    + 'for (const w of n) net.createServer((s) => s.destroy()).listen(`${w}.sock`, () => { if (++up === n.length) console.log("up"); });', ...worlds],
+  { cwd: folder, stdio: ['ignore', 'pipe', 'inherit'] });
+  p.stdout.once('data', () => ok(p)); p.once('exit', (c) => fail(new Error(`the stand-in worlds ended (${c})`)));
+});
 /** The stand-in client's connector, as its `soul.mjs version` unpacks it (#7361). */
 const STAND_IN_SERVER = "// the pinned client's connector\nexport function mcpService() {}\n";
 /** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a served set at the pinned
@@ -126,7 +136,7 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   assert.equal(run(['reseed-undo', 'nope', 'check'], env).status, 2);
 });
 
-test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', () => {
+test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', async () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
   for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
@@ -135,7 +145,8 @@ test('move: the directory and the origin go on the release once, after the world
   exe(join(bins, 'worldd'), 'exit 0');
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), '# the release\'s directoryd');
-  exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"');
+  // FENCE_DURING: a fence file the first deploy sets, as an archive asked for while the move runs (#7498)
+  exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"');
   exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
@@ -287,10 +298,41 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(left.status, 0, left.stdout + left.stderr);
   assert.deepEqual(fenced.lines().filter((l) => l.startsWith('deploy')), [`deploy ${fenced.worlds[0]}`]);
   assert.doesNotMatch(read(`${fenced.env.LOG}.gateways`), new RegExp(fenced.worlds[1]));
-  assert.match(left.stdout, new RegExp(`move: ${fenced.worlds[1]} stays stopped: its archive fence is set`));
+  assert.match(left.stdout, new RegExp(`move: ${fenced.worlds[1]} left as it is: its archive fence is set`));
   const told = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], fenced.env);
   assert.equal(told.status, 0, told.stdout + told.stderr);
   assert.match(told.stdout, /news: one entry/);
+  // An archive asked for while the move runs: the fence is checked again just before each deploy, and the world's
+  // gateway is not upgraded either.
+  const during = machine('fenced-during', { FENCE_DURING: '' });
+  const fence = join(during.env.RELEASE_ETC, 'placement-data/archived', during.worlds[1]);
+  mkdirSync(dirname(fence), { recursive: true });
+  const mid = run(['move', sha], { ...during.env, FENCE_DURING: fence });
+  assert.equal(mid.status, 0, mid.stdout + mid.stderr);
+  assert.deepEqual(during.lines().filter((l) => l.startsWith('deploy')), [`deploy ${during.worlds[0]}`]);
+  assert.match(mid.stdout, new RegExp(`move: ${during.worlds[1]} left as it is: its archive fence is set .*\\(set during the move\\)`));
+  assert.doesNotMatch(read(`${during.env.LOG}.gateways`), new RegExp(during.worlds[1]));
+
+  // #7527: a world whose socket does not answer before the move is dead on any build (0.164): it is left as it is,
+  // named, its gateway not upgraded or asked, and news announces the release without it, naming it.
+  const dead = machine('dead', { RELEASE_PROBE_SERVING: '1', RELEASE_SERVING_S: '1' });
+  const live = await serve(join(dead.env.RELEASE_DATA, 'run'), [dead.worlds[0]]);
+  try {
+    const passed = run(['move', sha], dead.env);
+    assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+    assert.deepEqual(dead.lines().filter((l) => l.startsWith('deploy')), [`deploy ${dead.worlds[0]}`]);
+    assert.match(passed.stdout, new RegExp(`move: ${dead.worlds[1]} left as it is: not serving before the move`));
+    assert.doesNotMatch(read(`${dead.env.LOG}.gateways`), new RegExp(dead.worlds[1]));
+    assert.match(passed.stdout, /is live on 1 worlds/);
+    const named = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], dead.env);
+    assert.equal(named.status, 0, named.stdout + named.stderr);
+    assert.match(named.stdout, new RegExp(`news: ${dead.worlds[1]} left as it is: not serving before the move`));
+    assert.match(named.stdout, /news: one entry/);
+    // the dead world as the named canary: the move refuses, and says why
+    const deadCanary = run(['move', sha, dead.worlds[1]], dead.env);
+    assert.equal(deadCanary.status, 3, deadCanary.stdout + deadCanary.stderr);
+    assert.match(deadCanary.stdout, /refused: release\.canary-not-serving/);
+  } finally { live.kill(); }
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
@@ -493,6 +535,12 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
   assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+  // #7498: a world whose archive fence is set is not asked either, and the check says so
+  mkdirSync(join(etc, 'placement-data/archived'), { recursive: true });
+  writeFileSync(join(etc, 'placement-data/archived/b'), '{}\n');
+  const fencedOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
+  assert.equal(fencedOff.status, 0, fencedOff.stdout + fencedOff.stderr);
+  assert.match(fencedOff.stdout, /mailbox: b: not asked, its archive fence is set \(archived, or being archived\)/);
 });
 
 test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {
@@ -702,7 +750,7 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from}`]);
 });
 
-test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', () => {
+test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
   const m = join(dir, 'kept'), data = join(m, 'data'), root = join(data, 'worlds'), rel = join(data, 'releases', sha);
   const log = join(m, 'log');
   const hash = (c) => `1220${c.repeat(64)}`;
@@ -743,6 +791,20 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   assert.equal(fault.status, 3, fault.stdout + fault.stderr);
   assert.match(fault.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
   assert.deepEqual(deployed(), ['b']);
+
+  // #7527: with the serving probe on, b served before the move and fails after it: the release still stops there;
+  // d, new here and not serving before the move, is left as it is and never deployed (c, already moved by this
+  // release, is not asked again).
+  mkdirSync(join(root, 'worlds', 'd'), { recursive: true });
+  const live = await serve(join(data, 'run'), ['b']);
+  try {
+    const served = run(['move', sha, 'b'], { ...env, FAIL_b: 'canary', RELEASE_PROBE_SERVING: '1', RELEASE_SERVING_S: '1' });
+    assert.equal(served.status, 3, served.stdout + served.stderr);
+    assert.match(served.stdout, /move: d left as it is: not serving before the move/);
+    assert.doesNotMatch(served.stdout, /move: c left/);
+    assert.match(served.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
+    assert.deepEqual(deployed(), ['b']);
+  } finally { live.kill(); }
 });
 
 test('placement: New world on the release\'s build, the templates republished and dry-run forked first, nothing changed by a check or a failure', () => {

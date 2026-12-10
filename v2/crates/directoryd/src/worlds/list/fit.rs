@@ -10,6 +10,11 @@
 //! memory the kernel cannot give back; the total in use is not read, because it counts file cache the kernel frees.
 //! A refusal is [`MACHINE_FULL`], which a creator reads as one line.
 //!
+//! With more than one machine (#6540), a new world goes to the first accepting machine, in the machines list's order,
+//! that has room by this rule: this machine's numbers read here, another's from its host agent's `facts` (its slice's
+//! four numbers, [`from_facts`]). Filling the first machines first keeps the last ones whole, to empty or remove. Only
+//! when no accepting machine has room is the create refused [`MACHINE_FULL`].
+//!
 //! This is a guard against a crash, not the plan for more worlds (`docs/architecture/scaling.md` allows exactly
 //! that): it refuses a create the machine would die of, and the scaling plan (more machines, worlds that sleep) is
 //! how more worlds fit. It never blocks on its own failure: a file that is missing or unreadable, or a cap of `max`,
@@ -22,7 +27,7 @@ use super::Over;
 /// The refusal's name.
 pub const MACHINE_FULL: &str = "world-limit-machine";
 /// The refusal's one line, what the creator reads.
-pub const MACHINE_FULL_LINE: &str = "This machine is full. Try again later.";
+pub const MACHINE_FULL_LINE: &str = "Every machine is full. Try again later.";
 /// The slice's folder (its cgroup), the folder the watcher's look reads; [`SLICE_ENV`] overrides it.
 pub const SLICE_DEFAULT: &str = "/sys/fs/cgroup/souls.slice";
 pub const SLICE_ENV: &str = "DIRECTORYD_SLICE";
@@ -57,6 +62,18 @@ pub fn read(slice: &Path) -> Option<Machine> {
         cap: number("memory.max"),
         tasks: tasks.unwrap_or(0),
         tasks_max: tasks.and(number("pids.max")),
+    })
+}
+
+/// A machine's numbers as its host agent gives them (`facts`' `slice`, host.mjs `sliceNumbers`): `None` when the
+/// agent could not read them (`null`), so nothing is checked, as for this machine's own.
+pub fn from_facts(slice: &serde_json::Value) -> Option<Machine> {
+    let n = |k: &str| slice.get(k).and_then(serde_json::Value::as_u64);
+    Some(Machine {
+        anon: n("anon")?,
+        cap: n("cap"),
+        tasks: n("tasks").unwrap_or(0),
+        tasks_max: n("tasks_max"),
     })
 }
 

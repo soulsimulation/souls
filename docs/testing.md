@@ -19,6 +19,7 @@ All of them use fake minds and isolated data directories. None touches productio
 pnpm typecheck                               # every package (tsc --noEmit)
 pnpm --filter @souls/server test               # one package
 node --test apps/server/src/god/buildsafe.test.ts   # one file
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
 pnpm test:mars                               # the vendored engine's deterministic suite
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
@@ -31,6 +32,10 @@ replay corpus among them; none needs a browser or a live server) runs on the `se
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
 with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
 when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
+
+Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
+the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
+fail at import under a bare `node --test`; that is not a failure of the code.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI
@@ -521,7 +526,9 @@ builds the release programs and replica's WASM package once per version (the tre
 are on disk) into `.local/engine-builds/<key>/` beside the main checkout, publishes it with one rename, and clones it
 into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool looks. A fresh worktree that does not
 change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
-sccache it says so and builds plainly), and shares the result. Run `node v2/tools/dev/engine-build.mjs` alone to
+sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
+it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 
