@@ -311,8 +311,10 @@ rate. A cut climb comes back down the holds below it. Each climb's move record c
 hold's point, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each hold as the
 feet reach it, a hand on the highest hold within 1.4 m of the feet; `[at, limb]` lets go), so the page puts hands and
 feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
-refused `thing-occupied`, a god edit refused). A restart mid-climb resumes the body by the rule above (straight down
-under where it is), not along the line. Getting on is its mirror (#5695): a body handed in
+refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
+it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
+never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
+as field 6. Getting on is its mirror (#5695): a body handed in
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat

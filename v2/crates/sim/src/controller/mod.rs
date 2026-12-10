@@ -1240,6 +1240,18 @@ impl Controller {
         Ok(())
     }
 
+    /// Carries `body` along `track` in place of the world's own carry under way (a restart's, no link), or as
+    /// [`Controller::carry`] does when none is (#7373: a restart that finds the body on a line of holds carries it down
+    /// the holds, not straight down). `crossing-under-way` while it crosses a link or glides.
+    pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
+        let s = self.slot(body)?;
+        if s.glide.is_some() || s.track.as_ref().is_some_and(|t| t.link.is_some()) {
+            return refuse("crossing-under-way", replica::world_model::show(body));
+        }
+        s.track = None;
+        self.carry(body, track)
+    }
+
     /// Holds the carry under way of `body`, a crossing taken in turns, at its track's end while a body stands or
     /// another carry lands within [`LANDING_ROOM`] of where it lands, for up to [`HOLD_MAX`] ticks, not only
     /// [`LANDING_WAIT`]: at its end it lands on the first of `along` that is free instead, if any (#6263).

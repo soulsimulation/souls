@@ -267,6 +267,20 @@ pub(crate) fn turn_free(c: &mut sim::controller::Controller, body: Id, facing: Q
     }
 }
 
+/// What a restart did with a body ([`crate::unstick::restarted`]): the body, how, by name, the node it is on now, where
+/// the log had it, where it is placed or lands, and the line of holds it comes down, if any (#7373).
+type Restarted = (
+    Id,
+    &'static str,
+    Id,
+    Vec3,
+    Vec3,
+    Option<replica::moves::HoldLine>,
+);
+
+/// How a restart names a body it found on a line of holds and carries down them (#7373).
+pub const RESUME_HOLDS: &str = "resume-holds";
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     pub runner: Runner,
@@ -368,7 +382,7 @@ pub struct Bodies {
     /// Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
-    restarts: Vec<(Id, &'static str, Id, Vec3, Vec3)>,
+    restarts: Vec<Restarted>,
     /// The bodies found sunk after the last tick (#5916, [`sim::walk::town::BODY_SUNK`]): each named once when it
     /// becomes so, and counted in health ([`crate::measures::SUNK`]).
     sunk: BTreeSet<Id>,
@@ -1287,7 +1301,7 @@ impl Bodies {
             to.z
         );
         self.resumed.push((body, how));
-        self.restarts.push((body, how, node, from, to));
+        self.restarts.push((body, how, node, from, to, None));
     }
 
     /// `moved`, a body a restart places on `floor` (not yet added), moved to the nearest point of that floor at least
@@ -1667,6 +1681,45 @@ impl Bodies {
     pub fn begin(&mut self, now: Micros) {
         self.runner.now = now;
         self.reseat_held(now);
+        self.down_the_holds(now);
+    }
+
+    /// Restart (#7373), with world time `now`: each body the restart carries on from where the log had it that is on a
+    /// place's line of holds (killed part-way up or down it) is carried down the holds below it to the foot instead,
+    /// never straight down through the thing, and its restart entry carries the line and each limb's contact on the
+    /// way (`resume-holds`), so the page draws it on the holds. Here, not as each body is added, since a start adds
+    /// the places and their lines after the bodies.
+    fn down_the_holds(&mut self, now: Micros) {
+        for r in &mut self.restarts {
+            let (body, how, node, _, to, holds) = r;
+            if !self.runner.controller.carried(*body) {
+                continue;
+            }
+            match self
+                .slots
+                .resume_on_holds(&mut self.runner.controller, &self.town, *body, now)
+            {
+                Some(Ok((line, land))) => {
+                    eprintln!(
+                        "worldd: restart: {} is on a line of holds: carried down them instead, {RESUME_HOLDS}",
+                        replica::world_model::show(*body)
+                    );
+                    *how = RESUME_HOLDS;
+                    *node = land.on;
+                    *to = land.position;
+                    *holds = Some(line);
+                    if let Some(said) = self.resumed.iter_mut().rev().find(|(b, _)| b == body) {
+                        said.1 = RESUME_HOLDS;
+                    }
+                }
+                Some(Err(e)) => eprintln!(
+                    "worldd: restart: {} on a line of holds, carried on as it was: {}",
+                    replica::world_model::show(*body),
+                    e.name
+                ),
+                None => {}
+            }
+        }
     }
 
     /// Ask each candidate slot with its own identity. Both contacts use the stand point across x/z (C17/C19),
@@ -2554,9 +2607,16 @@ impl Bodies {
         let mut out = std::mem::take(&mut self.ended);
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
-        for (body, how, node, from, to) in std::mem::take(&mut self.restarts) {
-            self.wind_log
-                .push(crate::unstick::restarted(at, body, how, node, from, to));
+        for (body, how, node, from, to, holds) in std::mem::take(&mut self.restarts) {
+            self.wind_log.push(crate::unstick::restarted(
+                at,
+                body,
+                how,
+                node,
+                from,
+                to,
+                holds.as_ref(),
+            ));
         }
         while self.runner.now + self.runner.tick <= now {
             // The planner's answers to the last tick's wants (K18b): this tick reads them.

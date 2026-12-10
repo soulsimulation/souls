@@ -36,6 +36,13 @@ pub const HOLD_RATE: i64 = CLIMB_RATE;
 /// How far above its feet a climbing body's hand takes a hold at most, µm: a standard body's shoulder less a bent arm.
 pub const ARM_OVER_FEET: i64 = 1_400_000;
 
+/// How near a hold's height a body's feet are on it, µm.
+pub const ON_HOLD: i64 = 5_000;
+
+/// How far from a line of holds a restart still finds a body on it, µm ([`super::Slots::line_at`]): within a tick's
+/// rounding of where the world carried it.
+pub const ON_LINE: i64 = 30_000;
+
 /// The tick the world steps at, µs: a start-up is whole ticks.
 const TICK: Micros = 50_000;
 
@@ -123,9 +130,9 @@ pub fn eased_time(len: i64, from_at: Micros, by: Micros, d: i64) -> Micros {
 
 /// The line of holds a climb publishes and its contacts (#7373). `holds` the holds' points on `on`'s frame, foot to
 /// top; `place` the place's point (the line's last); `body` where the body is when the climb begins (its feet on the
-/// floor at the foot going up, on the place going down) and `end` where it ends; `up` which way. `at(d)` is when the
-/// body is `d` µm along its way from `body` through the holds to `end` (up) or from `place` down through them to
-/// `end` (down). `stands` whether it stands on the place at the top (a lie or a sit lets go of the holds there); read
+/// floor at the foot going up; going down on the place, or part-way down the line after a restart) and `end` where it
+/// ends; `up` which way. `at(d)` is when the body is `d` µm along its way from `body` through the holds it passes to
+/// `end`. `stands` whether it stands on the place at the top (a lie or a sit lets go of the holds there); read
 /// on the way up only, since every limb lets go at the foot.
 #[allow(clippy::too_many_arguments)]
 pub fn contacts(
@@ -212,21 +219,39 @@ pub fn contacts(
             }
         }
     } else {
-        let pts: Vec<Vec3> = std::iter::once(place)
-            .chain(holds.iter().rev().copied())
+        // Down from where the body is: its place, or a point of the line part-way down it (a restart mid-climb). Its
+        // feet start on the place, else on the highest hold at its height or below (none below the lowest: stepping
+        // off the floor), and it passes each hold below it, as its carry does (`Slots::climb_down`).
+        let feet = if body.y >= place.y - ON_HOLD {
+            Some(top)
+        } else {
+            (0..n)
+                .rev()
+                .find(|&k| holds[k].y <= body.y + ON_HOLD)
+                .and_then(to_u32)
+        };
+        let passing: Vec<usize> = (0..n)
+            .rev()
+            .filter(|&k| holds[k].y < body.y - ON_HOLD)
+            .collect();
+        let pts: Vec<Vec3> = std::iter::once(body)
+            .chain(passing.iter().map(|&k| holds[k]))
             .chain(std::iter::once(end))
             .collect();
         let when = times(&pts, at);
         grip(&mut held, body.y);
         for leg in legs {
-            take(start, leg, Some(top));
+            take(start, leg, feet);
         }
         for (h, k) in hands.iter().zip(&held) {
             take(start, h, k.and_then(to_u32));
         }
-        for (step, k) in (0..n).rev().enumerate() {
+        for (step, &k) in passing.iter().enumerate() {
             let t = when[step + 1];
-            if let Some(leg) = legs.get(step % legs.len().max(1)) {
+            // The feet are on the hold they started on already.
+            if let Some(leg) = legs.get(step % legs.len().max(1))
+                && to_u32(k) != feet
+            {
                 take(t, leg, to_u32(k));
             }
             // A hand whose hold is now out of reach above the feet moves down to the highest hold it reaches that no
