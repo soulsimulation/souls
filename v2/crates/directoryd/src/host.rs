@@ -515,8 +515,11 @@ mod tests {
 
     #[test]
     fn a_machine_that_does_not_answer_fails_at_once_until_it_answers_again() {
-        let root =
-            std::env::temp_dir().join(format!("souls-host-{}", crate::accounts::serve::now()));
+        let root = std::env::temp_dir().join(format!(
+            "souls-host-{}-{}",
+            std::process::id(),
+            crate::accounts::serve::now()
+        ));
         let (hosts, stand_in) = stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
         stand_in.stopped.lock().unwrap().insert("m2".into());
         let body = json!({"name": "lab", "lineage": "0".repeat(32)});
@@ -549,8 +552,11 @@ mod tests {
 
     #[test]
     fn the_machines_list_is_read_in_its_own_order_and_must_name_this_machine() {
-        let dir =
-            std::env::temp_dir().join(format!("souls-machines-{}", crate::accounts::serve::now()));
+        let dir = std::env::temp_dir().join(format!(
+            "souls-machines-{}-{}",
+            std::process::id(),
+            crate::accounts::serve::now()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("machines.json");
         std::fs::write(
