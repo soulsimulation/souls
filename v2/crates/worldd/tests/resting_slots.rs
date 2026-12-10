@@ -271,3 +271,68 @@ fn a_thing_with_points_of_its_own_keeps_them_and_a_seat_only_thing_gets_none() {
     let bench = json::parse(r#"{"format":"souls-entry/1","kind":"test:bench","owner":"thing","slots":{"seat":{"admits":"body","at_mm":[0,450,0]}}}"#).unwrap();
     assert_eq!(thing_slot_rows(&bench), None);
 }
+
+/// #7748: two cloths seeded at a line's one point, on a line whose slot names a place for each and hangs what it holds,
+/// stand at its first two places at the start, apart and hung (the world's one choice, as a creator's place and a
+/// Soul's put take it); once there, the next start moves nothing.
+#[test]
+fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
+    let hung = json::parse(r#"{"format":"souls-entry/1","kind":"test:line","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"line":{"admits":"thing","kinds":["test:cloth"],"most":2,"at_mm":[0,1500,0],"hang":true,"places_mm":[[-600,1794,0],[600,1794,0]],"fits_mm":[400,400,300]}},"motion":{"how":"fixed"}}"#).unwrap();
+    let (mut tree, header, engine, line_id, first) = world(hung, 1, None);
+    let second = Id::new(Scope([97; 16]), 3).unwrap();
+    let cloth_kind = tree
+        .node(tree.handle(first).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    changes(
+        &mut tree,
+        &header,
+        vec![Change::Create {
+            node: second,
+            kind: cloth_kind,
+            pose: Pose {
+                frame: Frame {
+                    node: line_id,
+                    slot: Some(1),
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    let mut after = tree.frozen();
+    apply(
+        &mut after,
+        &header,
+        engine.resting_geometry(&tree, 0).unwrap(),
+    );
+    let mut at = [first, second].map(|c| standing(&after, c, line_id).unwrap());
+    at.sort_by_key(|p| p.x);
+    assert_eq!(
+        at,
+        [
+            Vec3::new(-600_000, 1_644_000, 0),
+            Vec3::new(600_000, 1_644_000, 0)
+        ],
+        "apart, each hung 150 mm below its place"
+    );
+    let turned = after
+        .node(after.handle(first).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .orientation;
+    assert_ne!(turned, Quat::IDENTITY, "hung, turned about its width");
+    assert!(
+        engine
+            .resting_geometry(&after, 0)
+            .unwrap()
+            .iter()
+            .all(|e| e.envelope.node != first && e.envelope.node != second),
+        "once apart, nothing moves"
+    );
+}

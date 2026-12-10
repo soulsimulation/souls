@@ -1428,6 +1428,7 @@ impl Engine {
             .into_iter()
             .map(|(_, full, _)| full)
             .collect();
+        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
         for (id, node) in tree.to_state().nodes {
             let (has_solids, has_slots) = (
                 node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
@@ -1468,6 +1469,7 @@ impl Engine {
                     == plain(node.kind.as_str())
                 && let Some(rows) = thing_slot_rows(entry)
             {
+                given.insert(id, rows.clone());
                 sets.push((sim::ground::scene::F_SLOTS, rows));
             }
             if sets.is_empty() {
@@ -1488,6 +1490,88 @@ impl Engine {
                 Cause::World,
                 Actor::World,
             )?);
+        }
+        effects.extend(self.seated_apart(tree, &given, now)?);
+        Ok(effects)
+    }
+
+    /// #7748: what a slot of several holds at its one point (seeded so, or held before the slot named its places)
+    /// stands at the slot's free places, turned as the slot hangs it: the world's one choice
+    /// (`sim::ground::scene::slot_spot`), as a creator's place and a Soul's put take it. A holder already at one of the
+    /// slot's places keeps it, the first at each; a holder a creator stood elsewhere in the slot keeps its spot. `given`
+    /// are the slots fields given this start, before the tree holds them.
+    fn seated_apart(
+        &self,
+        tree: &Tree,
+        given: &BTreeMap<Id, Value>,
+        now: Micros,
+    ) -> R<Vec<Effect>> {
+        use replica::pose::{Frame, Pose, Support};
+        use sim::ground::scene::{F_SLOTS, same_spot, slot_has_places, slot_spot, slot_spots};
+        let mut effects = Vec::new();
+        for (id, node) in tree.to_state().nodes {
+            let Some(slots) = given.get(&id).or_else(|| node.fields.get(&F_SLOTS)) else {
+                continue;
+            };
+            let Some(h) = tree.handle(id) else { continue };
+            let mut by_slot: BTreeMap<u64, Vec<(Id, Pose)>> = BTreeMap::new();
+            for c in tree.children(h).unwrap_or(&[]) {
+                let Some(n) = tree.node(*c) else { continue };
+                if let (Some(k), Some(p)) = (n.slot(), n.place())
+                    && slot_has_places(slots, k)
+                {
+                    by_slot.entry(k).or_default().push((
+                        n.id(),
+                        Pose {
+                            frame: Frame {
+                                node: id,
+                                slot: Some(k),
+                            },
+                            position: p.position,
+                            orientation: p.orientation,
+                            support: Support::Slot,
+                        },
+                    ));
+                }
+            }
+            for (k, holders) in by_slot {
+                let Some((spots, _)) = slot_spots(slots, k) else {
+                    continue;
+                };
+                let mut taken: Vec<Vec3> = Vec::new();
+                let mut moved = Vec::new();
+                for (child, pose) in holders {
+                    let at_place = spots.iter().any(|s| same_spot(*s, pose.position));
+                    if at_place && !taken.iter().any(|t| same_spot(*t, pose.position)) {
+                        taken.push(pose.position);
+                    } else if pose.position == Vec3::ZERO || at_place {
+                        moved.push((child, pose));
+                    }
+                }
+                for (child, from) in moved {
+                    let Some((position, turn)) = slot_spot(slots, k, &taken) else {
+                        break;
+                    };
+                    taken.push(position);
+                    let to = Pose {
+                        position,
+                        orientation: turn,
+                        ..from
+                    };
+                    effects.push(crate::carrier::entry(
+                        tree,
+                        child,
+                        vec![replica::effects::Change::Reparent {
+                            node: child,
+                            from: from.frame,
+                            pose: to,
+                        }],
+                        now,
+                        Cause::World,
+                        Actor::World,
+                    )?);
+                }
+            }
         }
         Ok(effects)
     }

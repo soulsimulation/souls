@@ -63,7 +63,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
 use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place};
 
-use crate::slots::{Entry, in_slot, transfer};
+use crate::slots::{Entry, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
 
@@ -248,6 +248,38 @@ impl View<'_> {
             }
         }
         false
+    }
+
+    /// The own offsets of what slot `slot` of `parent` holds, or is given this tick (#7748: the places taken).
+    fn taken_in(&self, parent: Id, slot: u64) -> Vec<Vec3> {
+        let here = Frame {
+            node: parent,
+            slot: Some(slot),
+        };
+        let mut out = Vec::new();
+        if let Some(h) = self.tree.handle(parent) {
+            for c in self.tree.children(h).unwrap_or(&[]) {
+                if let Some(n) = self.tree.node(*c)
+                    && self.at(n.id()) == Some(here)
+                    && let Some(p) = n.place()
+                {
+                    out.push(p.position);
+                }
+            }
+        }
+        for e in self.out {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { pose, .. }) if pose.frame == here => {
+                    out.push(pose.position);
+                }
+                Body::Changes(cs) => out.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Create { pose, .. } if pose.frame == here => Some(pose.position),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// The thing in slot `slot` of `parent`, if any.
@@ -931,8 +963,42 @@ impl Cx<'_> {
                 }
                 self.not_in_use(thing)?;
                 self.not_fixed_unjudged(thing, into, *slot)?;
-                let to = self.free_slot(into, *slot)?;
-                self.transfer(m, thing, to)
+                // #7748: a slot its holder gives a point takes the thing at its first free place, as a creator's
+                // place and a seeded holder do (`slot_spot`); every place taken is `slot-occupied`.
+                let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
+                match slots.filter(|v| crate::ground::scene::slot_point_of(v, *slot).is_some()) {
+                    Some(v) => {
+                        let taken = self.view.taken_in(into, *slot);
+                        let Some((position, orientation)) =
+                            crate::ground::scene::slot_spot(&v, *slot, &taken)
+                        else {
+                            return refuse(
+                                "slot-occupied",
+                                format!("every place of slot {slot} of {} is taken", show(into)),
+                            );
+                        };
+                        let Some(header) = self.header else {
+                            return refuse("zone-unknown", "a transfer needs the zone's header");
+                        };
+                        let pose = Pose {
+                            frame: Frame {
+                                node: into,
+                                slot: Some(*slot),
+                            },
+                            position,
+                            orientation,
+                            support: Support::Slot,
+                        };
+                        Ok(
+                            transfer_at(header, thing, self.view.audience(thing), pose, mint(m)?)
+                                .to_vec(),
+                        )
+                    }
+                    None => {
+                        let to = self.free_slot(into, *slot)?;
+                        self.transfer(m, thing, to)
+                    }
+                }
             }
             Bound::Link {
                 ty,

@@ -1934,99 +1934,56 @@ pub fn turned_into_slots(
     }
 }
 
-/// A quarter turn about the thing's own width (+x), in its one byte form: what a hanging slot turns its thing by (#7748).
-fn quarter_about_width() -> Option<Quat> {
-    let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).ok()?.parts();
-    Quat::new(w, y, 0, 0).ok()
-}
-
-/// #7748: a creator's place into a slot of several seats the thing at the slot's first free place (its entry's
-/// `places_mm`, [`replica::kinds::defined::slot_places`]), not at the slot's one point, so what the slot holds stands
-/// apart; and into a slot whose entry says its things hang (`hang`) turns it a quarter about its width, its top edge at
-/// the place (the thing's own `geometry.bounds_mm` depth). A place that states its own spot in the slot keeps it. The
-/// places taken are those of the slot's holders in `tree` and of things placed into it earlier in the batch.
-pub fn placed_in_slots(
-    edit: &mut replica::edit::Edit,
-    entries: &replica::rules::json::Value,
-    tree: &Tree,
-) {
+/// #7748: a creator's place into a slot its holder gives a point stands at the slot's first free place, turned as the
+/// slot hangs what it holds: the world's one choice ([`sim::ground::scene::slot_spot`]), as a Soul's put and a seeded
+/// holder take it. A place that states its own spot in the slot keeps it. The places taken are those of the slot's
+/// holders in `tree` and of things placed into it earlier in the batch; the holder's slots field is the tree's, or the
+/// one its own place in the batch carries.
+pub fn placed_in_slots(edit: &mut replica::edit::Edit, tree: &Tree) {
     use replica::edit::{Op, Ref};
-    use replica::kinds::defined::{slot_at, slot_hangs, slot_places};
-    use replica::rules::json::Value as Json;
-    use replica::world_model::plain;
-    let by_kind: BTreeMap<&str, &Json> = entries
-        .obj()
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|(_, e)| Some((e.get("kind")?.str()?, e)))
-        .collect();
-    let entry_of = |kind: &str| by_kind.get(plain(kind)).copied();
-    let mm = |p: [i64; 3]| Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
-    let mut named: BTreeMap<u64, String> = BTreeMap::new();
+    use sim::ground::scene::{F_SLOTS, slot_holders, slot_spot};
+    let mut rows: BTreeMap<u64, replica::encode::Value> = BTreeMap::new();
     let mut taken: BTreeMap<(Ref, u64), Vec<Vec3>> = BTreeMap::new();
     for op in &mut edit.ops {
         let Op::Place {
             name,
-            kind,
             parent,
             at,
+            fields,
             ..
         } = op
         else {
             continue;
         };
-        named.insert(*name, kind.as_str().to_owned());
-        let Some(k) = at.slot else { continue };
-        let of = match parent {
+        let k = at.slot;
+        if let Some(v) = fields.get(&F_SLOTS) {
+            rows.insert(*name, v.clone());
+        }
+        let Some(k) = k else { continue };
+        if at.position != Vec3::ZERO {
+            continue;
+        }
+        let slots = match parent {
             Ref::Node(id) => tree
                 .handle(*id)
                 .and_then(|h| tree.node(h))
-                .map(|n| n.kind().as_str().to_owned()),
-            Ref::New(n) => named.get(n).cloned(),
+                .and_then(|n| n.fields().get(&F_SLOTS).cloned()),
+            Ref::New(n) => rows.get(n).cloned(),
         };
-        let Some(entry) = of.as_deref().and_then(entry_of) else {
-            continue;
-        };
-        let (Some(places), Some(point)) = (slot_places(entry, k), slot_at(entry, k)) else {
-            continue;
-        };
-        let hangs = slot_hangs(entry, k);
-        if (places.len() < 2 && !hangs) || at.position != Vec3::ZERO {
-            continue;
-        }
-        // Hanging: the thing's middle half its depth below the place, as its depth stands once turned.
-        let drop = hangs
-            .then(|| entry_of(kind.as_str()))
-            .flatten()
-            .and_then(|e| e.get("geometry")?.get("bounds_mm")?.arr()?.get(2).cloned())
-            .and_then(|d| match d {
-                Json::Int(d) => i64::try_from(d / 2).ok(),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let Some(slots) = slots else { continue };
         let used = taken.entry((*parent, k)).or_insert_with(|| match parent {
             Ref::Node(id) => tree
                 .handle(*id)
-                .and_then(|h| tree.children(h))
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|c| tree.node(*c))
-                .filter(|c| c.slot() == Some(k))
-                .filter_map(|c| c.place().map(|p| p.position))
-                .collect(),
+                .map(|h| slot_holders(tree, h, k))
+                .unwrap_or_default(),
             Ref::New(_) => Vec::new(),
         });
-        let near = |a: Vec3, b: Vec3| a.apart(b) < 1_000; // within a millimetre on each axis
-        let Some(spot) = places
-            .iter()
-            .map(|p| mm([p[0] - point[0], p[1] - point[1] - drop, p[2] - point[2]]))
-            .find(|o| !used.iter().any(|u| near(*u, *o)))
-        else {
+        let Some((spot, turn)) = slot_spot(&slots, k, used) else {
             continue;
         };
         used.push(spot);
         at.position = spot;
-        if hangs && let Some(q) = quarter_about_width().and_then(|q| at.orientation.then(q).ok()) {
+        if let Ok(q) = at.orientation.then(turn) {
             at.orientation = q;
         }
     }
@@ -3828,14 +3785,13 @@ mod tests {
     #[test]
     fn things_placed_into_a_slot_of_several_stand_apart_and_hang() {
         use replica::edit::{Edit, Op, Ref, Spot};
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/fibre");
-        let read_ = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).expect("an entry");
-        let entries = replica::rules::json::parse(&format!(
-            r#"{{"line": {}, "linen": {}}}"#,
-            read_("laundry_line.json"),
-            read_("camp_linen.json")
-        ))
-        .expect("entries");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/fibre/laundry_line.json"
+        );
+        let line = replica::rules::json::parse(&std::fs::read_to_string(path).expect("an entry"))
+            .expect("the entry");
+        let rows = replica::kinds::defined::slots_of(&line).expect("the line's slots");
         let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
         let tree = Tree::start(id(1), Name::new("souls:zone").expect("a name"));
         let spot = |slot, position| Spot {
@@ -3844,15 +3800,16 @@ mod tests {
             orientation: Quat::IDENTITY,
             support: Support::Slot,
         };
-        let place = |name, kind: &str, parent, at| Op::Place {
+        let place = |name, parent, at, fields| Op::Place {
             name,
-            kind: Name::new(kind).expect("a kind"),
+            kind: Name::new("yard:thing").expect("a kind"),
             parent,
             at,
             audience: Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields,
         };
         let stated = Vec3::new(5_000, 0, 0);
+        let none = BTreeMap::new;
         let mut edit = Edit {
             intent: id(2),
             actor: replica::effects::Actor::World,
@@ -3860,22 +3817,22 @@ mod tests {
             ops: vec![
                 place(
                     1,
-                    "eden:laundry_line",
                     Ref::Node(id(1)),
                     spot(None, Vec3::ZERO),
+                    BTreeMap::from([(sim::ground::scene::F_SLOTS, rows)]),
                 ),
-                place(2, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
-                place(3, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
-                place(4, "eden:camp_linen", Ref::New(1), spot(Some(1), stated)),
+                place(2, Ref::New(1), spot(Some(1), Vec3::ZERO), none()),
+                place(3, Ref::New(1), spot(Some(1), Vec3::ZERO), none()),
+                place(4, Ref::New(1), spot(Some(1), stated), none()),
             ],
             claim: None,
         };
-        placed_in_slots(&mut edit, &entries, &tree);
+        placed_in_slots(&mut edit, &tree);
         let at = |k: usize| match &edit.ops[k] {
             Op::Place { at, .. } => *at,
             _ => unreachable!(),
         };
-        // The line's places are 1794 mm up, its point 1500 mm: a 300 mm deep linen's middle 150 mm below the place.
+        // The line's places are 1794 mm up, its point 1500 mm: what fits it is 300 mm deep, its middle 150 mm below.
         assert_eq!(at(1).position, Vec3::new(-600_000, 144_000, 0));
         assert_eq!(at(2).position, Vec3::new(0, 144_000, 0));
         assert_eq!(at(3).position, stated);

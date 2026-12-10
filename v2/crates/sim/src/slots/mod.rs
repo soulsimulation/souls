@@ -3930,6 +3930,7 @@ pub mod hands;
 pub mod holds;
 pub use hands::{
     Cx, Entry, Hand, Holding, Log, free_hands, hands, in_slot, occupies, steer, transfer,
+    transfer_at,
 };
 
 #[cfg(test)]
