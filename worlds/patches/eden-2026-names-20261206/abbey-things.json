@@ -1,0 +1,21 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Abbey Grounds: the church nave and vestry things people use, and the kitchen chairs that share a room. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 8,
+  "with_uses": 4,
+  "bytes": 262
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-1709","kind":"eden:altar","at":[-165.025,2.303,100.001],"node":"nave-altar","title":"altar","aliases":["communion table","nave-altar"],"uses":["pray","hold a service"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-1710","kind":"eden:lectern","at":[-163.805,2.303,102.665],"node":"nave-lectern","title":"lectern","aliases":["reading desk","pulpit","nave-lectern"],"uses":["read the lesson","give a sermon"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-1711","kind":"eden:piano","at":[-163.041,2.303,97.068],"node":"nave-piano","title":"piano","aliases":["church piano","nave-piano"],"uses":["play hymns","accompany a service"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-1728","kind":"eden:wardrobe","at":[-172.253,2.303,104.167],"node":"vestry-wardrobe","title":"vestment cupboard","aliases":["robe cupboard","vestry-wardrobe"],"uses":["keep vestments","robe for a service"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5927","kind":"eden:chair","at":[-168.484,0.824,111.324],"node":"kitchen-chair-1","title":"west chair","aliases":["kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5928","kind":"eden:chair","at":[-155.516,0.824,111.324],"node":"kitchen-chair-2","title":"counter chair","aliases":["chair by the counter","kitchen-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5934","kind":"eden:chair","at":[-168.484,3.624,111.324],"node":"kitchen-1-chair-1","title":"west chair","aliases":["kitchen-1-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5935","kind":"eden:chair","at":[-155.516,3.624,111.324],"node":"kitchen-1-chair-2","title":"east chair","aliases":["kitchen-1-chair-2"],"merge":true}
+ ]
+}

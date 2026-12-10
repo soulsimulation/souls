@@ -1,0 +1,37 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the Seaside Resort reception desks, lobby armchairs, rooftop seats, roof stairs, outer sailboats, Ferris wheel and carousel. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 24,
+  "with_uses": 13,
+  "bytes": 1396
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8661","kind":"eden:counter","at":[122.6,0.1,116.55],"node":"hotel1-reception","title":"reception desk","aliases":["reception","front desk","check-in desk","hotel1-reception"],"uses":["check in","check out","ask the way"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8696","kind":"eden:counter","at":[137.1,0.1,116.55],"node":"hotel2-reception","title":"reception desk","aliases":["reception","front desk","check-in desk","hotel2-reception"],"uses":["check in","check out","ask the way"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8731","kind":"eden:counter","at":[151.6,0.1,116.55],"node":"hotel3-reception","title":"reception desk","aliases":["reception","front desk","check-in desk","hotel3-reception"],"uses":["check in","check out","ask the way"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8766","kind":"eden:counter","at":[166.1,0.1,116.55],"node":"hotel4-reception","title":"reception desk","aliases":["reception","front desk","check-in desk","hotel4-reception"],"uses":["check in","check out","ask the way"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8665","kind":"eden:armchair","at":[117.4,0.1,121.7],"node":"hotel1-lounge-armchair-1","title":"north armchair","aliases":["lounge armchair","easy chair","hotel1-lounge-armchair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8666","kind":"eden:armchair","at":[117.4,0.1,123.5],"node":"hotel1-lounge-armchair-2","title":"south armchair","aliases":["lounge armchair","easy chair","hotel1-lounge-armchair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8700","kind":"eden:armchair","at":[131.9,0.1,121.7],"node":"hotel2-lounge-armchair-1","title":"north armchair","aliases":["lounge armchair","easy chair","hotel2-lounge-armchair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8701","kind":"eden:armchair","at":[131.9,0.1,123.5],"node":"hotel2-lounge-armchair-2","title":"south armchair","aliases":["lounge armchair","easy chair","hotel2-lounge-armchair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8735","kind":"eden:armchair","at":[146.4,0.1,121.7],"node":"hotel3-lounge-armchair-1","title":"north armchair","aliases":["lounge armchair","easy chair","hotel3-lounge-armchair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8736","kind":"eden:armchair","at":[146.4,0.1,123.5],"node":"hotel3-lounge-armchair-2","title":"south armchair","aliases":["lounge armchair","easy chair","hotel3-lounge-armchair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8770","kind":"eden:armchair","at":[160.9,0.1,121.7],"node":"hotel4-lounge-armchair-1","title":"north armchair","aliases":["lounge armchair","easy chair","hotel4-lounge-armchair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8771","kind":"eden:armchair","at":[160.9,0.1,123.5],"node":"hotel4-lounge-armchair-2","title":"south armchair","aliases":["lounge armchair","easy chair","hotel4-lounge-armchair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8812","kind":"eden:parasol_table","at":[120,9.32,121],"node":"seafront-hotel-1-roof-parasol","title":"rooftop table","aliases":["roof table","terrace table","table under the parasol","seafront-hotel-1-roof-parasol"],"uses":["watch the sea"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8815","kind":"eden:parasol_table","at":[134.5,9.32,121],"node":"seafront-hotel-2-roof-parasol","title":"rooftop table","aliases":["roof table","terrace table","table under the parasol","seafront-hotel-2-roof-parasol"],"uses":["watch the sea"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8818","kind":"eden:parasol_table","at":[163.5,9.32,121],"node":"seafront-hotel-4-roof-parasol","title":"rooftop table","aliases":["roof table","terrace table","table under the parasol","seafront-hotel-4-roof-parasol"],"uses":["watch the sea"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8814","kind":"eden:bench","at":[139.55,9.32,116.9],"node":"seafront-hotel-2-roof-bench","title":"rooftop bench","aliases":["roof bench","terrace bench","seafront-hotel-2-roof-bench"],"uses":["watch the sea"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8817","kind":"eden:bench","at":[168.55,9.32,116.9],"node":"seafront-hotel-4-roof-bench","title":"rooftop bench","aliases":["roof bench","terrace bench","seafront-hotel-4-roof-bench"],"uses":["watch the sea"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10369","kind":"eden:stair_flight","at":[116.3,0,132.5],"node":"seafront-hotel-1-roof-stairs","title":"West Roof Stairs","aliases":["Hotel 1 roof stairs","rooftop steps","outside stairs","seafront-hotel-1-roof-stairs"],"uses":["climb to the roof"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10365","kind":"eden:stair_flight","at":[131,0,132.5],"node":"seafront-hotel-2-roof-stairs","title":"Middle Roof Stairs","aliases":["Hotel 2 roof stairs","rooftop steps","outside stairs","seafront-hotel-2-roof-stairs"],"uses":["climb to the roof"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10377","kind":"eden:stair_flight","at":[176.28,0,118.8],"node":"seafront-hotel-4-roof-stairs","title":"East Roof Stairs","aliases":["Hotel 4 roof stairs","rooftop steps","outside stairs","seafront-hotel-4-roof-stairs"],"uses":["climb to the roof"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9052","kind":"eden:sailboat","at":[119.6,-0.55,169.5],"node":"marina-sailboat-3","title":"outer west sailboat","aliases":["sailing boat","yacht","moored boat","marina-sailboat-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9053","kind":"eden:sailboat","at":[128.4,-0.55,169.5],"node":"marina-sailboat-4","title":"outer east sailboat","aliases":["sailing boat","yacht","moored boat","marina-sailboat-4"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-10205","kind":"eden:big_wheel","at":[184,0,124],"node":"resort-ferris-wheel","title":"ferris wheel","aliases":["observation wheel","fairground wheel","wheel","resort-ferris-wheel"],"uses":["look out to sea","ride above the resort"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9045","kind":"eden:carousel","at":[164,0,134],"node":"resort-carousel","title":"carousel","aliases":["merry-go-round","roundabout","gallopers","painted horses","resort-carousel"],"merge":true}
+ ]
+}
