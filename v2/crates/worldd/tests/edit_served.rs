@@ -13337,7 +13337,10 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
             v3(feet[1].x, 0, feet[1].z - south),
         ),
     );
-    let load_at = || where_is(&w, frame_b).2;
+    let load_at = || where_is(&w, crew_b).2;
+    let c0 = load_at();
+    pass(&w, Duration::from_secs(1));
+    println!("DIAG crew B node from {c0:?} to {:?} after 1 s; crew B words {:?}", load_at(), words(crew_b).iter().map(|s| s.chars().take(70).collect::<String>()).collect::<Vec<_>>());
     let b0 = load_at();
     let mut ran = Duration::ZERO;
     while !words(crew).iter().any(|s| s.contains("souls:map-busy")) {
