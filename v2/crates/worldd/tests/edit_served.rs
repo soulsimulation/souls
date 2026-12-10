@@ -7612,7 +7612,6 @@ fn a_raise_into_a_slot_waits_out_another_crews_walk_and_is_never_turned_back() {
 /// (`souls:raise-held`, why `souls:map-busy`), never turned back; once B's crew stands still, A's lifter asks again and
 /// it is seated in `upright_a`.
 #[test]
-#[ignore = "fails: #7436, B's raise is taken up too late under load to span A's seating"]
 fn a_raise_into_a_slot_past_the_seat_wait_stops_held_and_is_seated_when_asked_again() {
     raise_beside_a_walking_crew(true);
 }
@@ -7632,7 +7631,10 @@ fn raise_beside_a_walking_crew(busy: bool) {
     } else {
         &[]
     };
-    let s = serve_env(&w, &socket, None, envs);
+    // #7436: on the test clock, so B's raise is taken up at the tick after the one the test sends it at, on any machine
+    // and under any load: on the wall clock a loaded runner took it up 10.45 s into A's raise, past A's seating.
+    let s = serve_clocked_env(&w, &socket, envs);
+    let clock = clock_of(&w.dir);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -7647,6 +7649,7 @@ fn raise_beside_a_walking_crew(busy: bool) {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
         let got = socket_answer(&mut world);
         planned = planned.max(got.version);
         if got.reason != "edit.stale" {
@@ -7795,51 +7798,26 @@ fn raise_beside_a_walking_crew(busy: bool) {
             .max()
             .unwrap_or(0)
     };
-    let waited = std::time::Instant::now();
+    // The world runs only when the test runs it on, a step at a time (60 s of world time at most).
+    let step = Duration::from_millis(50);
+    let mut ran = Duration::ZERO;
     loop {
         if raise_began(&words(crew)).is_some_and(|at| world_now() >= at + 4_000_000) {
             break;
         }
         assert!(
-            waited.elapsed() < Duration::from_secs(60),
-            "A's raise never began, or the world's clock stood still: {:?}",
+            ran < Duration::from_secs(60),
+            "A's raise never began: {:?}",
             words(crew)
         );
-        std::thread::sleep(Duration::from_millis(50));
+        pass(&w, step);
+        ran += step;
     }
-    let (sent_world, sent_wall) = (world_now(), std::time::Instant::now());
-    hands[2].send(
+    let got = hands[2].act(
         "part:raise",
         crew_b,
         BTreeMap::from([(1, frame_b.to_value())]),
     );
-    let got = loop {
-        let mut len = [0u8; 4];
-        hands[2].s.read_exact(&mut len).unwrap();
-        let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
-        hands[2].s.read_exact(&mut f).unwrap();
-        let v = decode(&f).unwrap().value;
-        if let Value::Map(m) = &v {
-            println!(
-                "INTAKE B raise answer times {:?} wall {:?}",
-                m.get(&replica::intents::ANSWER_TIMES),
-                sent_wall.elapsed()
-            );
-        }
-        let g = read_answer(&v);
-        if g.kind != 3 {
-            break g;
-        }
-    };
-    println!(
-        "INTAKE sent at log world {sent_world}, log world now {}, A began {:?}; crew B {:?}",
-        world_now(),
-        raise_began(&words(crew)),
-        words(crew_b)
-    );
-    if let Ok(h) = std::fs::read_to_string(w.dir.join("health.json")) {
-        println!("INTAKE health {h}");
-    }
     println!("the 12 ft frame raised: {got:?}");
     assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let grips_of = |crew: Id| {
@@ -7852,6 +7830,8 @@ fn raise_beside_a_walking_crew(busy: bool) {
             .next_back()
     };
     let t0 = std::time::Instant::now();
+    let step = Duration::from_millis(200);
+    let mut ran = Duration::ZERO;
     loop {
         let said = words(crew);
         if busy && said.iter().any(|s| s.contains("souls:map-busy")) {
@@ -7860,9 +7840,7 @@ fn raise_beside_a_walking_crew(busy: bool) {
         if !busy && grips_of(crew).is_some_and(|h| h.phase == HELD) {
             break;
         }
-        if t0.elapsed() > Duration::from_secs(60)
-            || said.iter().any(|s| s.contains("raise-refused"))
-        {
+        if ran > Duration::from_secs(60) || said.iter().any(|s| s.contains("raise-refused")) {
             while let Ok(l) = s.lines.try_recv() {
                 if l.contains("worldd:") {
                     println!("served: {l}");
@@ -7874,7 +7852,8 @@ fn raise_beside_a_walking_crew(busy: bool) {
                 words(crew_b)
             );
         }
-        std::thread::sleep(Duration::from_millis(200));
+        pass(&w, step);
+        ran += step;
     }
     if busy {
         // Stopped held where it stands, beside its slot, not in it; its crew holding it; never turned back.
@@ -7902,7 +7881,7 @@ fn raise_beside_a_walking_crew(busy: bool) {
         // Once crew B is still (its raise and its holders' stance walk over), A's lifter asks again. Still is the world's
         // word: B holds its frame, and after it said so it said `souls:activity-ready`, which a crew says only once each
         // of its holders stands where the next step takes it from, none walking (`Engine::ready_check`).
-        let t1 = std::time::Instant::now();
+        let mut ran = Duration::ZERO;
         loop {
             let said = words(crew_b);
             let held_at = said
@@ -7916,9 +7895,10 @@ fn raise_beside_a_walking_crew(busy: bool) {
             if still {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            pass(&w, step);
+            ran += step;
             assert!(
-                t1.elapsed() < Duration::from_secs(60),
+                ran < Duration::from_secs(60),
                 "crew B never stood still: {:?}",
                 words(crew_b)
             );
