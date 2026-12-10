@@ -1,0 +1,21 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the big top's circus ring, the showground stage, helter-skelter, balloons and flagpoles in Festival Meadow. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 8,
+  "with_uses": 2,
+  "bytes": 312
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9159","kind":"eden:round_carpet_pack","at":[277,0.1,52],"node":"big-top-ring","title":"circus ring","aliases":["ring","show ring","big-top-ring"],"uses":["perform","watch the show","juggle"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5786","kind":"eden:stage","at":[265,0,34],"node":"festival-stage","title":"open-air stage","aliases":["main stage","performance stage","festival-stage"],"uses":["give a concert","watch a show","dance"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9180","kind":"eden:helter_skelter","at":[260,0,40],"node":"festival-helter-skelter","title":"helter-skelter","aliases":["spiral slide","fairground slide","tower slide","festival-helter-skelter"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9181","kind":"eden:balloon","at":[262,0,70],"node":"festival-balloon-2","title":"west balloon","aliases":["hot-air balloon","festival-balloon-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9182","kind":"eden:balloon","at":[300,0,48],"node":"festival-balloon-3","title":"east balloon","aliases":["hot-air balloon","festival-balloon-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5787","kind":"eden:balloon","at":[290,0,65],"node":"festival-balloon","title":"big top balloon","aliases":["hot-air balloon","festival-balloon"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9188","kind":"eden:flagpole","at":[270.8,0,34.5],"node":"festival-flag-1","title":"stage flagpole","aliases":["stage flag","festival-flag-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9189","kind":"eden:flagpole","at":[276,0,34.5],"node":"festival-flag-2","title":"big top flagpole","aliases":["big top flag","festival-flag-2"],"merge":true}
+ ]
+}

@@ -19,8 +19,9 @@
 //! - **In use** (`edit.in-use`): the change removes, moves or sets a thing a body is using: the thing whose slot its
 //!   pose is in (what it sits or lies in), a surface other than its own floor that supports it (a perch: a counter, a
 //!   table, a stair), or a thing in one of its body's slots (in its hand: a child of the slot, not a link). Removing or
-//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down). Setting a
-//!   thing's words ([`replica::fields::sets_words`]: its title, other names, description, uses) touches nothing (#6905).
+//!   moving an ancestor touches the thing too. A Soul's own change may move what it holds (setting it down). Setting what
+//!   changes only how a thing looks or is named ([`replica::fields::sets_appearance`]: its title, other names,
+//!   description, uses, tint) touches nothing (#6905, #7607): it never changes its shape, place or supports.
 //! - **Cut off** (`edit.would-cut-off`): N10's meaning of a way out (`crate::ground::exits`: a doorway that still
 //!   passes a centre, another usable link's end, the open ground going on) followed piece to piece through N5's map
 //!   for the body's own abilities ([`crate::routes::Map::parts`], a door counted as needing hands): a body has a way
@@ -522,13 +523,15 @@ impl Guard {
                             subtree(before, *node, &mut creator_changed);
                         }
                     }
-                    // A thing's words are not what a body uses: a naming pass on a seat in use is safe (#6905). An
-                    // activity's node is no thing: its field 4 is its members.
+                    // How a thing looks or is named is not what a body uses: a naming pass or a tint on a seat in use
+                    // is safe (#6905, #7607). An activity's node is no thing: its field 4 is its members.
                     Change::Set { node, field, .. }
                         if before
                             .handle(*node)
                             .and_then(|h| before.node(h))
-                            .is_some_and(|n| replica::fields::sets_words(n.fields(), *field)) => {}
+                            .is_some_and(|n| {
+                                replica::fields::sets_appearance(n.fields(), *field)
+                            }) => {}
                     Change::Set {
                         node, field, to, ..
                     } => {
@@ -699,28 +702,54 @@ pub fn check_on_classes(
 ) -> Result<ClassVerdict, String> {
     let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
     let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
-    let v = judge_by_class(&g, &by_class, classes, bodies);
+    // Every class among `bodies` was given its guard just now, so none is unchecked.
+    let v = judge_by_class(&g, &by_class, classes, bodies).map_err(|b| b.to_string())?;
     Ok((g, by_class, v))
 }
 
+/// The refusal of a body whose class has no prepared guard (a class it took after the check), as an edit's commit
+/// refuses it.
+pub const CLASS_UNCHECKED: &str = "edit.class-unchecked";
+
 /// The verdict for `bodies`, each on its own class's guard (#7230): `classes` names each body not of the standard
-/// class; one of a class with no guard in `by_class` (a class it took since) is judged on the standard guard.
+/// class. A body of a class with no guard in `by_class` (one it took since the guards were made) is never judged on
+/// another class's guard (#7584): the body is given back, to be refused [`CLASS_UNCHECKED`] or asked again.
 pub fn judge_by_class(
     standard: &Guard,
     by_class: &BTreeMap<Size, Guard>,
     classes: &BTreeMap<Id, Size>,
     bodies: &[Who],
-) -> Vec<Unsafe> {
-    bodies
-        .iter()
-        .flat_map(|w| {
-            let guard = classes
-                .get(&w.body)
-                .and_then(|s| by_class.get(s))
-                .unwrap_or(standard);
-            guard.judge(std::slice::from_ref(w))
-        })
-        .collect()
+) -> Result<Vec<Unsafe>, Unchecked> {
+    let mut v = Vec::new();
+    for w in bodies {
+        let guard = match classes.get(&w.body) {
+            None | Some(Size::Standard) => standard,
+            Some(size) => by_class.get(size).ok_or(Unchecked {
+                body: w.body,
+                size: *size,
+            })?,
+        };
+        v.extend(guard.judge(std::slice::from_ref(w)));
+    }
+    Ok(v)
+}
+
+/// A body [`judge_by_class`] has no guard for: its class has none prepared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unchecked {
+    pub body: Id,
+    pub size: Size,
+}
+
+impl std::fmt::Display for Unchecked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}'s footprint ({:?}) was not prepared",
+            replica::world_model::show(self.body),
+            self.size
+        )
+    }
 }
 
 /// The rule in one call, for a change judged once: the guard, and its verdict for `bodies` as they stand on the copy.

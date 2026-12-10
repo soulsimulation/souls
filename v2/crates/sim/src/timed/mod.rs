@@ -23,10 +23,12 @@
 //! crossing a level (E18).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use replica::effects::{Actor, Refusal};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
+use replica::kinds::defined::Defined;
 use replica::rules::json::Value as J;
 use replica::time::Micros;
 use replica::timed::{Bounds, Level, Timed};
@@ -99,9 +101,15 @@ pub fn field_of(entry: &J, name: &str) -> Result<Field, Refusal> {
 /// field's number and its default's three numbers. A thing made after the world's start has each written at the make,
 /// its value and rate the default's and its time the make's ([`Defaults::made`]), so every reader reads a stored
 /// field and none counts from world time zero.
+///
+/// A kind the world defines after its start (a creator's, a `souls:kind` node, #6780) is not in the entries: the
+/// world's own table ([`defaults_of`]) reads its timed fields at the make from its record as the world holds it
+/// ([`Defaults::fill`]). A preview's or a test's empty table ([`Defaults::default`]) writes none, for any kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Defaults {
     by_kind: BTreeMap<String, BTreeMap<u64, Declared>>,
+    /// Whether this is a world's own table, which also reads the kinds the world defines ([`Defaults::fill`]).
+    held: bool,
 }
 
 /// A timed field as its entry declares it: its name, its default's three numbers, its limits and its unit. A
@@ -123,36 +131,57 @@ pub fn defaults_of(entries: &J) -> Defaults {
         .unwrap_or(&[])
         .iter()
         .filter_map(|(kind, entry)| {
-            let fields: BTreeMap<u64, Declared> = entry
-                .get("state")
-                .and_then(J::obj)
-                .unwrap_or(&[])
-                .iter()
-                .filter(|(_, f)| f.get("type").and_then(J::str) == Some("timed"))
-                .filter_map(|(name, f)| {
-                    let n = whole(f.get("n")).and_then(|n| u64::try_from(n).ok())?;
-                    let d = f.get("default")?;
-                    let three = Timed {
-                        value: whole(d.get("value"))?,
-                        per_s: whole(d.get("per_s"))?,
-                        set_us: whole(d.get("set_us"))?,
-                    };
-                    let declared = Declared {
-                        name: name.clone(),
-                        default: three,
-                        bounds: Bounds {
-                            min: whole(f.get("min")),
-                            max: whole(f.get("max")),
-                        },
-                        unit: f.get("unit").and_then(J::str).map(str::to_owned),
-                    };
-                    Some((n, declared))
-                })
-                .collect();
+            let fields = timed_of(entry);
             (!fields.is_empty()).then(|| (kind.clone(), fields))
         })
         .collect();
-    Defaults { by_kind }
+    Defaults {
+        by_kind,
+        held: true,
+    }
+}
+
+/// One entry's timed fields: each `"type": "timed"` field with a whole `n` and a `default` of three whole numbers, by
+/// its number.
+fn timed_of(entry: &J) -> BTreeMap<u64, Declared> {
+    entry
+        .get("state")
+        .and_then(J::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, f)| f.get("type").and_then(J::str) == Some("timed"))
+        .filter_map(|(name, f)| {
+            let n = whole(f.get("n")).and_then(|n| u64::try_from(n).ok())?;
+            let d = f.get("default")?;
+            let three = Timed {
+                value: whole(d.get("value"))?,
+                per_s: whole(d.get("per_s"))?,
+                set_us: whole(d.get("set_us"))?,
+            };
+            let declared = Declared {
+                name: name.clone(),
+                default: three,
+                bounds: Bounds {
+                    min: whole(f.get("min")),
+                    max: whole(f.get("max")),
+                },
+                unit: f.get("unit").and_then(J::str).map(str::to_owned),
+            };
+            Some((n, declared))
+        })
+        .collect()
+}
+
+/// Each of `fields` set at `at`, at its default's value and rate, as [`Timed::to_value`] stores it.
+fn set_at(fields: &BTreeMap<u64, Declared>, at: Micros) -> impl Iterator<Item = (u64, Value)> + '_ {
+    fields.iter().map(move |(n, d)| {
+        let three = Timed {
+            value: d.default.value,
+            per_s: d.default.per_s,
+            set_us: at,
+        };
+        (*n, three.to_value())
+    })
 }
 
 impl Defaults {
@@ -189,28 +218,39 @@ impl Defaults {
     /// and rate, set at `at`, as [`Timed::to_value`] stores it. Empty for a kind with none.
     pub fn made(&self, kind: &str, at: Micros) -> BTreeMap<u64, Value> {
         self.of(kind)
-            .into_iter()
-            .flatten()
-            .map(|(n, d)| {
-                let three = Timed {
-                    value: d.default.value,
-                    per_s: d.default.per_s,
-                    set_us: at,
-                };
-                (*n, three.to_value())
-            })
-            .collect()
+            .map(|f| set_at(f, at).collect())
+            .unwrap_or_default()
     }
 
     /// Adds to `fields`, a thing of `kind` made at `at`, each timed field of its entry it does not already set
     /// ([`Defaults::made`]): the make's own value wins. Its entry is the one it borrows when `fields` names one (field
     /// [`F_ENTRY`](crate::forms::amounts::F_ENTRY), a Mars thing's map row), as every reader finds it; else its kind's.
-    pub fn fill(&self, kind: &str, fields: &mut BTreeMap<u64, Value>, at: Micros) {
+    /// A kind the entries do not give is one the world defines (#6780): `held` gives its record as the world holds it
+    /// (a `souls:kind` node's, or one the same edit defines), read only by a world's own table.
+    pub fn fill(
+        &self,
+        kind: &str,
+        fields: &mut BTreeMap<u64, Value>,
+        at: Micros,
+        held: &dyn Fn(&str) -> Option<Arc<Defined>>,
+    ) {
         let entry = match fields.get(&crate::forms::amounts::F_ENTRY) {
             Some(Value::Text(e)) => e.as_str().to_owned(),
             _ => kind.to_owned(),
         };
-        for (n, v) in self.made(&entry, at) {
+        let read;
+        let timed = match (self.of(&entry), self.held) {
+            (Some(t), _) => t,
+            (None, true) => match held(&entry) {
+                Some(d) => {
+                    read = timed_of(&d.entry);
+                    &read
+                }
+                None => return,
+            },
+            (None, false) => return,
+        };
+        for (n, v) in set_at(timed, at) {
             fields.entry(n).or_insert(v);
         }
     }

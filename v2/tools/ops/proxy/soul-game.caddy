@@ -121,9 +121,9 @@ https://soul.game {
 	# Soul card on a world page, first day 25 Nov and 0.137; /v1/account/souls/portrait: the face that page draws of the
 	# owner's Soul, kept for the home's My Souls, #7074), which the launcher does not serve; the directory's world
 	# routes (God Mode's Forsake: /v1/worlds/handoff/offer|cancel|accept, /v1/worlds/archive; `souls-god welcome`,
-	# `visitors`: /v1/worlds/welcome, /v1/worlds/visitors; cutover.mjs DIRECTORY_WORLD_ROUTES, #6340); an
+	# `visitors`: /v1/worlds/welcome, /v1/worlds/visitors; a creator's own worlds: /v1/worlds/mine, #7589; cutover.mjs DIRECTORY_WORLD_ROUTES, #6340); an
 	# agent's feedback notes and consented session reports (/v1/agent/feedback*, /v1/agent/reports*, #5949)
-	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/account/souls/portrait /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors
+	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/account/souls/portrait /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors /v1/worlds/mine
 	handle @pairing {
 		header X-Souls-System v2
 		reverse_proxy localhost:7310 {

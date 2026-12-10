@@ -3,12 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
 
 test('hair2 follows hair1 unless set; solid keeps every old key', () => {
   const look = L.resolveLook({hair1: '#7c2a14'});
   assert.equal(look.hair2, '#7c2a14', 'filled from hair1'); assert.equal(look.hairTone, 'solid');
   assert.equal(L.resolveLook({preset: 'punk'}).hair2, '#7c0f1f', 'a preset follows its own hair');
-  for (const old of [{}, {preset: 'casual'}, {hair1: '#7c2a14', hat: 'cap'}, L.appearanceFromSeed(42)])
+  for (const old of [{}, {preset: 'casual'}, {hair1: '#7c2a14', hat: 'cap'}, LS.appearanceFromSeed(42)])
     assert.equal(L.lookKey({...old, hairTone: 'solid', hair2: L.resolveLook(old).hair1}), L.lookKey(old), 'defaults are dropped from the key');
   assert.equal(L.lookKey({preset: 'casual'}), 'humanoid2-7c80d101236c2406');
   assert.deepEqual(L.compactLook(L.resolveLook({hair1: '#7c2a14', hair2: '#7c2a14'})), {hair1: '#7c2a14'});
