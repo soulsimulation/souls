@@ -747,12 +747,19 @@ impl Skill for Route {
                 self.crossing = Some(Crossing::Asked);
                 return Progress::Going;
             }
+            // A walk to its spot asked nearer than AT_SPOT (#7475) is done there too once its last step took it no
+            // nearer (an edge, the mover): as near as it gets.
             None if gap
                 <= if self.spot {
                     self.spot_within
                 } else {
                     self.arrive
-                } =>
+                }
+                || (self.spot
+                    && gap <= AT_SPOT
+                    && self
+                        .last
+                        .is_some_and(|(q, _, _)| len([leg.to.x - q.x, leg.to.z - q.z]) <= gap)) =>
             {
                 walk(host, [0, 0]);
                 return Progress::Done;
@@ -976,9 +983,11 @@ impl Skill for Route {
                     n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
                 })
             };
+            let mut counted = false;
             let held = held
                 && (!self.spot || taken() || {
                     self.crowd += 1;
+                    counted = true;
                     self.crowd >= CROWD_TICKS
                 });
             // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20), or nearer its spot than
@@ -992,7 +1001,9 @@ impl Skill for Route {
             };
             let held = held
                 || (nearer && {
-                    self.crowd += 1;
+                    if !counted {
+                        self.crowd += 1;
+                    }
                     self.crowd >= HOLD
                 });
             if held {

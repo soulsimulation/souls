@@ -3227,14 +3227,10 @@ fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
 
 /// [`i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat`] with the accepts spread over the ticks, as a loaded machine
 /// or nineteen agents spread them (#7475): the rows end the same, 1.5 m apart, every member on one beat. One accept
-/// every two ticks (`STAGGER` sets another spread) left members 1.41 m apart before each walk to a place ended on it.
+/// every two ticks left members 1.41 m apart before each walk to a place ended on it.
 #[test]
 fn i7475_staggered_accepts_end_in_the_same_rows() {
-    let every: i64 = std::env::var("STAGGER")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(2);
-    twenty_in_rows(|n| 5 + every * (n as i64 - 2));
+    twenty_in_rows(|n| 5 + 2 * (n as i64 - 2));
 }
 
 /// Twenty Souls in content's group jumping jacks, Soul `n`'s accept at tick `accept_at(n)` (#6481 A2, #7475).
