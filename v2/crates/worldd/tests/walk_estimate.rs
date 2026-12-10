@@ -9,10 +9,12 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
+use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Cause, Part, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::pose::{Frame, Quat, Vec3};
 use sim::log::{Mem, recover};
 use worldd::answers::{self, ACT_DEADLINE, Config, MOVE_ENDED};
 use worldd::checkers::toggles;
@@ -175,5 +177,101 @@ fn a_walks_expected_time_is_within_a_fifth_of_the_walk_and_its_deadline_is_longe
         lengths.len(),
         3,
         "three walks of different lengths: {lengths:?}"
+    );
+}
+
+/// The expected time (a walk's progress answer, field 6) of a walk from the kit's start to the west chair, µs, with
+/// a body standing still at each of `still` (µm on the ground).
+fn expected_to_the_west_chair(still: &[Vec3]) -> u64 {
+    let (still, n) = (still.to_vec(), still.len());
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.tick = Duration::from_millis(50);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let mut b = testbodies::bodies()?;
+        let (_, ground) = testbodies::town()?;
+        let leg = |n: &str| Resource {
+            name: Name::new(n).unwrap(),
+            class: Class::Locomotion,
+            slot: None,
+        };
+        for (k, p) in still.iter().enumerate() {
+            let id = Id::new(Scope([7; 16]), 9_100 + k as u64).unwrap();
+            let at = b.town.surfaces[&ground].place(
+                id,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                *p,
+                Quat::IDENTITY,
+            )?;
+            let family = Family {
+                name: Name::new("souls:humanoid").unwrap(),
+                resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+            };
+            b.add_body(family, at)?;
+        }
+        Ok(b)
+    }));
+    let world = answers::start(
+        toggles::World::build(0, 0, 0).replica,
+        toggles::rules(),
+        store,
+        cfg,
+    )
+    .expect("the world starts");
+    let path = std::env::temp_dir().join(format!(
+        "walk-estimate-still-{}-{}.sock",
+        std::process::id(),
+        n
+    ));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let door = world.door();
+    let (ready, accepted) = channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        ready.send(()).unwrap();
+        answers::serve(door, stream);
+    });
+    let mut stream = UnixStream::connect(&path).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(90)))
+        .unwrap();
+    accepted.recv().unwrap();
+    let chair = testbodies::chairs()
+        .into_iter()
+        .find(|c| c.0 == "the west chair")
+        .unwrap()
+        .1;
+    send(&mut stream, 1, chair);
+    let progress = next(&mut stream);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        progress.get(&3),
+        Some(&Value::Uint(3)),
+        "accepted: {progress:?}"
+    );
+    match progress.get(&answers::EXPECTED) {
+        Some(Value::Uint(e)) => *e,
+        _ => panic!("a walk's progress answer has its expected time: {progress:?}"),
+    }
+}
+
+/// #7352: bodies standing still on a walk's way at its grant make the time it is told (field 6, through the walk's
+/// own step at its grant) longer than the same walk alone; bodies standing clear of the way change nothing.
+#[test]
+fn a_walk_past_bodies_standing_on_its_way_is_told_a_longer_time_than_alone() {
+    let on = |x: i64| Vec3::new(x, 0, 30_000_000 + (x + 40_000_000) * 300 / 4_000);
+    let alone = expected_to_the_west_chair(&[]);
+    let clear = expected_to_the_west_chair(&[Vec3::new(-38_000_000, 0, 33_000_000)]);
+    let past = expected_to_the_west_chair(&[on(-39_000_000), on(-38_000_000), on(-37_000_000)]);
+    println!("alone {alone} µs, one clear of the way {clear} µs, three on it {past} µs");
+    assert_eq!(clear, alone, "a body clear of the way changes nothing");
+    assert!(
+        past > alone,
+        "three bodies standing on the way: told {past} µs, alone {alone} µs"
     );
 }

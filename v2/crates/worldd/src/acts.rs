@@ -256,6 +256,60 @@ fn ways(
     out
 }
 
+/// #7352: a body moving slower than this, µm a second, stands still on a walk's way.
+pub(crate) const STILL_SPEED: i64 = 100_000;
+
+/// #7352: a body standing still at a walk's grant: the node it stands on, its point in that node's frame and its
+/// radius, µm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Still {
+    pub(crate) node: Id,
+    pub(crate) p: Vec3,
+    pub(crate) radius: i64,
+}
+
+/// #7352: what the bodies standing on way `way` (points on `node`, in its frame) add to it, mm, for a walker of
+/// `radius` µm. A still body whose centre is nearer the way than the two radii together is walked round: the way steps
+/// aside by what the two radii exceed that distance, over one sum of the radii before the body and one after, so it
+/// adds twice the longer side of that step less the straight. Each body counts once, at its nearest; a body on
+/// another node, or clear of the way, adds nothing. Across the node's floor; height is left out.
+pub(crate) fn round_still(node: Id, way: &[Vec3], radius: i64, still: &[Still]) -> u64 {
+    let near = |p: Vec3| -> Option<i128> {
+        let flat = |a: Vec3| [i128::from(a.x), i128::from(a.z)];
+        let q = flat(p);
+        let mut best: Option<i128> = None;
+        for pair in way.windows(2) {
+            let (a, b) = (flat(pair[0]), flat(pair[1]));
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dz * dz;
+            let t = if len2 == 0 {
+                0
+            } else {
+                ((q[0] - a[0]) * dx + (q[1] - a[1]) * dz).clamp(0, len2)
+            };
+            let (cx, cz) = if len2 == 0 {
+                (a[0], a[1])
+            } else {
+                (a[0] + dx * t / len2, a[1] + dz * t / len2)
+            };
+            let d = ((q[0] - cx).pow(2) + (q[1] - cz).pow(2)).isqrt();
+            best = Some(best.map_or(d, |b| b.min(d)));
+        }
+        best
+    };
+    let mut added = 0i128;
+    for b in still.iter().filter(|b| b.node == node) {
+        let r = i128::from(radius.max(0)) + i128::from(b.radius.max(0));
+        let Some(d) = near(b.p) else { continue };
+        if d >= r {
+            continue;
+        }
+        let aside = r - d;
+        added += 2 * ((r * r + aside * aside).isqrt() - r);
+    }
+    u64::try_from((added + 999) / 1000).unwrap_or(u64::MAX)
+}
+
 /// A gateway walk's time once its route is planned: the route at its gait's `speed` (µm a second), plus half again for
 /// bends and yielding (at least 5 s), but never less than the route at walking speed, plus 5 s per crossing or door. So
 /// a run is told less time than a walk for the same way (trial 0.137), and a run held to walking pace (behind walkers,
@@ -317,7 +371,8 @@ impl Walk {
 
     /// A newly planned deadline and expected end, and whether the walk stalled: never, now (the ladder ends a walk that
     /// makes no progress, 0.133 N1). Neither changes the mover's path or authority. The expected end is its route at
-    /// its gait slowed by the crowd's measured `pace` near it (#7352). Its move this tick, once planned, is
+    /// its gait slowed by the crowd's measured `pace` near it, and each body standing still on it walked round
+    /// ([`round_still`], #7352). Its move this tick, once planned, is
     /// [`Walk::measure`]'s.
     pub(crate) fn step(
         &mut self,
@@ -347,10 +402,32 @@ impl Walk {
                     l.nodes[0]
                 })
             };
+            // #7352: and each body standing still on it at the grant is walked round ([`round_still`]).
+            let controller = &b.runner.controller;
+            let radius_of = |id: Id| controller.build(id).map(|x| x.size.radius_mm() * 1000);
+            let still: Vec<Still> = controller
+                .bodies()
+                .filter(|m| m.id != self.body)
+                .filter(|m| {
+                    let (vx, vz) = (i128::from(m.linear.x), i128::from(m.linear.z));
+                    vx * vx + vz * vz < i128::from(STILL_SPEED) * i128::from(STILL_SPEED)
+                })
+                .filter_map(|m| {
+                    Some(Still {
+                        node: m.pose.frame.node,
+                        p: m.pose.position,
+                        radius: radius_of(m.id)?,
+                    })
+                })
+                .collect();
+            let radius = radius_of(self.body).unwrap_or(0);
             let added = match (from, b.runner.route_legs(self.body, self.order)) {
                 (Some((node, p)), Some(legs)) => ways(node, p, legs, across)
                     .iter()
-                    .map(|(n, w)| pace.adds(*n, w))
+                    .map(|(n, w)| {
+                        pace.adds(*n, w)
+                            .saturating_add(round_still(*n, w, radius, &still))
+                    })
                     .fold(0u64, u64::saturating_add),
                 _ => 0,
             };
@@ -5002,6 +5079,44 @@ mod gateway_walk_tests {
                 (floor, vec![at(1, 0), at(2, 0)])
             ]
         );
+    }
+
+    /// #7352: a body standing still on a walk's way is walked round: on the way, it adds twice the longer side of a
+    /// step aside by both radii (2 × (√2 − 1) × 0.56 m for two standard bodies); 0.3 m off it, less; clear of both
+    /// radii, on another node, or past the way's end beyond them, nothing. Each body counts once.
+    #[test]
+    fn a_body_standing_on_the_way_is_walked_round() {
+        let id = |n| Id::new(Scope([0x74; 16]), n).unwrap();
+        let (ground, floor) = (id(1), id(2));
+        let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
+        let r = 280_000;
+        let still = |p, node| Still { node, p, radius: r };
+        let way = [at(0, 0), at(5_000, 0), at(10_000, 0)];
+        assert_eq!(round_still(ground, &way, r, &[]), 0, "alone");
+        // On the way, at the corner of its two legs: counted once, 2 × (√(0.56² + 0.56²) − 0.56) m.
+        assert_eq!(
+            round_still(ground, &way, r, &[still(at(5_000, 0), ground)]),
+            464
+        );
+        assert_eq!(
+            round_still(ground, &way, r, &[still(at(5_000, 300), ground)]),
+            115
+        );
+        assert_eq!(
+            round_still(ground, &way, r, &[still(at(5_000, 1_000), ground)]),
+            0
+        );
+        assert_eq!(
+            round_still(floor, &way, r, &[still(at(5_000, 0), ground)]),
+            0
+        );
+        assert_eq!(
+            round_still(ground, &way, r, &[still(at(11_000, 0), ground)]),
+            0
+        );
+        // Three on the way: three times one.
+        let three = [2_000, 5_000, 8_000].map(|x| still(at(x, 0), ground));
+        assert_eq!(round_still(ground, &way, r, &three), 1_392);
     }
 
     #[test]
