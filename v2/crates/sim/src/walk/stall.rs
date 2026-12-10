@@ -4,14 +4,20 @@
 //! - **What is watched.** Each tick a walk asks its way (`Ask::Toward`: the corner it aims at toward its leg's end),
 //!   the world gives the walker's place, the corner and the leg's end to [`Watch::seen`]. A tick in which the walk
 //!   does not ask (it waits its turn at a narrow link, it is carried across one, it stands for its spot) is no tick of
-//!   walking: its watch starts again ([`Watch::keep`]).
+//!   walking ([`Watch::keep`]).
+//! - **A leg set aside** (#7686). A leg the walker leaves, for another leg's end or for ticks it does not ask, is set
+//!   aside; one it comes back to within [`LONG`] (the same leg's end) resumes its watch, the time away not counted.
+//!   Any other leg's end starts a watch of its own. A walker hemmed in, walking out of a still body's room and back
+//!   toward its goal over and over, so came no nearer for ever while each return started a new watch.
 //! - **Progress** is any of three gains over the last [`WINDOW`] of world time, each at least [`GAIN`]:
 //!   1. the least way left: the least, so far on this leg, of the distance through the corner aimed at
 //!      (`|here - corner| + |corner - leg's end|`, never more than the way left);
 //!   2. while it aimed at one corner the whole window, the least distance to that corner;
-//!   3. the distance to the corner aimed at now, from where the window began to where the walker stands: a line that
-//!      turns away from the leg's end at a corner reached within the window makes the way through the new corner
-//!      longer than the least before it, though the walker goes on at full speed (#1960).
+//!   3. while it began aiming at its corner within the window, the distance to that corner from where the window
+//!      began to where the walker stands: a line that turns away from the leg's end at a corner reached within the
+//!      window makes the way through the new corner longer than the least before it, though the walker goes on at
+//!      full speed (#1960). Aimed at one corner the whole window, the best it reached judges (measure 2), never a
+//!      single swing back toward it (#7686).
 //!
 //!   A walker going round a building gains on its corner; one pushed against a thing or an edge, turning this way and
 //!   that, gains on none. A new leg's end starts the watch again, and so does a new corner once the walker has reached
@@ -79,6 +85,30 @@ struct Track {
 #[derive(Debug, Default)]
 pub struct Watch {
     walkers: BTreeMap<Id, Track>,
+    /// Each walker's legs set aside (#7686), the newest last: one it may come back to.
+    aside: BTreeMap<Id, Vec<Track>>,
+}
+
+/// The most legs set aside kept for one walker.
+const ASIDE: usize = 4;
+
+impl Track {
+    /// When it was last seen walking.
+    fn last(&self) -> Micros {
+        self.samples.back().map_or(self.aimed, |s| s.at)
+    }
+
+    /// Every time it holds moved on by `d`: the time it was away is not counted.
+    fn shift(&mut self, d: Micros) {
+        for s in &mut self.samples {
+            s.at += d;
+        }
+        for c in &mut self.left {
+            c.1 += d;
+        }
+        self.aimed += d;
+        self.mark.1 += d;
+    }
 }
 
 /// The distance from `a` to `b`, µm; [`i64::MAX`] when it is past that (any two points' differences and squares are
@@ -112,6 +142,17 @@ impl Watch {
         // longer than that by more than [`GAIN`], found stalled a [`WINDOW`] on, at full walking speed.
         if aim == here {
             return false;
+        }
+        // Another leg's end: the leg watched is set aside, and one set aside for this end resumes (#7686).
+        if self.walkers.get(&who).is_some_and(|t| t.to != to)
+            && let Some(t) = self.walkers.remove(&who)
+        {
+            self.set_aside(who, t, now);
+        }
+        if !self.walkers.contains_key(&who)
+            && let Some(t) = self.resume(who, to, now)
+        {
+            self.walkers.insert(who, t);
         }
         let left = len(here, aim).saturating_add(len(aim, to));
         let t = self.walkers.entry(who).or_insert(Track {
@@ -190,22 +231,59 @@ impl Watch {
         }
         let on_left = first.left - s.left >= GAIN;
         let on_corner = t.aimed <= first.at && first.near - s.near >= GAIN;
-        let on_aim = len(first.here, aim).saturating_sub(len(here, aim)) >= GAIN;
-        if std::env::var_os("STALL_TRACE").is_some() {
-            eprintln!("STALL {who:?} now {now} aimed {} first.at {} here {here:?} aim {aim:?} to {to:?} left {}->{} near {}->{} on {on_left} {on_corner} {on_aim} mark {:?}", t.aimed, first.at, first.left, s.left, first.near, s.near, t.mark);
-        }
+        let on_aim =
+            t.aimed > first.at && len(first.here, aim).saturating_sub(len(here, aim)) >= GAIN;
         !(on_left || on_corner || on_aim)
     }
 
-    /// Walker `who` is watched again from when it is next seen.
+    /// Walker `who` is watched again from when it is next seen, its legs set aside forgotten.
     pub fn forget(&mut self, who: Id) {
         self.walkers.remove(&who);
+        self.aside.remove(&who);
     }
 
-    /// Only the walkers in `walking` (their walks asked their way this tick) are watched on; any other starts again
-    /// when next seen.
-    pub fn keep(&mut self, walking: &BTreeSet<Id>) {
-        self.walkers.retain(|w, _| walking.contains(w));
+    /// Only the walkers in `walking` (their walks asked their way this tick) are watched on; any other's leg is set
+    /// aside, and resumes if it comes back to that leg's end within [`LONG`] of world time `now` (#7686).
+    pub fn keep(&mut self, walking: &BTreeSet<Id>, now: Micros) {
+        let gone: Vec<Id> = self
+            .walkers
+            .keys()
+            .filter(|w| !walking.contains(w))
+            .copied()
+            .collect();
+        for w in gone {
+            if let Some(t) = self.walkers.remove(&w) {
+                self.set_aside(w, t, now);
+            }
+        }
+        self.aside.retain(|_, legs| {
+            legs.retain(|t| now - t.last() <= LONG);
+            !legs.is_empty()
+        });
+    }
+
+    fn set_aside(&mut self, who: Id, t: Track, now: Micros) {
+        let legs = self.aside.entry(who).or_default();
+        legs.retain(|l| l.to != t.to && now - l.last() <= LONG);
+        legs.push(t);
+        if legs.len() > ASIDE {
+            legs.remove(0);
+        }
+    }
+
+    /// The leg set aside for leg's end `to`, if the walker left it within [`LONG`], its times moved on to `now`.
+    fn resume(&mut self, who: Id, to: [i64; 2], now: Micros) -> Option<Track> {
+        let legs = self.aside.get_mut(&who)?;
+        let k = legs
+            .iter()
+            .rposition(|l| l.to == to && now - l.last() <= LONG)?;
+        let mut t = legs.remove(k);
+        if legs.is_empty() {
+            self.aside.remove(&who);
+        }
+        // Just before `now`, as if it had walked on with no time away.
+        t.shift(now - t.last() - 1);
+        Some(t)
     }
 
     /// Walkers watched.
@@ -595,7 +673,7 @@ mod tests {
             assert!(!w.seen(fixture(9), here, corner, goal, Micros::from(t) * TICK));
         }
         // A tick with no ask (waiting its turn) starts its watch again.
-        w.keep(&BTreeSet::new());
+        w.keep(&BTreeSet::new(), 0);
         assert!(w.is_empty());
     }
 
@@ -626,6 +704,58 @@ mod tests {
             w.seen(fixture(9), start, aim, goal, Micros::from(t) * TICK)
         });
         assert_eq!(found, Some(62));
+    }
+
+    /// #7686, from the acts world's hemmed-in sit: a walker 0.4 m from a still body, in its room, walks 0.17 m toward
+    /// its goal, then out of that room east (a leg of its own, its ticks not asking its way), then toward its goal
+    /// again, for ever. Each return began a new watch, and gained 0.28 m on its corner from where that watch began.
+    /// Its goal's leg resumes its watch, the time away not counted, and the best it reached judges it: it is found.
+    #[test]
+    fn a_walker_walking_out_and_back_toward_its_goal_is_stalled() {
+        let mut w = Watch::new();
+        let goal = [-5_500_000, 740_000];
+        let found = (0..2000u32).find(|&t| {
+            let now = Micros::from(t) * TICK;
+            let phase = t % 16;
+            if (10..15).contains(&phase) {
+                // Walking out of the room: no ask.
+                w.keep(&BTreeSet::new(), now);
+                return false;
+            }
+            let (here, aim) = match phase {
+                0..=8 => ([110_000 - i64::from(phase) * 31_000, 210_000], goal),
+                9 => ([-170_000, 240_000], [243_000, 200_000]),
+                _ => ([180_000, 207_000], [590_000, 168_000]),
+            };
+            w.keep(&BTreeSet::from([fixture(9)]), now);
+            w.seen(fixture(9), here, aim, aim, now)
+        });
+        let t = found.expect("found stalled, not swinging for ever");
+        // A window of walking toward its goal, about 9 ticks in each 16.
+        assert!(
+            Micros::from(t) * TICK <= 2 * WINDOW + WINDOW / 2,
+            "tick {t}"
+        );
+    }
+
+    /// #7686: a walk that stops asking its way (it waits its turn at a link) and goes on along the same leg resumes its
+    /// watch: the time it waited is not counted, and it is not found stalled.
+    #[test]
+    fn a_wait_on_the_same_leg_is_not_counted() {
+        let mut w = Watch::new();
+        let to = [0, 50_000_000];
+        let mut z = 0;
+        for t in 0..600u32 {
+            let now = Micros::from(t) * TICK;
+            // Walking 2 s, then 2.5 s waiting, over and over.
+            if t % 90 >= 40 {
+                w.keep(&BTreeSet::new(), now);
+                continue;
+            }
+            w.keep(&BTreeSet::from([fixture(9)]), now);
+            assert!(!w.seen(fixture(9), [0, z], to, to, now), "tick {t}");
+            z += 70_000;
+        }
     }
 
     /// 0.132 A2-3, from lane D's repro on full Eden (a Soul behind a reading chair and a shelf of books, 3.1 to 3.4 m

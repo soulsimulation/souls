@@ -71,9 +71,9 @@ fn i7686_a_hemmed_in_walk_swinging_to_and_fro_is_ended_blocked_and_the_sit_answe
         .try_iter()
         .filter(|f| answers::progress_of(f).is_none())
         .collect();
-    // When the first Soul's form started and when its walk was ended blocked, world µs.
+    // When the first Soul's form started and ended, world µs.
     let log = run.store.0.lock().unwrap().bytes.clone();
-    let (mut started, mut blocked) = (None, Vec::new());
+    let (mut started, mut ended) = (None, None);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -81,32 +81,28 @@ fn i7686_a_hemmed_in_walk_swinging_to_and_fro_is_ended_blocked_and_the_sit_answe
         let p = Part::read(&rec).unwrap();
         for e in &p.effects {
             for v in e.events.iter().flatten() {
-                if e.envelope.node != w1() {
-                    continue;
-                }
-                if v.name.as_str() == "souls:form-started" && started.is_none() {
-                    started = Some(e.envelope.at);
-                }
-                if v.name.as_str() == worldd::acts::BLOCKED {
-                    blocked.push(e.envelope.at);
+                match v.name.as_str() {
+                    "souls:form-started" => started = started.or(Some(e.envelope.at)),
+                    "souls:form-ended" => ended = ended.or(Some(e.envelope.at)),
+                    _ => {}
                 }
             }
         }
     }
     run.stop();
-    println!(
-        "#7686 started at {started:?}, blocked at {blocked:?}; answers {}",
-        ends.len()
+    let answers: Vec<_> = ends.iter().map(|f| answer_in(f).1).collect();
+    println!("#7686 started at {started:?}, ended at {ended:?}; answers {answers:?}");
+    assert_eq!(
+        answers,
+        vec![Err(worldd::acts::BLOCKED.to_owned())],
+        "the sit answers, once, its walk ended by name"
     );
-    assert_eq!(ends.len(), 1, "the sit answers, once");
-    let at = *blocked.first().expect("the walk ended walk.blocked by name");
     // The watch ends it a window after it last came nearer: within a few windows of the form's start, not the 50 s it
     // swung on main.
-    let from = started.expect("the form started");
+    let took = ended.expect("the form ended") - started.expect("the form started");
     let bound = 3 * sim::walk::stall::WINDOW;
     assert!(
-        at - from <= bound,
-        "ended {} µs after the form started, past the watch's bound {bound} µs",
-        at - from
+        took <= bound,
+        "ended {took} µs after the form started, past the watch's bound {bound} µs"
     );
 }

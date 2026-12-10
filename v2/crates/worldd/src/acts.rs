@@ -4357,7 +4357,7 @@ impl Acts {
             }
             forms.tick(w, now);
             let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
-            watch.keep(&asked.keys().copied().collect());
+            watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
@@ -4369,6 +4369,8 @@ impl Acts {
                     stalled.push((body, step, node, here));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
+                    // Its walk is over: a later one starts a watch of its own, none of this one's legs set aside.
+                    watch.forget(body);
                 }
             }
             let mut fired = Vec::new();
