@@ -6,11 +6,10 @@
 //! judges each carrier by its own class's cut too (its step, its seating's check and the commit's guard alike). So a
 //! crew of one class that takes a part standing and puts it standing needs no step: its places are half its span from
 //! the part's middle, beyond its class's cut of the same footprint ([`step_out_a_large_crews_frame_needs_no_step`]).
-//! A step is needed where the part is cut wider where it goes than where it was taken (here a panel taken lying, under
-//! a step high, and put standing: [`PANEL`]), or where a crew's two are of different classes: the carry keeps each
-//! half the span from the part, so the larger stands inside its own class's cut by half the difference of the two
-//! classes' radii ([`step_out_a_mixed_crews_frame_small_and_standard`]; with a large body that is more than the cap:
-//! #7566's report). Spans here are set
+//! Nor does a crew of two classes (#7579): a take holds the part off their middle where each stood beyond its own cut,
+//! and a put's places are where each stood from the part ([`step_out_a_mixed_crews_frame_small_and_large`]). A step
+//! is needed where the part is cut wider where it goes than where it was taken: here a panel taken lying, under a step
+//! high, and put standing ([`PANEL`]). Spans here are set
 //! by where the two stand at a take, at stated points. Every put here is at a place the part has never rested in, so no
 //! old cut of it is there (#5583). Every position is read at rest ([`rest`]).
 use super::*;
@@ -374,26 +373,27 @@ fn short_crew(
 }
 
 /// The front's and the back's places where the part goes, as [`worldd::assembly::Assembly::put`] works them out
-/// (#5528): half the span either way along the crew's line as it is once the part is turned as it is seated (unturned,
-/// on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
+/// (#5528, #7579): where each stood from the crew's node at the take, `ends` µm ahead and behind (half the span each for
+/// a crew that took its part from its middle), along the crew's line as it is once the part is turned as it is seated
+/// (unturned, on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
 /// held a degree off its turn has its places some 10 mm off that line. On the plan only, so for a part held upright: one
 /// held lying (a frame taken from where it lay), put standing, has its crew's line straight up, and both places in its
 /// middle. That is no result. A part held a little tilted (a panel taken lying, its width a tenth of a degree off its
 /// crew's line) has its places on the plan, its crew's line's height left off, as the engine's are.
-fn places_at(c: &StandCrew, span: i64, goes: &Goes) -> [Vec3; 2] {
+fn places_at(c: &StandCrew, ends: [i64; 2], goes: &Goes) -> [Vec3; 2] {
     let (copy, _) = served_copy(&c.w);
     let t = copy.tree();
     let part = t.node(t.handle(c.fa).unwrap()).unwrap();
     assert_eq!(part.parent(), Some(c.crew), "SETUP: the crew holds it");
     let held = part.place().unwrap();
-    places_held((held.position, held.orientation), span, goes.at).unwrap_or_else(|up| {
+    places_held((held.position, held.orientation), ends, goes.at).unwrap_or_else(|up| {
         panic!("NO RESULT: the part is held tilted, its crew's line {up} µm up")
     })
 }
 
 /// [`places_at`] for a part held at `held` (its position and turn in the crew's slot), or how far up or down half its
 /// crew's line goes when it is held tilted: there is no place on the plan then.
-fn places_held(held: (Vec3, Quat), span: i64, at: Vec3) -> Result<[Vec3; 2], i64> {
+fn places_held(held: (Vec3, Quat), ends: [i64; 2], at: Vec3) -> Result<[Vec3; 2], i64> {
     let [w, x, y, z] = held.1.parts();
     let back = Quat::new(w, -x, -y, -z).expect("not a half turn");
     let off = back.rotate(held.0).unwrap();
@@ -404,7 +404,7 @@ fn places_held(held: (Vec3, Quat), span: i64, at: Vec3) -> Result<[Vec3; 2], i64
             false => Err(o.y),
         }
     };
-    Ok([place(span / 2)?, place(-(span / 2))?])
+    Ok([place(ends[0])?, place(-ends[1])?])
 }
 
 /// The crew's part carried so its middle is at `goes`, and how its carriers stand there: each one's feet and its place
@@ -419,7 +419,7 @@ fn carried_to(
     let (end, _) = c.led(v3(goes.at.x + span / 2, 0, goes.at.z), span);
     assert_eq!(end.kind, 1, "carried to where it goes: {end:?}");
     let feet = rest(&c.w, &[c.fb, c.bb]);
-    let places = places_at(c, span, goes);
+    let places = places_at(c, [span / 2; 2], goes);
     let mut needs = false;
     for (k, (f, p)) in feet.iter().zip(&places).enumerate() {
         let who = ["front", "back"][k];
@@ -1045,21 +1045,22 @@ fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
 /// Half a frame's width over its posts' outsides, µm: 1.219 m wide.
 const FRAME_HALF: i64 = 610_000;
 
-/// #7566: a crew whose two wear `worn` takes a frame standing from as near as each one's own class's walkers' ground
-/// lets it stand (10 mm beyond its cut of the frame), carries it to a point and puts it there standing. The put goes
-/// in, and each carrier ends beyond its own class's cut, stepped at most the cap from its base where it needed one. A
-/// crew of one class needs none: neither place is inside its class's cut.
+/// #7566, #7579: a crew whose two wear `worn` takes a frame standing from as near as each one's own class's walkers'
+/// ground lets it stand (10 mm beyond its cut of the frame), carries it to a point and puts it there standing. Each
+/// one's place is where it stood from the frame at the take, beyond its own class's cut of the same footprint, whatever
+/// the other's class: the put goes in at once and nobody is stepped (each ends where it stood or at its place).
 fn crew_puts_a_frame(tag: &str, worn: [Option<&str>; 2]) {
     let classes = worn.map(class_worn);
     let mut c = crew_in_the_yard(tag, &|_| {}, &mut |_, _| None, worn);
     let halves = classes.map(|s| FRAME_HALF + (s.radius_mm() + sim::ground::CUT_ROOM + 10) * 1000);
     let span = taken_again(tag, &mut c, halves);
     let goes = Goes::point(c.g);
-    let (end, _) = c.led(v3(goes.at.x + span / 2, 0, goes.at.z), span);
+    // Led so the frame's middle is over the point: the front as far east of it as it stood from the frame.
+    let (end, _) = c.led(v3(goes.at.x + halves[0], 0, goes.at.z), span);
     assert_eq!(end.kind, 1, "carried to where it goes: {end:?}");
     let at = rest(&c.w, &[c.fb, c.bb]);
     let feet = [at[0], at[1]];
-    let places = places_at(&c, span, &goes);
+    let places = places_at(&c, halves, &goes);
     for k in 0..2 {
         let inside = goes.cuts(&c.w, c.fa, places[k], classes[k].radius_mm());
         say!(
@@ -1071,28 +1072,71 @@ fn crew_puts_a_frame(tag: &str, worn: [Option<&str>; 2]) {
             places[k],
             plan(places[k], goes.at),
         );
-        assert!(
-            !(inside && classes[0] == classes[1]),
-            "a crew of one class: carrier {k}'s place is beyond its class's cut"
-        );
+        assert!(!inside, "carrier {k}'s place is beyond its own class's cut");
     }
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put at the point: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held, classes);
+    open_window(&c.w);
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the front puts it: {got:?}");
+    assert_eq!(got.kind, 1, "put at the point at once: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, Some(goes.node), "in its place");
+    let ends = rest(&c.w, &[c.fb, c.bb]);
+    let (copy, rules) = served_copy(&c.w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
+    let mut town = committed_town(&copy, rules, c.g);
+    town.prepare_classes(classes).unwrap();
+    for (k, (body, end)) in [c.fb, c.bb].iter().zip(&ends).enumerate() {
+        let grip = x.point(held[body]).unwrap();
+        say!(
+            "carrier {k}: ends {end:?}, {} µm from its feet, {} µm from its place, {} µm from its hold",
+            plan(*end, feet[k]),
+            plan(*end, places[k]),
+            plan(*end, grip)
+        );
+        // Not stepped: where it stood, or walked to its place (to the millimetre: the place worked out here is the
+        // engine's to within its turn's rounding).
+        assert!(
+            *end == feet[k] || plan(*end, places[k]) <= 1_000,
+            "carrier {k} is not stepped: it ends where it stood or at its place"
+        );
+        assert!(
+            !goes.cuts(&c.w, c.fa, *end, classes[k].radius_mm()),
+            "carrier {k} ends beyond its own class's cut"
+        );
+        assert!(
+            town.surfaces_for(classes[k]).unwrap()[&c.g].holds([end.x, end.z]),
+            "carrier {k} is on its class's ground"
+        );
+        assert!(plan(*end, grip) <= GRIP_REACH, "carrier {k} reaches");
+    }
+    close_window(&c, "the put");
     both_walk_off(&mut c, goes.at);
     no_window_left_open();
 }
 
-/// A crew of two large bodies needs no step.
+/// A crew of two large bodies.
 #[test]
 fn step_out_a_large_crews_frame_needs_no_step() {
     crew_puts_a_frame("p7566l", [Some(LARGE), Some(LARGE)]);
 }
 
-/// A small front and a standard back: the back's place is 30 mm inside a standard body's cut. The put goes in, and the
-/// back ends beyond that cut (left where it stands, else stepped within the cap).
+/// A small front and a standard back.
 #[test]
 fn step_out_a_mixed_crews_frame_small_and_standard() {
     crew_puts_a_frame("p7566s", [Some(SMALL), None]);
+}
+
+/// #7579: a small front and a large back. Before, its places were half its span either side of the frame's middle, so
+/// the large back's was 140 mm inside its own class's cut: refused `site.occupied` for good.
+#[test]
+fn step_out_a_mixed_crews_frame_small_and_large() {
+    crew_puts_a_frame("p7579m", [Some(SMALL), Some(LARGE)]);
+}
+
+/// #7579: a large front and a standard back (the large front's place was 100 mm inside its own class's cut).
+#[test]
+fn step_out_a_mixed_crews_frame_large_and_standard() {
+    crew_puts_a_frame("p7579n", [Some(LARGE), None]);
 }

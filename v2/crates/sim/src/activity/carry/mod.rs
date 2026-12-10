@@ -2070,6 +2070,20 @@ impl Carry {
         self.held_off(Carry::pose_at(front, back, self.load.carried)?)
     }
 
+    /// A carrier's place `p` from its carriers' middle (`[along, across]` in their frame, µm: the front half the span
+    /// ahead, the back half behind, a side where it stood) in the frame of the node they hold off that middle
+    /// ([`Carry::held`], #7579): where it stood from the part at the take, so a put keeps it there, whichever class it
+    /// is. On the plan: its height left at 0.
+    pub fn place_from_node(&self, p: [i64; 2]) -> R<Vec3> {
+        let Some((d, t)) = self.held else {
+            return Ok(Vec3::new(p[0], 0, p[1]));
+        };
+        let o = inverse(t)?
+            .rotate(Vec3::new(p[0] - d.x, 0, p[1] - d.z))
+            .map_err(pose_refusal)?;
+        Ok(Vec3::new(o.x, 0, o.z))
+    }
+
     /// Carriers' pose `(c, q)` with the node's offset ([`Carry::held`]) on it.
     fn held_off(&self, (c, q): (Vec3, Quat)) -> R<(Vec3, Quat)> {
         let Some((d, t)) = self.held else {

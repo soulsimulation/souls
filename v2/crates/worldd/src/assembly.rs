@@ -2949,16 +2949,19 @@ impl Assembly {
                 let its = there.map_or("none".to_owned(), |p| {
                     format!("{},{} m", metres(p.x), metres(p.z))
                 });
-                let again = put_words(activity, target.to, target.at);
+                // #7579: never the same put again. Set down, a take again stands each carrier beyond its own
+                // class's cut of the part where it then lies, and a put keeps each where it stood.
                 return Err(refusal(
                     "site.occupied",
                     format!(
                         "{} holds {} and would stand where it goes (at {},{} m; its place {its}); next: carry \
-                         to {again}, then part put {again}",
+                         set-down {crew}, then part take {crew} {part}",
                         show(c.body),
                         show(part),
                         metres(stands.x),
                         metres(stands.z),
+                        crew = show(activity),
+                        part = show(part),
                     ),
                 ));
             };
@@ -4837,7 +4840,7 @@ mod tests {
         let (body, part, crew) = (show(w.bodies[0]), show(w.asm.held[&w.crew]), show(w.crew));
         let said = format!(
             "{body} holds {part} and would stand where it goes (at 5.906,0.000 m; its place 5.935,0.000 m); next: \
-             carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+             carry set-down {crew}, then part take {crew} {part}"
         );
         assert_eq!(r.detail, said, "{why}");
         assert_eq!(w.tree.to_state(), before, "{why}: nothing written");
@@ -4887,7 +4890,7 @@ mod tests {
             let (body, part, crew) = (show(w.bodies[0]), show(w.asm.held[&w.crew]), show(w.crew));
             let said = format!(
                 "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {at},0.000 m); next: \
-                 carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+                 carry set-down {crew}, then part take {crew} {part}"
             );
             assert_eq!(
                 (r.name, r.detail.as_str()),
@@ -5096,7 +5099,7 @@ mod tests {
         let (body, part, crew) = (show(w.bodies[k]), show(w.asm.held[&w.crew]), show(w.crew));
         let said = format!(
             "{body} holds {part} and would stand where it goes (at {at},0.000 m; its place {place},0.000 m); next: \
-             carry to {crew} 5.000,0.000, then part put {crew} 5.000,0.000"
+             carry set-down {crew}, then part take {crew} {part}"
         );
         let before = w.tree.to_state();
         let r = w.put(BOTH.0, BOTH.1).expect_err("refused");
