@@ -5943,3 +5943,93 @@ mod shared_ground_tests {
         }
     }
 }
+
+/// #7512's probe: on Eden's facts (`EDEN_FACTS`), round the point event-60's large body stood off its class's ground,
+/// whether the large class's route map (what the spot tables grant by) and its mover surface (what a body stands on)
+/// agree. `cargo test -p sim --release --lib probe_7512 -- --ignored --nocapture`.
+#[cfg(test)]
+mod probe_7512 {
+    use super::*;
+    use replica::ids::{Hash, Purpose};
+    use replica::kinds::sizes::Build;
+
+    #[test]
+    #[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+    fn probe_7512_the_large_class_map_and_surface_round_a_point() {
+        let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS"))
+            .expect("the facts");
+        let im = import_eden::load(&text).expect("the facts load");
+        let root = im.nodes["world"];
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7512-probe/1").to_bytes())),
+            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+            (3, Value::Bytes(root.scope().0.to_vec())),
+            (4, root.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(Vec::new())),
+            (7, Value::Array(Vec::new())),
+        ]));
+        let header = Header::read(&encode(&v).unwrap()).unwrap();
+        let next = im.tree.to_state().next;
+        let ground = im.nodes["ground"];
+        let mut t = Town::new(im.tree, ground, crate::links::Doors::new(header, im.rules, next))
+            .expect("the town");
+        t.prepare_classes([Size::Large]).expect("the large class");
+        let build = Build {
+            size: Size::Large,
+            ..Build::STANDARD
+        };
+        let surface = &t.surfaces_for(Size::Large).expect("prepared")[&ground];
+        let (_, map, _) = t
+            .class_maps()
+            .find(|(s, ..)| *s == Size::Large)
+            .expect("the large map");
+        let who = Id::new(root.scope(), 9_999_999).unwrap();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let (cx, cz) = (65_492i64, 31_347i64);
+        let (mut both, mut neither, mut map_only, mut surface_only) = (0, 0, 0, 0);
+        let mut shown = Vec::new();
+        for dz in (-1_000..=1_000).step_by(50) {
+            for dx in (-1_000..=1_000).step_by(50) {
+                let p = Vec3::new((cx + dx) * 1000, 0, (cz + dz) * 1000);
+                let on_surface = surface.place_built(who, frame, p, Quat::IDENTITY, build);
+                let y = on_surface.as_ref().map_or(0, |m| m.pose.position.y);
+                let on_map = map.spot(ground, Vec3::new(p.x, y, p.z)).is_some();
+                match (on_map, on_surface.is_ok()) {
+                    (true, true) => both += 1,
+                    (false, false) => neither += 1,
+                    (true, false) => {
+                        map_only += 1;
+                        if shown.len() < 12 {
+                            shown.push(format!(
+                                "map takes, surface refuses ({}, {}) mm: {}",
+                                cx + dx,
+                                cz + dz,
+                                on_surface.as_ref().err().map_or("", |e| e.name)
+                            ));
+                        }
+                    }
+                    (false, true) => surface_only += 1,
+                }
+            }
+        }
+        let at = Vec3::new(cx * 1000, 0, cz * 1000);
+        println!(
+            "#7512 probe at ({cx}, {cz}) mm: map {:?}, surface {:?}",
+            map.spot(ground, at).is_some(),
+            surface
+                .place_built(who, frame, at, Quat::IDENTITY, build)
+                .map(|m| m.pose.position)
+                .map_err(|e| e.name)
+        );
+        println!(
+            "#7512 probe, 2 m square at 50 mm: both {both}, neither {neither}, map only {map_only}, surface only {surface_only}"
+        );
+        for s in shown {
+            println!("#7512 probe: {s}");
+        }
+    }
+}
