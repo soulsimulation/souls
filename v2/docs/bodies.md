@@ -308,7 +308,12 @@ With no way out along that line it climbs out by the same carry, else it stays i
 A form's rise (#7472) asks that first without moving anything (`Slots::way_out`). With no way out, it does not start:
 the body stays held standing in its place. The run waits, named once on its receipt (`souls:way-out-blocked`; field 8
 says what is in the way). It is due by its intent's expiry, and steps out once a spot clears. A form that is not a
-leave waits the same way, and its act ends `act.timed-out` if no spot clears. A gateway rise is unchanged. A
+leave waits the same way, and its act ends `act.timed-out` if no spot clears. A gateway rise is unchanged.
+A leave of a place alone (a rise, the actor handed `here`, no link written: a wardrobe's or a phone box's
+`step_out`) asked by a body that holds no place of the thing is refused `not-in-place` (#7485), with nothing written.
+If that body's own run is still on its way into a place of the thing (a sit still to come), the leave stops that run
+as a cancel does, and is accepted with nothing more written (#7494). If its own run on the thing goes into no place,
+the refusal's words say to cancel that run. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
 line through its drawn deck: steps or a ramp are content. A place reached by a line of holds (its slot's `holds_mm`, #7373: a stepladder's top, a bunk's upper berth) is
 climbed instead (`slots::holds`): the sit, lie or stand glides the body from where it stands through each hold in turn
