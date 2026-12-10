@@ -1,10 +1,10 @@
 //! A doorway's ends are only the parts that face each other across it (#7512), on the pavilion's own entry
 //! (`content/kinds/places/pavilion.json`) standing alone on an open square, read with the open ground square and
-//! turned half round at another place. Its south arch, which its middle post halves, is crossed straight through (its
-//! two ends' middles within the slack along it): as built, on its west half; with one more post on the deck inside
-//! the west half, on its east half. On this entry the ground's end follows the deck's, so its ends never part; the
-//! ends that share no span (`link-ends-apart`) are `facing`'s own test, on event-60's numbers.
-//! `cargo test -p sim --release --test link_ends`.
+//! turned half round at another place, as built and with one more post on its deck inside the west half of its south
+//! arch (which its middle post halves). The cut keeps one segment of each side of the arch: the deck's and the
+//! ground's may be its two halves. Then the crossing ran diagonally along the arch, past its middle post (1.9 m along
+//! it, turned); now it is `link-ends-apart`. Every crossing that is kept runs straight through the arch, its two
+//! ends' middles within the slack along it. `cargo test -p sim --release --test link_ends`.
 
 mod common;
 
@@ -177,26 +177,30 @@ fn skew(l: &Link) -> i64 {
 }
 
 #[test]
-fn a_doorways_crossing_runs_straight_through_it_square_and_turned() {
+fn no_crossing_runs_along_a_doorway_square_or_turned() {
+    let mut apart = 0;
     for (name, at, yaw) in [("square", [0, 0], 0), ("turned", [6_000, -4_000], 180_000)] {
-        for (post, half) in [(false, -1), (true, 1)] {
+        for post in [false, true] {
             let (t, ground, pavilion) = world(at, yaw, post);
             let l = south(&t, ground, pavilion);
             println!(
                 "#7512 {name}, post {post}: ends {:?}, line {:?}, blocked {:?}",
                 l.ends, l.line, l.blocked
             );
-            assert_eq!(l.blocked, None, "{name}, post {post}: the arch is crossed");
-            assert!(
-                skew(&l) <= 50_000,
-                "{name}, post {post}: straight through, {} µm along",
-                skew(&l)
-            );
-            assert_eq!(
-                l.line[0].x.signum(),
-                half,
-                "{name}, post {post}: through the half both ends reach"
-            );
+            match l.blocked {
+                None => assert!(
+                    skew(&l) <= 50_000,
+                    "{name}, post {post}: straight through, not {} µm along it",
+                    skew(&l)
+                ),
+                Some(why) => {
+                    assert_eq!(why, "link-ends-apart", "{name}, post {post}");
+                    assert!(l.line.is_empty(), "{name}, post {post}: no crossing");
+                    apart += 1;
+                }
+            }
         }
     }
+    // Square, the deck's and the ground's segments are the same half; turned as built, they are the two halves.
+    assert!(apart >= 1, "the turned arch's ends part");
 }
