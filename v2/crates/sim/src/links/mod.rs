@@ -1375,6 +1375,12 @@ mod facing_tests {
         assert_eq!(part(some[0], some[1], pg[0]), mm(-1_000, 3_661));
         assert_eq!(part(some[0], some[1], pg[1]), mm(0, 3_661));
         // A miss within half a cut's cell is crossed straight, at the point between.
-        assert!(facing([mm(0, 0), mm(1_000, 0)], [mm(1_040, 1_000), mm(2_000, 1_000)]).is_some());
+        assert!(
+            facing(
+                [mm(0, 0), mm(1_000, 0)],
+                [mm(1_040, 1_000), mm(2_000, 1_000)]
+            )
+            .is_some()
+        );
     }
 }
