@@ -395,8 +395,9 @@ declared kit byte for byte. Its starting load is recorded, not gated, since the 
 
 ## Request ceilings on local test worlds
 
-Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: `node apps/server/src/main.ts` directly
-on `127.0.0.1:<port>` with the release defaults. Set no load variables (`SIM_ADMISSION`, `SIM_FLOOD`, `SIM_LOAD_*`,
+Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: the new engine's `v2/tools/dev/run.sh`
+(`arena/new-engine/world.mjs`) on `127.0.0.1:<port>` and the three ports after it, with the release defaults. Nothing
+under `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). Set no load variables (`SIM_ADMISSION`, `SIM_FLOOD`, `SIM_LOAD_*`,
 `SIM_WAKING_LIMIT`). The world then admits like production, so a test world measures what the live one does
 ([load contract](../architecture/load.md) §2b). What applies there:
 
@@ -431,4 +432,4 @@ Each module has `node --test` files on recorded fixtures (no world, no model):
 node --test tools/playtest/**/*.test.mjs
 ```
 
-`arena/smoke.mjs` and `observer/smoke.mjs` boot a real dev world and are run by hand.
+`arena/new-engine/smoke.mjs` and `observer/smoke.mjs` boot a real dev world and are run by hand.

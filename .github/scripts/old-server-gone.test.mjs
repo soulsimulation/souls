@@ -1,0 +1,81 @@
+// #7780: nothing under tools/ starts the old engine's server (apps/server). Playtests, god-mode test tools and dev
+// worlds start the new engine (v2/tools/dev/run.sh, through tools/playtest/arena/new-engine/world.mjs). This test reads
+// every tracked code file under tools/ and fails, with the file and line, on one that starts an old-server program:
+// a quoted `apps/server/src/main.ts` (or another of OLD_PROGRAMS) given as something to run, or a shell line that runs
+// node on one. Reading a process's command line (`.includes(…)`, `.endsWith(…)`) is not starting it. A test file
+// counts only where it also calls spawn/exec/fork on the same line (its fixtures may name the path).
+//   node --test .github/scripts/old-server-gone.test.mjs
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+/** The old server's programs a tool could run. */
+const OLD_PROGRAMS = ['apps/server/src/main.ts', 'apps/server/src/god/walk-audit.ts'];
+const program = OLD_PROGRAMS.map((p) => p.replace(/[.]/g, '\\.')).join('|');
+/** A quoted program path, not read off a command line. */
+const QUOTED = new RegExp(`(?<!(?:includes|endsWith|startsWith|indexOf)\\(\\s*)['"\`](?:\\./)?(?:${program})['"\`]`);
+/** A shell line (not a comment) that runs node on a program. */
+const SHELL = new RegExp(`^(?!\\s*#).*\\bnode\\b[^#]*?(?:${program})`);
+const START = /\b(?:spawn|spawnSync|execFile|execFileSync|fork|exec|execSync)\s*\(/;
+const CODE = /\.(?:mjs|cjs|js|ts|mts|sh)$/;
+const TEST = /\.test\.(?:mjs|cjs|js|ts|mts)$/;
+
+/** Files that still start an old-server program, each with why and the task it goes with. Each must still match:
+ *  a file that stops starting the old server comes off this list in the same change. */
+export const ALLOWED = {
+  'tools/world-launcher/children.mjs': 'defaultCommand: the release boot rehearsal (deploy/ship/host-rehearse.sh) boots each old world\'s database with it; it goes with that rehearsal (#6561)',
+  'tools/test-harness/walk/walk.mjs': 'the walk gate runs the old server\'s walk audit; the new engine has no per-place walk check with a baseline yet (#7780 report)',
+};
+
+/** Lines in `files` that start an old-server program: [`file:line: text`]. */
+export function starters(files, read) {
+  const out = [];
+  for (const f of files) {
+    if (!f.startsWith('tools/') || !CODE.test(f) || f.includes('/node_modules/')) continue;
+    let text;
+    try { text = read(f); } catch { continue; }
+    const shell = f.endsWith('.sh'), isTest = TEST.test(f);
+    text.split('\n').forEach((line, i) => {
+      if (/^\s*(?:\/\/|\*|#)/.test(line)) return;
+      const hit = (QUOTED.test(line) && (!isTest || START.test(line))) || (shell && SHELL.test(line));
+      if (hit) out.push(`${f}:${i + 1}: ${line.trim().slice(0, 160)}`);
+    });
+  }
+  return out;
+}
+
+test('#7780: the pattern finds each way a tool started the old server, and not a command line read or a fixture', () => {
+  const one = (f, line) => starters([f], () => line).length === 1;
+  for (const [f, line] of [
+    ['tools/a.mjs', "const child = spawn(process.execPath, ['apps/server/src/main.ts'], { cwd: root });"],
+    ['tools/a.mjs', "return { cmd: process.execPath, args: [...hook, 'apps/server/src/main.ts'], env };"],
+    ['tools/a.mjs', "export const AUDIT = 'apps/server/src/god/walk-audit.ts';"],
+    ['tools/a.test.mjs', "const p = spawn('node', ['apps/server/src/main.ts']);"],
+    ['tools/a.sh', 'node apps/server/src/main.ts --port 4000'],
+    ['tools/a.sh', '  PORT=1 exec node --env-file=x ./apps/server/src/main.ts'],
+  ]) assert.ok(one(f, line), line);
+  for (const [f, line] of [
+    ['tools/a.mjs', "if ((process.argv[1] ?? '').endsWith('apps/server/src/main.ts')) {"],
+    ['tools/a.sh', "  } else if (kid?.pid && cl.includes('apps/server/src/main.ts')) rows.push(x);"],
+    ['tools/a.mjs', '// one `apps/server/src/main.ts` per world'],
+    ['tools/a.sh', '# older 22.x needs the flag for apps/server/src/main.ts'],
+    ['tools/a.test.mjs', "for (const f of ['apps/server/src/main.ts', 'g.json']) writeFileSync(f, '');"],
+    ['tools/a.mjs', "const { Db } = await load('apps/server/src/db.ts');"],
+    ['apps/x.mjs', "spawn(process.execPath, ['apps/server/src/main.ts']);"],
+    ['tools/a.mjs', "spawn('bash', [join(checkout, 'v2/tools/dev/run.sh')]);"],
+  ]) assert.ok(!starters([f], () => line).length, line);
+});
+
+test('#7780: no tracked file under tools/ starts the old server (apps/server)', () => {
+  const files = execFileSync('git', ['ls-files', '-z', 'tools'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 << 20 }).split('\0').filter(Boolean);
+  const found = starters(files, (f) => readFileSync(join(ROOT, f), 'utf8'));
+  const allowed = found.filter((l) => Object.hasOwn(ALLOWED, l.split(':')[0]));
+  assert.deepEqual(found.filter((l) => !allowed.includes(l)), [], 'start the new engine (tools/playtest/arena/new-engine/world.mjs, v2/tools/dev/run.sh) instead');
+  for (const f of Object.keys(ALLOWED)) assert.ok(allowed.some((l) => l.startsWith(`${f}:`)), `${f} no longer starts the old server: take it off ALLOWED`);
+});

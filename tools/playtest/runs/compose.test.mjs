@@ -113,7 +113,7 @@ test('an accepted setup batch records the entities it created and changed, attri
 test('a refused setup batch fails the run at stage setup with the refusal recorded; play never starts', async () => {
   const f = fixture();
   const serverRoot = join(f.dir, 'root');
-  for (const p of ['apps/server/src/main.ts', 'apps/web/dist/index.html', 'tools/world-launcher/soul/eden.mjs', 'worlds/templates/hello-hamlet.json']) { mkdirSync(join(serverRoot, p, '..'), { recursive: true }); writeFileSync(join(serverRoot, p), '{}'); }
+  for (const p of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'worlds/templates/hello-hamlet.json']) { mkdirSync(join(serverRoot, p, '..'), { recursive: true }); writeFileSync(join(serverRoot, p), '{}'); }
   const w = fakeWorld({ refuse: true });
   let played = false;
   const r = await startRun({ spec: f.spec({ cast: 'none', setup: { batches: ['bench.json'] } }), specPath: f.specPath, serverRoot, outDir: join(f.dir, 'run'),
