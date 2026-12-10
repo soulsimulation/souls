@@ -1,0 +1,43 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:lamp_post: swinging round it changes nothing in the post; the going round is the body's.",
+  "cases": [
+    {
+      "name": "lamp_post_swing_round_changes_nothing",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "l1"
+            ]
+          },
+          "l1": {
+            "kind": "eden:lamp_post"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "l1",
+            "form": "swing_round"
+          },
+          "receipt": "rl1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": []
+          }
+        }
+      ]
+    }
+  ]
+}

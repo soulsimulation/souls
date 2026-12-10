@@ -1785,6 +1785,34 @@ impl Reach for Sight<'_> {
             .is_some_and(|(f, _)| f == floor)
     }
 
+    /// #7374: where the point `point` of `target` lies from `body`'s feet on its floor (x and z), the point carried onto
+    /// that floor as [`Sight::to_thing`] carries it, and the body's edge (its build's radius, as `to_thing` measures
+    /// from): what a move that goes round its contact goes round. None for a body in a slot, or a point its thing's
+    /// entry does not declare.
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let (floor, a) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let at = sim::reach::um(
+            entry
+                .get("points")
+                .and_then(|ps| ps.get(point.as_str()))
+                .and_then(|p| p.get("at_mm")),
+        )?;
+        let p = self
+            .with_view(body, |view| {
+                self.carry(view, target, at, &|f| self.same_frame(f, floor))
+            })
+            .flatten()?
+            .1;
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        Some(([p.x - a.x, p.z - a.z], edge))
+    }
+
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
     /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
     /// its seat faces), `d` runs from the body to the target,
