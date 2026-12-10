@@ -17,7 +17,7 @@ They name the one they choose by its walk id, then a second card sends each to i
 (`walk:lab-pond-hall`, `walk:cottage`). A last card with `restart` then restarts each resident client, drops what the last
 chat left unread and opens a new chat; they carry on (#1606). `director.worldTime` sets the clock when play starts, not before
 onboarding: 15:00 at 120 to 1 puts the end of the first card at 23:00 and of the evening card at 05:00, and the last card at
-06:40 the next day, past both midnight and the 06:00 turn of the world day. `tools/playtest/runs/questions/reunion-recall.mjs` scores recall beside M2,
+06:40 the next day, past both midnight and the 06:00 turn of the world day. Its recall scorer (`runs/questions/reunion-recall.mjs`) read the old client's transcripts and went with #7806; it scored recall beside M2,
 M6 and M7: both Souls finished a walk to the id they each named, using the other's name. `here` shows a near Soul's name to
 anyone, so a name alone passes nothing, and a Soul that never parted from the place, or read the plan back from the world,
 leaves the run unknown, as does a last move by `run` or `jog`, whose ids aren't walk ids. A first day that didn't happen (no
@@ -300,8 +300,7 @@ after the cutoff are diagnostic only.
   `script: [{ "seat", "atSec", "channel": "chat"|"card", "text", "budgetSec", "expect"? }]`. A seat's scripted
   requests must not overlap their budgets.
 - **Batteries** are scripted scenarios that send the same basic requests to every seat and are scored by oracles
-  (`basics-walk-act-*.json`). `scenarios/unified/` holds frozen journey fixtures with exact physical targets; see its
-  README.
+  (`basics-walk-act-*.json`). The old engine's frozen journey fixtures (`scenarios/unified/`) went with #7806.
 
 ## Frozen sets and scorecards
 
@@ -413,8 +412,8 @@ under `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`
 - **In-world admission stays on.** It allows one heavy (C1/C2) request in flight per Soul token. A second one at once
   gets `429 soul.busy` with Retry-After 1. Twenty such overlaps in a minute, or the CPU budget overrun three times, give
   that Soul 60 s of `soul.slow-down`, its acts included. A driver must therefore keep one heavy request in flight per
-  Soul. Harness observation goes through the owner and public routes (`arena/owner.mjs`), which the admission does not
-  count.
+  Soul. Harness observation goes through the owner's mailbox and the public stream (`arena/new-engine/director.mjs`),
+  which the admission does not count.
 - Measured (release 402) on a copy of the Eden 2026 world with 6 Souls: each Soul held an SSE events stream, a wait
   long-poll and an inbox listen (18 held in all) and ran sequential here/observe/capabilities reads, about 1.5 a second
   per Soul, for 60 s, alongside the public Soul reads. All 538 heavy reads and all held requests were answered 200. Two

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { angleDiff, bearing, compassWords, expectFor, namesIn, validateExpect, EXPECT_KINDS } from '../expect-oracles.mjs';
+import { angleDiff, bearing, compassWords, namesIn, validateExpect, EXPECT_KINDS } from '../expect-oracles.mjs';
 
 const T0 = Date.parse('2026-10-26T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -17,14 +17,6 @@ test('compass helpers speak the world frame: north is -z, east is +x', () => {
   assert.deepEqual(namesIn('a cellophane', ['cello']), []);
 });
 
-test('expectFor: the k-th pack with the same seat and text gets the k-th script entry', () => {
-  const script = [{ seat: 'pip', text: 'what is near here?', expect: { kind: 'near', n: 1 } }, { seat: 'quin', text: 'what is near here?', expect: { kind: 'near', n: 9 } }, { seat: 'pip', text: 'what is near here?', expect: { kind: 'near', n: 2 } }];
-  const evidence = [{ requestId: 'b', seat: 'pip', text: 'what is near here?', sentAt: at(50) }, { requestId: 'a', seat: 'pip', text: 'what is near here?', sentAt: at(5) }];
-  const run = { scenario: { director: { script } }, evidence };
-  assert.equal(expectFor(run, evidence[1]).n, 1); assert.equal(expectFor(run, evidence[0]).n, 2);
-  assert.equal(expectFor(run, { requestId: 'z', seat: 'pip', text: 'other' }), null);
-  assert.equal(expectFor(null, evidence[0]), null);
-});
 
 test('validateExpect names every problem; an invalid expect reports unknown, never pass', () => {
   const errs = validateExpect({ kind: 'go', targets: [{ names: [], pos: [1] , radiusM: 0 }], view: 'x' });

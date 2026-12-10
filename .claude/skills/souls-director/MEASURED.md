@@ -142,16 +142,15 @@ A scenario (`tools/playtest/DESIGN.md` §2) has `name`, `version`, `seed`, `worl
 `director`, `observer`, `review`, `rails`. Examples in `tools/playtest/scenarios/`.
 - **Battery** (`director.mode: "scripted"`) for concrete asks ("walk to the fire circle, describe what you see"):
   `director.script` entries `{seat, atSec, channel, text, budgetSec, expect}`; `expect` kinds go/find/near/which-way/
-  face/look with `targets` whose refs and positions come from the template (`validate.mjs` checks them), scored by
-  `review/expect-oracles.mjs`.
+  face/look with `targets` whose refs and positions come from the template (`validate.mjs` checks them). The oracles
+  that scored them read the old evidence packs and went with #7804 and #7806; the review's verdict is from receipts.
 - **Persona** (`director.mode: "persona"`) for a kind of user ("a newcomer", "someone trying to break it"): pick
   `tools/playtest/personas/<name>.md`.
 
 Validate with `run.sh --dry-run <scenario>`; run with `run.sh <scenario> --server-root <root>`; check with
 `status.sh`. It ends by itself after `durationSec` plus review (30–65 min). `end.sh` only waits for a scenario;
 `end.sh --kill` stops it without the close step. Afterwards: `REPORT.md`, `story.html`, `reviews.jsonl`,
-`issues.md`, `feature-requests.md`, `oracles.jsonl`, `metrics.json`; `node tools/playtest/review/rescore-oracles.mjs
-<run>` re-scores oracles without a model. For T3 proof, run each arm twice and put both verdicts in the PR.
+`issues.md`, `feature-requests.md`, `oracles.jsonl`, `metrics.json`. For T3 proof, run each arm twice and put both verdicts in the PR.
 
 ## Known limits
 - `--world <url>` still onboards seats with the dev-world text, and a production world asks the real owner to approve

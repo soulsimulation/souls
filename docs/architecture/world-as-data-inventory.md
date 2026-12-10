@@ -271,7 +271,7 @@ the `eden-edge` contract name, `EDEN_GOD_*` variables) and imports of the genera
 | M159 | `eden-activity-spots.v1.json`, `eden-district-solids.v1.json`, `tools/core/multiworld/` (the proxy) | Old Eden and Little Martians data; the server harnesses (`local-eden-expanded.mjs`, `edge-server.mjs`, `multiworld/world-server.mjs`) went with #7806. | operators | template data | Unsure: may retire with the forks. |
 | M160 | `tools/parity/` | Old/new world comparison pages, including Eden. | operators | retire (needs Gene's OK) | After #386. |
 | M161 | `tools/capability-stall/evidence/base-mars-summary.json`, `mars-check-summary.json` | Recorded stall evidence on Mars. | none | retire (needs Gene's OK) | Evidence only. |
-| M162 | `tools/playtest/scenarios/` (look-mars-two.json, wayfind-mars-two.json, unified/mars.json, casts/podium-mars-room.json, look-eden-2026.json, wayfind-eden-2026.json, unified/eden.json, casts/podium-eden-hall.json) | Playtests bound to Mars and Eden templates. | `tools/playtest/` | template data | Keep; they test templates, not code branches. |
+| M162 | `tools/playtest/scenarios/` (look-mars-two.json, wayfind-mars-two.json, casts/podium-mars-room.json, look-eden-2026.json, wayfind-eden-2026.json, casts/podium-eden-hall.json) | Playtests bound to Mars and Eden templates. | `tools/playtest/` | template data | Keep; they test templates, not code branches. |
 
 ## #384, #383 and #385 against the #560 PCs
 
