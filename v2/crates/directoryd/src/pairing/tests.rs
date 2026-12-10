@@ -3792,6 +3792,75 @@ fn t7620_an_imported_soul_is_listed_with_the_look_it_was_brought_over_with() {
     );
 }
 
+#[test]
+fn t7620_an_unreadable_imported_look_leaves_the_list_whole() {
+    // A looks row the store cannot read (a body that is not text) costs the looks, never the owner's list
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let soul = format!("{}:0", "e1".repeat(16));
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT); CREATE TABLE legacy_looks_v1(soul TEXT, reason TEXT, body);").unwrap();
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+            params![soul],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+            params![soul, ada],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO legacy_looks_v1 VALUES(?1,'custom-humanoid',NULL)",
+            params![soul],
+        )
+        .unwrap();
+    }
+    let store = crate::accounts::store::Store::open(&accounts).unwrap();
+    assert!(
+        store.imported_looks(&ada).is_err(),
+        "the looks themselves are unreadable"
+    );
+    let app = App {
+        store,
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let (status, _, text, _) = route::route(
+        &app,
+        "POST",
+        "/v1/account/souls",
+        None,
+        json!({"test_person": "Ada"}).to_string().as_bytes(),
+        None,
+    )
+    .expect("a pairing path");
+    assert_eq!(status, 200, "{text}");
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let row = listed["souls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["soul"] == json!(format!("soul-{}-0", "e1".repeat(16))))
+        .expect("still listed")
+        .clone();
+    assert_eq!(row["look"], Value::Null);
+}
+
 /// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
 /// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
 /// files, and the stand-in.
