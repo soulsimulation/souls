@@ -7541,18 +7541,18 @@ impl Engine {
             .filter(|k| k.ground == node && !k.lowering() && !k.lifting())?;
         let (at, turn) = carry.track.last().map(|(_, p, q)| (*p, *q))?;
         let members = self.activities.members(a)?;
-        // #7315: the crew's node and each end's place where the walk ends are measured from the carry's own span about
-        // the walker's goal, as its keepers' places are ([`crew_place`]), never from where the walker and the ends
+        // #7315: each end's place where the walk ends is measured from the carry's own span about the walker's goal, as
+        // its keepers' places are ([`crew_place`]), and the crew's node from those places as the carry holds it
+        // ([`Carry::node_at`], off its carriers' middle after a take, #6152), never from where the walker and the ends
         // stand now: after a walk that took them beyond, they stand beyond already, and the next walk in would put the
         // node, and every place and hold judged from it, that much off.
         let (fe, be) = carry.ends().ok()??;
         let heading = [fe[0] - be[0], fe[1] - be[1]];
+        if heading == [0, 0] {
+            return None;
+        }
         let leader = members.iter().position(|m| m.body == body)?;
         let lead = crew_place(carry, leader, body, 0)?;
-        let to = {
-            let d = on_plan(lead, heading);
-            Vec3::new(goal.x - d[0], at.y, goal.z - d[1])
-        };
         let place_of = |k: usize, e: &crate::assembly::Carrier| -> Option<Vec3> {
             let own = crew_place(carry, k, e.body, 0)?;
             let d = on_plan([own[0] - lead[0], own[1] - lead[1]], heading);
@@ -7564,6 +7564,13 @@ impl Engine {
             .map(|e| carriers.iter().find(|x| x.body == e).copied());
         let [Some(front), Some(back)] = ends else {
             return None;
+        };
+        let to = {
+            let n = carry
+                .node_at(place_of(0, &front)?, place_of(1, &back)?)
+                .ok()?
+                .0;
+            Vec3::new(n.x, at.y, n.z)
         };
         // Each end at its place where the walk ends, and the point `least` or more beyond it (within a step of
         // `least`) whose straight way from where it stands is ground and from which it reaches its hold.
