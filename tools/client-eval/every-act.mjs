@@ -366,10 +366,10 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     if (a?.phase === 'running' || a?.stillRunning) await who.cli('stop');
     return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
-  // first pass; a refusal before the thing's last act is tried again after the rest (`lie` then `get_up`)
+  // first pass; a refused act is tried once more after the rest (`lie` then `get_up`; `leave` once `attend` is done)
   for (let i = 0; i < pending.length; i++) {
     const row = await tried(pending[i], false);
-    if (row.result !== 'done' && row.result !== 'not-set-up' && i < pending.length - 1) second.push({ act: pending[i], first: row });
+    if (row.result !== 'done' && row.result !== 'not-set-up') second.push({ act: pending[i], first: row });
     else rows.push(row);
   }
   for (const { act, first } of second) {
