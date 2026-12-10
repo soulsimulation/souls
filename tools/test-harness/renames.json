@@ -67,6 +67,13 @@
     },
     {
       "step": "V4-web",
+      "from": "only a new-engine Soul with no photo and a look to draw is drawn",
+      "to": "every new-engine Soul with no photo is drawn, one with no look of its own too",
+      "reason": "#7620: a Soul with no look is drawn in its seeded look",
+      "pr": "#7620"
+    },
+    {
+      "step": "V4-web",
       "from": "it runs from just covering the text to the corners, on any aspect ratio, and the disc is sized to cover them",
       "to": [
         "\\#1318: it runs from 55% of just covering the text to 60% of the way to the corners, on any aspect ratio",
