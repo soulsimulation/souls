@@ -181,7 +181,7 @@ tests_worldd_slots() {
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
 # chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: two legs for sim and
-# seven for worldd (facts-<crate>-<k>), each every second or seventh chosen test, so each leg keeps about 15 minutes
+# seven for worldd (facts-<crate>-<k>; the last also runs the tools' crates'), each every second or seventh chosen test, so each leg keeps about 15 minutes
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
@@ -197,10 +197,12 @@ export_facts() {
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
       --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json)
 }
-# The test names under crates/<crate>: the first `fn` after each matching attribute (the attribute can sit above
+# A crate's folder: crates/<crate>, or tools/<crate> for the tools' crates.
+crate_dir() { if [[ -d crates/$1 ]]; then echo "crates/$1"; else echo "tools/$1"; fi; }
+# The test names under the crate's folder: the first `fn` after each matching attribute (the attribute can sit above
 # `#[tokio::test]` or a doc line), one per attribute.
 facts_names() {
-  find "crates/$1" -name '*.rs' | sort | xargs awk '
+  find "$(crate_dir "$1")" -name '*.rs' | sort | xargs awk '
     FNR == 1 { want = 0 }
     /#\[ignore = "needs [^"]*facts/ { want = 1; next }
     want && match($0, /fn [a-z0-9_]+\(/) { print substr($0, RSTART + 3, RLENGTH - 4); want = 0 }'
@@ -212,12 +214,13 @@ tests_facts() {
   local crate=$1 part=$2 attrs names n paths p log ran failed failing= dir set_aside aside line k of
   shift 2 # part: k/n, this leg runs the chosen tests k, k+n, ... in cargo's order (0/1: all); the rest: cargo's options
   k=${part%/*} of=${part#*/}
-  attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "crates/$crate" | wc -l | tr -d ' ')
+  attrs=$(grep -rE '#\[ignore = "needs [^"]*facts' "$(crate_dir "$crate")" | wc -l | tr -d ' ')
   names=$(facts_names "$crate")
   n=$(printf '%s\n' "$names" | grep -c . || true)
   local eden=()
-  [[ $crate != worldd ]] || eden=(--map content/worlds/eden/map.json)
-  step export-facts export_facts ${eden[@]+"${eden[@]}"}
+  [[ $crate == sim ]] || eden=(--map content/worlds/eden/map.json)
+  # One export a leg: the tools' crates run after worldd's part on its leg's (below).
+  [[ -n ${facts_exported:-} ]] || { step export-facts export_facts ${eden[@]+"${eden[@]}"}; facts_exported=1; }
   paths=$(cargo test -p "$crate" "$@" --locked -- --ignored --list --format terse |
     sed -n 's/: test$//p' | awk 'NR == FNR { want[$0] = 1; next } { k = $0; sub(/.*::/, "", k) } want[k]' \
       <(printf '%s\n' "$names") -)
@@ -245,8 +248,8 @@ tests_facts() {
   [[ $failed == 0 ]] || failing=1
   rm -f "$log"
   # None set aside is a count of 0, not a failed grep.
-  aside=$({ grep -rhE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | wc -l | tr -d ' ')
-  set_aside=$({ grep -rhoE '#\[ignore = "fails: #[0-9]+' "crates/$crate" || true; } | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
+  aside=$({ grep -rhE '#\[ignore = "fails: #[0-9]+' "$(crate_dir "$crate")" || true; } | wc -l | tr -d ' ')
+  set_aside=$({ grep -rhoE '#\[ignore = "fails: #[0-9]+' "$(crate_dir "$crate")" || true; } | sed 's/.*#/#/' | sort -u | paste -sd, - | sed 's/,/, /g')
   line="facts tests ($crate, part $part): $ran ran, $aside set aside as failing${set_aside:+ (issues $set_aside)}"
   echo "v2: $line"
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
@@ -257,7 +260,10 @@ tests_facts() {
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+# processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
+step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+# The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
+step engine-build node --test tools/dev/engine-build.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
@@ -560,7 +566,17 @@ if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
+# The template publish test's Eden case, which needs Eden's facts (the client leg has none and skips it; #7684): here on
+# the export the sim leg just made, and a skip fails the step.
+if on facts-sim-0 && [[ -n $full ]]; then
+  step templates-publish-eden bash -c 'set -o pipefail; export EDEN_FACTS=$(cd .. && pwd)/.local/import-eden/eden-2026.facts.json &&
+    cargo build -p worldd -p templates --locked --quiet && node --test --test-reporter=tap tools/templates/publish.test.mjs |
+    tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
+fi
 for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
+# The tools' crates' facts tests (#7684), each crate's all, after worldd's part on its last leg, on that leg's export
+# (import-world's one is set aside, #7700; a crate with none would fail its count, so it comes back with its test).
+if on facts-worldd-6 && [[ -n $full ]]; then for c in templates import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

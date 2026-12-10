@@ -79,7 +79,7 @@ fn the_open_hall_is_walked_there_and_back_and_the_sealed_one_is_named() {
 /// world's does. Walked without the ladder, each of these had no answer after 600 s; walked as the served world walks
 /// them, each comes back.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS, v2/tools/import-eden/README.md)"]
+#[ignore = "fails: #7700, 10 targets where 8 are expected; needs the generated Eden 2026 facts file (EDEN_FACTS)"]
 fn edens_old_town_floors_and_sofa_are_walked_back_from_as_the_served_world_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("EDEN_FACTS")

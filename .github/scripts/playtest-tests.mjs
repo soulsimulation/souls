@@ -15,6 +15,12 @@ export const NIGHTLY = [];
 /** Red today, and the fix is not a one-line one: a task of its own, then the file comes off this list. */
 export const LEFT_OUT = {};
 
+/** The media tools' tests that read a recording with ffmpeg and skip without it (#7684): the playtest job installs
+ *  ffmpeg, so they run there with tools/playtest's own, and a change to them picks the job (ci-scope.mjs). */
+export const MEDIA = ['tools/camera-reel/recording-meta.test.mjs', 'tools/launch-video/black-frames.test.mjs',
+  'tools/launch-video/recording-meta.test.mjs', 'tools/proof/clip-meta.test.mjs', 'tools/recording-meta/meta.test.mjs',
+  'tools/stream/stream.test.mjs'];
+
 /** Every tools/playtest test file, sorted, skipping node_modules. */
 export function playtestTestFiles(root = '.') {
   const out = [];
@@ -30,11 +36,11 @@ export function playtestTestFiles(root = '.') {
   return out.sort();
 }
 
-/** The files one set runs: `ci` (all but NIGHTLY and LEFT_OUT) or `nightly`. */
+/** The files one set runs: `ci` (all but NIGHTLY and LEFT_OUT, then MEDIA) or `nightly`. */
 export function playtestSet(set, root = '.') {
   const all = playtestTestFiles(root);
   if (set === 'nightly') return all.filter(f => NIGHTLY.includes(f));
-  if (set === 'ci') return all.filter(f => !NIGHTLY.includes(f) && !(f in LEFT_OUT));
+  if (set === 'ci') return [...all.filter(f => !NIGHTLY.includes(f) && !(f in LEFT_OUT)), ...MEDIA];
   throw Error(`unknown playtest set: ${set}`);
 }
 
