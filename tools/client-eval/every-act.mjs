@@ -218,6 +218,25 @@ export function argsFor(offer, parts = []) {
   return out;
 }
 
+/** A thing an argument's selector wants in hand (`select.in: held`, #6217), fetched as an agent would from the facts:
+ *  of its `kind`, the nearest `find` names; with no kind, the nearest thing beside `near` (inspect's `related.near`)
+ *  that offers `take`. The Soul takes it and walks back to `near`. → the taken thing's id, or null */
+export async function fetchHeld(seat, select, near) {
+  let id = null;
+  if (select?.kind) {
+    const kinds = [select.kind].flat();
+    for (const k of kinds) { id = ((await seat.cli('find', kindWords(k))).found ?? []).find((r) => r.kind === k && r.id)?.id ?? null; if (id) break; }
+  } else {
+    for (const r of ((await seat.cli('inspect', near)).related?.near ?? []).slice(0, 8)) {
+      if (((await seat.cli('inspect', r.id)).offers ?? []).some((o) => o.name === 'take')) { id = r.id; break; }
+    }
+  }
+  if (!id) return null;
+  const took = judge(await finish(seat, await seat.cli('act', `take:${id}`, '--wait')));
+  await finish(seat, await seat.cli('act', `walk:${near}`, 'gait=run', '--wait'));
+  return took.result === 'done' ? id : null;
+}
+
 /** The longest a Soul waits on one act after the client's own wait (`stillRunning` after 60 s): a long walk first. */
 const FINISH_MS = 240_000;
 
@@ -370,12 +389,19 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     const { args, missing } = entry ? argsFromFacts(entry, act, offered.get(act), parts, step.args) : { args: argsFor(offered.get(act), parts), missing: null };
     if (missing) return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: missing };
     if (!arrived.has(who.name)) { arrived.add(who.name); await finish(who, await who.cli('act', `walk:${thing.id}`, 'gait=run', '--wait')); }
-    const a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+    let a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
     let v = judge(a, RULES, { actor: who.name });
+    // a held thing the form's selector wants (#6217): fetched, then the act once more
+    const held = Object.values(entry?.forms?.[act]?.takes ?? {}).find((t) => t?.select?.in === 'held')?.select;
+    let fetched = null;
+    if (v.code === 'thing.none-selected' && held && (fetched = await fetchHeld(who, held, thing.id))) {
+      a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+      v = judge(a, RULES, { actor: who.name });
+    }
     // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
     v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
     if (a?.phase === 'running' || a?.stillRunning) await who.cli('stop');
-    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...(fetched ? { fetched } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
   // first pass; a refused act is tried once more after the rest (`lie` then `get_up`; `leave` once `attend` is done)
   for (let i = 0; i < pending.length; i++) {
