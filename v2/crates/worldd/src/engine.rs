@@ -7615,10 +7615,7 @@ impl Engine {
                         .is_some_and(|p| way_is_ground(c, town, node, e.body, e.feet, p))
                 })
             };
-            let out = [0, from / 2, from]
-                .into_iter()
-                .find(|o| clear(*o))
-                .unwrap_or(from);
+            let out = least_clear(from, clear);
             self.outs.insert(intent, (from, out));
             if out == 0 {
                 return None;
@@ -8776,11 +8773,24 @@ fn led_span(carry: &Carry, led: &Led) -> i64 {
 /// The span a led carry's ends keep now, standing `now` apart, µm: their span at the lift or take, or as far beyond as
 /// the walk takes them ([`led_span`]), whichever is nearest (#7181: they go beyond by the share of the way walked).
 fn span_now(carry: &Carry, led: Option<&Led>, now: i64) -> i64 {
-    led.map_or(carry.span, |l| {
-        // #7576: from as far beyond as the ends stood as the walk began, in or out.
-        let (a, b) = (carry.span + 2 * l.out_from, led_span(carry, l));
-        now.clamp(a.min(b), a.max(b))
-    })
+    led.map_or(carry.span, |l| span_kept(carry.span, l, now))
+}
+
+/// The span a led walk's ends keep, standing `now` apart, its carry's own span `span`, µm (#7576): between as far beyond
+/// as they stood as the walk began ([`Led::out_from`]) and as far as it takes them ([`Led::out`]), in or out.
+fn span_kept(span: i64, led: &Led, now: i64) -> i64 {
+    let (a, b) = (span + 2 * led.out_from, span + 2 * led.out);
+    now.clamp(a.min(b), a.max(b))
+}
+
+/// The offset a walk keeps its ends beyond their places by when they stand `from` beyond and its goal needs none
+/// (#7576): the least of none, half and all of `from` at which every end's straight way to its place is ground
+/// (`clear`), else `from`: they come back in only where they can walk.
+fn least_clear(from: i64, clear: impl Fn(i64) -> bool) -> i64 {
+    [0, from / 2, from]
+        .into_iter()
+        .find(|o| clear(*o))
+        .unwrap_or(from)
 }
 
 /// [`goal_ends`]'s carriers' ends as the ends of the held outline there (#6152, `Carry::held_ends`): about the node its
@@ -9270,4 +9280,79 @@ enum Left {
     Done,
     /// Refused for a passing reason: asked again later.
     Again,
+}
+
+#[cfg(test)]
+mod out_from_tests {
+    use super::*;
+
+    /// #7576 on a beam between two columns (not the shade): a 2.4 m beam carried along x, its ends at z = ±1.2 m, two
+    /// 0.1 m columns at x = 0.85 m on its ends' lines, a body's room 0.25 m. The crew walked in to x = 0.6 m stands 0.3 m
+    /// beyond (the ends at z = ±1.5 m). Walked out to x = 2 m, an end's straight way at its plain place passes the
+    /// column's room, so the walk keeps the ends beyond; walked on from open ground, they come back in.
+    #[test]
+    fn a_beam_walked_out_from_between_its_columns_keeps_its_ends_beyond_until_its_way_is_clear() {
+        const SPAN: i64 = 2_400_000;
+        const ROOM: i64 = 250_000;
+        let column = [850_000, 1_200_000];
+        // The back end's straight way, x from `x0` to `x1`, beyond its place by `from` at the start and `out` at the
+        // end: whether it keeps clear of the column's room (a 0.1 m square, its centre `column`).
+        let way_clear = |x0: i64, x1: i64, from: i64, out: i64| {
+            (0..=100).all(|k| {
+                let x = x0 + (x1 - x0) * k / 100;
+                let z = SPAN / 2 + from + (out - from) * k / 100;
+                let (dx, dz) = (
+                    ((x - column[0]).abs() - 50_000).max(0),
+                    ((z - column[1]).abs() - 50_000).max(0),
+                );
+                i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(ROOM).pow(2)
+            })
+        };
+        let from = 300_000;
+        // Walked out to 2 m: back in at once would cross the column's room; half way in, still; kept beyond, clear.
+        assert!(!way_clear(600_000, 2_000_000, from, 0));
+        assert_eq!(
+            least_clear(from, |o| way_clear(600_000, 2_000_000, from, o)),
+            from
+        );
+        // Walked on from 2 m to 3 m, open ground: back to their places.
+        assert_eq!(
+            least_clear(from, |o| way_clear(2_000_000, 3_000_000, from, o)),
+            0
+        );
+        // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
+        let led = |out_from: i64, out: i64| Led {
+            front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
+            walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
+            turn: None,
+            from: 0,
+            goal: None,
+            out,
+            out_from,
+        };
+        let beyond = SPAN + 2 * from;
+        assert_eq!(
+            span_kept(SPAN, &led(from, from), SPAN),
+            beyond,
+            "never pulled in walking out"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), beyond),
+            beyond,
+            "starts where it stands"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), SPAN),
+            SPAN,
+            "and comes in to its places"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), SPAN - 100_000),
+            SPAN,
+            "never nearer than its own span"
+        );
+        // The walk in that took it beyond: from its places out, as before.
+        assert_eq!(span_kept(SPAN, &led(0, from), SPAN), SPAN);
+        assert_eq!(span_kept(SPAN, &led(0, from), beyond + 100_000), beyond);
+    }
 }
