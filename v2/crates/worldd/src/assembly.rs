@@ -681,17 +681,53 @@ pub(crate) fn step_beyond(
     None
 }
 
+/// An unseat's end's own place on its part's line (#7310), on the plan at `feet`'s height: its hold (`hold`) pushed
+/// out along the part's long `axis` (from its `middle`, either way) by the load's reach of that end (`reach`, the
+/// load's [`Load::reach`]: its back end's, then its front's, the back on the axis' minus side), its hold first put on
+/// that line. What the world publishes as the end's place, wherever on the part's line the part now lies.
+pub(crate) fn end_place(
+    hold: Vec3,
+    middle: Vec3,
+    axis: [i64; 2],
+    reach: [i64; 2],
+    feet: Vec3,
+) -> Option<Vec3> {
+    let n = (i128::from(axis[0]).pow(2) + i128::from(axis[1]).pow(2)).isqrt();
+    if n == 0 {
+        return None;
+    }
+    let along = (i128::from(hold.x - middle.x) * i128::from(axis[0])
+        + i128::from(hold.z - middle.z) * i128::from(axis[1]))
+        / n;
+    let out = along
+        + if along < 0 {
+            -i128::from(reach[0])
+        } else {
+            i128::from(reach[1])
+        };
+    let at = |m: i64, a: i64| m + i64::try_from(out * i128::from(a) / n).unwrap_or(0);
+    Some(Vec3::new(
+        at(middle.x, axis[0]),
+        feet.y,
+        at(middle.z, axis[1]),
+    ))
+}
+
 /// Where an unseat's end carrier `c` stands to take its part out (#7310), the crew's node holding the part at `node`:
-/// none when it may stay where it stands, its way `across` the part's line clear (each way from its feet as far as
-/// `across` says, the part's half width and a side carrier's reach beside it: where its crew's sides stand to carry it,
-/// the way the crew turns or sidesteps out). Else the first point beyond where it stands on its own line from its hold
-/// whose way across is ground and from which it reaches its hold ([`step_beyond`], as a set-in's end is stepped where it
-/// ends, #7181), its straight way there `ground` too: an end gripped at its place between what stands at the part's ends
-/// (posts, uprights) is walked out past their room as the part comes out, so the crew leaves square. None when there
-/// is no such point in reach: it stays, as before.
+/// none when it may stay where it stands. An end off its own `place` on the part's line (a walk to it ends within
+/// some centimetres) walks to it when the way there is `ground`: the crew holds the part along its carriers' line,
+/// and ends standing crooked would turn the part as it is carried, deeper into what it was seated between. Then, its
+/// way `across` the part's line not ground (each way from its place as far as `across` says, the part's half width and
+/// a side carrier's reach beside it: where its crew's sides stand to carry it, the way the crew turns or sidesteps
+/// out), the first point beyond its place on its line from its hold whose way across is ground and from which it
+/// reaches its hold ([`step_beyond`], as a set-in's end is stepped where it ends, #7181), its straight way there
+/// `ground` too: an end gripped at its place between what stands at the part's ends (posts, uprights) is walked out
+/// past their room as the part comes out, so the crew leaves square. With no such point in reach it stays at its
+/// place, as before.
 pub(crate) fn unseat_place(
     c: &Carrier,
     node: (Vec3, Quat),
+    place: Option<Vec3>,
     across: [i64; 2],
     ground: &dyn Fn(Vec3, Vec3) -> bool,
 ) -> Option<Vec3> {
@@ -700,10 +736,15 @@ pub(crate) fn unseat_place(
             .into_iter()
             .all(|s| ground(p, Vec3::new(p.x + s * across[0], p.y, p.z + s * across[1])))
     };
-    if clear(c.feet) {
-        return None;
+    let base = place
+        .filter(|p| *p != c.feet && ground(c.feet, *p))
+        .unwrap_or(c.feet);
+    let moved = (base != c.feet).then_some(base);
+    if clear(base) {
+        return moved;
     }
-    step_beyond(c, node, c.feet, &|p| ground(c.feet, p) && clear(p))
+    let at = Carrier { feet: base, ..*c };
+    step_beyond(&at, node, base, &|p| ground(c.feet, p) && clear(p)).or(moved)
 }
 
 /// The farthest beyond its base point a carrier is stepped to be clear of the ground its crew's part will cut, µm
@@ -4045,7 +4086,7 @@ mod tests {
         ];
         let out = cloth
             .iter()
-            .map(|e| unseat_place(e, hold, across, &posts))
+            .map(|e| unseat_place(e, hold, None, across, &posts))
             .collect::<Vec<_>>();
         assert_eq!(
             out,
@@ -4057,7 +4098,10 @@ mod tests {
         );
         // On open ground, or a side carrier: it stays.
         let open_ground = |_: Vec3, _: Vec3| true;
-        assert_eq!(unseat_place(&cloth[0], hold, across, &open_ground), None);
+        assert_eq!(
+            unseat_place(&cloth[0], hold, None, across, &open_ground),
+            None
+        );
         // A rack's beam seated through its two frames, between each frame's two uprights (0.9 m deep, its line
         // midway), 2.4 m long along x at 1.5 m up: each end's place, 0.35 m beyond its grip, is 0.2 m outside its frame's
         // uprights, clear of their room (0.35 m round each) where it stands, but its way across the beam's line (into
@@ -4091,7 +4135,7 @@ mod tests {
         };
         let out = beam
             .iter()
-            .map(|e| unseat_place(e, high, [0, 900_000], &uprights))
+            .map(|e| unseat_place(e, high, None, [0, 900_000], &uprights))
             .collect::<Vec<_>>();
         assert_eq!(
             out,
@@ -4105,6 +4149,46 @@ mod tests {
             let p = p.expect("a place");
             assert!(out_of_reach(&[Carrier { feet: p, ..*e }], high).is_ok());
         }
+        // Its east end walked there 150 mm off the beam's line (a walk ends within some centimetres): it goes to its own
+        // place on the beam's line first ([`end_place`]: its hold, 1.1 m east of the middle, out by the load's reach),
+        // then past the uprights' room as before, so the crew holds the beam along its own line.
+        let place = end_place(
+            Vec3::new(1_100_000, 1_500_000, 0),
+            Vec3::new(0, 1_500_000, 0),
+            [1_200_000, 0],
+            [350_000, 350_000],
+            Vec3::ZERO,
+        );
+        assert_eq!(place, Some(Vec3::new(1_450_000, 0, 0)));
+        let crooked = Carrier {
+            feet: Vec3::new(1_440_000, 0, 150_000),
+            ..beam[0]
+        };
+        assert_eq!(
+            unseat_place(&crooked, high, place, [0, 900_000], &uprights),
+            Some(Vec3::new(1_600_000, 0, 0)),
+            "onto its line, then past the uprights"
+        );
+        // On open ground it only squares up; standing at its place there it stays.
+        assert_eq!(
+            unseat_place(&crooked, high, place, [0, 900_000], &open_ground),
+            place
+        );
+        assert_eq!(
+            unseat_place(&beam[0], high, place, [0, 900_000], &open_ground),
+            None
+        );
+        // An axis pointing west: the west end is on its plus side, out by the front's reach.
+        assert_eq!(
+            end_place(
+                Vec3::new(-1_100_000, 0, 20_000),
+                Vec3::ZERO,
+                [-2_400_000, 0],
+                [300_000, 350_000],
+                Vec3::ZERO
+            ),
+            Some(Vec3::new(-1_450_000, 0, 0))
+        );
     }
 
     /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that

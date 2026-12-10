@@ -2810,14 +2810,36 @@ impl Engine {
                                 Some(&crew),
                             ) {
                                 Ok((t, _)) => {
+                                    // The part's middle and long axis where it is seated, for each end's own place.
+                                    let (lay, load) = (t.lay, crew.load);
+                                    let axis = load.lies_along(lay.1).ok().flatten();
+                                    let middle = lay.1.rotate(load.middle).ok().map(|m| {
+                                        Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z)
+                                    });
                                     let to = |body: Id, at: Vec3| {
                                         t.carriers
                                             .iter()
                                             .find(|e| e.body == body)
                                             .and_then(|e| {
+                                                let hold = t.to.1.rotate(e.grip).ok().map(|g| {
+                                                    Vec3::new(t.to.0.x + g.x, 0, t.to.0.z + g.z)
+                                                });
+                                                let place = match (hold, middle, axis) {
+                                                    (Some(h), Some(m), Some(a)) => {
+                                                        crate::assembly::end_place(
+                                                            h,
+                                                            m,
+                                                            a,
+                                                            load.reach(),
+                                                            e.feet,
+                                                        )
+                                                    }
+                                                    _ => None,
+                                                };
                                                 crate::assembly::unseat_place(
                                                     e,
                                                     t.to,
+                                                    place,
                                                     across,
                                                     &|p, q| {
                                                         way_is_ground(c, town, ground, body, p, q)
