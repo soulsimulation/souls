@@ -189,7 +189,7 @@ the next tick when the search is quick), and one whose way has not come back by 
 and the back carriers stand), and the carriers walk it.
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
-carriers hold the grips between them in order along the load, the pairing nearest in sum, a tie to the grip nearer the
+carriers hold the grips between them in order along the load, the pairing whose farthest side is least far and then nearest in sum, a tie to the grip nearer the
 carry's back (E202, [#7604](https://github.com/soulsimulation/souls/issues/7604)), so a side beside a grip holds
 that grip whichever end the lift was opened from and in whatever order the sides joined, and a crew standing off the
 load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
