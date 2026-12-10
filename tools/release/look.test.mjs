@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, setupMissing, mintTicket, askProvider } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, setupMissing, mintTicket, askProvider, approveAt } from './look.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -70,4 +70,14 @@ test('the ticket sign-in asks for the provider\'s script as a person does, then 
   assert.equal(dialog.w.clicks.length, 2);
   const never = fakePage({ loads: false });
   assert.equal(await askProvider(never.page, 600), false);
+});
+
+test('the Approve pressed is the shown one of the look\'s own pending card, never another request\'s', () => {
+  const button = (code, { shown = true, disabled = false, state = 'pending' } = {}) => ({ dataset: { pairApprove: code }, disabled,
+    getClientRects: () => (shown ? [{}] : []), closest: (sel) => (sel.includes(state) ? {} : null) });
+  const doc = (...bs) => ({ querySelectorAll: () => bs });
+  assert.deepEqual(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { shown: false }), button('AAAA-BBBB'))), { i: 1, of: 2 });
+  assert.equal(approveAt('AAAA-BBBB', doc(button('CCCC-DDDD'))), null, 'an earlier run\'s card is not the look\'s');
+  assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { state: 'arriving' }))), null);
+  assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { disabled: true }))), null);
 });
