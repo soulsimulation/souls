@@ -1701,8 +1701,8 @@ fn i5880_cost_of_a_say_in_a_circle_of_500() {
     assert_eq!(got[&speaker][0].1, Some(n - 1));
 }
 
-/// #7239: an entry that changes two bodies is each one's. A Soul near only the second gets it, and a Soul near both
-/// gets it once.
+/// #7239, #7278: an entry that changes two bodies is each one's, a stop and a sample alike. A Soul near only the
+/// second gets it, and a Soul near both gets it once.
 #[test]
 fn an_entry_of_two_bodies_reaches_a_soul_near_either_once() {
     let (hall, me, near, far) = (id(1), id(10), id(11), id(12));
@@ -1758,6 +1758,38 @@ fn an_entry_of_two_bodies_reaches_a_soul_near_either_once() {
             got.len(),
             1,
             "the stop arrives once, though it changes two bodies in the set"
+        );
+    }
+    // #7278: a plain motion sample of both, in a world second of its own (so `sampled` keeps it too), arrives once.
+    w.at = (w.at / 1_000_000 + 1) * 1_000_000;
+    let sample = |b: Id, x: i64, at| ChangeRec {
+        change: Change::Motion(HandOff {
+            node: b,
+            at,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose: pose(hall, x),
+            linear: Vec3::new(1_000_000, 0, 0),
+            angular: Vec3::ZERO,
+        }),
+        rest: Rest::new(),
+    };
+    let mut moving = w.entry(hall, Change::Unlink { link: id(999) });
+    moving.body = Body::Changes(vec![
+        sample(far, 4 * LEAVE, w.at),
+        sample(near, 1_000_000, w.at),
+    ]);
+    hub.tick(&w.part(vec![moving])).expect("a tick");
+    for s in [full, sampled] {
+        let got: Vec<_> = hub
+            .drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .collect();
+        assert_eq!(
+            got.len(),
+            1,
+            "the sample arrives once, though the body it reaches is the second it names"
         );
     }
 }
