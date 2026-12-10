@@ -1227,17 +1227,15 @@ fn toward(p: Vec3, to: Vec3, by: i64) -> Vec3 {
 #[test]
 fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
     use sim::walk::World;
-    let (t0, nodes) = town();
+    let (mut t0, nodes) = town();
     let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
     let (low, high) = (spots(&t0, f0)[0], spots(&t0, f1)[0]);
     // Each end of the stair, where a walk up and a walk down are taken to it.
-    let up = t0
-        .plan(&stand(&t0, id(9), f0, low), f1, high)
-        .expect("a way up");
+    let from = stand(&t0, id(9), f0, low);
+    let up = t0.plan(&from, f1, high).expect("a way up");
     let up = up.iter().find(|l| l.link.is_some()).expect("the stair").to;
-    let down = t0
-        .plan(&stand(&t0, id(9), f1, high), f0, low)
-        .expect("a way down");
+    let from = stand(&t0, id(9), f1, high);
+    let down = t0.plan(&from, f0, low).expect("a way down");
     let down = down
         .iter()
         .find(|l| l.link.is_some())
