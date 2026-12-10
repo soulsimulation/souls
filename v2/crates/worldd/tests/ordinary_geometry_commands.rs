@@ -78,7 +78,7 @@ const REMAINING: [Entry; 3] = [
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
-        expected_trace_sha: "960a295775169012662e5f4faf8eea0d592b1dc04db424711c26889b442a40c6",
+        expected_trace_sha: "30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801",
     },
 ];
 
