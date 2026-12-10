@@ -131,6 +131,9 @@ export type Scene = {
   room?: { left: number; right: number; length: number } | null;
   /** C19: the subject is a group filmed as a scene (`SubjectIn.scene`): its own profile and high wide. */
   scene?: boolean;
+  /** #5389: the viewer's hand in Follow: the bearing round the subject it chose (relative to the subject's front,
+   *  radians) and the distance (metres). A shot near both is ranked highest (`HAND`). */
+  hand?: { az: number; dist: number } | null;
 };
 const PLAIN: Scene = {};
 
@@ -328,6 +331,14 @@ export type Distrust = { x: number; y: number; z: number; r: number; until: numb
 
 const eye: Vec3 = [0, 0, 0], rose = [0, 0, 0];
 const TERMS = ['face', 'level', 'size', 'fits', 'back', 'thing', 'variety', 'dir', 'company'] as const;
+/** #5389: how much a shot near the viewer's hand gains, in score and quality, and how near counts: a bearing within
+ *  `az` of the hand's and a distance within a factor of `dist` (both fall to nothing there). The gain is larger than
+ *  any margin a better shot needs, so the hand's shot is kept while it works, and one near it is taken when it fails. */
+export const HAND = { gain: 0.3, az: 60 * DEG, dist: 2 };
+/** How near a camera at `bearing` (world, from the subject) and `flat` metres is to the hand's choice: 0 to 1. */
+export function nearHand(s: Pick<Subject, 'front'>, hand: { az: number; dist: number }, bearing: number, flat: number): number {
+  return (1 - Math.min(1, Math.abs(wrap(bearing - s.front - hand.az)) / HAND.az)) * (1 - Math.min(1, Math.abs(Math.log(flat / hand.dist)) / Math.log(HAND.dist)));
+}
 /** A beat is fresh for this many seconds: a close shot, an arc or a push fits the moment while it is. */
 export const BEAT = 8;
 /** Whether the subject is walking up to a destination the world named: near, and ahead of it. */
@@ -478,6 +489,8 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   // (a close shot has its own, harder, word on the room round it: past that it is not marked down for being near things)
   const parts = { seen, lasts: lasts / NEVER, free: close ? 1 : Math.min(1, Math.max(0, free) / 1.5), near, pref: prefScore };
   const w = WEIGHTS, sum = w.seen + w.lasts + w.free + w.pref;
-  const quality = (w.seen * parts.seen + w.lasts * parts.lasts + w.free * parts.free + w.pref * parts.pref) / sum;
+  // (#5389: the viewer's hand, in Follow: a shot near it is ranked highest)
+  const lean = ctx.hand ? HAND.gain * nearHand(s, ctx.hand, bearing, flat) : 0;
+  const quality = (w.seen * parts.seen + w.lasts * parts.lasts + w.free * parts.free + w.pref * parts.pref) / sum + lean;
   return { ok: okNow, score: (quality * sum + w.near * near) / (sum + w.near), quality, now, lasts, clears, parts, terms };
 }
