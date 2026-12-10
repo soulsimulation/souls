@@ -153,6 +153,18 @@ pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, fi
     WORDS.contains(&field) && crate::activity::Node::from_fields(on).is_err()
 }
 
+/// Whether setting `field` on a node whose fields are `on` changes only how a thing looks or is named, never its shape,
+/// place or supports: its [`WORDS`] or its tint ([`crate::tint::F_TINT`]). The world moves, supports and seats nothing
+/// by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905, #7607). An activity's node is no thing
+/// ([`sets_words`]).
+pub fn sets_appearance(
+    on: &std::collections::BTreeMap<u64, crate::encode::Value>,
+    field: u64,
+) -> bool {
+    (WORDS.contains(&field) || field == crate::tint::F_TINT)
+        && crate::activity::Node::from_fields(on).is_err()
+}
+
 /// Every engine-reserved node field number above the import's, in the order listed.
 pub fn reserved() -> &'static [Reserved] {
     RESERVED
@@ -208,6 +220,20 @@ mod tests {
             assert!(sets_words(&thing, field), "{field} on a thing");
         }
         assert!(!sets_words(&thing, 13), "a thing's slots are not words");
+        for field in WORDS.into_iter().chain([crate::tint::F_TINT]) {
+            assert!(
+                sets_appearance(&thing, field),
+                "{field} is how a thing looks or is named"
+            );
+        }
+        assert!(
+            !sets_words(&thing, crate::tint::F_TINT),
+            "a tint is not words"
+        );
+        assert!(
+            !sets_appearance(&thing, 13),
+            "a thing's slots are not its appearance"
+        );
         let activity = BTreeMap::from([
             (F_REVISION, Value::Uint(1)),
             (F_STATE, Value::Uint(2)),
@@ -216,6 +242,10 @@ mod tests {
         ]);
         assert_eq!(F_MEMBERS, 4);
         assert!(!sets_words(&activity, F_MEMBERS), "an activity's members");
+        assert!(
+            !sets_appearance(&activity, F_MEMBERS),
+            "an activity's members"
+        );
     }
 
     #[test]
