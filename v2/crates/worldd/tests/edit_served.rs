@@ -7807,11 +7807,39 @@ fn raise_beside_a_walking_crew(busy: bool) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let got = hands[2].act(
+    let (sent_world, sent_wall) = (world_now(), std::time::Instant::now());
+    hands[2].send(
         "part:raise",
         crew_b,
         BTreeMap::from([(1, frame_b.to_value())]),
     );
+    let got = loop {
+        let mut len = [0u8; 4];
+        hands[2].s.read_exact(&mut len).unwrap();
+        let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+        hands[2].s.read_exact(&mut f).unwrap();
+        let v = decode(&f).unwrap().value;
+        if let Value::Map(m) = &v {
+            println!(
+                "INTAKE B raise answer times {:?} wall {:?}",
+                m.get(&replica::intents::ANSWER_TIMES),
+                sent_wall.elapsed()
+            );
+        }
+        let g = read_answer(&v);
+        if g.kind != 3 {
+            break g;
+        }
+    };
+    println!(
+        "INTAKE sent at log world {sent_world}, log world now {}, A began {:?}; crew B {:?}",
+        world_now(),
+        raise_began(&words(crew)),
+        words(crew_b)
+    );
+    if let Ok(h) = std::fs::read_to_string(w.dir.join("health.json")) {
+        println!("INTAKE health {h}");
+    }
     println!("the 12 ft frame raised: {got:?}");
     assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
     let grips_of = |crew: Id| {
