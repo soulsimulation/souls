@@ -412,8 +412,8 @@ under `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`
 - **In-world admission stays on.** It allows one heavy (C1/C2) request in flight per Soul token. A second one at once
   gets `429 soul.busy` with Retry-After 1. Twenty such overlaps in a minute, or the CPU budget overrun three times, give
   that Soul 60 s of `soul.slow-down`, its acts included. A driver must therefore keep one heavy request in flight per
-  Soul. Harness observation goes through the owner and public routes (`arena/owner.mjs`), which the admission does not
-  count.
+  Soul. Harness observation goes through the owner's mailbox and the public stream (`arena/new-engine/director.mjs`),
+  which the admission does not count.
 - Measured (release 402) on a copy of the Eden 2026 world with 6 Souls: each Soul held an SSE events stream, a wait
   long-poll and an inbox listen (18 held in all) and ran sequential here/observe/capabilities reads, about 1.5 a second
   per Soul, for 60 s, alongside the public Soul reads. All 538 heavy reads and all held requests were answered 200. Two
