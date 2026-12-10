@@ -38,7 +38,7 @@ const views = o.views.split(',').map(v => v.trim()).filter(Boolean).map(name => 
 });
 const size = Number(o.size), pose = {clip: o.clip, time: o.time === undefined ? undefined : Number(o.time)};
 
-const L = await import(ROOT + 'apps/web/src/humanoid/look.ts');
+const L = {...await import(ROOT + 'apps/web/src/humanoid/look.ts'), ...await import(ROOT + 'apps/web/src/humanoid/look-seeded.ts')};
 let entries = [];
 if (o.seeded) { const base = Number(o['seed-base']); entries = Array.from({length: Number(o.seeded)}, (_, i) => ({label: `seed ${base + i + 1}`, look: L.appearanceFromSeed(base + i + 1)})); }
 for (const p of positionals) {

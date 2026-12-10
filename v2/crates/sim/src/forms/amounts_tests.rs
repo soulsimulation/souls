@@ -1034,23 +1034,25 @@ fn start(
     let steps = bind(entry, form).map_err(|r| r.name.to_owned())?;
     let now = b.now;
     let (mut w, forms) = b.world();
-    let started = forms.start(
-        &mut w,
-        body,
-        node,
-        intent(body, n),
-        steps,
-        effects,
-        Limits::default(),
-        now,
-    );
-    assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
+    let started = forms
+        .start(
+            &mut w,
+            body,
+            node,
+            intent(body, n),
+            steps,
+            effects,
+            Limits::default(),
+            now,
+        )
+        .map_err(|r| r.name.to_owned())?;
+    assert!(matches!(started, Asked::Started(_)), "{started:?}");
     Ok(())
 }
 
 /// C24 (#3495) A1, A2, A3: link (to its kind's most), unlink (the actor's and every end), a timer that replaces the
 /// one pending, a set to an enum value and to text (and cleared), a reparent of a thing into the hand and
-/// of the actor `here`, each applied through the forms' commit path onto a real tree whose every part is read back as
+/// of the actor `here` (refused `not-in-place` by a body in no place of the thing, #7485), each applied through the forms' commit path onto a real tree whose every part is read back as
 /// the log holds it; each refused by name where it cannot be (`link-full`, `not-allowed`, `out-of-range`,
 /// `arg-missing`, `body-moves-by-step`, BUILDSAFE's `thing-reserved`); then the log, replayed part by part onto a fresh
 /// tree, gives the same tree.
@@ -1155,7 +1157,8 @@ fn c24_every_effect_content_uses_applies_and_a_replay_gives_the_same_tree() {
     );
     assert_eq!(run(&mut b, b0, "wipe", &[]), Ok("done".into()));
     assert_eq!(field(&b, 3), Some(Value::Map(BTreeMap::new())));
-    assert_eq!(run(&mut b, b0, "stay", &[]), Ok("done".into()));
+    // The actor `here` by a body in no place of the thing has nothing to leave (#7485).
+    assert_eq!(run(&mut b, b0, "stay", &[]), Err("not-in-place".into()));
 
     // BUILDSAFE: a thing another run holds is refused, not moved from under it; once free it moves into the hand.
     start(&mut b, &entry, b1, other, "hold_long", other, &[], 900).expect("started");

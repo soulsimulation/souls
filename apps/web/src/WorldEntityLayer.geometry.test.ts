@@ -10,6 +10,7 @@ type Inner = { model: WorldModel; ring: StreamRing; now: number; drawn: Map<stri
   build: (e: Entity) => THREE.Object3D; draw: (e: Entity, ease: boolean, force?: boolean) => void; unload: (id: string) => void; undraw: (id: string) => void; freeze: (d: Drawn) => void };
 
 async function fixture() {
+  (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, context); } });
   const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());

@@ -1,0 +1,35 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the four courtyard tables, the parlour coffee tables and the paired kitchen chairs of the Courtyard Quarter houses. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 22,
+  "with_uses": 4,
+  "bytes": 784
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8842","kind":"eden:round_table","at":[-116,0,60],"node":"region-courtyard-quarter-house-1-court-table","title":"northeast courtyard table","aliases":["courtyard table","garden table","patio table","region-courtyard-quarter-house-1-court-table"],"uses":["eat outdoors","sit out with neighbours"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8844","kind":"eden:round_table","at":[-136,0,60],"node":"region-courtyard-quarter-house-2-court-table","title":"northwest courtyard table","aliases":["courtyard table","garden table","patio table","region-courtyard-quarter-house-2-court-table"],"uses":["eat outdoors","sit out with neighbours"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8846","kind":"eden:round_table","at":[-116,0,80],"node":"region-courtyard-quarter-house-3-court-table","title":"southeast courtyard table","aliases":["courtyard table","garden table","patio table","region-courtyard-quarter-house-3-court-table"],"uses":["eat outdoors","sit out with neighbours"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8848","kind":"eden:round_table","at":[-138,0.194,80],"node":"region-courtyard-quarter-house-4-court-table","title":"southwest courtyard table","aliases":["courtyard table","garden table","patio table","region-courtyard-quarter-house-4-court-table"],"uses":["eat outdoors","sit out with neighbours"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5823","kind":"eden:round_table","at":[-109.689,0.1,60],"node":"parlour-table","title":"coffee table","aliases":["low table","sofa table","parlour-table"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5852","kind":"eden:round_table","at":[-130.689,0.1,60],"node":"parlour-table","title":"coffee table","aliases":["low table","sofa table","parlour-table"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5881","kind":"eden:round_table","at":[-122.311,0.1,80],"node":"parlour-table","title":"coffee table","aliases":["low table","sofa table","parlour-table"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5910","kind":"eden:round_table","at":[-145.311,0.167,80],"node":"parlour-table","title":"coffee table","aliases":["low table","sofa table","parlour-table"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5813","kind":"eden:chair","at":[-121.724,0.1,55.324],"node":"kitchen-chair-1","title":"counter chair","aliases":["chair by the counter","kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5814","kind":"eden:chair","at":[-110.276,0.1,55.324],"node":"kitchen-chair-2","title":"east chair","aliases":["end chair","kitchen-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5837","kind":"eden:chair","at":[-131.036,0.1,55.324],"node":"kitchen-chair-2","title":"counter chair","aliases":["chair by the counter","kitchen-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5836","kind":"eden:chair","at":[-140.964,0.1,55.324],"node":"kitchen-chair-1","title":"west chair","aliases":["end chair","kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5866","kind":"eden:chair","at":[-121.724,0.1,84.678],"node":"kitchen-chair-2","title":"counter chair","aliases":["chair by the counter","kitchen-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5865","kind":"eden:chair","at":[-110.276,0.1,84.674],"node":"kitchen-chair-1","title":"east chair","aliases":["end chair","kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5895","kind":"eden:chair","at":[-144.484,0.122,84.679],"node":"kitchen-chair-2","title":"counter chair","aliases":["chair by the counter","kitchen-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5894","kind":"eden:chair","at":[-131.516,0.122,84.673],"node":"kitchen-chair-1","title":"east chair","aliases":["end chair","kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5842","kind":"eden:chair","at":[-140.964,2.9,55.324],"node":"kitchen-1-chair-1","title":"west chair","aliases":["kitchen-1-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5843","kind":"eden:chair","at":[-131.036,2.9,55.324],"node":"kitchen-1-chair-2","title":"east chair","aliases":["kitchen-1-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5872","kind":"eden:chair","at":[-121.724,2.9,84.678],"node":"kitchen-1-chair-2","title":"west chair","aliases":["kitchen-1-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5871","kind":"eden:chair","at":[-110.276,2.9,84.674],"node":"kitchen-1-chair-1","title":"east chair","aliases":["kitchen-1-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5901","kind":"eden:chair","at":[-144.484,2.922,84.679],"node":"kitchen-1-chair-2","title":"west chair","aliases":["kitchen-1-chair-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5900","kind":"eden:chair","at":[-131.516,2.922,84.673],"node":"kitchen-1-chair-1","title":"east chair","aliases":["kitchen-1-chair-1"],"merge":true}
+ ]
+}

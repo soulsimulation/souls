@@ -290,11 +290,32 @@ impl Build {
     }
 }
 
+/// The turn of a yaw of `mdeg` millidegrees: [`Quat::from_yaw_mdeg`]'s, the same bits, kept per thread by the exact
+/// yaw. A world's things share few yaws, and working each one out again (integer sine, cosine and square root) was a
+/// third of a world's facts load at its start (#7618). The kept turns are let go past 4,096 yaws.
+pub fn yaw_turn(mdeg: i64) -> Result<Quat, replica::pose::PoseRefusal> {
+    thread_local! {
+        static TURNS: std::cell::RefCell<HashMap<i64, Quat>> = std::cell::RefCell::new(HashMap::new());
+    }
+    if let Some(q) = TURNS.with(|t| t.borrow().get(&mdeg).copied()) {
+        return Ok(q);
+    }
+    let q = Quat::from_yaw_mdeg(mdeg)?;
+    TURNS.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() >= 4096 {
+            t.clear();
+        }
+        t.insert(mdeg, q);
+    });
+    Ok(q)
+}
+
 /// Pose `p` (`[x, y, z, yaw mdeg]`, mm) given in the frame `frame` is in, carried into `frame`'s own.
 fn into(frame: [i64; 4], p: [i64; 4]) -> R<[i64; 4]> {
     let e = |e| format!("{e:?}");
     let d = Vec3::new(p[0] - frame[0], p[1] - frame[1], p[2] - frame[2]);
-    let back = Quat::from_yaw_mdeg((-frame[3]).rem_euclid(360_000)).map_err(e)?;
+    let back = yaw_turn((-frame[3]).rem_euclid(360_000)).map_err(e)?;
     let q = back
         .rotate(Vec3::new(d.x * 1000, d.y * 1000, d.z * 1000))
         .map_err(e)?;
@@ -310,7 +331,7 @@ fn into(frame: [i64; 4], p: [i64; 4]) -> R<[i64; 4]> {
 /// Point `p` (`[x, y, z]` mm, in the frame of the thing posed at `frame`) in the frame `frame` is in: [`into`]'s inverse.
 fn onto(frame: [i64; 4], p: [i64; 3]) -> R<[i64; 4]> {
     let e = |e| format!("{e:?}");
-    let q = Quat::from_yaw_mdeg(frame[3].rem_euclid(360_000))
+    let q = yaw_turn(frame[3].rem_euclid(360_000))
         .map_err(e)?
         .rotate(Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000))
         .map_err(e)?;
@@ -664,7 +685,7 @@ fn mesh_fill(t: &Json, level: i64, lowest: bool) -> R<(Vec<Value>, i64, i64)> {
             if y1 <= ty + BODY_SPAN.0 || y0 >= ty + BODY_SPAN.1 {
                 continue;
             }
-            let q = Quat::from_yaw_mdeg(yaw.rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?;
+            let q = yaw_turn(yaw.rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?;
             let mut corners = Vec::new();
             for (u, v) in [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)] {
                 let r = q
@@ -795,7 +816,7 @@ fn nearest_room<'a>(t: &'a Json, o: &Json) -> R<Option<(&'a str, [i64; 4])>> {
     let mut best: Option<((i64, i128), &str, [i64; 4])> = None;
     for r in need(t, "rooms").map(Json::arr).unwrap_or(&[]) {
         let rp = pose4(need(r, "pose")?)?;
-        let turn = Quat::from_yaw_mdeg(-rp[3]).map_err(|e| format!("{e:?}"))?;
+        let turn = yaw_turn(-rp[3]).map_err(|e| format!("{e:?}"))?;
         let l = turn
             .rotate(Vec3::new((wx - rp[0]) * 1000, 0, (wz - rp[2]) * 1000))
             .map_err(|e| format!("{e:?}"))?;
@@ -1935,7 +1956,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                     slot: sp.slot,
                 },
                 position: Vec3::new(um(x)?, um(y)?, um(z)?),
-                orientation: match Quat::from_yaw_mdeg(yaw).map_err(|e| format!("{e:?}"))? {
+                orientation: match yaw_turn(yaw).map_err(|e| format!("{e:?}"))? {
                     q if sp.lying => q.then(lie()?).map_err(|e| format!("{e:?}"))?,
                     q => q,
                 },
@@ -2454,7 +2475,7 @@ fn stands_clear(solids: &[Vec<i64>], x: i64, z: i64) -> bool {
             return true;
         }
         // The point in the box's own axes: turned back by the box's yaw.
-        let Ok(q) = Quat::from_yaw_mdeg(-yaw) else {
+        let Ok(q) = yaw_turn(-yaw) else {
             return true;
         };
         let Ok(p) = q.rotate(Vec3::new((x - cx) * 1000, 0, (z - cz) * 1000)) else {
@@ -2560,6 +2581,9 @@ pub struct BodySlot {
     /// Its line of holds (#7373, its `holds_mm`): each hold's offset from `at` in the thing's axes, µm, foot to top, as
     /// `sim::slots::Slots::set_holds` takes them. Empty for a place got into without climbing.
     pub holds: Vec<Vec3>,
+    /// Its line's grips (#7525, its `grips_mm`): points only the hands hold, offsets from `at` as its holds are, as
+    /// `sim::slots::Slots::set_grips` takes them. Empty for a line with none.
+    pub grips: Vec<Vec3>,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2660,6 +2684,8 @@ struct Laid {
     turns: Vec<i64>,
     /// [`BodySlot::holds`].
     holds: Vec<Vec3>,
+    /// [`BodySlot::grips`].
+    grips: Vec<Vec3>,
 }
 
 /// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
@@ -2715,14 +2741,22 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                 };
                 let at = um(d.get("at_mm"))?;
                 // Its line of holds (#7373), each an offset from its point; a row not in whole mm leaves them out.
-                let holds: Vec<Vec3> = d
-                    .get("holds_mm")
-                    .and_then(J::arr)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|h| um(Some(h)).map(|h| Vec3::new(h.x - at.x, h.y - at.y, h.z - at.z)))
-                    .collect::<Option<_>>()
-                    .unwrap_or_default();
+                let offsets = |key: &str| -> Vec<Vec3> {
+                    d.get(key)
+                        .and_then(J::arr)
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|h| um(Some(h)).map(|h| Vec3::new(h.x - at.x, h.y - at.y, h.z - at.z)))
+                        .collect::<Option<_>>()
+                        .unwrap_or_default()
+                };
+                let holds = offsets("holds_mm");
+                // Its line's grips (#7525), points only the hands hold, the same way; none without holds.
+                let grips = if holds.is_empty() {
+                    Vec::new()
+                } else {
+                    offsets("grips_mm")
+                };
                 // The space the places must fit in: the slot's own (`fits_mm`, centred on its point) when it declares
                 // one, else the thing's footprint, but only for a thing no taller than a body's standing reach (a tent,
                 // a piste): a taller thing (a big wheel, a cable car) has room that is not the slot's, so a slot on it
@@ -2741,6 +2775,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                 let Some((size, origin)) = space else {
                     let laid = Laid {
                         holds,
+                        grips,
                         ..Laid::default()
                     };
                     return Some((n, lie, at, stand, board, laid, None));
@@ -2779,6 +2814,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     facings,
                     turns,
                     holds,
+                    grips,
                 };
                 let fit = Fit {
                     slot: d,
@@ -2887,10 +2923,10 @@ fn slots_on(
                     refit.unwrap_or_else(|| places.clone())
                 };
                 // A borrowed entry's holds were placed on the entry's shape, not this thing's: none.
-                let holds = if borrowed {
-                    Vec::new()
+                let (holds, grips) = if borrowed {
+                    (Vec::new(), Vec::new())
                 } else {
-                    places.holds.clone()
+                    (places.holds.clone(), places.grips.clone())
                 };
                 Some(BodySlot {
                     thing: id,
@@ -2903,6 +2939,7 @@ fn slots_on(
                     facings,
                     turns,
                     holds,
+                    grips,
                 })
             }),
     );
@@ -3071,6 +3108,7 @@ impl OnOutline {
             facings,
             turns,
             holds: Vec::new(),
+            grips: Vec::new(),
         })
     }
 }

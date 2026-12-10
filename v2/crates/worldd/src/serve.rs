@@ -1509,7 +1509,7 @@ fn hatches(dir: &Path) -> R<Vec<Vec<u8>>> {
 }
 
 /// Every `.wasm` file under `dir`, sorted.
-fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
+pub(crate) fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -3310,6 +3310,18 @@ fn archive_parts(
     closed: &impl Fn(u64),
     last: &LastWindow,
 ) -> Result<(), Refusal> {
+    // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
+    // the archive's closed objects, each store call tried until answered, as the parts after it are.
+    if !a.is_based() && feed.cut > 0 {
+        a.resume_public(feed.cut)?;
+        a.shelf.flush()?;
+        // Written so that a closed stdout cannot panic the archiver's thread (R18).
+        let _ = writeln!(
+            std::io::stdout(),
+            "archive: the public history resumes at part {}, from the archive's closed objects",
+            feed.cut
+        );
+    }
     // How far its closed objects reach, for the log's compactor (#3837).
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
     publish(&a);
@@ -3398,6 +3410,8 @@ struct Feed {
     log: LogReader,
     based: bool,
     base: u64,
+    /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
+    cut: u64,
 }
 
 /// One batch of the parts left in the log, pushed in order; whether the read moved on.
@@ -3748,7 +3762,7 @@ fn off_machine(
     );
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
-    let feed = |rx, based, base| Feed {
+    let feed = |rx, based, base, cut| Feed {
         rx,
         handover: Arc::clone(&handover),
         log: LogReader {
@@ -3757,6 +3771,7 @@ fn off_machine(
         },
         based,
         base,
+        cut,
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -3787,7 +3802,7 @@ fn off_machine(
             "the archiver",
             archiving(
                 open,
-                feed(rx, true, archive_base),
+                feed(rx, true, archive_base, 0),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
@@ -3828,7 +3843,7 @@ fn off_machine(
             "the archiver",
             archiving(
                 open,
-                feed(rx, false, 0),
+                feed(rx, false, 0, parts_from),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
@@ -4354,7 +4369,9 @@ fn serve(args: &[String]) -> R<()> {
         ),
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
+    stamp("main ground");
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
     let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
@@ -4660,8 +4677,9 @@ fn serve(args: &[String]) -> R<()> {
                 b.slots.give_course(*thing, course.clone());
             }
             // Each place a line of holds leads to is climbed to (#7373).
-            for (thing, slot, line) in &holds {
+            for (thing, slot, line, grips) in &holds {
                 b.slots.set_holds(*thing, *slot, line.clone());
+                b.slots.set_grips(*thing, *slot, grips.clone());
             }
             b
         });
@@ -6174,6 +6192,7 @@ mod tests {
             },
             based: false,
             base: 0,
+            cut: 0,
         };
         let (ship, _shipped) = channel();
         let mut off = Off {

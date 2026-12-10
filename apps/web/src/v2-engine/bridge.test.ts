@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
+import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf, soulIdOf } from './bridge.ts';
 import { DT, TICK_US } from './takes.ts';
-import { defaultLookOf, entityWithLook } from './take-bodies.ts';
+import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
+await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';
 import { Quaternion, Vector3 } from 'three';
 import { readFileSync } from 'node:fs';
@@ -657,9 +658,10 @@ test('a default body takes its hands from the world node\'s default family; with
   };
   const hands = nativeHandsOf(recordOf(family));
   assert.deepEqual(hands, { body: 'b.7', kind: 'souls:body@1', resources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
-  assert.equal(recordOf(null), undefined, 'no family published: no body record, the default person as before');
-  assert.equal(recordOf({ ...family, kind: 'souls:other@1' }), undefined, 'a family for another kind does not speak for this body');
-  assert.equal(recordOf({ ...family, resources: family.resources.slice(0, 1) }), undefined, 'a family that names no hand adds nothing');
+  // #7620: a Soul with no look of its own wears its seeded look; with no family it has no hands named
+  assert.deepEqual(recordOf(null), seededLookOf(soulIdOf('soul-abc-7')), 'no family published: its seeded look, no hands');
+  assert.equal(nativeHandsOf(recordOf({ ...family, kind: 'souls:other@1' })), undefined, 'a family for another kind does not speak for this body');
+  assert.equal(nativeHandsOf(recordOf({ ...family, resources: family.resources.slice(0, 1) })), undefined, 'a family that names no hand adds nothing');
   assert.equal(nativeHandsOf(recordOf(family, { body: 'ab'.repeat(32) })), undefined, 'a body wearing a catalogue body is its kind file\'s to describe');
 });
 

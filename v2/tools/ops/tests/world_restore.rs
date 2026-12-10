@@ -472,13 +472,22 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let before = (files(&bucket_dir), files(&backup_dir));
     let b = d.join("b");
     let said = restore(&ops, &instance, &b, &support, &spec, &backup);
-    // Kept from where the archive's closed objects reach (none closed here: a world day has not ended), never after
-    // the checkpoint; cut there, as the compactor leaves a log, when that is past record 0.
+    // Kept from where the archive's closed objects reach, never after the checkpoint; cut there, as the compactor
+    // leaves a log. The seed's part closes the first object (the served world's first part falls in a later world day),
+    // so that is past part 0 and the restarts below take on a log cut past it (#6761).
     let kept: u64 = said
         .lines()
         .find_map(|l| l.strip_prefix("log: kept from record "))
         .and_then(|l| l.split(' ').next()?.parse().ok())
         .unwrap_or_else(|| panic!("{said}"));
+    // The archive's part number there (the cut's note): past part 0, the restarts below resume the public history.
+    let note: u64 = said
+        .lines()
+        .find_map(|l| l.split(" (part ").nth(1))
+        .and_then(|l| l.split(';').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{said}"));
+    println!("kept from record {kept}, part {note}");
+    assert!(kept > 0 && note > 0, "a log cut past part 0: {said}");
     assert!(kept <= checkpoint, "{said}");
     assert!(
         said.contains(&format!(
@@ -544,6 +553,41 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         "the drill copy wrote nothing to the store"
     );
 
+    // A2b: the archive's reach cannot be read (its head is not one): the restore is refused by that name, and the
+    // folder it had begun is taken away.
+    let heads: Vec<PathBuf> = files(&bucket_dir)
+        .into_keys()
+        .filter(|p| p.ends_with("archive/head"))
+        .collect();
+    assert!(!heads.is_empty(), "the archive's head is in the store");
+    let kept: Vec<Vec<u8>> = heads
+        .iter()
+        .map(|h| std::fs::read(bucket_dir.join(h)).unwrap())
+        .collect();
+    for h in &heads {
+        std::fs::write(bucket_dir.join(h), [1u8]).unwrap();
+    }
+    let e = d.join("e");
+    let out = Command::new(&ops)
+        .args(["world-restore", &instance, "--to"])
+        .arg(&e)
+        .arg("--from")
+        .arg(&support)
+        .args(["--store", &spec])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .envs(backup.iter().map(|(k, v)| (*k, v.as_str())))
+        .output()
+        .expect("ops runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    println!("{}A2b: {said}", String::from_utf8_lossy(&out.stdout));
+    assert!(!out.status.success(), "refused");
+    assert!(said.contains("ops: archive-bad: "), "{said}");
+    assert!(!e.exists(), "the refused restore's folder is taken away");
+    for (h, b) in heads.iter().zip(&kept) {
+        std::fs::write(bucket_dir.join(h), b).unwrap();
+    }
+
     // A3: restored again and started with the store: it takes the next epoch, and the lost writer is refused.
     let c = d.join("c");
     restore(&ops, &instance, &c, &support, &spec, &backup);
@@ -571,13 +615,24 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         1,
         "the restored world answers"
     );
-    // The archive took the restored log on with no gap: its thread never stopped.
+    // The archive took the restored log on with no gap: its thread never stopped. A log cut past part 0 (#6761) first
+    // brought its public history to the cut from the archive's closed objects.
     w.drain(Duration::from_secs(5));
     assert!(
         w.seen.iter().all(|l| !l.contains("the archiver stopped")),
         "{}",
         w.seen.join("\n")
     );
+    assert_eq!(
+        w.seen.iter().any(|l| l
+            == &format!(
+                "archive: the public history resumes at part {note}, from the archive's closed objects"
+            )),
+        note > 0,
+        "{}",
+        w.seen.join("\n")
+    );
     w.kill();
+
     let _ = std::fs::remove_dir_all(&d);
 }
