@@ -1578,9 +1578,9 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     out
 }
 
-/// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
 /// The waters of `waters` that can be [`wet`] at a point within `by` of ring `ring`'s edge or inside it: a water whose
-/// bounds come that near (its ring's, or its line's grown by half its width, each with a margin for the rounding in
+/// bounds come that near (its ring's, or its line's grown by half its width, of either sign as [`wet`] squares it,
+/// each with a margin for the rounding in
 /// [`wet`]). [`high_edges`] asks only these at every sample round a cover's edge, not every water (#7650).
 fn waters_near<'a>(waters: &'a [Water], ring: &[Xz], by: i64) -> Vec<&'a Water> {
     let grow = |b: [i64; 4], by: i64| [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
@@ -1589,8 +1589,8 @@ fn waters_near<'a>(waters: &'a [Water], ring: &[Xz], by: i64) -> Vec<&'a Water> 
         .iter()
         .filter(|w| {
             let ring = w.ring.len() >= 3 && meets(xz_bounds(&w.ring), reach);
-            let line =
-                w.line.len() >= 2 && meets(grow(xz_bounds(&w.line), w.width / 2 + 16), reach);
+            let line = w.line.len() >= 2
+                && meets(grow(xz_bounds(&w.line), (w.width / 2).abs() + 16), reach);
             ring || line
         })
         .collect()
@@ -1614,6 +1614,7 @@ fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
+/// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
 fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
     waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
@@ -3081,7 +3082,8 @@ mod waters_near_edges {
         };
         let square = |x: i64, z: i64, s: i64| vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
         // A cover 4 m square, and waters about it: a pond touching it, one just beyond reach, one far off; a river
-        // passing its corner, one passing just beyond reach and one far off.
+        // passing its corner, one passing just within reach, one far off, one of negative width (wet within half of
+        // it all the same) 300 mm off its east edge, and one whose bounds miss the reach by 1 µm.
         let cover: Vec<Xz> = square(0, 0, 4_000_000);
         let waters = vec![
             water(square(4_020_000, 1_000_000, 2_000_000), vec![], 0),
@@ -3102,8 +3104,21 @@ mod waters_near_edges {
                 vec![[0, 70_000_000], [9_000_000, 70_000_000]],
                 900_000,
             ),
+            water(
+                vec![],
+                vec![[4_300_000, -1_000_000], [4_300_000, 5_000_000]],
+                -600_000,
+            ),
+            water(
+                vec![],
+                vec![[-1_000_000, 4_350_033], [5_000_000, 4_350_033]],
+                600_000,
+            ),
         ];
         let near = waters_near(&waters, &cover, 50_000);
+        let kept = |k: usize| near.iter().any(|w| std::ptr::eq(*w, &waters[k]));
+        assert!(kept(6), "the river of negative width is kept");
+        assert!(!kept(7), "the river 1 µm beyond reach is left out");
         assert!(
             near.len() < waters.len(),
             "{} of {} near",

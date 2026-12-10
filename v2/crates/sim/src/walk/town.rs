@@ -5772,6 +5772,45 @@ mod start_classes_tests {
         ]
     }
 
+    /// #7650: the digest of Eden's walk map as a start builds it (on the start's threads): its pieces, layout, flags,
+    /// open squares, buildings, joins and links, and each building's links (the steps between floors among them). Two
+    /// builds that print the same digest built the same walk map. Needs the exported Eden facts;
+    /// `cargo test -p sim --release --lib eden_walk_map_digest -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the exported Eden facts file"]
+    fn eden_walk_map_digest() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.local/import-eden/eden-2026.facts.json"
+        );
+        let text = std::fs::read_to_string(path).expect("the Eden facts");
+        let imported = import_eden::load(&text).unwrap();
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let doors = Doors::new(header, imported.rules, next);
+        let (town, _) =
+            Town::with_planner_on(imported.tree, ground, doors, crate::ground::START_THREADS)
+                .unwrap();
+        let geometry = Geometry {
+            map: town.map.clone(),
+            surfaces: town.surfaces.clone(),
+            buildings: town.buildings.clone(),
+            basis: town.basis.clone(),
+            link_at: town.link_at.clone(),
+            passages: town.passages.clone(),
+            square_pieces: town.square_pieces.clone(),
+        };
+        let mut all = shape(&geometry).join("\n");
+        all.push_str(&format!(
+            "{:?}",
+            town.buildings.iter().map(|b| &b.links).collect::<Vec<_>>()
+        ));
+        let d = replica::ids::sha256(all.as_bytes());
+        let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+        println!("walk map digest {hex} ({} bytes)", all.len());
+    }
+
     /// [`shape`] of `size`'s geometry in `town`: a prepared class's, or the standard class's (the town's own fields).
     fn shape_of(town: &Town, size: Size) -> [String; 7] {
         if size != Size::Standard {
