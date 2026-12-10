@@ -39,7 +39,12 @@ enough) and claims nothing:
    kept it: a fork's from the checkpoint's place (its archive numbers by record); any other world's from the part its
    archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
    with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
-   history to that part from the archive's closed objects (#6761). That reads the pieces from record 0, the one read
+   history to that part from the archive's closed objects (#6761). An archive whose next part is past the shipped
+   pieces' last is refused (`restore-archive-ahead`, naming both): the world would number new parts the archive
+   already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
+   last shipped under (the store's newest for this world). If that is the label, the store lost records the archive
+   holds; do not delete or move archive objects to get past it: file an issue with the refusal line and keep the
+   store as it is (#7641). That reads the pieces from record 0, the one read
    beyond step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
    checkpoint's must come out exactly. The log is read back by its own reader. With no checkpoint shipped, the whole
    log from record 0. A refused restore takes away what it wrote.

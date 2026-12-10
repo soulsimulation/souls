@@ -57,7 +57,8 @@ fn built() -> Replica {
     )
 }
 
-fn serve_table() -> (Run, Client, Client) {
+/// The table served with `hatches` as the world ships them and `entry` as its chess table's, on a socket of its own.
+fn serve_with(hatches: Vec<Vec<u8>>, entry: Json, tag: &str) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| {
         let (town, ground) = town();
@@ -76,19 +77,18 @@ fn serve_table() -> (Run, Client, Client) {
     }));
     cfg.engine = Some((tree_rules(), Vec::new()));
     // The module shipped beside the entry, as `worldd seed --entries` copies it into the world's hatches.
-    cfg.hatches =
-        vec![include_bytes!("../../../../../content/kinds/games/chess_move.wasm").to_vec()];
+    cfg.hatches = hatches;
     let Json::Obj(mut kinds) = entries() else {
         unreachable!()
     };
-    kinds.push((ENTRY.into(), entry()));
+    kinds.push((ENTRY.into(), entry));
     let rules = Rules {
         kinds: Json::Obj(kinds).into(),
         moves: Json::Obj(Vec::new()),
     };
     let store = Mem::with(Vec::new());
     let world = answers::start(built(), rules, store.clone(), cfg).expect("the world starts");
-    let path = std::env::temp_dir().join(format!("c2-hatch-{}.sock", std::process::id()));
+    let path = std::env::temp_dir().join(format!("c2-hatch-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
@@ -105,6 +105,14 @@ fn serve_table() -> (Run, Client, Client) {
     };
     let (a, b) = (client(w1()), client(w2()));
     (Run { world, store, path }, a, b)
+}
+
+fn serve_table() -> (Run, Client, Client) {
+    serve_with(
+        vec![include_bytes!("../../../../../content/kinds/games/chess_move.wasm").to_vec()],
+        entry(),
+        "kit",
+    )
 }
 
 /// A move's arguments by name: its squares and promotion.
@@ -161,6 +169,16 @@ fn i7333_begin_sets_out_the_pieces_and_the_shipped_hatch_moves_them() {
     assert_eq!(set_out.len(), 32, "the starting position: {set_out:?}");
     assert!(set_out.contains(&(12, 1)) && set_out.contains(&(60, 14)));
 
+    // #7616: white's move is white's: black asking it is refused who-may, and nothing changes.
+    let not_black = black.act("eden:move_white", Some(table()), mv(12, 28));
+    println!("black asks move_white: {not_black:?} {:?}", black.detail());
+    assert_eq!(not_black, Err("not-permitted".into()));
+    assert_eq!(
+        pieces(&run),
+        set_out,
+        "a move refused who-may changes no piece"
+    );
+
     // e2e4: the pawn leaves 12 for 28, e3 is the en passant square, castling is kept, black is to move.
     let moved = white.act("eden:move_white", Some(table()), mv(12, 28));
     println!("e2e4: {moved:?}");
@@ -184,4 +202,141 @@ fn i7333_begin_sets_out_the_pieces_and_the_shipped_hatch_moves_them() {
     assert_eq!(pieces(&run), after, "an illegal move changes no piece");
     assert_eq!(field(&run, TURN), Some(Value::Text(name("eden:black"))));
     run.stop();
+}
+
+/// The party scene's facts (`tests/fixtures/party-benches.facts.json`) with its one stored ground tile laid out flat
+/// as four, as `class_seats` seeds it.
+fn party_facts() -> String {
+    let path = format!(
+        "{}/tests/fixtures/party-benches.facts.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let f = parse(&text).unwrap();
+    let classes = f
+        .get("ground")
+        .and_then(|g| g.get("tiles"))
+        .and_then(Json::arr)
+        .and_then(|t| t.first())
+        .and_then(|t| t.get("classes"))
+        .and_then(Json::str)
+        .unwrap()
+        .to_owned();
+    let heights = "A".repeat(16_900 / 3 * 4) + "AA==";
+    let tiles: Vec<String> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+        .iter()
+        .map(|(x, z)| {
+            format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
+        })
+        .collect();
+    let start = text.find(r#""tiles":["#).unwrap();
+    let end = start + text[start..].find(']').unwrap() + 1;
+    format!(
+        "{}\"tiles\":[{}]{}",
+        &text[..start],
+        tiles.join(","),
+        &text[end..]
+    )
+}
+
+fn copy_kinds(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (p, t) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_kinds(&p, &t);
+        } else {
+            std::fs::copy(&p, &t).unwrap();
+        }
+    }
+}
+
+/// #7616: a world seeded before #7333 (the chess table's entry with no hatch, and no module) takes the release's entries
+/// upgrade (`worldd entries stage`, then the deploy's swap): the new chess entry and the module it names come together,
+/// the module in the world's `hatches/` under its hash. Served with what the world's folder then holds, a legal move is
+/// done; before #7616 the upgrade carried no module, the world's `hatches/` stayed empty, and every move was refused
+/// `hatch-module-missing`.
+#[test]
+fn i7616_a_world_seeded_before_the_chess_hatch_takes_the_upgrade_and_a_move_is_done() {
+    use std::process::Command;
+    let root = std::path::PathBuf::from(format!("{}/../../..", env!("CARGO_MANIFEST_DIR")));
+    let scratch = std::env::temp_dir().join(format!("i7616-upgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    // The release before #7333: today's kinds with the chess table's entry as it was, and no module.
+    let old = scratch.join("kinds");
+    copy_kinds(&root.join("content/kinds"), &old);
+    std::fs::remove_file(old.join("games/chess_move.wasm")).unwrap();
+    std::fs::copy(
+        format!(
+            "{}/tests/fixtures/chess_table-before-7577.json",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        old.join("games/chess_table.json"),
+    )
+    .unwrap();
+    let facts = scratch.join("party.facts.json");
+    std::fs::write(&facts, party_facts()).unwrap();
+    let worldd = env!("CARGO_BIN_EXE_worldd");
+    let dir = scratch.join("w");
+    let seeded = Command::new(worldd)
+        .args(["seed", "--facts"])
+        .arg(&facts)
+        .arg("--dir")
+        .arg(&dir)
+        .arg("--entries")
+        .arg(&old)
+        .args(["--souls", "0"])
+        .output()
+        .unwrap();
+    assert!(
+        seeded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    assert!(
+        !dir.join("hatches").exists(),
+        "seeded before the module, the world ships none"
+    );
+    let staged = Command::new(worldd)
+        .args(["entries", "stage", "--dir"])
+        .arg(&dir)
+        .arg("--kinds")
+        .arg(root.join("content/kinds"))
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&staged.stdout),
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    println!("entries stage: {log}");
+    assert!(staged.status.success(), "{log}");
+    assert!(log.contains(&format!("change {ENTRY} ")), "{log}");
+    assert!(
+        log.contains("hatch prov-1220"),
+        "the module goes with the entry: {log}"
+    );
+    supervisor::deploy::swap_entries(&dir, true).unwrap();
+    // What the world's folder now holds: its chess entry and its hatches, as its next start reads them.
+    let entry = parse(&std::fs::read_to_string(dir.join("entries/eden.chess_table.json")).unwrap())
+        .unwrap();
+    let mut hatches = Vec::new();
+    for e in std::fs::read_dir(dir.join("hatches")).unwrap().flatten() {
+        hatches.push(std::fs::read(e.path()).unwrap());
+    }
+    assert_eq!(hatches.len(), 1, "one module installed");
+    let (run, mut white, _black) = serve_with(hatches, entry, "upgraded");
+    white
+        .act("eden:begin", Some(table()), BTreeMap::new())
+        .expect("begin is done");
+    let moved = white.act("eden:move_white", Some(table()), mv(12, 28));
+    println!("e2e4 after the upgrade: {moved:?} {:?}", white.detail());
+    assert!(
+        !moved.expect("a legal move is done").is_empty(),
+        "one receipt"
+    );
+    assert!(pieces(&run).contains(&(28, 1)), "the pawn is on e4");
+    run.stop();
+    let _ = std::fs::remove_dir_all(&scratch);
 }

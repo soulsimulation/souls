@@ -23,6 +23,7 @@ import { unreadFormat } from '../stream-format.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
 import { moveRec } from './move-record.ts';
 import { backoffMs } from './backoff.ts';
+import { PollDue } from './poll-due.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
@@ -30,7 +31,8 @@ import { JoinedError, joinedFor, readJoined } from './joined.ts';
 const AHEAD = 64;
 /** How often a catch-up says how far behind it is (#4684). */
 const CATCHING_MS = 1000;
-/** The existing live pointer cadence, also used while a starting world has no pointer yet. */
+/** The fixed pointer cadence: while a starting world has no pointer yet, and the live reads' fallback when no part is
+ *  due that the page can tell (#7644, poll-due.ts). */
 const POLL_MS = 250;
 /** How far back from the stream's newest time a course's places are worked out: the page keeps them only for its newest
  *  84 s (bridge.ts publish: 12 s of chunks and a minute before them). A part that ends before that (every part of a cold
@@ -533,6 +535,21 @@ async function run(stream: URL) {
   // #5068 item 13: a poll with a refused or unanswered read is followed by a wait that grows (backoffMs), counted in
   // polls passed over; the first poll whose reads are all good goes back to the usual pace.
   let wait = 0;
+  // #7644: once the page has played all the pointer names, a read is asked for when the next part is due, and again
+  // while it is late (poll-due.ts); the fixed poll passes over a tick that comes within POLL_MS of such a read, so a
+  // live stream is read about as often as before. With none due that the page can tell, or while reads fail, the
+  // fixed poll reads alone, as before.
+  const due = new PollDue();
+  let dueTimer: ReturnType<typeof setTimeout> | null = null, dueRead = -Infinity;
+  const askDue = () => {
+    if (dueTimer !== null) clearTimeout(dueTimer);
+    const caught = ptr.newest === null || Number(player.next()) > ptr.newest;
+    const ms = fails || wait ? null : due.dueIn(ptr, Date.now(), caught);
+    // unref: under Node (the reader's tests) a pending read never holds the process open; a browser has none
+    dueTimer = ms === null ? null : setTimeout(() => { dueTimer = null; dueRead = Date.now(); void poll(); }, ms);
+    (dueTimer as unknown as { unref?: () => void } | null)?.unref?.();
+  };
+  const tick = () => (Date.now() - dueRead < POLL_MS ? undefined : poll());
   const poll = async () => {
     if (hidden || busy) return;
     if (wait > 0) return void wait--;
@@ -542,6 +559,8 @@ async function run(stream: URL) {
     try {
       const b = await get(new URL('pointer', stream), READ_MS);
       const latest = b ? readPtr(b) as StreamPointer : ptr;
+      // #7644: a newer part than the last read named, for when the next is due
+      if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) due.arrived(latest, Date.now());
       if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
         // crosses over; one further behind starts again from the newest baseline, as a new viewer does.
@@ -586,12 +605,13 @@ async function run(stream: URL) {
       busy = false;
       fails = refused ? fails + 1 : 0;
       wait = Math.floor(backoffMs(fails) / POLL_MS);
+      askDue();
     }
   };
   // a back-off left from before a pause does not hold the read on return: the pointer is read at once
-  wake = () => { wait = 0; void poll(); };
+  wake = () => { wait = 0; dueRead = -Infinity; void poll(); };
   await poll();
-  setInterval(poll, POLL_MS);
+  setInterval(tick, POLL_MS);
 }
 
 scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {

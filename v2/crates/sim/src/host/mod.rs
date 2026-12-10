@@ -1126,6 +1126,15 @@ impl Geometry for Here<'_> {
     }
 
     fn apart(&self, body: Id, other: Id) -> Option<i64> {
+        // A body held in a place (a seat, a bed) keeps its place's spacing, which the place's kind sets, not its
+        // class's: a walk to the stand point beside it is not kept off (#7557).
+        if self
+            .controller
+            .body(other)
+            .is_some_and(|b| matches!(b.pose.support, replica::pose::Support::Slot))
+        {
+            return None;
+        }
         let (a, b) = (self.controller.build(body)?, self.controller.build(other)?);
         Some(a.size.apart_mm(b.size) * 1000)
     }
