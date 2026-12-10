@@ -1,22 +1,27 @@
-//! Which body classes each seat takes (#7671): worked out once at start-up, after [`crate::places::register`] places
-//! the seats, and published as a fact, so an agent knows before it walks which seats its body can use.
+//! Which body classes cannot take each place to sit or lie (#7671): worked out once at start-up, after
+//! [`crate::places::register`] registers the places, and published as a fact, so an agent knows before it walks which
+//! seats its body cannot use.
 //!
-//! - **What is judged.** Each registered seat ([`sim::slots::PlaceAt`]): the point a walk to sit there aims at, its
-//!   stand point on its floor at the seat's floor height (as the act's walk aims, `crate::acts`). For each body class
-//!   the world prepared a walk map for ([`Town::prepare_classes`]), the planner's own question for a walk before a
-//!   `sit` or `lie` (`sim::planner`): a place that class may stand within the step's reach of that point
-//!   ([`skills::form_runner::SIT_REACH`] and the class's extra reach, `Size::reach_more_mm`; `View::stand_near`), or,
-//!   failing one, dry ground at the point itself on the class's walk map ([`sim::walk::town::View::on_map`]). A class
-//!   with neither cannot be walked there: its walk is refused `destination-gone` and its sit `souls:no-way`. A larger
-//!   body keeps its radius from every solid, so a stand point between a table and a wall can have places for a medium
-//!   body and none for a large one.
+//! - **What is judged.** Each registered place ([`sim::slots::PlaceAt`]) at the point a walk to take it aims at
+//!   ([`PlaceAt::walk_end`], the act's own), for each body class the world prepared a walk map for
+//!   ([`Town::prepare_classes`]), by the planner's one rule for where a walk before a `sit` or `lie` ends
+//!   ([`sim::walk::town::View::walk_end`], for any walker of the class), within that step's reach
+//!   ([`skills::form_runner::SIT_REACH`] and the class's extra reach, `Size::reach_more_mm`). A class with no end
+//!   there cannot take the place: whichever walker of it is sent, its walk is refused `souls:no-way`. A larger body
+//!   keeps its radius from every solid, so a stand point between a table and a wall can have places for a medium body
+//!   and none for a large one.
+//! - **Unusable is certain; usable is not proved.** No route is searched (it needs a walker, and Eden has thousands of
+//!   places), so a class not named as unable may still find no way there from where it stands (a place sealed off, a
+//!   doorway shut). The fact says so itself: `"proves": "cannot"`.
 //! - **What is published.** `worldd serve` writes [`FILE`] (`souls-place-classes/1`) beside the entries, which
-//!   `gatewayd --entries` serves after them: the classes judged, then each seat some judged class cannot take (its
-//!   thing, its slot's name and the classes that take it). A seat not listed is taken by every judged class; a class
-//!   not judged (one the world does not admit) is not answered.
-//! - **Who reads it.** A client leaves out, for its body's class, the seats not listed for it; a scene that sends
-//!   bodies to seats picks from the ones their class takes (the crowd gate).
-//! - **Once.** It is the world as it starts. A seat made or moved since has no answer until the next start.
+//!   `gatewayd --entries` serves after them: the classes judged, then each place some judged class cannot take, with
+//!   its thing, its slot's name and the classes that cannot (`cannot`). A place not listed is one every judged class
+//!   can use, as far as the fact proves (none is known unable). A class not judged (one the world does not admit) is
+//!   never named.
+//! - **Who reads it.** A client leaves out, for its body's class, the places that name it; a scene that sends bodies to
+//!   seats picks from the others (the crowd gate).
+//! - **Once.** It is the world as it starts. A place made, moved or walled in since (a god's edit) is not judged
+//!   again until the next start.
 //! - **Not judged:** the other places of a seat of several (each walker aims at its own, `aim_places`); only the seat's
 //!   own stand point.
 //!
@@ -26,7 +31,6 @@ use std::collections::BTreeMap;
 
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
-use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use sim::slots::PlaceAt;
 use sim::walk::town::Town;
@@ -36,55 +40,46 @@ pub const FILE: &str = "place-classes.json";
 /// The fact's format.
 pub const FORMAT: &str = "souls-place-classes/1";
 
-/// The classes each seat takes, for the seats some judged class cannot take.
+/// The classes that cannot take each place, for the places some judged class cannot take.
 #[derive(Clone, Debug, Default)]
 pub struct PlaceClasses {
     /// The classes judged: every class the town has a walk map for.
     classes: Vec<Size>,
-    /// By seat (thing, slot number): its slot's name and the judged classes that take it, for a seat not taken by all.
+    /// By place (thing, slot number): its slot's name and the judged classes that cannot take it, never empty.
     places: BTreeMap<(Id, u64), (String, Vec<Size>)>,
 }
 
 impl PlaceClasses {
-    /// Every seat of `seats` judged for each class `town` has a walk map for (see the module doc); `kinds` names the
+    /// Every place of `at` judged for each class `town` has a walk map for (see the module doc); `kinds` names the
     /// slots.
     pub fn of(town: &mut Town, kinds: &[(String, Json)], at: &[PlaceAt]) -> PlaceClasses {
-        // Each seat's walk end: its floor and its stand point at the floor's height under the seat.
-        let ends: Vec<Option<(Id, Vec3)>> = at
-            .iter()
-            .map(|p| {
-                let stand = p.stand().ok()?;
-                Some((
-                    p.floor,
-                    Vec3::new(stand.x, p.point.y - p.place.height, stand.z),
-                ))
-            })
-            .collect();
         let mut classes = Vec::new();
-        let mut takes: Vec<Vec<Size>> = vec![Vec::new(); at.len()];
+        let mut cannot: Vec<Vec<Size>> = vec![Vec::new(); at.len()];
         for size in Size::ALL {
             let Ok(view) = town.view_for_size(size) else {
                 continue;
             };
             classes.push(size);
             let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
-            for (k, end) in ends.iter().enumerate() {
-                if end.is_some_and(|(floor, at)| {
-                    view.stand_near(floor, at, reach, None).is_some() || view.on_map(floor, at)
-                }) {
-                    takes[k].push(size);
+            for (k, p) in at.iter().enumerate() {
+                let ends = p.walk_end().is_ok_and(|end| {
+                    view.walk_end(p.floor, end, reach, None, None, None, None)
+                        .is_ok()
+                });
+                if !ends {
+                    cannot[k].push(size);
                 }
             }
         }
         let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
         let mut out = BTreeMap::new();
-        for (p, takes) in at.iter().zip(takes) {
-            if takes.len() == classes.len() {
+        for (p, cannot) in at.iter().zip(cannot) {
+            if cannot.is_empty() {
                 continue;
             }
             let slot = slot_name(&town.tree, &by_name, p.thing, p.place.slot)
                 .unwrap_or_else(|| p.place.slot.to_string());
-            out.insert((p.thing, p.place.slot), (slot, takes));
+            out.insert((p.thing, p.place.slot), (slot, cannot));
         }
         PlaceClasses {
             classes,
@@ -92,27 +87,24 @@ impl PlaceClasses {
         }
     }
 
-    /// Whether the seat of `thing` in `slot` takes a body of class `size`: a seat not listed takes every class, and a
-    /// class not judged is not answered (true).
-    pub fn takes(&self, thing: Id, slot: u64, size: Size) -> bool {
-        !self.classes.contains(&size)
-            || self
-                .places
-                .get(&(thing, slot))
-                .is_none_or(|(_, takes)| takes.contains(&size))
+    /// Whether the place of `thing` in `slot` is known unable to take a body of class `size`.
+    pub fn cannot(&self, thing: Id, slot: u64, size: Size) -> bool {
+        self.places
+            .get(&(thing, slot))
+            .is_some_and(|(_, cannot)| cannot.contains(&size))
     }
 
-    /// How many seats some judged class cannot take, and for each class judged how many seats it cannot take.
+    /// How many places some judged class cannot take, and for each class judged how many places it cannot take.
     pub fn counts(&self) -> (usize, Vec<(Size, usize)>) {
-        let not = |size: &Size| {
+        let unable = |size: &Size| {
             self.places
                 .values()
-                .filter(|(_, t)| !t.contains(size))
+                .filter(|(_, c)| c.contains(size))
                 .count()
         };
         (
             self.places.len(),
-            self.classes.iter().map(|s| (*s, not(s))).collect(),
+            self.classes.iter().map(|s| (*s, unable(s))).collect(),
         )
     }
 
@@ -122,17 +114,18 @@ impl PlaceClasses {
         let names = |sizes: &[Size]| Json::Arr(sizes.iter().map(|z| s(z.name())).collect());
         Json::Obj(vec![
             ("format".into(), s(FORMAT)),
+            ("proves".into(), s("cannot")),
             ("classes".into(), names(&self.classes)),
             (
                 "places".into(),
                 Json::Arr(
                     self.places
                         .iter()
-                        .map(|((thing, _), (slot, takes))| {
+                        .map(|((thing, _), (slot, cannot))| {
                             Json::Obj(vec![
                                 ("thing".into(), Json::Str(id_text(*thing))),
                                 ("slot".into(), s(slot)),
-                                ("takes".into(), names(takes)),
+                                ("cannot".into(), names(cannot)),
                             ])
                         })
                         .collect(),

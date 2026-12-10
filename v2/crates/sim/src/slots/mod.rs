@@ -768,6 +768,18 @@ impl PlaceAt {
         Ok(Vec3::new(self.point.x + d.x, 0, self.point.z + d.z))
     }
 
+    /// The point a walk to take this place aims at, µm, the floor's frame (#7671): its stand point at the floor's
+    /// height under the slot (its point less its height). worldd's act walks there before a sit, and its published
+    /// place classes judge it ([`crate::walk::town::View::walk_end`]).
+    pub fn walk_end(&self) -> R<Vec3> {
+        let stand = self.stand()?;
+        Ok(Vec3::new(
+            stand.x,
+            self.point.y - self.place.height,
+            stand.z,
+        ))
+    }
+
     /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
     /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
     /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the

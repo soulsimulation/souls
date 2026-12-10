@@ -454,46 +454,15 @@ impl Planner {
                     Err(r) => return FormResult::Walk(Err(r)),
                 };
                 // No way is refused with its words (#7192): the point on no floor a body walks, no place to stand
-                // within reach of it, or no route there. A form's approach still tries its move from where it stands.
-                let shown = replica::world_model::show(node);
-                let Some((floor, at, _)) = view.on_floor(node, at) else {
-                    return FormResult::Walk(Err(no_way(format!(
-                        "{} in {shown} is on no floor a body walks",
-                        mm(at)
-                    ))));
+                // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
+                // form's approach still tries its move from where it stands.
+                let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
+                let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
+                {
+                    Ok(end) => end,
+                    Err(why) => return FormResult::Walk(Err(no_way(why))),
                 };
                 let on = replica::world_model::show(floor);
-                // A ring is given on the floor itself (`node` is the floor).
-                let ring = ring.as_ref().filter(|_| floor == node);
-                let near = |at, mouths| {
-                    view.stand_near_shape(
-                        floor,
-                        at,
-                        ring.map(|(r, on)| (&r[..], *on)),
-                        reach,
-                        Some(&body),
-                        door,
-                        mouths,
-                    )
-                };
-                // An aim, like a ring, is given on the floor itself. Every place clear of a passage, at the aim or at
-                // the thing, before one at a doorway's mouth.
-                let aim = aim.filter(|_| floor == node);
-                let to = match aim {
-                    Some(aim) => near(aim, false)
-                        .or_else(|| near(at, false))
-                        .or_else(|| near(aim, true))
-                        .or_else(|| near(at, true)),
-                    None => near(at, true),
-                }
-                .or_else(|| (floor == crate::walk::node_of(&body)).then_some(at));
-                let Some(to) = to else {
-                    return FormResult::Walk(Err(no_way(format!(
-                        "no place to stand within {} mm of {} in {on}",
-                        reach / 1000,
-                        mm(at)
-                    ))));
-                };
                 match view.plan(&body, floor, to) {
                     Ok(legs) if !legs.is_empty() => FormResult::Walk(Ok(legs)),
                     Ok(_) => {

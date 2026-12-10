@@ -3562,9 +3562,8 @@ impl Acts {
                     };
                     if standing && p.most() > 1 {
                         shared.entry((node, slot)).or_default().push((body, step));
-                    } else if let Ok(stand) = p.stand() {
-                        let y = p.point.y - p.place.height;
-                        sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
+                    } else if let Ok(end) = p.walk_end() {
+                        sit_walks.insert(body, (step, p.floor, end));
                     }
                 }
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
@@ -3576,7 +3575,7 @@ impl Acts {
                     ) else {
                         continue;
                     };
-                    let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
+                    let Ok(stand) = p.walk_end() else {
                         continue;
                     };
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
@@ -3598,7 +3597,11 @@ impl Acts {
                         if let Ok(d) = p.facing.rotate(p.spot(k)) {
                             sit_walks.insert(
                                 body,
-                                (step, p.floor, Vec3::new(stand.x + d.x, y, stand.z + d.z)),
+                                (
+                                    step,
+                                    p.floor,
+                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+                                ),
                             );
                         }
                     }

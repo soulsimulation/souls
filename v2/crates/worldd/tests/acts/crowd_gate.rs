@@ -316,26 +316,18 @@ impl Places {
     }
 }
 
-/// The things with a seat a judged class cannot take, read from the world's `souls-place-classes/1` fact.
+/// The things with a seat a judged class cannot take, read from the world's `souls-place-classes/1` fact: each
+/// listed place's thing and the classes in its `cannot`.
 fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
-    let names = |v: Option<&Json>| -> Vec<String> {
-        v.and_then(Json::arr)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|c| c.str().map(str::to_owned))
-            .collect()
-    };
-    let classes = names(fact.get("classes"));
     let mut out = BTreeSet::new();
-    for seat in fact.get("places").and_then(Json::arr).unwrap_or(&[]) {
-        let (Some(thing), takes) = (
-            seat.get("thing").and_then(Json::str),
-            names(seat.get("takes")),
-        ) else {
+    for place in fact.get("places").and_then(Json::arr).unwrap_or(&[]) {
+        let Some(thing) = place.get("thing").and_then(Json::str) else {
             continue;
         };
-        for c in classes.iter().filter(|c| !takes.contains(c)) {
-            out.insert((thing.to_owned(), c.clone()));
+        for c in place.get("cannot").and_then(Json::arr).unwrap_or(&[]) {
+            if let Some(c) = c.str() {
+                out.insert((thing.to_owned(), c.to_owned()));
+            }
         }
     }
     out
@@ -2088,65 +2080,6 @@ fn crowd_gate() {
 }
 
 /// A smoke run for the harness itself: one short mingle (`CROWD_GATE_SMOKE_TICKS`).
-/// #7671: the cafe seat a large body was sent to in indoors-12 (seed 1, `cd:8450`), whose sit was refused
-/// `souls:no-way` (no place for the large class to stand within a sit's reach of its stand point), is not offered to a
-/// large body, by the world's published fact (`souls-place-classes/1`), and is offered to a medium one. The seats of
-/// the named rooms a medium body takes and a large one does not are printed.
-#[test]
-#[ignore = "needs Eden's facts"]
-fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
-    let e = eden();
-    let mut live = Replica::start(e.header.stored()).expect("a replica");
-    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
-        .expect("Eden as imported");
-    let next = live.tree().next();
-    let (mut town, _) = towns(&e, live.tree().frozen(), next);
-    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
-    let fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats).to_json();
-    let p = places(&e, &town, &seats, &fact);
-    let show = replica::world_model::show;
-    let none = BTreeSet::new();
-    let offered = |room: &str, size: Size, seat: Id| p.offered(room, size, &none).contains(&seat);
-    let (room, seat) = p
-        .seats
-        .iter()
-        .find(|(_, th)| show(*th) == "cd:8450")
-        .cloned()
-        .expect("the cafe seat cd:8450 among the named rooms' seats");
-    assert_eq!(room, "int-cafe");
-    assert!(
-        !offered(&room, Size::Large, seat),
-        "a large body is offered cd:8450"
-    );
-    assert!(
-        offered(&room, Size::Medium, seat),
-        "a medium body is not offered cd:8450"
-    );
-    assert!(
-        offered(&room, Size::Standard, seat),
-        "a standard body is not offered cd:8450"
-    );
-    // The seats a medium body takes and a large one does not.
-    let between: Vec<&(String, Id)> = p
-        .seats
-        .iter()
-        .filter(|(r, th)| offered(r, Size::Medium, *th) && !offered(r, Size::Large, *th))
-        .collect();
-    let left = |size: Size| p.seats.iter().filter(|(_, th)| !p.takes(*th, size)).count();
-    println!(
-        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}; offered to medium, not large: {}",
-        left(Size::Large),
-        left(Size::Medium),
-        left(Size::Standard),
-        p.seats.len(),
-        between
-            .iter()
-            .map(|(r, th)| format!("{} ({r})", show(*th)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-}
-
 #[test]
 #[ignore = "needs Eden's facts"]
 fn crowd_gate_smoke() {
@@ -2213,4 +2146,70 @@ fn crowd_gate_smoke() {
         );
     }
     s.run.world.stop();
+}
+
+/// #7671: the cafe seat a large body was sent to in indoors-12 (seed 1, `cd:8450`), whose sit was refused
+/// `souls:no-way` (no place for the large class to stand within a sit's reach of its stand point), is not offered to a
+/// large body, by the world's published fact (`souls-place-classes/1`), and is offered to a medium one. The seats of
+/// the named rooms a medium body takes and a large one does not are printed.
+#[test]
+#[ignore = "needs Eden's facts"]
+fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
+    let e = eden();
+    let mut live = Replica::start(e.header.stored()).expect("a replica");
+    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
+        .expect("Eden as imported");
+    let next = live.tree().next();
+    let (mut town, _) = towns(&e, live.tree().frozen(), next);
+    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
+    let t0 = std::time::Instant::now();
+    let judged = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats);
+    println!(
+        "place classes judged for {} places in {} ms",
+        seats.len(),
+        t0.elapsed().as_millis()
+    );
+    let fact = judged.to_json();
+    let p = places(&e, &town, &seats, &fact);
+    let show = replica::world_model::show;
+    let none = BTreeSet::new();
+    let offered = |room: &str, size: Size, seat: Id| p.offered(room, size, &none).contains(&seat);
+    let (room, seat) = p
+        .seats
+        .iter()
+        .find(|(_, th)| show(*th) == "cd:8450")
+        .cloned()
+        .expect("the cafe seat cd:8450 among the named rooms' seats");
+    assert_eq!(room, "int-cafe");
+    assert!(
+        !offered(&room, Size::Large, seat),
+        "a large body is offered cd:8450"
+    );
+    assert!(
+        offered(&room, Size::Medium, seat),
+        "a medium body is not offered cd:8450"
+    );
+    assert!(
+        offered(&room, Size::Standard, seat),
+        "a standard body is not offered cd:8450"
+    );
+    // The seats a medium body takes and a large one does not.
+    let between: Vec<&(String, Id)> = p
+        .seats
+        .iter()
+        .filter(|(r, th)| offered(r, Size::Medium, *th) && !offered(r, Size::Large, *th))
+        .collect();
+    let left = |size: Size| p.seats.iter().filter(|(_, th)| !p.takes(*th, size)).count();
+    println!(
+        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}; offered to medium, not large: {}",
+        left(Size::Large),
+        left(Size::Medium),
+        left(Size::Standard),
+        p.seats.len(),
+        between
+            .iter()
+            .map(|(r, th)| format!("{} ({r})", show(*th)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }

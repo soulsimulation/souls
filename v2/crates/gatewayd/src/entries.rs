@@ -12,8 +12,8 @@
 //! (`no-place-to-stand`, `not-reached`), so a client leaves that offer out or shows it with its reason.
 //!
 //! Then the world's `place-classes.json` (#7671, written at each start beside it): one `souls-place-classes/1` record
-//! naming the body classes judged and each place to sit or lie some of them cannot take, with the classes that take
-//! it, so a client offers its body only the places its class can walk to.
+//! naming the body classes judged and each place to sit or lie some of them cannot take, with those classes (certain;
+//! a class not named is not proved able), so a client does not offer its body a place its class cannot walk to.
 //!
 //! It is signed in like the stream: `Authorization: Bearer <token>` with a token of the tokens file (read again if it
 //! changed, so a client fetching straight after its pairing is known); a page's view token is refused. Entries hold the world's rules (forms, slots, geometry, cards), not anything private.
@@ -325,14 +325,14 @@ mod tests {
         // #7671: the places' body classes, last.
         std::fs::write(
             world.join(PLACE_CLASSES),
-            r#"{"format":"souls-place-classes/1","classes":["standard"],"places":[]}"#,
+            r#"{"format":"souls-place-classes/1","proves":"cannot","classes":["standard"],"places":[]}"#,
         )
         .unwrap();
         let now = e.current();
         let raw = miniz_oxide::inflate::decompress_to_vec(&now.gz[10..now.gz.len() - 8]).unwrap();
         assert!(
             String::from_utf8(raw).unwrap().ends_with(
-                r#"{"format":"souls-no-reach/1","uses":[]},{"format":"souls-place-classes/1","classes":["standard"],"places":[]}]"#
+                r#"{"format":"souls-no-reach/1","uses":[]},{"format":"souls-place-classes/1","proves":"cannot","classes":["standard"],"places":[]}]"#
             )
         );
         let _ = std::fs::remove_dir_all(&world);
