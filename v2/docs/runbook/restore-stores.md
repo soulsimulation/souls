@@ -18,6 +18,7 @@ Each has one owning program; the list says how each is copied.
 | words and uploads: the text store (K16, V1b) | worldd | `worlds/<world>/log.text/` | `text`, then `uploads/`, then `removed`, in that order | each 270 s, when changed |
 | the removal list (K16) | worldd | `worlds/<world>/log.text/removed` | as it is (append-only); the longer copy wins | within a second of a change |
 | a creator's uploads (#3697) | gatewayd | `worlds/<world>/uploads/` | every file (each written once and renamed), shipped by the world's shipper | each 270 s, when changed |
+| the world's facts and `world.json` (#7797): an imported world's facts were exported once from the old engine's database and exist nowhere else | ops (written when the world is placed or reseeded) | `worlds/<world>/facts.json`, `worlds/<world>/world.json` | as they are, shipped by the world's shipper; `ops world-restore` keeps them over the support folder's | each 270 s, when changed (a reseed's new facts ship once the world starts on them) |
 | the store generation label (#4954) | ops (a reseed) | `worlds/<world>/generation` | as it is, keyed outside every generation, so a restore reads it first (#6752) | each 270 s, when changed |
 | usage, health history (O21) | ops | `ops/usage.sqlite`, `ops/health-history/` | online backup; every file | each 270 s, when changed |
 
@@ -81,7 +82,7 @@ restore stays in `v2/tools/ops/backup/`.
 | `SOULS_BACKUP_SHIP_S` | a drill's or a test's shorter interval; never longer than the list's |
 
 Each program says once at start what it ships and where (`<program>: backup: shipping text, removals, world-tokens,
-world-soul-notices, uploads, generation to the offsite bucket` for a world), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
+world-soul-notices, uploads, facts, world-json, generation to the offsite bucket` for a world), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
 runs as before. A bucket set without a key file refuses the start. A copy that fails is said once and retried each
 second (`backup: not shipped, ...`), and `backup: shipping again` follows when it goes through.
 
