@@ -3,7 +3,7 @@ use super::*;
 
 const OFFER_SECONDS: u64 = 7 * 24 * 3600;
 const OFFER: &str = "_handoff_offer";
-const PENDING: &str = "_handoff_pending";
+pub(super) const PENDING: &str = "_handoff_pending";
 const USED: &str = "_handoff_used";
 const GENERATION: &str = "_creator_generation";
 

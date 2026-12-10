@@ -875,10 +875,8 @@ fn w16_handoff_hash_only_named_expiry_pending_restart_and_round_trip() {
         .begin_handoff("garden", code, "acct_next", person(2), 10 * DAY)
         .unwrap();
     assert_eq!(creator_of(&store, &id.lineage, id.zone).unwrap(), None);
-    assert_eq!(
-        w.creators().unwrap(),
-        vec![(to_hex(&id.lineage), String::new())]
-    );
+    assert!(w.created_by(person(1)).unwrap().is_empty());
+    assert!(w.created_by(person(2)).unwrap().is_empty());
     assert_eq!(
         w.settings("garden", person(1), None, None, None)
             .unwrap_err()
