@@ -476,6 +476,13 @@ export class WorldBroadcast {
     if (now - this.trackPrepared >= .1 || now < this.trackPrepared) { this.rendered.prepare(roots); this.trackPrepared = now; }
     const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, now, { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
     if (moving === 'pending') {
+      // (a move round that has begun and plans its next one, after the tracker's retry, holds its last frame until a cut
+      // is allowed on Broadcast's one clock, as a move that stops mid-beat does: handed to the planner at once, it cut
+      // 3.8 s after the round's own cut on the reel)
+      if (this.round.begun) {
+        if (this.onScreen && now - this.cutClock < MIN_CUT) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:round-held`, held: true as const }; }
+        return null;
+      }
       if (now - this.round.since >= ROUND_WAIT || !this.onScreen) return null;
       this.framing = this.rundownHeld();
       return { pose: this.onScreen, shot: `${choice.label}:round-planning`, held: true as const };
