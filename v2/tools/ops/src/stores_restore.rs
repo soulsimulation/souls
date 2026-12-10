@@ -18,7 +18,7 @@
 //!   given to the restoring machine, never taken from the lost one's disk. A store with no copy in the bucket is said
 //!   and skipped.
 //!
-//! A world's own stores (its words, tokens, uploads, generation) come back with its folder, by `ops world-restore`.
+//! A world's own stores (its words, tokens, uploads, facts, world.json, generation) come back with its folder, by `ops world-restore`.
 //! Prints one line per store, then `stores-restore: <n> stores, <bytes> bytes, in <ms> ms`. It starts nothing:
 //! `directoryd` is then started on the restored files (`--store <root>/directory/accounts.sqlite --pairing
 //! <root>/directory/pairing.sqlite --gateway-tokens <root>/directory/gateway-tokens`, `DIRECTORYD_WORLD_STORE=
