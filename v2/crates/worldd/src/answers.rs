@@ -431,6 +431,12 @@ pub enum Event {
     },
     /// Holds the clock thread for this long: the stuck-thread run (O4 A4).
     Stall(Duration),
+    /// Holds the clock thread from when it says so on `held` until `release` is sent to or dropped: a stuck thread for
+    /// exactly as long as a test needs one, whatever the machine's speed (O4 A4, #7594).
+    Hold {
+        held: Sender<()>,
+        release: Receiver<()>,
+    },
     Stop,
 }
 
@@ -9332,6 +9338,10 @@ pub fn start<S: Storage + 'static>(
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
                     Event::Stall(d) => thread::sleep(d),
+                    Event::Hold { held, release } => {
+                        let _ = held.send(());
+                        let _ = release.recv();
+                    }
                     Event::RunTo { done, .. } => return Some(done),
                     Event::Stop => {}
                 }
@@ -12568,8 +12578,14 @@ mod tests {
         let pairs = w.pairs.clone();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.health = Some(path.clone());
+        // #7594: an act's deadline is world time, and a held clock thread's catch-up runs world time on as fast as it
+        // can tick: an act opened then, held longer than its deadline, ends `act.timed-out` unless its check comes
+        // back within those few catch-up ticks, which a loaded machine's checker does not. Here an act may stay open
+        // until its intent expires, so how long the hold lasts on this machine has no bearing on its answer.
+        let open = 600_000_000;
+        cfg.deadline = open;
         let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
-        let later = now() + 600_000_000;
+        let later = now() + open;
         for s in 1..=20 {
             answer(&send(&world, &toggle(pairs[0].0, pairs[0].1, s, later)));
         }
@@ -12594,38 +12610,32 @@ mod tests {
             assert_eq!(queue(&h, q).0, 0, "queue {q} is empty at rest: {h}");
         }
 
-        // A4: the clock thread held for 12 s; the health file keeps coming every 2 s, its arrival waiting and ageing.
-        // Stuck is read from the file itself (the arrival still queued: only the clock thread takes it) and the
-        // writes are counted by its own `written`, so a starved reader misses none of them and sees no false gap.
+        // A4: the clock thread held until the test lets it go (#7594: by events, never a length of time, so no machine
+        // is too slow for it); the health file keeps coming every 2 s, its arrival waiting and ageing. Stuck is read
+        // from the file itself (the arrival still queued: only the clock thread takes it) and the writes are counted
+        // by its own `written`, so a starved reader misses none of them and sees no false gap.
+        let (held, is_held) = channel();
+        let (release, until) = channel();
         world
             .events
-            .send(Event::Stall(Duration::from_secs(12)))
+            .send(Event::Hold {
+                held,
+                release: until,
+            })
             .unwrap();
-        thread::sleep(Duration::from_millis(50));
+        is_held.recv().expect("the clock thread held");
         let rx = send(&world, &toggle(pairs[1].0, pairs[1].1, 1, later));
-        // (write, arrivals oldest µs) of each health file read while the arrival waits.
+        // (write, arrivals oldest µs) of each health file read while the arrival waits: three of them, then let go.
         let mut seen: Vec<(u64, u64)> = Vec::new();
-        health_until(
-            &path,
-            "the arrival taken once the clock thread is back",
-            |h| {
-                let (items, oldest) = queue(h, "arrivals");
-                if items == 0 {
-                    return !seen.is_empty();
-                }
-                if seen.last().is_none_or(|s| s.0 != written(h)) {
-                    seen.push((written(h), oldest));
-                }
-                false
-            },
-        );
+        health_until(&path, "three writes while the arrival waits", |h| {
+            let (items, oldest) = queue(h, "arrivals");
+            if items > 0 && seen.last().is_none_or(|s| s.0 != written(h)) {
+                seen.push((written(h), oldest));
+            }
+            seen.len() >= 3
+        });
         eprintln!(
             "o4 a4: health.json writes while the clock thread is held (write, arrivals oldest µs): {seen:?}"
-        );
-        let (first, last) = (seen[0], seen[seen.len() - 1]);
-        assert!(
-            last.0 - first.0 >= 2,
-            "written at least three times while stuck: {seen:?}"
         );
         let every = u64::try_from(measures::EVERY.as_micros()).unwrap();
         for pair in seen.windows(2) {
@@ -12634,9 +12644,15 @@ mod tests {
                 "every 2 s, the arrival older each time: {seen:?}"
             );
         }
-        assert!(last.1 >= 4_000_000, "{seen:?}");
+        assert!(seen[2].1 >= 2 * every, "{seen:?}");
+        release.send(()).unwrap();
         let got = read(&answer(&rx));
         assert_eq!(got.0, 1, "answered once the clock thread is back: {got:?}");
+        health_until(
+            &path,
+            "the arrival taken once the clock thread is back",
+            |h| queue(h, "arrivals").0 == 0,
+        );
         world.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
