@@ -4687,9 +4687,13 @@ impl Clock {
                 (i, k, fresh)
             }) {
                 Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
-                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records.
+                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
+                    // births.json's look for it.
                     if !intent.parameters.contains_key(&JOIN_LOOK)
-                        && let Some(look) = self.paired_looks.get(&x.soul)
+                        && let Some(look) = self
+                            .paired_looks
+                            .get(&x.soul)
+                            .or_else(|| self.wear.as_ref().and_then(|w| w.looks.get(&x.soul)))
                     {
                         intent
                             .parameters

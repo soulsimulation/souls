@@ -1664,14 +1664,25 @@ fn t7565_a_soul_born_before_its_look_line_wears_it_when_the_line_arrives() {
 }
 
 /// #7565: a paired look is a recorded input. A lockstep world told the directory's look line births a Soul wearing it;
-/// the world's recorded inputs, fed to the same world with no directory at all, write the same birth entry.
+/// the world's recorded inputs, fed to the same world with no directory at all, write the same birth entry. So does a
+/// look births.json gives it, fed to a world whose births.json no longer names it.
 #[test]
 fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
     let soul = Id::new(Scope([0x5b; 16]), 7).unwrap();
     let params = br##"{"height":1.9,"hair":{"style":"crop","color":"#111111"}}"##;
-    let run = |directory: bool, script: Vec<(i64, Vec<u8>)>| {
+    let run = |directory: bool, births: bool, script: Vec<(i64, Vec<u8>)>| {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
+        if births {
+            cfg.wear = Some(answers::Wearing {
+                catalogue: skills::wear::Catalogue::read(
+                    r#"{"format": "souls/bodies/1", "bodies": []}"#,
+                )
+                .expect("a catalogue"),
+                born: BTreeMap::new(),
+                looks: BTreeMap::from([(soul, params.to_vec())]),
+            });
+        }
         cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
         cfg.engine = Some((tree_rules(), vec![pair_kind()]));
         cfg.join = Some(Join {
@@ -1736,7 +1747,7 @@ fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
         body: None,
         reflex: false,
     };
-    let live = run(true, vec![(2, encode(&join.to_value()).unwrap())]);
+    let live = run(true, false, vec![(2, encode(&join.to_value()).unwrap())]);
     // The recorder's inputs as a script: each intent, its bytes as the world recorded them, at the tick that took it.
     let script = |log: &[u8]| {
         let records = recover(log).unwrap().records;
@@ -1784,8 +1795,20 @@ fn t7565_a_replay_of_a_paired_look_births_the_same_body() {
             if fields.get(&skills::wear::LOOK) == Some(&Value::Bytes(params.to_vec())))),
         "born wearing the paired look: {born:?}"
     );
-    let replayed = run(false, script(&live));
+    let replayed = run(false, false, script(&live));
     assert_eq!(creates(&replayed), born, "the replay births the same body");
+    let from_births = run(false, true, vec![(2, encode(&join.to_value()).unwrap())]);
+    assert_eq!(
+        creates(&from_births),
+        born,
+        "births.json's look, the same body"
+    );
+    let replayed = run(false, false, script(&from_births));
+    assert_eq!(
+        creates(&replayed),
+        born,
+        "births.json's look is in the recorded join"
+    );
 }
 
 #[path = "join/base_forms.rs"]
