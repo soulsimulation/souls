@@ -1971,3 +1971,55 @@ fn i7581_a_word_set_on_a_node_the_town_lacks_is_not_projected() {
         "nothing was projected for words"
     );
 }
+
+/// #7607: any other set on a node the town does not hold copies the node in, with its ancestors, as the world holds and
+/// admitted them: they are not judged again. Here the node is a room straight on the open ground, which the world's
+/// rules do not admit there; a tint on it commits, and the town then holds it where the world has it.
+#[test]
+fn i7607_a_set_on_a_node_the_town_lacks_copies_it_as_the_world_has_it() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (_, _, room) = building_kinds(&t);
+    let node = new_id(&t, 1);
+    let mut base = t.tree.frozen();
+    let header = t.doors.header.clone();
+    let made = part(
+        &t,
+        vec![Change::Create {
+            node,
+            kind: room,
+            pose: on_ground(&t, Vec3::ZERO),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    base.apply(&header, &made)
+        .expect("the canonical tree holds it");
+    assert!(t.tree.handle(node).is_none(), "the town does not hold it");
+    let red = Value::Array(vec![Value::Array(vec![
+        Value::Text(Name::new(replica::tint::WHOLE).unwrap()),
+        Value::Uint(0xff0000),
+    ])]);
+    let tint = part_at(
+        &t,
+        t.doors.next + 1,
+        node,
+        vec![Change::Set {
+            node,
+            field: replica::tint::F_TINT,
+            to: red.clone(),
+            by: None,
+        }],
+    );
+    let r = Town::rebuild_on(&mut base, &header, t.ground, &t.versions, &t.basis(), &tint)
+        .expect("the rebuild");
+    t.install(r, &tint)
+        .unwrap_or_else(|e| panic!("the tint is refused: {}: {}", e.name, e.detail));
+    let n = t
+        .tree
+        .handle(node)
+        .and_then(|h| t.tree.node(h))
+        .expect("the town holds the node the world has");
+    assert_eq!(n.parent(), Some(t.ground), "where the world has it");
+    assert_eq!(n.fields().get(&replica::tint::F_TINT), Some(&red), "tinted");
+}

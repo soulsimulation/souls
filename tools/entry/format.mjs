@@ -144,6 +144,18 @@ export function parseEntry(text) {
 }
 
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
+/** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
+export const GRIP_CLEAR_MM = 150;
+/** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
+export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
+
+/** The distance from point `q` to the segment `a` to `b`, mm. */
+function segmentDistance(q, a, b) {
+  const u = [0, 1, 2].map(i => b[i] - a[i]), v = [0, 1, 2].map(i => q[i] - a[i]);
+  const uu = u.reduce((t, x) => t + x * x, 0), t = uu === 0 ? 0 : Math.max(0, Math.min(1, u.reduce((s, x, i) => s + x * v[i], 0) / uu));
+  return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -208,7 +220,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -231,6 +243,21 @@ export function validateEntry(entry) {
       const ys = ok ? [0, ...s.holds_mm.map(h => h[1]), Array.isArray(s.at_mm) ? s.at_mm[1] : NaN] : [];
       const rises = ys.every((y, i) => i === 0 || (y - ys[i - 1] <= 600 && (i === ys.length - 1 ? y >= ys[i - 1] : y > ys[i - 1])));
       if (!ok || !rises) err(`${p}.holds_mm`, "a body's slot only: its line of holds, foot to top, each [x, y, z] in whole millimetres, rising from the floor to the slot's point at most 600 mm a step");
+    }
+    // #7525: a line's grips, points only the hands hold, each at least 150 mm from the line the feet take (the stand
+    // point, each hold, the place) (replica::kinds::defined, `kind.grip-in-path`)
+    if (s.grips_mm !== undefined) {
+      const isPt = (h) => Array.isArray(h) && h.length === 3 && h.every(isInt);
+      const ok = Array.isArray(s.holds_mm) && Array.isArray(s.grips_mm) && s.grips_mm.every(isPt);
+      const feet = [points[s.stand]?.at_mm, ...(Array.isArray(s.holds_mm) ? s.holds_mm : []), s.at_mm].filter(isPt);
+      // on the thing (inside geometry.bounds_mm, as Rust's `kind.grip-in-path` asks) and clear of the feet's line
+      const b = entry.geometry?.bounds_mm;
+      const inside = (q) => Array.isArray(b) && b.length === 3 && 2 * Math.abs(q[0]) <= b[0] && q[1] >= 0 && q[1] <= b[1] && 2 * Math.abs(q[2]) <= b[2];
+      const clear = (q) => inside(q) && feet.every((a, i) => i === 0 || segmentDistance(q, feet[i - 1], a) >= GRIP_CLEAR_MM);
+      if (!ok || !s.grips_mm.every(clear)) err(`${p}.grips_mm`, `a line of holds' grips only: points the hands hold, each [x, y, z] in whole millimetres, inside geometry.bounds_mm and at least ${GRIP_CLEAR_MM} mm from the line the feet take (the stand point, each hold, the slot's point)`);
+      // and reached: some point the feet take is 600 to 1400 mm below it and within 500 mm across (`kind.grip-out-of-reach`)
+      const reached = (q) => feet.some(f => q[1] - f[1] >= GRIP_BAND_MM[0] && q[1] - f[1] <= GRIP_BAND_MM[1] && Math.hypot(q[0] - f[0], q[2] - f[2]) <= GRIP_REACH_MM);
+      if (ok && s.grips_mm.every(clear) && !s.grips_mm.every(reached)) err(`${p}.grips_mm`, `out of reach: each grip ${GRIP_BAND_MM[0]} to ${GRIP_BAND_MM[1]} mm above a point the feet take (the stand point, each hold, the slot's point) and within ${GRIP_REACH_MM} mm across of it`);
     }
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
@@ -737,6 +764,28 @@ function listField(f, path, err) {
   if (f.key !== undefined && !(typeof f.key === 'string' && f.key in of)) err(`${path}.key`, 'names a field of the record; items are added, removed and set by it');
 }
 
+/** A list's whole value in a form's `set` (#7333): at most its `most` records, each with every field of its `of` and no
+ *  other, each a value of that field's type, and no two with the same `key`. */
+function listValue(f, v, path, err) {
+  const of = isObj(f.of) ? f.of : {};
+  if (isInt(f.most) && v.length > f.most) err(path, `${v.length} records; the list holds at most ${f.most}`);
+  const keys = new Set();
+  v.forEach((r, i) => {
+    const p = `${path}.${i}`;
+    if (!isObj(r)) { err(p, 'a record: an object of the list\'s fields'); return; }
+    for (const k of Object.keys(r)) if (!(k in of)) err(`${p}.${k}`, 'not a field of the list\'s records');
+    for (const [k, d] of Object.entries(of)) {
+      const x = r[k];
+      const ok = d?.type === 'bool' ? typeof x === 'boolean' : d?.type === 'enum' ? d.values?.includes(x) : isInt(x) && (d?.type !== 'duration' || x >= 0);
+      if (!ok) err(`${p}.${k}`, `a value of the record's field "${k}" (${d?.type})`);
+    }
+    if (typeof f.key === 'string' && f.key in r) {
+      if (keys.has(r[f.key])) err(`${p}.${f.key}`, `the key "${f.key}" again; each record's is its own`);
+      keys.add(r[f.key]);
+    }
+  });
+}
+
 /** A schedule field: a declared bound and a default list of entries (the hours a copy starts with). Set whole by its owner. */
 function scheduleField(f, path, err) {
   only(f, ['n', 'type', 'default', 'audience', 'most'], path, err);
@@ -980,8 +1029,8 @@ function form(f, path, ctx, err) {
     else if (!(typeof v === 'string' && v in ctx.state)) err(p, choice ? 'names a state field of this kind, or a field argument' : 'names a state field of this kind');
   };
   const linkName = (v, p) => { if (!(typeof v === 'string' && v in ctx.links)) err(p, 'names a link type of this kind'); };
-  const value = (fname, v, p) => {
-    if (isArg(fname)) { for (const x of fieldsOf(fname)) value(x, v, p); return; }
+  const value = (fname, v, p, whole = false) => {
+    if (isArg(fname)) { for (const x of fieldsOf(fname)) value(x, v, p, whole); return; }
     const fd = ctx.state[fname];
     if (fd?.type === 'schedule') { err(p, 'a schedule is set whole by its owner and read by clients; a form does not write one'); return; }
     if (isArg(v) && takes[v.arg]?.type === 'value') {
@@ -998,6 +1047,8 @@ function form(f, path, ctx, err) {
       return;
     }
     if (!fd) return;
+    // #7333: a set writes a list whole, from a literal list of its records (a board set out, a rack's shelves cleared).
+    if (fd.type === 'list' && whole && Array.isArray(v)) { listValue(fd, v, p, err); return; }
     if (fd.type === 'text' && v !== null) { err(p, 'inline words in state; a text field holds a reference, so set it from a text argument (or null to clear it)'); return; }
     const ok = fd.type === 'bool' ? typeof v === 'boolean' : fd.type === 'enum' ? fd.values?.includes(v) : fd.type === 'int' || fd.type === 'duration' ? isInt(v) : v === null;
     if (!ok) err(p, `not a value of field "${fname}" (${fd.type})`);
@@ -1133,7 +1184,7 @@ function form(f, path, ctx, err) {
     if (e.change === 'set' && ctx.state[e.field]?.type === 'timed') { only(e, ['change', 'field', 'to', 'rate', 'event'], p, err); if (!isInt(e.rate)) err(`${p}.rate`, 'a whole number: the new rate, in the field\'s unit per second; its value is settled at the act\'s time'); if (e.to !== undefined && !isInt(e.to)) err(`${p}.to`, 'a whole number: the value from the act\'s time on (leave it out to settle the value where it is)'); }
     // `by` (signed, not zero) instead of `to` adds to an int field: a count, or an amount used up (a sip)
     else if (e.change === 'set' && 'by' in e) { only(e, ['change', 'field', 'by', 'event'], p, err); if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; by adds to it'); if (!(isInt(e.by) && e.by !== 0)) err(`${p}.by`, 'a whole number, not zero'); }
-    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'event'], p, err); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`); }
+    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'event'], p, err); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`, true); }
     else if (e.change === 'reparent') {
       only(e, ['change', 'what', 'into', 'event'], p, err);
       subject(e.what, `${p}.what`);
@@ -1215,8 +1266,9 @@ function form(f, path, ctx, err) {
 }
 
 /** A hatch: one pure function, named by the hash of its module, with the fields and arguments it reads and a step limit.
- *  `answers` is "verdict" (the form can be done only if the function says yes) or {"field": <a field of this kind>} (the
- *  function's whole-number answer is that field's new value). `why` names a text entry saying what no declared form could do. */
+ *  `answers` is "verdict" (the form can be done only if the function says yes), {"field": <a field of this kind>} (the
+ *  function's whole-number answer is that field's new value) or {"fields": [<fields of this kind>]} (a verdict, and with a
+ *  yes the fields' new values, which the function writes; they take the place of the form's own sets of them). `why` names a text entry saying what no declared form could do. */
 function hatch(f, path, ctx, err) {
   const p = `${path}.hatch`, h = f.hatch;
   if (!isObj(h)) { err(p, 'an object: {"module", "reads", "steps_most", "answers", "why"}'); return; }
@@ -1248,7 +1300,15 @@ function hatch(f, path, ctx, err) {
   else if (isObj(h.answers) && Object.keys(h.answers).length === 1 && 'field' in h.answers) {
     const t = ctx.state[h.answers.field]?.type;
     if (!t || !['bool', 'enum', 'int', 'duration'].includes(t)) err(`${p}.answers.field`, 'names a bool, enum, int or duration state field of this kind that takes the answer');
-  } else err(`${p}.answers`, '"verdict", or {"field": <a state field of this kind>}');
+  } else if (isObj(h.answers) && Object.keys(h.answers).length === 1 && 'fields' in h.answers) {
+    // A yes or a no, and with a yes the new values of these fields, which the function writes (Engine v2 #3713).
+    const fs = h.answers.fields;
+    if (!(Array.isArray(fs) && fs.length && new Set(fs).size === fs.length)) err(`${p}.answers.fields`, 'one or more different state fields of this kind');
+    else fs.forEach((x, i) => {
+      const t = ctx.state[x]?.type;
+      if (!t || !['bool', 'enum', 'int', 'duration', 'list'].includes(t)) err(`${p}.answers.fields.${i}`, 'names a bool, enum, int, duration or list state field of this kind');
+    });
+  } else err(`${p}.answers`, '"verdict", {"field": <a state field of this kind>} or {"fields": [<state fields>]}');
   if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table saying what no declared form could do');
 }
 

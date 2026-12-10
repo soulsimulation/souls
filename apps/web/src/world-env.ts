@@ -135,6 +135,11 @@ const UPPER_STOREY = 2;
 /** #6678: the floor is the lowest surface this far under where a light stands (a desk lamp's desk stands on it). */
 const FLOOR_REACH = 1.2;
 const STOREY_PROBE = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
+/** #7613: the floor probes' time, ms: a scan probes the lights it has no floor for while this lasts, and the rest, with
+ *  the 10 s refresh of every floor, are probed a few each frame for as long. Each probe casts at everything drawn round
+ *  the light (on Eden 2026, about 360 lights standing high at 2 to 3 ms each): all in one scan, the page stood still
+ *  about 1.1 s every 10 s. */
+const FLOOR_BUDGET_MS = 3;
 /** The floor under a light standing at (x, y, z): the lowest surface drawn (not the light itself) within FLOOR_REACH under
  *  it, when something is solid just under it (the floor or the furniture it stands on); else null. */
 function floorUnder(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x: number, y: number, z: number): number | null {
@@ -193,6 +198,14 @@ export class GodWorldLiving {
   private sourceHalos:HaloSource[]=[];
   private moveVersion=0;
   private sourceScans=0;
+  /** #7613: the floor under each light standing high (`floorUnder`), by light and place; those still to probe, or to
+   *  probe again (the 10 s refresh), with the time the current pass may spend; whether a probe found a floor changed. */
+  private floors = new Map<string, number | null>();
+  private floorQueue = new Map<string, { id: string; x: number; y: number; z: number }>();
+  private floorUntil = 0;
+  private floorMoved = false;
+  /** M01-style counter: floor probes run, for tests and the camera log. */
+  floorProbes = 0;
   lightFrame(){return{portable:this.portable.size,scans:this.sourceScans,moves:this.group.userData.edenLightMoves??[],moveVersion:this.moveVersion,map:this.patterns?.inspect()??null};}
   private reduced = false;
   private clockless = false;
@@ -224,12 +237,39 @@ export class GodWorldLiving {
     if(moves.length){this.group.userData.edenLightMoves=moves;this.group.userData.edenLightMoveVersion=++this.moveVersion;}
     return moves.length>0;
   }
+  private probeFloor(id: string, x: number, y: number, z: number): number | null {
+    this.floorProbes++;
+    return floorUnder(this.layer.coverCandidates?.(x, z) ?? [this.layer.group], this.layer.lightObject?.(id), x, y, z);
+  }
+  /** The floor under a light standing high, as far as it is known: probed now while the scan's time lasts, else the last
+   *  answer (none: the ground) until a frame's probe gives it. `again`: the 10 s refresh, probed in the frames after. */
+  private floorAt(id: string, x: number, y: number, z: number, again: boolean, used: Set<string>): number | null {
+    const key = `${id}|${x.toFixed(3)}|${y.toFixed(3)}|${z.toFixed(3)}`; used.add(key);
+    const known = this.floors.has(key);
+    if (known && !again) return this.floors.get(key)!;
+    if (!known && performance.now() < this.floorUntil) { const f = this.probeFloor(id, x, y, z); this.floors.set(key, f); this.floorQueue.delete(key); return f; }
+    this.floorQueue.set(key, { id, x, y, z });
+    return known ? this.floors.get(key)! : null;
+  }
+  /** A frame's share of the floors still to probe; when one changed, the next update scans again with it. */
+  private probeFloors() {
+    if (!this.floorQueue.size) return;
+    const until = performance.now() + FLOOR_BUDGET_MS;
+    for (const [key, q] of this.floorQueue) {
+      this.floorQueue.delete(key);
+      const f = this.probeFloor(q.id, q.x, q.y, q.z);
+      if (!this.floors.has(key) || this.floors.get(key) !== f) { this.floors.set(key, f); this.floorMoved = true; }
+      if (performance.now() >= until) break;
+    }
+    if (!this.floorQueue.size && this.floorMoved) { this.floorMoved = false; this.scanned = null; this.checkedAt = -Infinity; }
+  }
   /** Every frame: lamps follow the world clock; the night map is repainted when the god's lights change (checked 2×/s). */
   update(nowMs: number, daylight: number | null, reducedMotion = false) {
     if (!this.layer.active) { setClockNight(null); return; }
     setClockNight(daylight === null ? null : 1 - Math.max(0, Math.min(1, daylight)));
     setNightLightStrength(daylight, this.pools.gain);
     const moved=this.movePortable();
+    this.probeFloors();
     if (this.patterns && this.renderer && (moved||(this.patterned&&(!reducedMotion || reducedMotion !== this.reduced)))) this.patterns.render(this.renderer, worldSeconds(nowMs / 1000), reducedMotion);
     this.reduced = reducedMotion;
     if (daylight !== null && this.clockless) { this.clockless = false; this.checkedAt = -Infinity; }
@@ -251,6 +291,9 @@ export class GodWorldLiving {
     // every entity (~4,900 on Eden 2026, ~4% of a phone frame) runs only then (and every 10 s, to be safe)
     const seq = (this.layer as unknown as { seq?: unknown }).seq, s = this.scanned;
     if (typeof seq === 'number' && s && s.model === m && s.seq === seq && nowMs - s.at < 10_000) return;
+    // (#7613: nothing changed but the time: the 10 s refresh, whose floors are probed again in the frames after it)
+    const again = typeof seq === 'number' && !!s && s.model === m && s.seq === seq;
+    const usedFloors = new Set<string>(); this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
     this.scanned = typeof seq === 'number' ? { model: m, seq, at: nowMs } : null;
     this.scans++;
     const sources: NightSource[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
@@ -294,7 +337,7 @@ export class GodWorldLiving {
       const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       const held = !moving && holder ? m.worldPose(holder).y : null;
       const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
-        : p.y - ground > UPPER_STOREY ? floorUnder(this.layer.coverCandidates?.(p.x, p.z) ?? [this.layer.group], this.layer.lightObject?.(e.id), p.x, p.y, p.z) : null;
+        : p.y - ground > UPPER_STOREY ? this.floorAt(e.id, p.x, p.y, p.z, again, usedFloors) : null;
       const upper = floor !== null;
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
@@ -313,6 +356,7 @@ export class GodWorldLiving {
       }
     } };
     if (m.readPass) m.readPass(scan); else scan();
+    for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorQueue.delete(key); }
     storeyLayers(upperPools);
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
