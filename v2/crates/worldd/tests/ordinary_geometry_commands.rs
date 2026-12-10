@@ -30,7 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
-const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f944ef1d09";
+const ENTRY_SHA: &str = "f112a8d95d1bdfec47dc36525650c021805561811befe2b46da0832ef398cd07";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
@@ -40,7 +40,10 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-const MAIN_TRACE_SHA: &str = "a9253aada0a0a1b7d5cd738b872d6b86214b746b5c2adff58495740f893c4cc9";
+// #5583: both frame entries add the web between their posts as a third walk row; each trace carries the new entry
+// hash and one more 24-byte row per recorded frame (the physical checks above are unchanged and pass). Before it:
+// a9253aad (rack_upright), e1fb5271 (12ft), baa6b7a2 (take and put).
+const MAIN_TRACE_SHA: &str = "6e2f3c9a852f31f62e6213f5144475bb37220b882abac8ea5e902a0f3ed003e7";
 
 struct Entry {
     label: &'static str,
@@ -59,9 +62,9 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "e597205ecec61e2961e4fc31b0dd0f919492f06b3a20efb6f6fa96a8a769b004",
+        sha: "217da9dac0e4230cb0b43c0821cccd6be9af22da4b973eaa79bfec5af46d07a3",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
-        expected_trace_sha: "e1fb5271efd60c26cd6d9ec1125d850721bd7e8fd4a471c7a62a2229ec8b4035",
+        expected_trace_sha: "71139d4d2e0fd43b98b6db8166fd6080baba0f31b74a226b2fbb2d8ec38ea62a",
     },
     Entry {
         label: "rack_upright_6m",
@@ -880,7 +883,7 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
             sha: ENTRY_SHA,
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
             // This trace differs only in the exact advice asserted above; no output is normalized.
-            expected_trace_sha: "baa6b7a2cd48a828e46013f756e0aa9055871c4f0e4e1adb62d957ec14740935",
+            expected_trace_sha: "37126c2ee9e1585d412179cbacdc6e3852022d191a3064f9f385813fded9159f",
         },
         bytes,
     );

@@ -56,6 +56,12 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
     )
     .unwrap();
     std::fs::write(entries.join("crate.json"), crate_entry().to_json()).unwrap();
+    // #5583: an assembly that is not a rack, its posts' rows and its beam's from its own entry.
+    std::fs::copy(
+        root.join("carpentry/timber_bent.json"),
+        entries.join("timber_bent.json"),
+    )
+    .unwrap();
     std::fs::write(
         entries.join("supports.json"),
         r#"{
@@ -74,7 +80,11 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
     let num = |n: i64| json::Value::Int(i128::from(n));
     for (key, value) in top.iter_mut() {
         if let ("kinds", json::Value::Arr(kinds)) = (key.as_str(), &mut *value) {
-            for (r, kind) in [("crate@1", "test:crate"), ("supports@1", "test:supports")] {
+            for (r, kind) in [
+                ("crate@1", "test:crate"),
+                ("supports@1", "test:supports"),
+                ("bent@1", "mars:timber_bent"),
+            ] {
                 kinds.push(
                     json::parse(&format!(
                         r#"{{"ref":"{r}","hash":"{}","name":"{kind}","form":"point"}}"#,
@@ -100,6 +110,7 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
                     [-30_000, 0, 30_000, 0],
                 ),
                 ("crate", "crate@1", None, [-36_000, 0, 38_000, 0]),
+                ("bent", "bent@1", None, [-30_000, 0, 24_000, 0]),
             ] {
                 let mut fields = vec![
                     ("id".into(), json::Value::s(name)),
@@ -119,7 +130,9 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
                         json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
                     ));
                 }
-                if name == "standing" {
+                // #5583: recorded as a frame placed before its entry closed the web between its posts; without them
+                // it stands by its entry's rows, as one placed now does.
+                if name == "standing" && recorded_solids {
                     fields.push((
                         "solids".into(),
                         json::parse("[[-571,0,38,38,0,0,2438,5,0],[571,0,38,38,0,0,2438,5,0]]")
@@ -514,4 +527,79 @@ fn b7_a_crate_uses_the_same_obstacle_and_landing_rules() {
     landing(false, false);
     landing(false, true);
     landing(true, true);
+}
+
+/// The rows of `body` the world wrote from part `from` on, µm: every place its walk was drawn at.
+fn rows_of(w: &Seeded, body: Id, from: usize) -> Vec<Vec3> {
+    logged(w)[from..]
+        .iter()
+        .filter_map(|part| match part.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => Some(rows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|r| worldd::bodies::read_row(&r))
+        .filter(|(b, _, _)| *b == body)
+        .map(|(_, pose, _)| pose.position)
+        .collect()
+}
+
+/// How far `at` is from a box of half-size `hx` × `hz` µm round `middle` on the plan, µm.
+fn off_box(at: Vec3, middle: Vec3, hx: i64, hz: i64) -> i64 {
+    let dx = ((at.x - middle.x).abs() - hx).max(0);
+    let dz = ((at.z - middle.z).abs() - hz).max(0);
+    (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64
+}
+
+/// #5583: a standing frame is one obstacle from post to post. A walker sent from 2 m on one side of its middle to 2 m on
+/// the other goes round it, never between its posts through its ties, and gets there. The rule is the entry's rows, not
+/// the kind: a timber bent, whose only tie is a beam above a standing body, is walked through between its posts.
+#[test]
+fn b8_a_walker_goes_round_a_standing_frame_not_between_its_posts() {
+    let mut c = Case::with_solids("b8", false);
+    let body = body_of(&c.w, c.w.souls[2]);
+    let frame = p(6 * M, 0);
+    let (from, to) = (p(6 * M, -2 * M), p(6 * M, 2 * M));
+    c.walk(2, from);
+    c.settle();
+    let before = logged(&c.w).len();
+    c.walk(2, to);
+    c.settle();
+    let rows = rows_of(&c.w, body, before);
+    assert!(rows.len() > 5, "the walk was observed: {}", rows.len());
+    let clear = sim::ground::HUMAN_RADIUS * 1000;
+    for at in &rows {
+        assert!(
+            off_box(*at, frame, 610_000, 38_000) >= clear,
+            "between the frame's posts: {at:?}, {} µm from the frame",
+            off_box(*at, frame, 610_000, 38_000)
+        );
+    }
+    assert!(
+        distance(c.at(2), to) < 50_000,
+        "the walk got there: {:?}",
+        c.at(2)
+    );
+    // Not a rack: the bent's beam is above a standing body, so between its posts is open, and the walk goes straight.
+    let bent = p(6 * M, -6 * M);
+    let (from, to) = (p(6 * M, -8 * M), p(6 * M, -4 * M));
+    c.walk(2, from);
+    c.settle();
+    let before = logged(&c.w).len();
+    c.walk(2, to);
+    c.settle();
+    let rows = rows_of(&c.w, body, before);
+    assert!(rows.len() > 5, "the walk was observed: {}", rows.len());
+    // Its posts' inner faces are 800 mm from its middle: a walk round it would pass more than 900 mm out.
+    for at in &rows {
+        assert!(
+            (at.x - bent.x).abs() < 800_000,
+            "went round the bent, not between its posts: {at:?}"
+        );
+    }
+    assert!(
+        distance(c.at(2), to) < 50_000,
+        "the walk got there: {:?}",
+        c.at(2)
+    );
 }
