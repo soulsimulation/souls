@@ -7615,6 +7615,294 @@ fn a_raise_with_a_short_seat_wait_is_seated_before_another_crews_raise_begins() 
     raise_beside_a_walking_crew(true);
 }
 
+/// #7467: the world's seat wait run out on purpose (FOR-FABLE 15), on the test clock, the seat wait 1 s
+/// (`WORLDD_SEAT_WAIT_S`). A seating is written through the walkers' maps and refused stale while a body it affects
+/// (one on the ground of the 16 m squares it rebuilds) is carried along a track by the world. Crew B's 12 ft frame
+/// lies wholly in the square west of the bay's, its lifter's raise station just across the line, in the bay's square.
+/// So B's take, 3 s into A's raise, rebuilds only its own square and is written at once, and B's lifter walks its raise
+/// on a track through A's seating. A stops held where it stands, its crew holding it (`souls:raise-held`, why
+/// `souls:map-busy`), never turned back. Asked again while B's raise goes on, A's lifter is refused `raise.map-busy`
+/// by name. Once B's raise has ended (its word), A's lifter asks again and the frame is seated in `upright_a`, held.
+#[test]
+fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_asked_again() {
+    use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+    use sim::activity::carry::raise::{SIDE, Spec};
+    let d = scratch("seatwait");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 4, (52, -20), Some(&d.join("entries")));
+    let (creator_id, creator_actor) = creator(0xac);
+    static_creator(&w, creator_id);
+    let socket = d.join("s");
+    let s = serve_clocked_env(&w, &socket, &[("WORLDD_SEAT_WAIT_S", "1")]);
+    let clock = clock_of(&w.dir);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut world = connect_socket(&socket);
+    world
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (mut edits, mut planned) = (0, 0);
+    let mut creator_edit = |op: Op| loop {
+        edits += 1;
+        let bytes = edit_intent(&w, creator_actor, edits, planned, op.clone());
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(&bytes).unwrap();
+        clock_sent(&world, clock.as_ref(), creator_id, edits);
+        let got = socket_answer(&mut world);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            return got;
+        }
+    };
+    let g = w.ground;
+    let kind = |prefix: &str| {
+        Name::new(rules.kinds.keys().find(|k| k.starts_with(prefix)).unwrap()).unwrap()
+    };
+    let place = |prefix: &str, at: Vec3, q: Quat| Op::Place {
+        name: 1,
+        kind: kind(prefix),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: at,
+            orientation: q,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    // The bay in the square x 48..64 m, z -32..-16 m of the open ground.
+    let got = creator_edit(place(
+        "mars:rack_bay@",
+        Vec3::new(56 * M, 0, -24 * M),
+        Quat::IDENTITY,
+    ));
+    assert_eq!(got.kind, 1, "a bay: {got:?}");
+    let bay = got.names[&1];
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let points =
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap()).unwrap();
+    let ua = points
+        .iter()
+        .find(|(n, _)| *n == slots["upright_a"])
+        .unwrap()
+        .1;
+    drop(copy);
+    let spec_of = |file: &str| {
+        Spec::of(
+            &json::parse(&std::fs::read_to_string(d.join("entries").join(file)).unwrap()).unwrap(),
+        )
+        .unwrap()
+    };
+    let (spec, long) = (
+        spec_of("rack_upright.json"),
+        spec_of("rack_upright_12ft.json"),
+    );
+    // Both lying on their faces, their lengths along -z from their feet: A at upright_a; B with its side kept clear of
+    // the line x = 48 m by a body's radius and margin (340 mm) and 40 mm more, so its lifter, SIDE from that side, stands
+    // 40 mm across the line, on the bay's square.
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let foot = Vec3::new(ua.x + 80_000, spec.half_thick, ua.z);
+    let got = creator_edit(place("mars:rack_upright@", foot, lie));
+    assert_eq!(got.kind, 1, "frame A lying: {got:?}");
+    let frame = got.names[&1];
+    let line = 48 * M;
+    let foot_b = Vec3::new(line - long.half_width - 380_000, long.half_thick, -21 * M);
+    let got = creator_edit(place("mars:rack_upright_12ft@", foot_b, lie));
+    assert_eq!(got.kind, 1, "the long frame lying: {got:?}");
+    let frame_b = got.names[&1];
+
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let stations = [
+        v3(foot.x + spec.half_width + SIDE, 0, foot.z - spec.height),
+        v3(foot.x - spec.half_width - SIDE, 0, foot.z),
+        v3(foot_b.x + long.half_width + SIDE, 0, foot_b.z - long.height),
+        v3(foot_b.x - long.half_width - SIDE, 0, foot_b.z),
+    ];
+    assert!(stations[2].x > line && stations[3].x < line);
+    for (k, p) in stations.iter().enumerate() {
+        hands[k].walk_to(g, *p);
+    }
+    for h in hands.iter_mut() {
+        let e = socket_end(&mut h.s);
+        assert_eq!(e.kind, 1, "to its raise station: {e:?}");
+    }
+    let mut crews = Vec::new();
+    for (lifter, footer) in [(0usize, 1usize), (2, 3)] {
+        let body = body_of(&w, w.souls[footer]);
+        let got = hands[lifter].act(
+            "activity:offer",
+            g,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+        assert_eq!(
+            hands[footer]
+                .act("activity:accept", crew, BTreeMap::new())
+                .kind,
+            1
+        );
+        crews.push(crew);
+    }
+    let (crew, crew_b) = (crews[0], crews[1]);
+    let words = |crew: Id| -> Vec<String> {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten().map(move |ev| (e.envelope.at, ev)))
+            .filter(|(_, ev)| ev.fields.get(&1) == Some(&crew.to_value()))
+            .map(|(at, ev)| {
+                format!(
+                    "{} {:?} {:?} @{at}",
+                    ev.name.as_str(),
+                    ev.fields.get(&3),
+                    ev.fields.get(&6)
+                )
+            })
+            .collect()
+    };
+    let into = BTreeMap::from([
+        (1, frame.to_value()),
+        (4, bay.to_value()),
+        (5, Value::Uint(slots["upright_a"])),
+    ]);
+    let got = hands[0].act("part:raise", crew, into.clone());
+    println!("frame A raised into upright_a: {got:?}");
+    assert_eq!(got.kind, 1, "the raise begins: {got:?}");
+    let track_word = |said: &[String], word: &str| {
+        said.iter()
+            .find(|s| s.starts_with("souls:carry-track") && s.contains(word))
+            .and_then(|s| s.rsplit_once(" @"))
+            .map(|(_, at)| at.parse::<i64>().unwrap())
+    };
+    let world_now = || {
+        logged(&w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(0)
+    };
+    // The world runs only when the test runs it on, a step at a time: every bound below is world time.
+    let step = Duration::from_millis(50);
+    let mut ran = Duration::ZERO;
+    while track_word(&words(crew), "\"souls:raise\"").is_none_or(|at| world_now() < at + 3_000_000)
+    {
+        assert!(
+            ran < Duration::from_secs(60),
+            "A's raise never began: {:?}",
+            words(crew)
+        );
+        pass(&w, step);
+        ran += step;
+    }
+    // B's take rebuilds only its own square, where no body of A's moves: written at once, B's raise begins.
+    let got = hands[2].act(
+        "part:raise",
+        crew_b,
+        BTreeMap::from([(1, frame_b.to_value())]),
+    );
+    println!("the 12 ft frame raised: {got:?}");
+    assert_eq!(got.kind, 1, "the long raise begins: {got:?}");
+    let mut ran = Duration::ZERO;
+    while !words(crew).iter().any(|s| s.contains("souls:map-busy")) {
+        let said = words(crew);
+        assert!(
+            ran < Duration::from_secs(60) && !said.iter().any(|s| s.contains("\"souls:raised\"")),
+            "frame A never stopped held: {:?}; crew A's words {said:?}; crew B's {:?}",
+            where_is(&w, frame),
+            words(crew_b)
+        );
+        pass(&w, step);
+        ran += step;
+    }
+    let (said, said_b) = (words(crew), words(crew_b));
+    println!(
+        "frame A stopped held: {:?}; crew A's words {said:?}; crew B's {said_b:?}",
+        where_is(&w, frame)
+    );
+    assert!(
+        said.iter()
+            .any(|s| s.contains("\"souls:raise-held\"") && s.contains("souls:map-busy")),
+        "said stopped held, the map busy: {said:?}"
+    );
+    assert!(
+        said.last()
+            .is_some_and(|s| s.starts_with(GRIPS) && s.contains("\"souls:held\"")),
+        "its crew holds it: {said:?}"
+    );
+    assert!(
+        !said
+            .iter()
+            .any(|s| s.contains("raise-refused") || s.contains("souls:lower")),
+        "never turned back: {said:?}"
+    );
+    assert!(
+        track_word(&said_b, "\"souls:raised\"").is_none(),
+        "B's raise still under way: {said_b:?}"
+    );
+    assert_ne!(where_is(&w, frame).0, Some(bay), "not seated");
+    // Asked again while B's raise goes on: its seating is stale again past the seat wait, refused by name to A's
+    // lifter, whose intent is open this time.
+    let again = hands[0].act("part:raise", crew, into.clone());
+    println!("asked again while B raises: {again:?}");
+    assert_eq!(
+        (again.kind, again.reason.as_str()),
+        (2, "raise.map-busy"),
+        "{again:?}"
+    );
+    assert_ne!(where_is(&w, frame).0, Some(bay), "not seated");
+    // Once B's raise has ended (its word), the map is still: asked again, A is seated.
+    let mut ran = Duration::ZERO;
+    while track_word(&words(crew_b), "\"souls:raised\"").is_none() {
+        assert!(
+            ran < Duration::from_secs(60),
+            "B's raise never ended: {:?}",
+            words(crew_b)
+        );
+        pass(&w, step);
+        ran += step;
+    }
+    let got = hands[0].act("part:raise", crew, into);
+    println!("asked again, B's raise ended: {got:?}");
+    assert_eq!(got.kind, 1, "seated when asked again: {got:?}");
+    let (parent, slot, pos) = where_is(&w, frame);
+    assert_eq!(
+        (parent, slot),
+        (Some(bay), Some(slots["upright_a"])),
+        "in upright_a"
+    );
+    assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
+    let held = logged(&w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .next_back();
+    assert!(held.is_some_and(|h| h.phase == HELD), "held by its crew");
+    // B's crew was never refused or turned back.
+    assert!(
+        !words(crew_b)
+            .iter()
+            .any(|s| s.contains("raise-refused") || s.contains("souls:lower") || s.contains("map-busy")),
+        "B never turned back: {:?}",
+        words(crew_b)
+    );
+}
+
 /// The two crews of the FOR-FABLE 15 cases, on the test clock; `short_wait`: the seat wait shortened to 3 s.
 fn raise_beside_a_walking_crew(short_wait: bool) {
     use sim::activity::carry::grips::{GRIPS, HELD, Holds};
