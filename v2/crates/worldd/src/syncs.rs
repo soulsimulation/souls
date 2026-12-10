@@ -19,7 +19,7 @@
 //!   version, the last seal's, which the answer carries. Parts held then are applied at the first message this
 //!   thread takes [`SEAL_EVERY`] after that seal, and the next hashes request seals them. A client whose copy ends
 //!   behind the version its receipt (or an entry) named follows again ([`SEAL_EVERY`] later: the daemon's
-//!   `FOLLOW_AGAIN_MS`, `v2/client/src/daemon/daemon.mjs`), and that follow sees the change.
+//!   `FOLLOW_AGAIN_MS`, soul's `src/daemon/daemon.mjs`), and that follow sees the change.
 //!
 //! Requests reach it from the [`crate::answers::Door`] directly, so they never wait in the clock thread's queue.
 
@@ -43,7 +43,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// The least time between two seals of the sync copy (#1960). Parts that arrive sooner wait; a hashes request answers
-/// from the last seal. The client's `FOLLOW_AGAIN_MS` (`v2/client/src/daemon/daemon.mjs`) is the same.
+/// from the last seal. The client's `FOLLOW_AGAIN_MS` (soul's `src/daemon/daemon.mjs`) is the same.
 pub const SEAL_EVERY: Duration = Duration::from_millis(250);
 /// The clock the sync thread paces its seals by ([`SEAL_EVERY`]); none is the machine's. A test drives it to put a
 /// request within or past `SEAL_EVERY` of a seal with no race against the machine's load.

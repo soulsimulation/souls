@@ -101,6 +101,10 @@ pub struct Move {
     /// (`sim::forms`), since the slot keeps it on its feet. Written `{11: 1}`, and only when set, so a move without it
     /// keeps its hash.
     pub ground: bool,
+    /// Made with what the hand holds (#7243: a toast raises what is held): a one-hand move takes a hand that holds a thing
+    /// when one does and its empty hands are known (`sim::moves`), never an empty one in its place. Written `{12: 1}`, and only when set, so a move
+    /// without it keeps its hash.
+    pub uses_held: bool,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -147,7 +151,7 @@ impl Move {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 11) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 12) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -245,6 +249,16 @@ impl Move {
             Some(Value::Uint(1)) => true,
             Some(_) => return refuse("not-a-move", "a move done on the ground is {11: 1}"),
         };
+        let uses_held = match m.get(&12) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => {
+                return refuse(
+                    "not-a-move",
+                    "a move made with what the hand holds is {12: 1}",
+                );
+            }
+        };
         Ok(Move {
             name,
             revision,
@@ -257,6 +271,7 @@ impl Move {
             contact,
             seated,
             ground,
+            uses_held,
         })
     }
 
@@ -318,6 +333,9 @@ impl Move {
         }
         if self.ground {
             m.insert(11, Value::Uint(1));
+        }
+        if self.uses_held {
+            m.insert(12, Value::Uint(1));
         }
         Value::Map(m)
     }
@@ -405,6 +423,7 @@ impl Move {
             contact: entry_name("souls:contact")?,
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
             ground: matches!(e.get("ground"), Some(J::Bool(true))),
+            uses_held: matches!(e.get("uses_held"), Some(J::Bool(true))),
         };
         Move::from_value(&mv.to_value())
     }

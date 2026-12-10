@@ -228,7 +228,7 @@ test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; 
   assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup']);
   assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup']);
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
-  for (const f of ['v2/client/src/cli/souls.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
+  for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
 });
 
@@ -257,11 +257,11 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
 const plan = (files, event = 'merge_group') => run('--files', files.join(','), '--event', event);
 test('affected paths: a client-only change runs the client and rust legs, not sim, worldd or WASM', () => {
   for (const event of ['merge_group', 'pull_request']) {
-    const p = run('--files', 'v2/client/src/cli/souls.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
+    const p = run('--files', 'v2/client/served/calendar.test.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
     assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client'], 'true'], event);
   }
-  assert.deepEqual(names(['v2/client/src/hatch/hatch.test.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
-  assert.deepEqual(names(['v2/client/src/history/history.mjs']), ['v2-rust', 'v2-wasm', 'v2-client']);
+  // #7364: the pinned client's source module also runs WASM, whose tools/facts reads the pinned client's history
+  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-wasm', 'v2-client', 'pickup']);
 });
 test('affected paths: a page-only change runs the client and rust legs; the page\'s hatch adds sim', () => {
   assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client']);
@@ -299,10 +299,9 @@ test('affected paths: a Soul Actions case runs the rust and sim legs, which chec
     assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim'], f);
   assert.equal(V2_PATHS.rust.test('packages/form-rules/src/rules.ts'), false);
 });
-test('affected paths: v2 docs run no leg except the MCP page the client reads', () => {
+test('affected paths: v2 docs run no leg (#7364: the pinned client carries its own MCP page)', () => {
   assert.deepEqual(names(['v2/docs/TRUNK.md']), []);
-  assert.deepEqual(names(['v2/docs/site/mcp.md']), ['v2-client']);
-  assert.match(readFileSync(fileURLToPath(new URL('../../v2/client/src/mcp/tools.mjs', import.meta.url)), 'utf8'), /docs\/site\/mcp\.md/);
+  assert.deepEqual(names(['v2/docs/site/mcp.md']), []);
 });
 test('affected paths: a changelog fragment beside code selects nothing itself; beside .github or the lockfile, everything runs', () => {
   assert.deepEqual(names(['apps/web/src/App.tsx', 'changes/x.md']), names(['apps/web/src/App.tsx']));
@@ -320,7 +319,7 @@ test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg',
   assert.match(origin, /\.\.\/\.\.\/client\/test\/compat\/pinned\/source\.mjs/); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
   const facts = readFileSync(fileURLToPath(new URL('../../v2/tools/facts/history.mjs', import.meta.url)), 'utf8');
   assert.match(facts, /client\/test\/compat\/pinned\/source\.mjs/);   // #7364: the pinned client's history
-  assert.equal(V2_PATHS.worldd.test('v2/client/src/x.mjs') || V2_PATHS.wasm.test('v2/web/src/x.ts'), false);
+  assert.equal(V2_PATHS.worldd.test('v2/client/served/x.mjs') || V2_PATHS.wasm.test('v2/web/src/x.ts'), false);
 });
 
 test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the pinned toolchain', () => {
@@ -787,7 +786,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.deepEqual(g('v2/web/src/source/worker.ts'), { rust: false, web: true }, 'apps/web bundles the v2 reader');
   assert.deepEqual(g('pnpm-lock.yaml'), { rust: false, web: true });
   assert.deepEqual(g('docs/testing.md', 'v2/docs/TRUNK.md', 'v2/crates/sim/README.md'), { rust: false, web: false });
-  assert.deepEqual(g('v2/client/src/cli/souls.mjs'), { rust: false, web: false });
+  assert.deepEqual(g('v2/client/served/serve.mjs'), { rust: false, web: false });
   assert.deepEqual(g('.github/workflows/ci.yml'), { rust: true, web: true });
   assert.deepEqual(groupChecks(null), { rust: true, web: true }, 'no diff: both');
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
