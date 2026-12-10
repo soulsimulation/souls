@@ -11,6 +11,9 @@
 //! - `ops world-restore <instance> --to <folder> [--from <support>] [--store <store>]`: a placed world's folder, the one
 //!   `worldd serve` runs, rebuilt from the bucket alone (#6590), `world_restore.rs`; the operator's wrapper is
 //!   `world-restore.sh`.
+//! - `ops stores-restore <root> [--store <bucket>]`: the machine's own stores (the directory's accounts, pairing,
+//!   gateway tokens and world list, ...) back from the bucket alone into an empty data folder (#7781),
+//!   `stores_restore.rs`.
 //!
 //! The shell tools beside it (`o1-*.sh`, `o3-kill.sh`, `o9-move.sh`) drive these and systemd. Runbook:
 //! `v2/docs/runbook/move-a-world.md`.
@@ -19,6 +22,7 @@ mod drill;
 mod load;
 mod moving;
 mod restore;
+mod stores_restore;
 mod world;
 mod world_restore;
 
@@ -27,6 +31,7 @@ fn main() {
     let out = match args.first().map(String::as_str) {
         Some("world") => world::run(&args[1..]),
         Some("world-restore") => world_restore::run(&args[1..]),
+        Some("stores-restore") => stores_restore::run(&args[1..]),
         Some("move") => moving::run(&args[1..]),
         Some("restore") => restore::run(&args[1..]),
         Some("ship") => archive::store().and_then(|s| {
@@ -47,7 +52,7 @@ fn main() {
         Some("ship-count") => drill::count(std::path::Path::new(args.get(1).map_or("", |a| a))),
         _ => {
             eprintln!(
-                "usage: ops move|restore|world|world-restore|ship|rebuild|ship-count ... (see the crate's docs)"
+                "usage: ops move|restore|world|world-restore|stores-restore|ship|rebuild|ship-count ... (see the crate's docs)"
             );
             std::process::exit(2);
         }
