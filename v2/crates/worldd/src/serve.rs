@@ -8246,14 +8246,15 @@ mod header_tests {
         assert!(!b.rules.kinds.contains_key(&h3));
     }
 
+    /// A kind as two builds make it (#7715): this build's pin, the fork's, the fork's kept line and this build's line.
+    type Revisions = (String, String, String, String);
+
     /// A fork made on a build that read two of its kinds otherwise than this build (#7715): a thing kind with slots
     /// given none (as before #7669 a kind whose facts gave it no slots took none of its entry's), and the ground with
     /// one more section. Its kept kinds text, the header pinning those revisions and `boot` as the fork wrote them.
     /// Returns the folder, the header, and for the thing and the ground: this build's pin, the fork's, the kept line
     /// and this build's line.
-    fn forked_on_another_build(
-        tag: &str,
-    ) -> (PathBuf, Header, [(String, String, String, String); 2]) {
+    fn forked_on_another_build(tag: &str) -> (PathBuf, Header, [Revisions; 2]) {
         let now = built();
         let one = |l: &str| parse_kinds(l).ok()?.into_iter().next();
         let thing = now
