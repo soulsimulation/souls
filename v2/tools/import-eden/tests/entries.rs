@@ -111,7 +111,7 @@ fn no_entry_state_field_takes_a_number_the_import_or_engine_writes() {
 }
 
 #[test]
-#[ignore = "fails: #7700, mars:stair_flight is refused; needs the generated Eden 2026 facts file (see the module doc)"]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 fn every_entry_naming_an_eden_kind_resolves_on_eden() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts_path = std::env::var("EDEN_FACTS")
@@ -145,9 +145,16 @@ fn every_entry_naming_an_eden_kind_resolves_on_eden() {
         .filter_map(|k| k.get("name").and_then(Json::str))
         .map(bare)
         .collect();
+    // The namespaces Eden's things' entries are in: an entry of another (another world's own kind that shares a bare
+    // name with one of Eden's defs, as a construction part may) names no Eden kind.
+    let spaces: BTreeSet<&str> = in_tree
+        .iter()
+        .filter_map(|k| k.split_once(':').map(|(n, _)| n))
+        .collect();
     let (mut resolved, mut refused, mut other) = (Vec::new(), Vec::new(), 0);
     for kind in found.keys() {
-        if !eden.contains(&bare(kind)) {
+        let space = kind.split_once(':').map_or("", |(n, _)| n);
+        if !eden.contains(&bare(kind)) || !spaces.contains(space) {
             other += 1;
         } else if in_tree.contains(kind) {
             resolved.push(kind.clone());

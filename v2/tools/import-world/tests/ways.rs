@@ -79,7 +79,7 @@ fn the_open_hall_is_walked_there_and_back_and_the_sealed_one_is_named() {
 /// world's does. Walked without the ladder, each of these had no answer after 600 s; walked as the served world walks
 /// them, each comes back.
 #[test]
-#[ignore = "fails: #7700, 10 targets where 8 are expected; needs the generated Eden 2026 facts file (EDEN_FACTS)"]
+#[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS, v2/tools/import-eden/README.md)"]
 fn edens_old_town_floors_and_sofa_are_walked_back_from_as_the_served_world_walks() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("EDEN_FACTS")
@@ -112,9 +112,9 @@ fn edens_old_town_floors_and_sofa_are_walked_back_from_as_the_served_world_walks
         w.elsewhere,
         w.unreached
     );
-    // The tower's floor, the shop floor's four pieces and the sofa's three stand points: each walk in ends on its
-    // target's piece, and each walk back comes back.
-    assert_eq!(w.targets, 8, "{:?}", w.unreached);
+    // The tower's floor, the shop floor's four pieces and the sofa's five stand points (its three seats and, since
+    // #7264, its two arms): each walk in ends on its target's piece, and each walk back comes back.
+    assert_eq!(w.targets, 10, "{:?}", w.unreached);
     assert!(w.unreached.is_empty(), "{:?}", w.unreached);
     assert!(w.elsewhere.is_empty(), "{:?}", w.elsewhere);
     assert!(w.one_way.is_empty(), "{:?}", w.one_way);

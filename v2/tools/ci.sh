@@ -580,9 +580,8 @@ if on facts-sim-0 && [[ -n $full ]]; then
     tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
 for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
-# The tools' crates' facts tests (#7684), each crate's all, after worldd's part on its last leg, on that leg's export
-# (import-world's one is set aside, #7700; a crate with none would fail its count, so it comes back with its test).
-if on facts-worldd-6 && [[ -n $full ]]; then for c in templates import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
+# The tools' crates' facts tests (#7684), each crate's all, after worldd's part on its last leg, on that leg's export.
+if on facts-worldd-6 && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
