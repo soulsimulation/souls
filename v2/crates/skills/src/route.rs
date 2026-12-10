@@ -34,7 +34,9 @@
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
-//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first.
+//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first. So
+//!   does a form's walk before a step that needs its place within reach, held farther off than it may end short at
+//!   once ([`Route::short_within`], #7497): the step judges its own reach from there.
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
@@ -221,9 +223,11 @@ pub struct Route {
     pub arrive: i64,
     /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
     /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
-    /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
-    /// held: a way round, the world's make-way and a stall's end by name come first. Never less than [`BESIDE`]: a
-    /// body at rest on the goal holds the walk that far off, and the step after it judges its own reach from there.
+    /// contact, #7261): ended short farther off at once, that step would be refused out of reach. Held farther off
+    /// (within [`CROWDED`]), it ends short only once held so [`CROWD_TICKS`] ticks in all, a way round having had its
+    /// turn (#7497): the step then judges its reach from there and is done or refused by name. Never less than
+    /// [`BESIDE`]: a body at rest on the goal holds the walk that far off, and the step after it judges its own reach
+    /// from there.
     pub short_within: i64,
 }
 
@@ -967,7 +971,12 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= self.short_within.max(BESIDE) && len(step) * 4 < len(want) {
+        // #7497: a walk that may end short only near its goal (a form's walk before a step that needs its place within
+        // reach) and is held farther off, within CROWDED, ends short there too once held so CROWD_TICKS ticks in all:
+        // a way round has had its turn, and the step after it judges its own reach from there (done, or refused by
+        // name), never a run held for a minute.
+        let far = gap > self.short_within.max(BESIDE);
+        if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
@@ -988,6 +997,10 @@ impl Skill for Route {
             };
             let held = held
                 && (!self.spot || taken() || {
+                    self.crowd += 1;
+                    self.crowd >= CROWD_TICKS
+                })
+                && (!far || {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
                 });
