@@ -2160,6 +2160,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+/// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
+pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -6335,6 +6337,16 @@ impl Clock {
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
+            self.form_started(id, run, now);
+        }
+        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
+        // what is in the way, and its act is due by its intent's expiry.
+        for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_OUT_BLOCKED, None, now);
             self.form_started(id, run, now);
         }
     }
