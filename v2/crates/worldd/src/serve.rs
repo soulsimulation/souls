@@ -4905,6 +4905,8 @@ fn serve(args: &[String]) -> R<()> {
     // The log's compactor (#3837): the bytes every reader has passed go back to the disk.
     let stream_floor = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (shipped, archive_floor) = off_floors.map_or((None, None), |(m, a)| (Some(m), a));
+    // #5487: the sleep watch reads how far shipping has come.
+    let ship_mark = shipped.clone();
     watch_disk(dir.clone(), shipped.is_some());
     crate::compactor::spawn(
         log_path.clone(),
@@ -4971,6 +4973,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // O2 (0.133 S3b): the sleep watch asks the public stream to say the world is still until its next due change.
     let (sleep_tx, sleep_rx) = channel::<crate::sleep::Ask>();
+    // #5487: the public stream's backup, once started, which the sleep watch waits on before an alarm.
+    let backup_drain: Arc<std::sync::Mutex<Option<view_out::BackupDrain>>> = Arc::default();
+    let backup_set = Arc::clone(&backup_drain);
     // Shipping/archive delivery remains independent of a stopped public observer.
     std::thread::Builder::new()
         .name("synced".into())
@@ -5106,6 +5111,7 @@ fn serve(args: &[String]) -> R<()> {
                     cleanup_store,
                     Box::new(|state| measures::BACKUP.backup(&state)),
                 )?;
+                *backup_set.lock().unwrap_or_else(|p| p.into_inner()) = writer.drainer();
                 // From here each part's files are written, synced and named on a thread beside this one, in the order
                 // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
                 // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
@@ -5318,6 +5324,8 @@ fn serve(args: &[String]) -> R<()> {
             STARTED.get().map_or(0, |t| {
                 i64::try_from(t.elapsed().as_micros()).unwrap_or(i64::MAX)
             }),
+            ship_mark,
+            backup_drain,
         );
     }
     for stream in listener.incoming().flatten() {

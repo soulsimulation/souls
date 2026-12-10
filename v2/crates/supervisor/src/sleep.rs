@@ -12,7 +12,8 @@
 //! The socket's lines, one asked and one answered per connection: `alarm <world> <due µs|none>` (answered `ok` once
 //! written, or `no <reason>`), `wake <world>` (the gateway holding an intent; answered `ok`, or `no not-asleep` for a
 //! world the daemon holds no alarm for, which it does not start), `awake <world>` (the world is up: its alarm line is
-//! removed; a world whose sleep failed after its alarm was acknowledged says it again), `stopped <world>` (an operator
+//! removed; answered `alarm` when the daemon's alarm made this start, else `asked` (#5487); a world whose sleep failed
+//! after its alarm was acknowledged says it again), `stopped <world>` (an operator
 //! stopping it: its line is removed, so no intent starts it; answered `ok`). #6377.
 
 use std::io::{BufRead, BufReader, Write};
@@ -22,6 +23,9 @@ use std::time::Duration;
 
 /// Still and nothing due for this long (µs): the world may sleep.
 pub const QUIET_US: i64 = 60_000_000;
+
+/// The quiet spell of a world its alarm started, once its due change is committed and no intent has come (#5487).
+pub const ALARM_QUIET_US: i64 = 2_000_000;
 
 /// The exit code of a world that went to sleep: its unit neither restarts it nor counts it a failure
 /// (`RestartPreventExitStatus` and `SuccessExitStatus` in `worldd@.service`).
@@ -57,9 +61,10 @@ pub fn awake(socket: &Path, world: &str) {
 }
 
 /// As [`awake`], with how long its own start took (µs): the daemon learns a world's start even when it did not start
-/// it (the first start, by its unit), so its first alarm already wakes it early enough (0.133 S3b).
-pub fn awake_after(socket: &Path, world: &str, took_us: i64) {
-    let _ = ask(socket, &format!("awake {world} {took_us}"));
+/// it (the first start, by its unit), so its first alarm already wakes it early enough (0.133 S3b). Whether the
+/// daemon's alarm made this start (#5487): only its answer `alarm` says so; any other answer, or none, is no.
+pub fn awake_after(socket: &Path, world: &str, took_us: i64) -> bool {
+    ask(socket, &format!("awake {world} {took_us}")).is_ok_and(|a| a == "alarm")
 }
 
 /// Asks the daemon at `socket` to wake `world` now (the gateway, holding an intent for it).
