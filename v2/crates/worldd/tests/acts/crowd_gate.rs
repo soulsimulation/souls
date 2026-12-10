@@ -1557,12 +1557,18 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     parent.map(|n| n.kind().as_str().to_owned())
                 );
             }
-            for r in rows.iter().filter(|r| {
-                first.is_some_and(|t0| r.tick >= t0 - 200 && r.tick <= t0 + 160)
-            }) {
+            for r in rows
+                .iter()
+                .filter(|r| first.is_some_and(|t0| r.tick >= t0 - 200 && r.tick <= t0 + 160))
+            {
                 println!(
                     "trace {seed}:{k} tick {} frame {:?} local ({}, {}, {}) seated {}",
-                    r.tick, r.frame, r.local.x / 1000, r.local.y / 1000, r.local.z / 1000, r.seated
+                    r.tick,
+                    r.frame,
+                    r.local.x / 1000,
+                    r.local.y / 1000,
+                    r.local.z / 1000,
+                    r.seated
                 );
             }
         }

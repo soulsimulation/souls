@@ -3412,7 +3412,9 @@ impl Bodies {
         self.runner.places_of([(id, activity)]);
         let goal = self.goal(body, node, Some(Vec3::new(to.x, 0, to.z)));
         self.replace(body);
-        let walk = Box::new(Route::sent(WALK, self.runner.tick));
+        let mut walk = Box::new(Route::sent(WALK, self.runner.tick));
+        // #7475: it ends on its place, not up to a spot's reach short of it.
+        walk.spot_within = skills::route::ON_SPOT;
         let r = goal.and_then(|g| self.runner.send(body, walk, g, id));
         if r.is_ok() {
             self.live.insert(body, (id, Live::Walk));
@@ -3428,7 +3430,7 @@ impl Bodies {
 
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
-    /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 5 cm only turns. A seated
+    /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 1 cm ([`skills::route::ON_SPOT`]) only turns. A seated
     /// member, or one no longer on `node`, is placed where it is. A walk to a place no longer in `todo` (its member
     /// left) ends.
     ///
@@ -3478,9 +3480,9 @@ impl Bodies {
                 continue;
             }
             let gap = flat(m.pose.position, to);
-            // Within a granted spot's reach of it (`AT_SPOT`, where any walk to it ends): a member farther walks, so
-            // two members end at most twice that off the distance their places keep (0.134 item 5).
-            let mut on = gap <= i128::from(skills::route::AT_SPOT);
+            // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
+            // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
+            let mut on = gap <= i128::from(skills::route::ON_SPOT);
             if let Some(&(id, goal)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 if live || self.waiting.iter().any(|w| w.id == id) {

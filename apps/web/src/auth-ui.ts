@@ -19,6 +19,9 @@ export function soulNameOk(name:string):boolean{
 }
 /** #6565: the one line that sends a person's agent to make a Soul, the same on the New Soul dialog, the home page, the
  * docs and the README. With a name the directory's rule accepts, it names the Soul; otherwise the agent chooses one. */
+/** #7547: the line's second sentence. The owner says what the Soul looks like (optional): the agent asks before the Soul
+ * arrives and sets the look itself; a photo is read on the owner's machine and only the look's params reach the world. */
+export const LOOK_ASK='First ask me what it looks like, in words or a photo (the photo stays here: only the look goes to the world), and give it that look with `look set` as soon as it arrives (`help looks`); if I say nothing, give it a look that fits who it is.';
 export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:string|null,name?:string|null){
  // The world slug is the path's first `/w/<slug>` (a launcher base such as `/worlds` may precede it).
  const base=worldUrl.replace(/\/+$/,''),key=new URL(base).pathname.match(/\/w\/([a-z][a-z0-9-]{0,31})(?:\/|$)/)?.[1];
@@ -26,7 +29,7 @@ export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:st
  // lane PUX: the signed-in window's code, so the agent's request comes up in this window (instructions.md?for=CODE)
  const instructionsUrl=base+'/instructions.md'+(windowCode&&/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(windowCode)?'?for='+windowCode:'');
  const soul=name&&soulNameOk(name)?name.trim():null;
- return {world,instructionsUrl,name:soul,text:`Read ${instructionsUrl} and make me a Soul${soul?` named ${soul}`:''} in ${world}.`};
+ return {world,instructionsUrl,name:soul,text:`Read ${instructionsUrl} and make me a Soul${soul?` named ${soul}`:''} in ${world}. ${LOOK_ASK}`};
 }
 
 /** The app's path prefix: '' (root build) or e.g. '/worlds' (launcher `--base /worlds`); see base-path.ts. */

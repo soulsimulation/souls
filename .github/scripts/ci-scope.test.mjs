@@ -7,7 +7,7 @@ import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredO
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
-import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles } from './ci-scope.mjs';
+import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -832,4 +832,16 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
   assert.deepEqual([...ci, ...nightly, ...out].sort(), all);
   assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
+});
+
+test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
+  const gone = ['tools/soul-repo/stage.mjs', 'tools/soul-repo/stage.test.mjs'];
+  assert.deepEqual(unscopedFiles(gone, 'pull_request', gone), [], 'deleted: nothing left to check');
+  assert.deepEqual(unscopedFiles([...gone, 'tools/god-skill/a.mjs'], 'pull_request', gone), ['tools/god-skill/a.mjs'], 'an added unchecked file');
+  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), ['tools/god-skill/a.mjs']);
+  const calls = [];
+  const git = (...a) => { calls.push(a); return gone.join('\n') + '\n'; };
+  assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);
+  assert.deepEqual(calls[0], ['diff', '--name-only', '--diff-filter=D', 'main...HEAD']);
+  assert.deepEqual(deletedFiles('', 'HEAD', git), [], 'a new branch: a full run, nothing deleted');
 });
