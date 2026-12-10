@@ -27,7 +27,7 @@ for (const m of modules) for (const [name, v] of Object.entries(m)) if (/_DESCRI
 /** What each setting is, where no `PARAM_DESCRIPTIONS` export says. */
 const CUES = {
   preset: 'a whole classic look; keep none and set the parts', frame: 'body frame: masc is broader at the shoulders, fem narrower with curvier hips',
-  height: 'standing height, metres', weight: 'below 1 slimmer, above 1 heavier (belly, chest, hips, thighs, upper arms)', build: 'overall girth, thin to broad',
+  height: 'standing height, metres', weight: '1 an average adult, 1.15 a little heavy, 1.3 overweight, 1.5 very heavy; below 1 slim (0.85 thin)', build: 'overall girth, thin to broad',
   shoulders: 'shoulder width', chest: 'chest girth', hips: 'hip girth', headSize: 'head size against the body (drawn only)',
   face: 'head model; open, pierced and soft are plain faces, the others are costume heads', faceWidth: 'width of the whole head', faceLength: 'length of the whole head',
   jaw: 'narrow and pointed (low) to broad and square (high)', skin: 'skin colour', eyes: 'iris colour', brows: 'eyebrow colour',

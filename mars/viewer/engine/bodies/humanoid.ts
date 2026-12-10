@@ -27,7 +27,7 @@ export const HUMANOID_DIM_RANGES = Object.freeze({
   shoulders: [0.88, 1.15] as const,
   chest: [0.88, 1.2] as const,
   hips: [0.88, 1.2] as const,
-  weight: [0.8, 1.3] as const,
+  weight: [0.8, 1.6] as const,
 });
 export type HumanoidDimKey = keyof typeof HUMANOID_DIM_RANGES;
 /** Today's body: the 1.75 m model, girth 1, HUMAN_PROFILE's 1.35 m/s, head 1. */

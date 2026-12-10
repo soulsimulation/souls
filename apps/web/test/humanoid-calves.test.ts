@@ -33,9 +33,10 @@ test('all 882 catalogue pairs: sampled lower-leg sections, original buffers and 
   for(const bottom of Object.keys(manifest.parts.bottom))for(const shoes of Object.keys(manifest.parts.shoes)){
    const b=await kit.part('bottom',bottom,frame),s=await kit.part('shoes',shoes,frame);for(const g of [b,s])if(!raw.has(g))raw.set(g,hash(g));
    const geos=await(kit as unknown as Assembly).geometries(resolveLook({frame,preset:'none',bottom,shoes})),added=geos[2].attributes.position.count-b.attributes.position.count,tris=(geos[2].index!.count-b.index!.count)/3;
-   assert.equal(geos[3],s,'the exact original shoe geometry stays in its semantic slot');assert.ok(added===0||added===224);assert.ok(tris===0||tris===384);if(added)repaired++;maxVertices=Math.max(maxVertices,added);maxTriangles=Math.max(maxTriangles,tris);
+   // every look is shaped since the looks fix round (weight 1 fills the limbs): a shoe reaching the shin is a shaped copy, same buffers' layout
+   assert.ok(geos[3]===s||(geos[3].index!.count===s.index!.count&&geos[3].attributes.position.count===s.attributes.position.count),'the original shoe geometry (or its shaped copy) stays in its semantic slot');assert.ok(added===0||added===224);assert.ok(tris===0||tris===384);if(added)repaired++;maxVertices=Math.max(maxVertices,added);maxTriangles=Math.max(maxTriangles,tris);
    let missed=0;for(const [side,sign] of [['L',1],['R',-1]] as const){const ankle=rig.joints[rig.names.indexOf('Foot'+side)],knee=rig.joints[rig.names.indexOf('LowerLeg'+side)];
-    for(const u of [.15,.25,.35,.45,.55,.65,.75,.85,.95,1.02]){const c=ankle.clone().lerp(knee,u);if(!covered([geos[2],s],c,sign))missed++;}
+    for(const u of [.15,.25,.35,.45,.55,.65,.75,.85,.95,1.02]){const c=ankle.clone().lerp(knee,u);if(!covered([geos[2],geos[3]],c,sign))missed++;}
    }if(missed)failures.push({frame,bottom,shoes,missed});pairs++;
   }
  }
