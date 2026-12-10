@@ -15,10 +15,11 @@
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
 //!   reaches clear of every body. Boxed in between rows (#7456), it goes in two legs through an opening in the row
-//!   ahead (two bodies at least two spaces apart) or past its end: sideways to before it, then through. Hemmed in, it
-//!   steps back (half as far when a whole step would end too near a body) and looks again from there. A standing body never pushes it
-//!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
-//!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
+//!   ahead (two bodies at least two spaces apart) or past its end: sideways to before it, then through, each leg
+//!   straight and clear. Hemmed in, it steps back (half as far when a whole step would end too near a body) and looks
+//!   again from there. A standing body never pushes it and never makes it yield. Held a step short of a link's near
+//!   end (within [`NEAR_LINK`]), it asks to cross from there; it never stops as near as a crowd allows within
+//!   [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
 //!   the world. While carried its body shows [`F_CROSSING`]; once that is gone, the next leg starts.
 //! - **Turns at a narrow place** (N8, T9b A3). The link reads [`F_TURNS`] when it is taken in turns, and
@@ -481,6 +482,12 @@ fn guard_by(
     [fit(v[0]), fit(v[1])]
 }
 
+/// Whether a straight walk from where the body stands reaches `s`: the world's `Ask::Toward` answers `s` itself.
+fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
+    let body = host.body();
+    matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
+}
+
 fn walk(host: &mut dyn Host, v: [i64; 2]) {
     host.control(ControllerInput {
         velocity: Vec3::new(v[0], 0, v[1]),
@@ -767,7 +774,9 @@ impl Skill for Route {
                     && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
                     && self.exit.is_some() =>
             {
-                let e = self.exit.take();
+                // The second leg is asked of the world from here, as the first was: it is kept only if a straight
+                // walk reaches it.
+                let e = self.exit.take().filter(|e| reaches(host, *e));
                 self.detour = e.map(|e| (e, l, DETOUR_TICKS));
                 e
             }
@@ -1140,7 +1149,9 @@ impl Route {
                     continue;
                 }
                 match host.ask(&Ask::Toward { from: body, to: s }) {
-                    Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => return Some((s, false, None)),
+                    Some(Answer::Point(q)) if q.x == s.x && q.z == s.z => {
+                        return Some((s, false, None));
+                    }
                     _ => break,
                 }
             }
@@ -1181,8 +1192,6 @@ impl Route {
         // apart, centre to centre), or past the row's end, on the side away from `b` first; reached in two legs, each
         // straight and clear of every body: sideways to a space before the opening, then through it.
         let space = 2 * self.room + SLACK;
-        let toward =
-            |host: &mut dyn Host, s: Vec3| matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z);
         for side in [first, -first] {
             let mut ahead: Vec<(i64, Vec3)> = near
                 .iter()
@@ -1205,13 +1214,7 @@ impl Route {
                     w[0].0 + w[1].0 >= 0
                         && len([w[1].1.x - w[0].1.x, w[1].1.z - w[0].1.z]) >= 2 * space
                 })
-                .map(|w| {
-                    Vec3::new(
-                        (w[0].1.x + w[1].1.x) / 2,
-                        p.y,
-                        (w[0].1.z + w[1].1.z) / 2,
-                    )
-                })
+                .map(|w| Vec3::new((w[0].1.x + w[1].1.x) / 2, p.y, (w[0].1.z + w[1].1.z) / 2))
                 .collect();
             if let Some((_, q)) = ahead.last() {
                 through.push(Vec3::new(
@@ -1225,7 +1228,7 @@ impl Route {
                 let past = Vec3::new(g.x + d[0] * space / l, p.y, g.z + d[1] * space / l);
                 if self.clear_to(p, before, near)
                     && self.clear_to(before, past, near)
-                    && toward(host, before)
+                    && reaches(host, before)
                 {
                     return Some((before, false, Some(past)));
                 }
@@ -1235,7 +1238,7 @@ impl Route {
         // a whole step back would end too near a body (#7456).
         for k in [1, 2] {
             let back = Vec3::new(p.x - d[0] * pass / k / l, p.y, p.z - d[1] * pass / k / l);
-            if self.clear_to(p, back, near) && toward(host, back) {
+            if self.clear_to(p, back, near) && reaches(host, back) {
                 return Some((back, true, None));
             }
         }
