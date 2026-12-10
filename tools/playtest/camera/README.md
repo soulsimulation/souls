@@ -32,7 +32,7 @@ PR evidence; do not put transient availability or run reports in these definitio
 | Observer/video | `tools/playtest/observer/browser.mjs`, `tools/playtest/lib/{platform,arrival}.mjs` | Real Follow button, readiness/selection facts, recording sidecars, partial/failed takes |
 | Derived review media | `tools/playtest/runs/recording.mjs` | Hash-checked originals, labelled excerpts and contact-sheet indexes |
 | Ordinary PR proof | `.claude/skills/proof/record.mjs`, `tools/proof/{upload,publication}.mjs` | Reuse only where available and compatible; preserve originals and publication privacy |
-| Existing shoot/look | `v2/client/src/shoot/shoot.mjs`, `apps/web/src/v2-engine/capture.ts` | `shot=1`, `v2.capture`, exact requested-eye semantics; not an automatic-camera quality run |
+| Existing shoot/look | soul's `src/shoot/shoot.mjs`, `apps/web/src/v2-engine/capture.ts` | `shot=1`, `v2.capture`, exact requested-eye semantics; not an automatic-camera quality run |
 
 Authored tracks (`WorldShotTrack.ts`) and shot pins can stage a capture and therefore cannot prove automatic
 Follow/Broadcast behavior. Existing observers may be reused after verifying the actually served selectors and

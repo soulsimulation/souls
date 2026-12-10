@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { check, checkProtocol, fetchRelease, PIN, pinTo, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
+import { check, checkProtocol, download, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
 import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
@@ -146,6 +146,15 @@ const answers = ({ releases = ['v0.4.3', 'v0.4.2', 'v0.4.1'], kits = ['refs/tags
 const pinAt = (version, extra = {}) => ({ version, sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: version, supported: [], ...extra });
 const site = (version, status = 200) => async (url) => ({ ok: status === 200, status, json: async () => ({ soulClient: { version }, url }) });
 
+test('the release before the pin is soul\'s newest published one older than it, named by its own hash and length', () => {
+  const pin = { version: '0.6.0' }, h = 'a'.repeat(64);
+  const ask = () => ['v0.6.0', 'v0.10.0', 'v0.4.3', 'v0.5.0', 'not-a-version'];
+  const read = (v) => ({ version: v, sha256: h, bytes: 10, kit: { version: '2.2', protocol: 2 } });
+  assert.deepEqual(previousRelease(pin, { ask, read }), { version: '0.5.0', sha256: h, bytes: 10 });
+  assert.throws(() => previousRelease({ version: '0.4.3' }, { ask, read }), /no release before 0\.4\.3/);
+  assert.throws(() => previousRelease(pin, { ask, read: () => ({ version: '0.5.0' }) }), /needs/);
+});
+
 test('#6559 A1: stale on a pin one release behind answers behind and names both versions; versions compare as numbers', async () => {
   const a = answers({ releases: ['v0.10.0', 'v0.9.0', 'kit-2.2', 'v0.9.1'] });
   const s = await stale({ pin: pinAt('0.9.1'), ask: (path) => a[path] });
@@ -241,4 +250,17 @@ catch (e) { console.log(JSON.stringify({ ok: false, code: e.code, message: e.mes
     assert.equal(sha(readFileSync(x.file)), r.pin.sha256);
   }
   assert.deepEqual(readdirSync(cache), [`soul-client-4.0.0-${r.pin.sha256}.tar`]);
+});
+
+test('a gh download that fails or times out is tried once more, then refused pin.unreachable, never left hanging', () => {
+  const r = { version: '1.2.3' }, calls = [];
+  const timedOut = (cmd, args, opts) => { calls.push(opts); return { error: Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT' }), status: null }; };
+  assert.throws(() => download(r, join(dir, 'never.tar'), { run: timedOut, timeout: 5000 }), (e) => e.code === 'pin.unreachable' && /2 tries/.test(e.message) && /no answer in 5 s/.test(e.message));
+  assert.equal(calls.length, 2);
+  assert(calls.every((o) => o.timeout === 5000 && o.killSignal === 'SIGKILL'), 'each try is bounded');
+  let n = 0;
+  const secondWorks = () => (++n === 1 ? { status: 1, stderr: 'HTTP 403: API rate limit exceeded' } : { status: 0, stderr: '' });
+  download(r, join(dir, 'second.tar'), { run: secondWorks });
+  assert.equal(n, 2);
+  assert.throws(() => download(r, join(dir, 'limited.tar'), { run: () => ({ status: 1, stderr: 'HTTP 403: API rate limit exceeded\n' }) }), /rate limit exceeded$/);
 });

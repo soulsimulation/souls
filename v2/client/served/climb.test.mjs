@@ -14,8 +14,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeF
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { request } from '../src/daemon/client.mjs';
-import { runtimeOf } from '../src/home/home.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+// #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
+const client = await pinnedClient();
+const { request } = await client.module('daemon/client.mjs');
+const { runtimeOf } = await client.module('home/home.mjs');
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const content = resolve(v2, '../content/kinds'), fixtures = join(v2, 'crates/sim/src/structure/fixtures');
@@ -25,7 +28,7 @@ const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const hash = (b) => createHash('sha256').update(b).digest('hex');
 const bin = (name) => process.env[name.toUpperCase()] ?? join(v2, 'target/debug', name);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
-const CLI = join(v2, 'client/src/cli/souls.mjs'), DAEMON = join(v2, 'client/src/daemon/daemon.mjs');
+const CLI = client.cli, DAEMON = client.daemon;
 // testworld's site (`testworld::SITE_X`, `YARD_Z`), mm.
 const SITE_X = 65_000, YARD_Z = -24_000;
 

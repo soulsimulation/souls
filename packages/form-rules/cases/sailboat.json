@@ -1,410 +1,631 @@
 {
- "format": "souls-form-cases/1",
- "about": "eden:sailboat (core/sailboat@1, 21 placed): a ride with a set trip across the water and back. A seat is taken only while it is moored; whoever sails sets off; the trip's end is its track's (Engine v2 N12), which sets under_way back at its last stop, so no form of the kind ends it.",
- "cases": [
-  {
-   "name": "sailboat_sail_standing_still_free_seat",
-   "act": {
-    "this": "t1",
-    "form": "sail",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": false
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+  "format": "souls-form-cases/1",
+  "about": "eden:sailboat (core/sailboat@1, 21 placed): a vehicle on deep water (#7376). Whoever sails takes a seat, the helm at the stern unless another is named, and raises the sail; the holder of the helm, its drive seat, steers it at the tiller by the engine's carrier steering; anyone within reach of the sheet lowers the sail. Others board any free seat.",
+  "cases": [
+    {
+      "name": "sailboat_sail_takes_the_free_helm",
+      "act": {
+        "this": "t1",
+        "form": "sail",
+        "args": {
+          "seat": "helm"
+        }
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "yes"
-   }
-  },
-  {
-   "name": "sailboat_sail_while_under_way_is_refused",
-   "act": {
-    "this": "t1",
-    "form": "sail",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": true
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
-   }
-  },
-  {
-   "name": "sailboat_sail_seat_full_names_the_other",
-   "act": {
-    "this": "t1",
-    "form": "sail",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": false
+      "asker": {
+        "sees": [
+          "public"
+        ]
       },
-      "slots": {
-       "port": [
-        "b2"
-       ]
+      "expect": {
+        "verdict": "yes"
       }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+    },
+    {
+      "name": "sailboat_sail_helm_taken_names_another_seat",
+      "act": {
+        "this": "t1",
+        "form": "sail",
+        "args": {
+          "seat": "helm"
+        }
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     },
-     "b2": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
-      }
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "slot_taken",
-    "need": 1,
-    "detail": {
-     "node": "t1",
-     "slot": "port"
-    },
-    "fix": {
-     "form": "sail",
-     "args": {
-      "seat": "port_aft"
-     }
-    }
-   }
-  },
-  {
-   "name": "sailboat_board_standing_still_free_seat",
-   "act": {
-    "this": "t1",
-    "form": "board",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": false
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            },
+            "slots": {
+              "helm": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "yes"
-   }
-  },
-  {
-   "name": "sailboat_board_while_under_way_is_refused",
-   "act": {
-    "this": "t1",
-    "form": "board",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": true
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+      "asker": {
+        "sees": [
+          "public"
+        ]
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
-   }
-  },
-  {
-   "name": "sailboat_board_seat_full_names_the_other",
-   "act": {
-    "this": "t1",
-    "form": "board",
-    "args": {
-     "seat": "port"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:sailboat",
-      "fields": {
-       "under_way": false
-      },
-      "slots": {
-       "port": [
-        "b2"
-       ]
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "t1",
+          "slot": "helm"
+        },
+        "fix": {
+          "form": "sail",
+          "args": {
+            "seat": "port"
+          }
+        }
       }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+    },
+    {
+      "name": "sailboat_board_free_seat",
+      "act": {
+        "this": "t1",
+        "form": "board",
+        "args": {
+          "seat": "port"
+        }
       },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     },
-     "b2": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
       }
-     }
     },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "slot_taken",
-    "need": 1,
-    "detail": {
-     "node": "t1",
-     "slot": "port"
+    {
+      "name": "sailboat_board_seat_full_names_the_other",
+      "act": {
+        "this": "t1",
+        "form": "board",
+        "args": {
+          "seat": "port"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            },
+            "slots": {
+              "port": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "t1",
+          "slot": "port"
+        },
+        "fix": {
+          "form": "board",
+          "args": {
+            "seat": "helm"
+          }
+        }
+      }
     },
-    "fix": {
-     "form": "board",
-     "args": {
-      "seat": "port_aft"
-     }
+    {
+      "name": "sailboat_steer_toward_a_thing",
+      "act": {
+        "this": "t1",
+        "form": "steer",
+        "args": {
+          "toward": "b2"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "b2"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": true
+            },
+            "slots": {
+              "helm": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "sailboat_steer_with_the_sail_down_is_refused",
+      "act": {
+        "this": "t1",
+        "form": "steer",
+        "args": {
+          "toward": "b2"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "b2"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              0,
+              1000,
+              0
+            ]
+          },
+          "b2": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "detail": {
+          "field": "under_way",
+          "found": false,
+          "wanted": {
+            "is": true
+          }
+        },
+        "fix": {
+          "form": "sail"
+        }
+      }
+    },
+    {
+      "name": "sailboat_lower_sail_at_the_sheet",
+      "act": {
+        "this": "t1",
+        "form": "lower_sail"
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": true
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              250,
+              1000,
+              -1500
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "sailboat_lower_sail_already_down",
+      "act": {
+        "this": "t1",
+        "form": "lower_sail"
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": false
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              250,
+              1000,
+              -1500
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "detail": {
+          "field": "under_way",
+          "found": false,
+          "wanted": {
+            "is": true
+          }
+        },
+        "fix": {
+          "form": "sail"
+        }
+      }
+    },
+    {
+      "name": "sailboat_lower_sail_out_of_reach",
+      "act": {
+        "this": "t1",
+        "form": "lower_sail"
+      },
+      "state": {
+        "actor": "b1",
+        "now_us": 0,
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:sailboat",
+            "fields": {
+              "under_way": true
+            }
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "effector_mm": [
+              250,
+              1000,
+              3000
+            ]
+          }
+        },
+        "moves": {
+          "press": {
+            "reach_mm": 600
+          },
+          "steer": {
+            "reach_mm": 600
+          },
+          "tug": {
+            "reach_mm": 600
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "out_of_reach",
+        "need": 1,
+        "detail": {
+          "point": "sheet",
+          "move": "tug"
+        },
+        "fix": {
+          "step": "walk_to",
+          "point": "sheet"
+        }
+      }
     }
-   }
-  }
- ]
+  ]
 }

@@ -22,9 +22,9 @@ Not in this release: sign-in, which moved separately: soul.game has been the Cle
   into the bucket's CORS policy (`cors --apply` copies the old bucket's rule while that is readable, and it still names
   the old domain). `--points domains` passes for `sim.eden.art` and for `souls.game`
   GET and HEAD (308), but a `POST` to `souls.game` answers 404 from today's launcher: the host reaches the machine,
-  and nothing there redirects other methods. Either install
-  [`souls-game.caddy`](../../v2/tools/ops/proxy/souls-game.caddy) as `/etc/caddy/sites/souls-game.caddy`, or give
-  `souls.game` the same two CDN redirect rules as `sim.eden.art`.
+  and nothing there redirects other methods. A release with `front_door=install` installs
+  [`souls-game.caddy`](../../v2/tools/ops/proxy/souls-game.caddy) as `/etc/caddy/sites/souls-game.caddy` (#4972);
+  its install refuses, naming the file, while another Caddy file already has a site for `souls.game`.
 
 ## State on 25 Nov 2026
 

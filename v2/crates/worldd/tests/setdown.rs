@@ -316,6 +316,13 @@ fn entries() -> Json {
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
     .unwrap();
+    // #7246: the rack also carries the body family's own `put`, a put that names a place, not a slot.
+    let mut rack = rack;
+    if let Json::Obj(o) = &mut rack
+        && let Some((_, Json::Obj(forms))) = o.iter_mut().find(|(k, _)| k == "forms")
+    {
+        forms.push(("place".into(), family_put()));
+    }
     let crate_ = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:crate", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
@@ -369,6 +376,16 @@ fn entries() -> Json {
             )),
         ),
     ])
+}
+
+/// The body family's own `put` (`content/kinds/body/humanoid.json`): `thing`, a placement `at` and an `anchor`.
+fn family_put() -> Json {
+    parse(include_str!("../../../../content/kinds/body/humanoid.json"))
+        .expect("the family entry")
+        .get("forms")
+        .and_then(|f| f.get("put"))
+        .cloned()
+        .expect("the family's put")
 }
 
 /// The bench's entry (#4120): its one slot 2.5 m west of its origin, 900 mm up; its `make` makes a vessel there.
@@ -955,6 +972,51 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     run.stop();
 }
 
+/// `[[name, value], ...]`: a form's arguments by name.
+fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
+    let a = pairs
+        .iter()
+        .map(|(k, v)| Value::Array(vec![Value::Bytes(k.as_bytes().to_vec()), v.clone()]))
+        .collect();
+    BTreeMap::from([(1, Value::Array(a))])
+}
+
+/// #7246: a form whose put names a place, not a slot (the body family's `put thing=<id> at=<placement>`), is done as
+/// the set-down it describes, one receipt; it was refused `step-malformed`. A word not in the list is refused by
+/// E4's name and the thing stays in the hand.
+#[test]
+fn i7246_a_put_that_names_a_place_is_done_as_a_set_down() {
+    let (run, mut a, _b) = serve("i7246");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let word = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+    let bad = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("under"))]),
+    );
+    println!("#7246 an unknown word: {bad:?}");
+    assert_eq!(bad, Err("setdown.unknown-word".to_owned()));
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    let put = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("here"))]),
+    );
+    println!("#7246 put here: {put:?}");
+    let entries = put.expect("put down: one receipt");
+    assert_eq!(entries.len(), 2, "one transfer: its leave and its arrive");
+    let r = run.replay();
+    assert_eq!(at(&r, vessel()).0, Some(ground()), "on the open ground");
+    assert_eq!(at(&r, vessel()).1, None, "in no slot");
+    assert_eq!(free(&r, body), 2, "the hand is free");
+    run.stop();
+}
+
 /// Each position `body` was logged at, in order (the tick parts' moved bodies, K18), on the open ground, µm.
 fn track(run: &Run, body: Id) -> Vec<Vec3> {
     run.log()
@@ -1454,10 +1516,10 @@ mod makes {
             Judged::Again(moved)
         );
         let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, true, Some(moved), Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("setdown.no-room")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("setdown.no-room") && !w.is_empty()
+        ));
         // Within the walk's tolerance it stands where it was.
         let mut near = asked;
         near.position.z += 100_000;
@@ -1485,10 +1547,10 @@ mod makes {
         ));
         // A body gone is named so.
         let c = h.make(&["loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, false, None, Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("intent.no-body")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("intent.no-body") && !w.is_empty()
+        ));
     }
 
     #[test]
@@ -1897,5 +1959,48 @@ mod served_makes {
             assert!(gap >= 390_000, "clear of the medium body: {gap} um");
         }
         run.stop();
+    }
+}
+
+/// #7136: a test entry for a board two carry, its second grip point `second` as given.
+fn board_entry(second: &str) -> Json {
+    parse(&format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:board", "owner": "thing",
+      "geometry": {{ "bounds_mm": [2000, 40, 600] }},
+      "state": {{ "carry_crew": {{ "n": 29, "type": "int", "unit": "count", "default": 2,
+        "audience": {{ "rule": "everyone" }} }} }},
+      "points": {{ "back": {{ "role": "grip", "at_mm": [-900, 20, 0] }}, "front": {second} }} }}"#
+    ))
+    .expect("a board entry")
+}
+
+/// The world started with `extra` among its entries and the engine on, and stopped: whether it started.
+fn starts_with(extra: Json) -> Result<(), replica::effects::Refusal> {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    let Json::Obj(mut kinds) = entries() else {
+        panic!("the entries are an object")
+    };
+    kinds.push(("board".into(), extra));
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    answers::start(world(), rules, Mem::with(Vec::new()), cfg).map(|world| world.stop())
+}
+
+/// #7136: an entry that states a load whose grips or load do not read never stops a world's start (a world may hold
+/// entries an older release wrote): it starts, says the kind is unread by name, and refuses that kind's carries by
+/// name (`closed_held_admission.rs`). The same entry that reads starts too.
+#[test]
+fn a_load_entry_that_does_not_read_never_stops_the_start() {
+    for second in [
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#,
+        // The load reads; its grip's lying hand offsets are not centered.
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
+        // The load does not read: its two grips are at one place along its length.
+        r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
+    ] {
+        starts_with(board_entry(second)).expect("the world starts");
     }
 }

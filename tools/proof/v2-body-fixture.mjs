@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync, openSync, closeSync, lstatSync 
 import { basename, dirname, isAbsolute, join, relative, resolve, extname } from 'node:path';
 import { createConnection } from 'node:net';
 import { checkPort, portFree } from '../../e2e/local-smoke.mjs';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = name => { throw Error('proof.v2-bodies-' + name); };
 const inside = (root, name) => { const file = resolve(root, name), rel = relative(root, file); if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) fail('path'); return file; };
@@ -19,7 +20,7 @@ export function verifyBodyArtifacts(root, pin) {
   const changed = execFileSync('git', ['-C', root, 'diff', '--name-only', m.sourceHead, 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
   if (changed.some(file => !proofFiles.has(file))) fail('source-difference');
   for (const [file, expected] of Object.entries(m.source)) if (hash(readFileSync(inside(root, file))) !== expected) fail('source');
-  for (const required of ['v2/crates/worldd/src/serve.rs', 'v2/crates/gatewayd/src/main.rs', 'v2/web/src/crowd/bodies.ts', 'v2/client/src/daemon/daemon.mjs', 'v2/tools/testworld/src/lib.rs']) if (!m.source[required]) fail('source-missing');
+  for (const required of ['v2/crates/worldd/src/serve.rs', 'v2/crates/gatewayd/src/main.rs', 'v2/web/src/crowd/bodies.ts', 'v2/client/release.json', 'v2/tools/testworld/src/lib.rs']) if (!m.source[required]) fail('source-missing');
   for (const name of ['worldd', 'gatewayd', 'testworld']) {
     if (basename(m.bins?.[name]?.path ?? '') !== name) fail('binary');
     const file = inside(root, m.bins[name].path), info = lstatSync(file);
@@ -36,6 +37,8 @@ export function verifyBodyArtifacts(root, pin) {
 export async function startV2BodyFixture({ checkout, data, log, port, artifacts, signal, onSpawn, timeoutMs = 30_000 }) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 30_000) fail('timeout');
   const until = Date.now() + timeoutMs, root = resolve(checkout), target = resolve(data), m = verifyBodyArtifacts(root, artifacts);
+  // the agent's daemon is the client the worlds serve, the release the manifest's v2/client/release.json pins (#7364)
+  const client = await pinnedClient();
   const remaining = () => { signal?.throwIfAborted(); const n = until - Date.now(); if (n <= 0) fail('boot-timeout'); return n; };
   for (const p of [port, port + 1]) { checkPort(p); if (!await portFree(p)) fail('port'); remaining(); }
   mkdirSync(join(target, 'tmp'), { mode: 0o700 });
@@ -80,7 +83,7 @@ export async function startV2BodyFixture({ checkout, data, log, port, artifacts,
   writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { proof: { url: base, gateway: `ws://127.0.0.1:${port + 1}/v2/ws` } } }), { mode: 0o600 });
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [soul]: { proof: { token } } } }), { mode: 0o600 });
   const recipe = { kind: 'v2-bodies', checkout: root, home, soul, world: meta.name, lineage: pointer.stream.split('/')[1], pkg: inside(root, m.pkg.path), catalogue: inside(root, m.prepared.path + '/bodies.json'),
-    startAgent() { const fd = openSync(log, 'a', 0o600); try { const c = spawn(process.execPath, [join(root, 'v2/client/src/daemon/daemon.mjs'), '--home', home, '--soul', soul, '--pkg', inside(root, m.pkg.path)], { cwd: target, env, stdio: ['ignore', fd, fd] }); onSpawn(c); return c; } finally { closeSync(fd); } },
+    startAgent() { const fd = openSync(log, 'a', 0o600); try { const c = spawn(process.execPath, [client.daemon, '--home', home, '--soul', soul, '--pkg', inside(root, m.pkg.path)], { cwd: target, env, stdio: ['ignore', fd, fd] }); onSpawn(c); return c; } finally { closeSync(fd); } },
     registerCommand(c) { onSpawn(c, { transient: true }); } };
   return { child: children[0], children, base, viewer: base + '/?stream=' + encodeURIComponent('/s/' + pointer.stream.replace(/^views\//, '')), dataDir: target, recipe };
 }

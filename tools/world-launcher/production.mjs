@@ -6,7 +6,7 @@
 //   - a world cap (registered) and a running cap, plus a free-memory floor, so eden2 stays healthy;
 //   - children get edge minds, fake brain, no model keys, and either dev auth (staging on
 //     localhost only) or Clerk from the --auth-env file, which children load by path
-//     (`node --env-file=<path>`, added by children.mjs defaultCommand; P1).
+//     (`node --env-file=<path>`, added by the world program's command; P1).
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { isAbsolute } from 'node:path';
@@ -123,7 +123,7 @@ export const WORLD_MALLOC_ENV = Object.freeze({ MALLOC_ARENA_MAX: '2', MALLOC_MM
 /**
  * Wrap a child command with the production settings. The env is the child's whole environment
  * (children never inherit the launcher's), so what is set here is final; the --auth-env file
- * (passed by defaultCommand as `node --env-file`) only fills names this env leaves unset.
+ * (passed to the world program as `node --env-file`) only fills names this env leaves unset.
  */
 export function decorateCommand({ cmd, args, env }, s) {
   const out = { ...env };

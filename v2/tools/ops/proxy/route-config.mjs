@@ -5,8 +5,8 @@ import { dirname } from 'node:path';
 import { readWorldRoutes } from '../../origin/world-routes.mjs';
 
 /** Patch one world without losing other worlds or a concurrent writer's fields. A stale lock refuses, never steals. */
-export async function updateWorldRoute(file, world, patch, { expected } = {}) {
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(world) || !patch || Object.keys(patch).some(k => !['gateway', 'stream', 'history', 'canonical', 'archived'].includes(k))) throw Error('world-route-update-invalid');
+export async function updateWorldRoute(file, world, patch, { expected, machines } = {}) {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(world) || !patch || Object.keys(patch).some(k => !['gateway', 'stream', 'history', 'canonical', 'archived', 'machine'].includes(k))) throw Error('world-route-update-invalid');
   await mkdir(dirname(file), { recursive: true });
   const lock = `${file}.lock`, until = Date.now() + 5000;
   for (;;) {
@@ -31,7 +31,7 @@ export async function updateWorldRoute(file, world, patch, { expected } = {}) {
     value.worlds[world] = { ...value.worlds[world], ...patch };
     const handle = await open(temporary, 'wx', 0o644);
     try { await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
-    readWorldRoutes(temporary);
+    readWorldRoutes(temporary, machines);
     await rename(temporary, file);
     const parent = await open(dirname(file), 'r');
     try { await parent.sync(); } finally { await parent.close(); }

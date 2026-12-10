@@ -1,0 +1,97 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:projector_screen (#6631): words shown, then cleared.",
+  "cases": [
+    {
+      "name": "projector_screen_show_then_clear",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:projector_screen"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "show",
+            "args": {
+              "words": "w_soup"
+            }
+          },
+          "receipt": "rprojector_screens",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "slide",
+                "n": 28,
+                "to": {
+                  "text": "w_soup"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:shown",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "clear"
+          },
+          "receipt": "rprojector_screenc",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "slide",
+                "n": 28
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:cleared",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:projector_screen",
+          "fields": {}
+        }
+      }
+    }
+  ]
+}

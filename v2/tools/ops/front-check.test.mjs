@@ -2,18 +2,20 @@
 // older domain redirects with the path and query kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { frontCheck } from './front-check.mjs';
 
 const PUB = 'https://soul.game', ISSUER = 'https://clerk.soul.game';
 const answer = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-function site({ origin = PUB, issuer = ISSUER, configIssuer = issuer, redirect = {} } = {}) {
+function site({ origin = PUB, issuer = ISSUER, configIssuer = issuer, redirect = {}, ours = [] } = {}) {
   return async (url, init = {}) => {
     const u = new URL(url), method = init.method ?? 'GET';
     if (u.origin === PUB && u.pathname === '/__sim/worlds.json') return answer(200, { worlds: [], auth: { provider: 'clerk', clerkIssuer: issuer, authenticationOrigin: origin } });
     if (u.origin === PUB && u.pathname === '/v1/auth/config') return answer(200, { authProvider: 'clerk', clerkIssuer: configIssuer });
     const status = redirect[`${method} ${u.origin}`] ?? (method === 'POST' ? 308 : 301);
-    return status ? new Response(null, { status, headers: { location: PUB + u.pathname + u.search } }) : answer(404, null);
+    const mark = ours.includes(u.origin) ? { 'x-souls-redirect': 'old-domain' } : {};
+    return status ? new Response(null, { status, headers: { location: PUB + u.pathname + u.search, ...mark } }) : answer(404, null, mark);
   };
 }
 const check = (fetchImpl, points) => frontCheck({ v2: 'eden', points, fetchImpl });
@@ -38,11 +40,33 @@ test('domains: sim.eden.art and souls.game are the old domains; GET and HEAD may
   assert.deepEqual(r.seen.map((s) => s.split(' ')[2].replace(/^(https:\/\/[^/]+).*/, '$1')).filter((v, i, a) => a.indexOf(v) === i), ['https://sim.eden.art', 'https://souls.game']);
 });
 
-test('domains: a POST that is not redirected, or a 302, is a problem', async () => {
-  const r = await check(site({ redirect: { 'POST https://souls.game': 0, 'GET https://sim.eden.art': 302 } }), ['domains']);
+test('domains: a POST that is not redirected, or a 302, is a problem when the answers are our front door\'s', async () => {
+  const r = await check(site({ redirect: { 'POST https://souls.game': 0, 'GET https://sim.eden.art': 302 }, ours: ['https://souls.game', 'https://sim.eden.art'] }), ['domains']);
   assert.equal(r.problems.length, 2);
   assert.match(r.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
   assert.match(r.problems.join('\n'), /GET https:\/\/sim\.eden\.art\/w\/eden\/\?view=map&x=1: 302 .*, want 301 or 308/);
+});
+
+test('domains: a domain whose answers are not our front door\'s (0.162: souls.game GET 308, POST 404) is the warning domains.not-ours, not a problem', async () => {
+  const r = await check(site({ redirect: { 'GET https://souls.game': 308, 'HEAD https://souls.game': 308, 'POST https://souls.game': 0 } }), ['domains']);
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^domains: domains\.not-ours: https:\/\/souls\.game does not reach this host's front door yet .*#4972\): POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
+  // the same answers from our front door (souls-game.caddy marks them) are a problem
+  const ours = await check(site({ redirect: { 'POST https://souls.game': 0 }, ours: ['https://souls.game'] }), ['domains']);
+  assert.deepEqual(ours.warnings, []);
+  assert.match(ours.problems.join('\n'), /POST https:\/\/souls\.game\/w\/x\/v1\/front-check: 404 no location, want 308/);
+});
+
+test('domains: our front door\'s answers (souls-game.caddy marks them) are named so in what was seen', async () => {
+  const r = await check(site({ ours: ['https://souls.game'] }), ['domains']);
+  assert.deepEqual(r.problems, []);
+  assert.ok(r.seen.filter((l) => l.includes('https://souls.game')).every((l) => l.endsWith('(our front door)')), r.seen.join('\n'));
+});
+
+test('domains: souls-game.caddy marks every answer as our front door\'s', () => {
+  const file = readFileSync(new URL('./proxy/souls-game.caddy', import.meta.url), 'utf8');
+  assert.match(/^https:\/\/souls\.game \{\n(\t[^\n]*\n)*?\theader X-Souls-Redirect /m.exec(file)?.[0] ?? '', /X-Souls-Redirect/);
 });
 
 test('poster: a page gets back in a moment (503, Retry-After, no-store) and an API path JSON naming retry; a bare 502 is a problem', async () => {
@@ -165,4 +189,26 @@ test("stream: read from the v2 world's bootstrap when --stream is not given; lis
   assert.ok(site.asked.includes('GET /s/w/abc/everyone/pointer'), site.asked.join('\n'));
   const l = await frontCheck({ points: ['list'], fetchImpl: site.fetchImpl });
   assert.match(l.problems.join('\n'), /\/v1\/account\/session answered 404 from today, want the directory's \(v2\)/);
+});
+
+// #7033: the site has no public /v1/worlds (the launcher asks the directory's list on loopback); `list` and `headers`
+// read the page's own list, /__sim/worlds.json, and a 404 there is a problem.
+test('list and headers: the world list is /__sim/worlds.json, never /v1/worlds', async () => {
+  const run = (listStatus) => {
+    const asked = [];
+    const fetchImpl = async (url, init = {}) => {
+      const p = new URL(url).pathname;
+      asked.push(p);
+      const today = { 'x-souls-system': 'today', 'x-robots-tag': 'noindex, nofollow', 'x-frame-options': 'DENY' };
+      if (p === '/__sim/worlds.json') return answer(listStatus, listStatus === 200 ? { worlds: [] } : { ok: false, code: 'not-found' }, today);
+      if (p.startsWith('/v1/account/')) return answer(401, { refused: 'session' }, { 'x-souls-system': 'v2' });
+      return answer(200, {}, today);
+    };
+    return frontCheck({ v2: 'eden', points: ['list', 'headers'], fetchImpl }).then((r) => ({ ...r, asked }));
+  };
+  const good = await run(200);
+  assert.deepEqual(good.problems, []);
+  assert.ok(!good.asked.includes('/v1/worlds'), good.asked.join('\n'));
+  const gone = await run(404);
+  assert.match(gone.problems.join('\n'), /list: \/__sim\/worlds\.json answered 404 from today/);
 });

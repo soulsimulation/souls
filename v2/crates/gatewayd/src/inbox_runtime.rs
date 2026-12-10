@@ -12,8 +12,10 @@ use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::PathBuf;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,6 +41,42 @@ enum Owner {
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
 const WAITING: usize = 64;
+
+/// #7147: the name a second opener of a kept-inbox folder is refused with while another runtime holds it. Two
+/// runtimes on one folder each had a writer of their own and shared one `.pending` copy, and corrupted each other's
+/// files; a runtime holds the folder for its whole life and never shares it.
+pub const HELD: &str = "inbox-folder-held";
+
+/// #7147: how often an opener refused with [`HELD`] tries again, and after how many tries (30 s) it says again that
+/// it still waits.
+const RETRY: Duration = Duration::from_millis(100);
+const SAY_AGAIN: u64 = 300;
+
+/// #7147: takes the folder's lock, an OS file lock on its `held` file (`flock`, let go by the kernel when the file is
+/// closed or its process ends however it ends, and not handed to a child process: std opens files close-on-exec).
+/// Refused with [`HELD`] while another runtime holds it.
+fn hold(path: &Path) -> io::Result<File> {
+    std::fs::create_dir_all(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.join("held"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(io::Error::new(io::ErrorKind::WouldBlock, HELD))
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// #7147: whether an open was refused because another runtime holds the folder.
+pub fn held(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::WouldBlock && e.to_string() == HELD
+}
 
 /// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
 /// reminder that an entry changed in memory waits to be written.
@@ -75,9 +113,14 @@ pub struct Runtime {
     ringing: Mutex<BTreeSet<String>>,
     loopback: AtomicBool,
     grace_ms: AtomicU64,
+    /// #7147: the folder's lock, held for this runtime's life. The writer holds the runtime through each burst it
+    /// writes, so the lock is let go only after the last file this runtime writes is on disk.
+    _held: File,
 }
 impl Runtime {
+    /// Opens the kept-inbox folder, or is refused with [`HELD`] while another runtime holds it: never shared.
     pub fn open(path: PathBuf, profiles: PathBuf) -> io::Result<Arc<Self>> {
+        let held = hold(&path)?;
         let bells = Mutex::new(Bells::open(path.join("bells"))?);
         let store = Mutex::new(Store::open(path)?);
         let (writer, jobs) = std::sync::mpsc::channel();
@@ -94,6 +137,7 @@ impl Runtime {
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
+            _held: held,
         });
         let weak = Arc::downgrade(&runtime);
         std::thread::Builder::new()
@@ -111,6 +155,36 @@ impl Runtime {
                 write_kept(weak, jobs, &stopped.0);
             })?;
         Ok(runtime)
+    }
+    /// #7147: opens the folder once the runtime that holds it has gone: an overlapping restart's new gateway waits
+    /// for the old one to write its last words and end, and discards none. Each refusal is [`HELD`], said in `log`
+    /// when it starts and every 30 s while it lasts; any other failure ends the wait.
+    pub async fn open_when_free(
+        path: PathBuf,
+        profiles: PathBuf,
+        log: &(dyn Fn(&str) + Send + Sync),
+    ) -> io::Result<Arc<Self>> {
+        let mut refused: u64 = 0;
+        loop {
+            match Self::open(path.clone(), profiles.clone()) {
+                Err(e) if held(&e) => {
+                    if refused.is_multiple_of(SAY_AGAIN) {
+                        log(&format!(
+                            "{HELD}: another gateway holds the kept inbox; waiting for it to end"
+                        ));
+                    }
+                    refused += 1;
+                    tokio::time::sleep(RETRY).await;
+                }
+                Err(e) => return Err(e),
+                Ok(runtime) => {
+                    if refused > 0 {
+                        log("kept inbox: the other gateway has ended; taken");
+                    }
+                    return Ok(runtime);
+                }
+            }
+        }
     }
     /// #7045: the kept-words writer's gauge, for the hub's line.
     pub fn gauge(&self) -> String {
@@ -146,6 +220,26 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("the kept-words writer did not finish within ten seconds");
+    }
+    /// Tests: once the writer has done every write handed to it, a copy of this runtime's folder `from` at `to`, for
+    /// a second runtime to open as the next gateway would. A folder is never opened by two runtimes at once (#7147).
+    #[cfg(test)]
+    pub(crate) fn settled_copy(&self, from: &Path, to: &Path) -> PathBuf {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for f in std::fs::read_dir(from).unwrap() {
+                let f = f.unwrap();
+                if f.file_type().unwrap().is_dir() {
+                    copy(&f.path(), &to.join(f.file_name()));
+                } else {
+                    std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+                }
+            }
+        }
+        self.settled();
+        let _ = std::fs::remove_dir_all(to);
+        copy(from, to);
+        to.to_path_buf()
     }
     /// Hands a job to the writer. A writer that has stopped is an error, logged each time: its words are gaps.
     fn hand(&self, gw: &Gateway, job: Job) -> bool {
@@ -944,6 +1038,93 @@ mod retention_tests {
         }
         (path, runtime, gw, grant, token)
     }
+    /// #7147: one folder, two runtimes. The second is refused by name while the first holds it and waits; the first
+    /// keeps writing words through its writer meanwhile; once it has gone, the second opens the folder and every word
+    /// is kept.
+    #[tokio::test]
+    async fn a_second_runtime_is_refused_a_held_folder_then_opens_it_with_every_word_kept() {
+        let (path, runtime, gw, grant, _token) = fixture("held-7147");
+        let (inbox, profiles) = (path.join("inbox"), path.join("profiles"));
+        let refused = Runtime::open(inbox.clone(), profiles.clone())
+            .err()
+            .expect("a second runtime is refused a held folder");
+        assert!(held(&refused));
+        assert_eq!(refused.to_string(), HELD);
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = {
+            let said = said.clone();
+            move |line: &str| said.lock().unwrap().push(line.to_owned())
+        };
+        let second =
+            tokio::spawn(async move { Runtime::open_when_free(inbox, profiles, &log).await });
+        let word = |n: u64| Item {
+            id: format!("w{n}"),
+            kind: Kind::Whisper,
+            speaker: Id::new(Scope([6; 16]), 1).unwrap(),
+            words: Some(format!("word {n}")),
+            said_at: now(),
+            invitation: None,
+        };
+        for n in 0..40 {
+            let job = Job::Word(
+                gw.clone(),
+                grant,
+                word(n),
+                tokio::runtime::Handle::current(),
+            );
+            assert!(runtime.hand(&gw, job));
+            if n % 8 == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !second.is_finished(),
+            "the second waits while the first holds the folder"
+        );
+        assert_eq!(
+            said.lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.starts_with(HELD))
+                .count(),
+            1,
+            "the refusal is said by name, once: {:?}",
+            said.lock().unwrap()
+        );
+        // The first ends as a stopping gateway does: its writer finishes, then it is let go.
+        runtime.settled();
+        drop(runtime);
+        let second = tokio::time::timeout(Duration::from_secs(5), second)
+            .await
+            .expect("the second opens once the first has gone")
+            .unwrap()
+            .unwrap();
+        let (items, ..) = contents(&second.frame(&gw, grant).unwrap());
+        let ids: BTreeSet<&str> = items
+            .arr()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.get("id").and_then(Json::str))
+            .collect();
+        for n in 0..40 {
+            assert!(
+                ids.contains(format!("w{n}").as_str()),
+                "word w{n} is kept: {ids:?}"
+            );
+        }
+        assert!(
+            ids.contains("retained"),
+            "the words kept before are kept: {ids:?}"
+        );
+        assert!(
+            Runtime::open(path.join("inbox"), path.join("profiles")).is_err_and(|e| held(&e)),
+            "the second now holds the folder"
+        );
+        second.settled();
+        drop(second);
+        std::fs::remove_dir_all(path).unwrap();
+    }
     /// #7104: 70 words wait while their proofs go unanswered; the 6 past the bound are let go and recorded: as
     /// overflow in the Soul's kept inbox, on disk, and in the gauge.
     #[tokio::test]
@@ -968,8 +1149,8 @@ mod retention_tests {
             "{}",
             runtime.gauge()
         );
-        runtime.settled();
-        let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+        let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted"));
+        let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
         assert_eq!(
             overflow(&reopened.frame(&gw, grant).unwrap()),
             Some(before + 6),
@@ -1015,7 +1196,8 @@ mod retention_tests {
             runtime.frame(&gw, grant).is_some(),
             "another valid token still authorizes the recipient"
         );
-        let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+        let copy = runtime.settled_copy(&path.join("inbox"), &path.join("restarted"));
+        let reopened = Runtime::open(copy, path.join("profiles")).unwrap();
         assert_eq!(
             contents(&reopened.frame(&gw, grant).unwrap())
                 .0

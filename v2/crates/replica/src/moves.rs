@@ -19,6 +19,12 @@
 //! 2: class number or resource name}`, an effector `{1: 1}` the body, `{1: 2}` the resource the move holds, or
 //! `{1: 3, 2: point}` a named point of the thing held in it, or `{1: 4}` none: the move aims. Fixtures: `v2/crates/replica/fixtures/moves/`.
 //!
+//! - **Going round** (#7374). A move may go once round its contact ([`Round`]): from contact its hand keeps hold of
+//!   the point while its legs take the body round it, on the side the round names, at the distance it stood, in the
+//!   time the round states. Its last phase holds (the round ends it), and it claims the legs. `{13: {1: 1 left | 2
+//!   right, 2: µs}}`, written only when set, so a move without it keeps its hash. Who takes the steps is the world's
+//!   (`sim::forms`, `skills::round`); the move only says so.
+//!
 //! - **Moves come from content** (F13, #3383). A `souls-move/1` entry (`content/moves/<name>.json`, SA-D4) is read by
 //!   [`Move::from_entry`], and a world's moves are a [`Library`]: each move by its hash (`souls/move/1` over its
 //!   encoded value, `v2/docs/ids.md` rule 16), which is its revision, and each name's current revision.
@@ -70,6 +76,27 @@ impl Effector {
     }
 }
 
+/// The shortest a round may take, µs: quicker, its body would run.
+pub const ROUND_LEAST: Micros = 1_000_000;
+/// The longest a round may take with its start-up, µs: within a form step's deadline (10 s), with room for a slow
+/// tick.
+pub const ROUND_MOST: Micros = 8_000_000;
+
+/// The side a round keeps its contact on, as the body goes ([`Round`]): the hand on that side holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundSide {
+    Left,
+    Right,
+}
+
+/// Once round the move's contact (#7374): the body goes round the point its hand holds, keeping it on `side`, in
+/// `length` µs. The move's last phase holds until the round ends, and it claims the legs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    pub side: RoundSide,
+    pub length: Micros,
+}
+
 /// One phase: its name and length, µs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phase {
@@ -97,6 +124,17 @@ pub struct Move {
     /// the slot, which neither its claims nor its blocks take (`sim::forms`): a seated stretch or slump. Written
     /// `{10: 1}`, and only when set, so a move without it keeps its hash.
     pub seated: bool,
+    /// Done on the ground (#5729: push-ups, yoga): a body a slot holds standing is refused it `move-needs-ground`
+    /// (`sim::forms`), since the slot keeps it on its feet. Written `{11: 1}`, and only when set, so a move without it
+    /// keeps its hash.
+    pub ground: bool,
+    /// Made with what the hand holds (#7243: a toast raises what is held): a one-hand move takes a hand that holds a thing
+    /// when one does and its empty hands are known (`sim::moves`), never an empty one in its place. Written `{12: 1}`, and only when set, so a move
+    /// without it keeps its hash.
+    pub uses_held: bool,
+    /// Goes once round its contact ([`Round`], #7374). Written `{13: {..}}`, and only when set, so a move without it
+    /// keeps its hash.
+    pub round: Option<Round>,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -138,12 +176,14 @@ fn int(n: i64) -> Value {
 impl Move {
     /// Reads a move, refusing by name: `not-a-move` (unknown fields included), `class-unknown`,
     /// `move-phases-too-few` (fewer than two), `move-phase-empty` (a length of zero), `move-reach-out-of-range`
-    /// (none, or above [`REACH_MOST`]).
+    /// (none, or above [`REACH_MOST`]), `move-round-not-held` (a round whose last phase does not hold, or that does not
+    /// claim every leg, or a move that aims), `move-round-out-of-range` (a round quicker than [`ROUND_LEAST`], or longer
+    /// with its start-up than [`ROUND_MOST`]).
     pub fn from_value(v: &Value) -> R<Move> {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 10) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 13) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -236,6 +276,62 @@ impl Move {
             Some(Value::Uint(1)) => true,
             Some(_) => return refuse("not-a-move", "a move made in a slot is {10: 1}"),
         };
+        let ground = match m.get(&11) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => return refuse("not-a-move", "a move done on the ground is {11: 1}"),
+        };
+        let uses_held = match m.get(&12) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => {
+                return refuse(
+                    "not-a-move",
+                    "a move made with what the hand holds is {12: 1}",
+                );
+            }
+        };
+        let round = match m.get(&13) {
+            None => None,
+            Some(Value::Map(r)) => {
+                let side = match r.get(&1) {
+                    Some(Value::Uint(1)) => RoundSide::Left,
+                    Some(Value::Uint(2)) => RoundSide::Right,
+                    _ => return refuse("not-a-move", "a round's side is {1: 1|2}"),
+                };
+                let length = uint(r.get(&2), "a round's length")?;
+                if length == 0 || r.keys().any(|k| *k == 0 || *k > 2) {
+                    return refuse("not-a-move", "a round is {1: side, 2: µs above zero}");
+                }
+                let length = i64::try_from(length).unwrap_or(i64::MAX);
+                // The round starts at contact, after every phase but the held last one.
+                let before: Micros = phases.iter().filter(|p| !p.held).map(|p| p.length).sum();
+                if length < ROUND_LEAST || before.saturating_add(length) > ROUND_MOST {
+                    return refuse(
+                        "move-round-out-of-range",
+                        format!(
+                            "{}: {length} µs after {before} µs; at least {ROUND_LEAST}, at most {ROUND_MOST} in all",
+                            name.as_str()
+                        ),
+                    );
+                }
+                Some(Round { side, length })
+            }
+            Some(_) => return refuse("not-a-move", "a round is a map"),
+        };
+        // A round's steps are the body's velocity, which only a driver holding every leg sets.
+        let legs = claims.contains(&Want::All(Class::Locomotion));
+        if round.is_some()
+            && (!phases.last().is_some_and(|p| p.held) || !legs || effector == Effector::Aim)
+        {
+            return refuse(
+                "move-round-not-held",
+                format!(
+                    "{}: a round holds its last phase, claims the legs and reaches with a hand",
+                    name.as_str()
+                ),
+            );
+        }
         Ok(Move {
             name,
             revision,
@@ -247,6 +343,9 @@ impl Move {
             reach,
             contact,
             seated,
+            ground,
+            uses_held,
+            round,
         })
     }
 
@@ -305,6 +404,22 @@ impl Move {
         ]);
         if self.seated {
             m.insert(10, Value::Uint(1));
+        }
+        if self.ground {
+            m.insert(11, Value::Uint(1));
+        }
+        if self.uses_held {
+            m.insert(12, Value::Uint(1));
+        }
+        if let Some(r) = &self.round {
+            let side = match r.side {
+                RoundSide::Left => 1,
+                RoundSide::Right => 2,
+            };
+            m.insert(
+                13,
+                Value::Map(BTreeMap::from([(1, Value::Uint(side)), (2, int(r.length))])),
+            );
         }
         Value::Map(m)
     }
@@ -377,10 +492,19 @@ impl Move {
                 })
             })
             .collect::<R<Vec<Phase>>>()?;
+        // A round's legs are all of them (#7374): its steps are the body's velocity.
+        let round = e.get("round").is_some();
         let mv = Move {
             name: entry_name(&format!("souls:{bare}"))?,
             revision: 1,
-            claims: claimed.iter().cloned().map(Want::One).collect(),
+            claims: claimed
+                .iter()
+                .cloned()
+                .map(|c| match c {
+                    Class::Locomotion if round => Want::All(c),
+                    c => Want::One(c),
+                })
+                .collect(),
             blocks: entry_classes(e, "blocks")?,
             cancelled_by: match cancels.contains(&"claim_taken") {
                 true => claimed,
@@ -391,6 +515,24 @@ impl Move {
             reach: whole(e.get("reach_mm"), "reach_mm")?.saturating_mul(1000),
             contact: entry_name("souls:contact")?,
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
+            ground: matches!(e.get("ground"), Some(J::Bool(true))),
+            uses_held: matches!(e.get("uses_held"), Some(J::Bool(true))),
+            round: match e.get("round") {
+                None => None,
+                Some(r) => Some(Round {
+                    side: match r.get("side").and_then(J::str) {
+                        Some("left") => RoundSide::Left,
+                        Some("right") => RoundSide::Right,
+                        _ => {
+                            return refuse(
+                                "not-a-move",
+                                format!("{bare}: round.side: left or right"),
+                            );
+                        }
+                    },
+                    length: whole(r.get("turn_us"), "round.turn_us")?,
+                }),
+            },
         };
         Move::from_value(&mv.to_value())
     }
@@ -536,9 +678,57 @@ pub struct Landing {
     pub position: crate::pose::Vec3,
 }
 
+/// A line of holds a body climbs (#7373): the points of the holds, foot to top, in one node's frame, and when each of
+/// the body's limbs takes or lets go of one. What the world publishes so a page puts each hand and foot where the world
+/// says it touches. `on` the node whose frame `line` (µm) is in; its last point is the place the line leads to (the
+/// slot's point), or, climbing down, the point it stands on at the foot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoldLine {
+    pub on: Id,
+    pub line: Vec<crate::pose::Vec3>,
+    pub contacts: Vec<Contact>,
+}
+
+/// One limb taking a hold of a [`HoldLine`] at a world time, or letting go (`hold` none: off the line, on the floor or
+/// the place it reached). `limb` is the body's own resource name (a hand or a leg of its family).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contact {
+    pub at: Micros,
+    pub limb: Name,
+    pub hold: Option<u32>,
+}
+
+impl HoldLine {
+    /// `{1: on, 2: [[x, y, z], ...], 3: [[at, limb, hold?], ...]}`: a contact with no hold is `[at, limb]`.
+    pub fn to_value(&self) -> Value {
+        let line = self
+            .line
+            .iter()
+            .map(|p| Value::Array(vec![int(p.x), int(p.y), int(p.z)]))
+            .collect();
+        let contacts = self
+            .contacts
+            .iter()
+            .map(|c| {
+                let mut row = vec![int(c.at), Value::Text(c.limb.clone())];
+                if let Some(h) = c.hold {
+                    row.push(Value::Uint(u64::from(h)));
+                }
+                Value::Array(row)
+            })
+            .collect();
+        Value::Map(BTreeMap::from([
+            (1, self.on.to_value()),
+            (2, Value::Array(line)),
+            (3, Value::Array(contacts)),
+        ]))
+    }
+}
+
 /// What the log carries of one move: which move and revision, the limbs it holds, the thing it acts on and the
 /// contact point, when it started and when each phase ends (the first is contact), once over, how it ended, and, once
-/// its contact began a glide of its body, where and when that glide lands.
+/// its contact began a glide of its body, where and when that glide lands; for a move that climbs a line of holds into
+/// or out of a place, the line and its contacts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveRecord {
     pub body: Id,
@@ -551,6 +741,7 @@ pub struct MoveRecord {
     pub ends: Vec<Micros>,
     pub ended: Option<Ended>,
     pub land: Option<Landing>,
+    pub holds: Option<HoldLine>,
 }
 
 impl MoveRecord {
@@ -577,6 +768,7 @@ impl MoveRecord {
             ends,
             ended: None,
             land: None,
+            holds: None,
         }
     }
 
@@ -586,7 +778,8 @@ impl MoveRecord {
     }
 
     /// `{1: body, 2: move, 3: revision, 4: [limb, ...], 5: target, 6: contact point, 7: start, 8: [phase end, ...],
-    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}}`, 9 only once it has ended, 10 only once it has a landing.
+    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}, 11: line of holds}`, 9 only once it has ended, 10 only once
+    /// it has a landing, 11 only for a climb along a line of holds ([`HoldLine::to_value`]).
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::from([
             (1, self.body.to_value()),
@@ -620,6 +813,9 @@ impl MoveRecord {
                     (3, Value::Array(vec![int(p.x), int(p.y), int(p.z)])),
                 ])),
             );
+        }
+        if let Some(h) = &self.holds {
+            m.insert(11, h.to_value());
         }
         Value::Map(m)
     }
@@ -719,6 +915,60 @@ mod tests {
             });
             let bytes = encode(&r.to_value()).expect("encodes");
             assert_eq!(decode(&bytes).expect("decodes").value, r.to_value());
+        }
+    }
+
+    /// #5729: a move without `ground` keeps its record, so its hash: each fixture's bytes, written before the field,
+    /// read and written again unchanged (a fixture that leaves out an empty `4`, its blocks, is compared without it).
+    /// A ground move writes `{11: 1}` and only that: a new revision, read back the same; any other value there is
+    /// refused `not-a-move`.
+    #[test]
+    fn a_move_without_ground_keeps_its_record_and_a_ground_move_is_a_new_revision() {
+        let mut files: Vec<_> = std::fs::read_dir(DIR)
+            .expect("the fixtures")
+            .map(|e| e.expect("an entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "diag"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty());
+        for f in &files {
+            let before =
+                fixture_bytes(&std::fs::read_to_string(f).expect("a file")).expect("bytes");
+            let Value::Map(was) = decode(&before).expect("decodes").value else {
+                panic!("a map");
+            };
+            let mv = Move::from_value(&Value::Map(was.clone())).expect("a move");
+            assert!(!mv.ground, "{}", f.display());
+            let Value::Map(mut after) = mv.to_value() else {
+                panic!("a map");
+            };
+            if !was.contains_key(&4) && after.get(&4) == Some(&Value::Array(Vec::new())) {
+                after.remove(&4);
+            }
+            assert_eq!(
+                encode(&Value::Map(after)).expect("encodes"),
+                before,
+                "{}",
+                f.display()
+            );
+            let ground = Move {
+                ground: true,
+                ..mv.clone()
+            };
+            let Value::Map(mut m) = ground.to_value() else {
+                panic!("a map");
+            };
+            assert_eq!(m.remove(&11), Some(Value::Uint(1)));
+            assert_eq!(
+                Value::Map(m.clone()),
+                mv.to_value(),
+                "only {{11: 1}} is added"
+            );
+            assert_ne!(ground.hash(), mv.hash());
+            assert_eq!(Move::from_value(&ground.to_value()).as_ref(), Ok(&ground));
+            m.insert(11, Value::Uint(2));
+            let r = Move::from_value(&Value::Map(m)).expect_err("refused");
+            assert_eq!(r.name, "not-a-move");
         }
     }
 
@@ -859,5 +1109,64 @@ mod tests {
             ]
         );
         assert_eq!(lib.revision(&full), Some(new));
+    }
+
+    /// #7374: a round is read from its entry, claims every leg, is covered by the hash, and is refused without a held
+    /// last phase.
+    #[test]
+    fn i7374_a_round_is_read_claims_the_legs_and_moves_the_hash() {
+        let entry = |round: &str, phases: &str| {
+            parse(&format!(
+                r#"{{"format": "souls-move/1", "move": "go_round", "claims": ["locomotion", "manipulator"],
+                "blocks": ["locomotion", "manipulator"], "cancels_on": ["claim_taken"], "effector": "hand",
+                "reach_mm": 650, {round} "phases": {phases}}}"#
+            ))
+            .expect("json")
+        };
+        let held = r#"{"start_up_us": 400000, "hold_us": 4000000}"#;
+        let left = Move::from_entry(&entry(
+            r#""round": {"side": "left", "turn_us": 4000000},"#,
+            held,
+        ))
+        .unwrap();
+        assert_eq!(
+            left.round,
+            Some(Round {
+                side: RoundSide::Left,
+                length: 4_000_000
+            })
+        );
+        assert!(left.claims.contains(&Want::All(Class::Locomotion)));
+        let back = Move::from_value(&left.to_value()).unwrap();
+        assert_eq!(back, left);
+        let right = Move::from_entry(&entry(
+            r#""round": {"side": "right", "turn_us": 4000000},"#,
+            held,
+        ))
+        .unwrap();
+        let none = Move::from_entry(&entry("", held)).unwrap();
+        assert_eq!(none.round, None);
+        let hashes = [
+            left.hash().unwrap(),
+            right.hash().unwrap(),
+            none.hash().unwrap(),
+        ];
+        assert!(hashes[0] != hashes[1] && hashes[0] != hashes[2] && hashes[1] != hashes[2]);
+        let unheld = Move::from_entry(&entry(
+            r#""round": {"side": "left", "turn_us": 4000000},"#,
+            r#"{"start_up_us": 400000, "recovery_us": 400000}"#,
+        ));
+        assert_eq!(unheld.map_err(|r| r.name), Err("move-round-not-held"));
+        for us in ["999999", "7600001"] {
+            let odd = Move::from_entry(&entry(
+                &format!(r#""round": {{"side": "left", "turn_us": {us}}},"#),
+                held,
+            ));
+            assert_eq!(
+                odd.map_err(|r| r.name),
+                Err("move-round-out-of-range"),
+                "{us}"
+            );
+        }
     }
 }

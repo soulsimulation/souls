@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MicroCache } from './flood.mjs';
-import { SnapshotCache } from '../../apps/server/src/god/snapshot-cache.ts';
 import { observeEdit, observeWeather, EDIT_OBSERVATION_BOUND_MS } from '../god-skill/e2e/edit-observation.mjs';
 
+/** A world's snapshot cache, as the old world kept it (#6563: its own module went with the old engine): one entry per
+ *  state key, rebuilt when the key changes or after a minute; the body is the JSON, its age in whole seconds. */
+class SnapshotCache {
+  constructor(o) { this.o = o; this.entry = null; }
+  async respond() {
+    const now = this.o.now(), key = this.o.key();
+    if (!this.entry || this.entry.key !== key || now - this.entry.builtAt >= 60_000) this.entry = { key, builtAt: now, json: Buffer.from(JSON.stringify(this.o.build())) };
+    return { body: this.entry.json, encoding: null, ageSeconds: Math.max(0, Math.floor((now - this.entry.builtAt) / 1000)) };
+  }
+}
 const url = 'http://fixture.test/v1/world/snapshot', entity = { id: 'original-bench', name: 'e2e-bench' };
 function fixture({ ttl = 1000, broken = null } = {}) {
   let clock = 0, seq = 1, exists = true, actionCount = 0;

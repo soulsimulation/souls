@@ -10,6 +10,7 @@ use replica::bodies::{Class, Family};
 use replica::effects::fixture_bytes;
 use replica::encode::{Name, Value, decode};
 use replica::ids::{Id, Minter, Scope};
+use replica::kinds::sizes::Size;
 use replica::moves::{Effector, Move, Place};
 use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
@@ -88,6 +89,8 @@ struct World {
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
     sealed: Vec<[i64; 4]>,
+    /// The floor serves every body class, not the standard one alone (#7469: a large body rising).
+    every_class: bool,
 }
 
 const FLOOR: i64 = 5_000_000;
@@ -164,6 +167,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         served: false,
         water: Vec::new(),
         sealed: Vec::new(),
+        every_class: false,
     }
 }
 
@@ -880,6 +884,16 @@ fn rises_from_clearance_chair(footprint: bool) {
         footprint,
         "steps off along a way out, else stands at once"
     );
+    if !footprint {
+        // #6185: stood at once, it takes no step, and is among the near where it stands, not where #6995 marked it
+        // held: a rise beside it keeps its landing room from it there (Eden's cafe: 145 mm from a body so stood).
+        let p = w.c.body(b).unwrap().pose;
+        assert_eq!(
+            w.c.near().body(b),
+            Some((p.frame.node, [p.position.x, p.position.z])),
+            "a body stood at once is among the near where it stands"
+        );
+    }
     let p = stepped_off(&mut w, b, contact);
     assert!(
         matches!(p.support, Support::Surface { .. }),
@@ -993,6 +1007,79 @@ fn a_seat_above_the_bodys_own_standing_reach_is_refused_and_nothing_changes() {
     }
 }
 
+/// #7427: a look's height is admitted as the body's build, so its standing reach follows it. A 1.50 m look is refused a
+/// place 1.80 m up that the standard body takes; a 2.00 m look reaches 2.30 m.
+#[test]
+fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
+    let sit = mv("souls:sit");
+    let short = skills::wear::look_build(br#"{"hair":"bob","height":1.5}"#);
+    let tall = skills::wear::look_build(br#"{"height":2.0}"#);
+    assert_eq!((short.height_mm, tall.height_mm), (1_500, 2_000));
+    let sit_at = |height: i64, build: Option<replica::kinds::sizes::Build>| {
+        let mut w = world(Place { height, ..chair() });
+        let b = w.bodies[0];
+        if let Some(build) = build {
+            w.slots.admit(b, build);
+        }
+        w.flat = true;
+        w.sit(&[0], &sit).remove(0).1
+    };
+    assert!(sit_at(1_800_000, None).is_ok(), "the standard body");
+    let e = sit_at(1_800_000, Some(short)).expect_err("out of the short look's reach");
+    assert_eq!(e.name, "place-out-of-reach");
+    assert!(
+        e.detail
+            .contains(&format!("standing reach {} µm", standing_reach(short))),
+        "{e}"
+    );
+    assert!(standing_reach(tall) >= 2_300_000);
+    assert!(
+        sit_at(2_300_000, Some(tall)).is_ok(),
+        "the tall look at 2.30 m"
+    );
+    assert_eq!(
+        sit_at(2_300_000, None)
+            .expect_err("above the standard reach")
+            .name,
+        "place-out-of-reach"
+    );
+}
+
+/// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
+/// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
+/// crew shares is the least of its members', and a retired body's build is forgotten.
+#[test]
+fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
+    let sit = mv("souls:sit");
+    let short = replica::kinds::sizes::Build {
+        size: replica::kinds::sizes::Size::Small,
+        height_mm: 600,
+        hover_mm: 0,
+    };
+    let reach = standing_reach(short);
+    assert_eq!(reach, STANDARD_REACH * 600 / 1_750);
+    for (height, seated) in [(reach, true), (reach + 1, false), (1_000_000, false)] {
+        let mut w = world(Place { height, ..chair() });
+        let b = w.bodies[0];
+        w.slots.admit(b, short);
+        w.flat = true;
+        let r = w.sit(&[0], &sit).remove(0).1;
+        match seated {
+            true => assert!(r.is_ok(), "at its reach: {r:?}"),
+            false => assert_eq!(r.expect_err("refused").name, "place-out-of-reach"),
+        }
+    }
+    let mut w = world(chair());
+    let (a, b) = (w.bodies[0], w.bodies[1]);
+    w.slots.admit(b, short);
+    assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
+    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
+    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
+    assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
+    w.slots.forget_build(b);
+    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
+}
+
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
 /// seated body (a boat moored the other way round, the floor cut back under a seat).
 fn floor_only(x0: i32, z0: i32, x1: i32, z1: i32) -> Surface {
@@ -1016,6 +1103,7 @@ struct Wet<'a> {
     floors: &'a BTreeMap<Id, Surface>,
     water: &'a [[i64; 4]],
     sealed: &'a [[i64; 4]],
+    every_class: bool,
 }
 
 fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
@@ -1026,6 +1114,9 @@ fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
 
 impl crate::mover::Floors for Wet<'_> {
     fn for_build(&self, b: replica::kinds::sizes::Build) -> Option<&BTreeMap<Id, Surface>> {
+        if self.every_class {
+            return Some(self.floors);
+        }
         self.floors.for_build(b)
     }
 
@@ -1053,6 +1144,7 @@ fn run_near(w: &mut World, until: i64) -> Handed {
                     floors: &w.floors,
                     water: &w.water,
                     sealed: &w.sealed,
+                    every_class: w.every_class,
                 },
                 &t,
             )
@@ -1521,6 +1613,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &water,
         sealed: &[],
+        every_class: false,
     };
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
@@ -1545,6 +1638,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &[],
         sealed: &[],
+        every_class: false,
     };
     let r = w
         .slots
@@ -1710,6 +1804,7 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
             b,
             (w.chair, Some(1)),
             Some(logged),
+            None,
             Stance::Sit,
             3_000_000,
         )
@@ -1728,6 +1823,7 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
             a,
             (w.chair, Some(1)),
             Some(other),
+            None,
             Stance::Sit,
             3_000_000,
         )
@@ -2078,6 +2174,270 @@ fn p4e_a_rise_climbs_out_past_a_body_standing_at_the_stand_point() {
     assert!(apart(p) >= crate::controller::LANDING_ROOM, "landed clear");
 }
 
+/// Where a body handed off its seat comes to stand: the end of its step off, or of its climb out, else where it is.
+fn landing(w: &mut World, b: Id) -> Vec3 {
+    let climbed = w
+        .slots
+        .climbs()
+        .into_iter()
+        .find(|cl| cl.body == b)
+        .map(|cl| cl.to);
+    w.c.gliding_to(b)
+        .or(climbed)
+        .unwrap_or_else(|| w.c.body(b).unwrap().pose.position)
+}
+
+/// #6718: another body standing 400 mm from the chair's stand point, past LANDING_ROOM but nearer than two standard
+/// bodies keep apart ([`Size::apart_mm`]): the rise lands at least that far from it. Before: on the stand point,
+/// 400 mm from it, two bodies at rest nearer than the crowd gate's 540 mm.
+#[test]
+fn a_rise_keeps_the_classes_distance_from_a_body_standing_near_the_stand_point() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let at = Vec3::new(stand.x + 400_000, stand.y, stand.z);
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let o = w.c.body(other).unwrap().pose.position;
+    let p = landing(&mut w, b);
+    let apart = (i128::from(p.x - o.x).pow(2) + i128::from(p.z - o.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
+        "lands {apart} µm from the other"
+    );
+}
+
+/// #7469: a large body seated, a crowd standing round the chair, every point of the floor within reach of it nearer
+/// some body than the classes' distance apart ([`Size::apart_mm`], and than two standard bodies' 560 mm), none within
+/// [`crate::controller::LANDING_ROOM`] of the stand point: the rise is not refused `off-surface` (the Soul kept seated
+/// for good, as a large one was in the crowd gate's indoors scene), it lands on the floor clear of every body by
+/// LANDING_ROOM, the slot is let go, and its legs are free for a walk.
+#[test]
+fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
+    let chair = chair();
+    let point = Vec3::new(0, chair.height, 0);
+    // The world's first body stands 2 m out, clear of the crowd; the large one takes the chair.
+    let mut w = world_with(chair, point, -5_000, 2_000_000);
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let large = replica::kinds::sizes::Build {
+        size: Size::Large,
+        height_mm: 1_750,
+        hover_mm: 0,
+    };
+    let b = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(b, frame, Vec3::new(-100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add_built(family(), placed, large).expect("added");
+    w.slots.admit(b, large);
+    w.bodies.push(b);
+    w.every_class = true;
+    assert!(w.sit(&[2], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
+    // A grid 600 mm apart, its squares centred on the stand point (0, 300 mm): no point lies more than 424 mm from a
+    // body, and the stand point is past LANDING_ROOM from each.
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
+    let mut crowd: Vec<Id> = w.bodies[..2].to_vec();
+    let fixed: Vec<Vec3> = crowd
+        .iter()
+        .map(|o| w.c.body(*o).unwrap().pose.position)
+        .collect();
+    for i in -7..=6i64 {
+        for j in -6..=7i64 {
+            let at = Vec3::new(300_000 + 600_000 * i, stand.y, 600_000 * j);
+            if fixed.iter().any(|q| {
+                let (dx, dz) = (at.x - q.x, at.z - q.z);
+                dx * dx + dz * dz < 300_000 * 300_000
+            }) {
+                continue;
+            }
+            let other = w.mint.mint().expect("id");
+            let placed = w.floors[&fixture(1)]
+                .place(other, frame, at, Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+            crowd.push(other);
+        }
+    }
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
+    let p = landing(&mut w, b);
+    run_near(&mut w, i64::MAX);
+    let me = w.c.body(b).unwrap();
+    assert_ne!(
+        me.pose.support,
+        Support::Slot,
+        "out of its slot, on the floor"
+    );
+    assert_eq!(w.slots.holder(w.chair), None, "let go");
+    assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
+    for o in crowd {
+        let q = w.c.body(o).unwrap().pose.position;
+        let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
+        assert!(
+            d >= crate::controller::LANDING_ROOM,
+            "lands {d} µm from {}",
+            show(o)
+        );
+    }
+}
+
+/// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
+/// keeps it: the rise lands at least two standard bodies apart from where that one is going. Before: on the stand
+/// point, where the other came to rest a moment later (two bodies at rest 50 mm apart in the crowd gate).
+#[test]
+fn a_rise_keeps_its_distance_from_where_another_body_is_gliding() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    let placed = w.floors[&fixture(1)]
+        .place(
+            other,
+            frame,
+            Vec3::new(stand.x + 2_000_000, stand.y, stand.z),
+            Quat::IDENTITY,
+        )
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let glide = crate::controller::Glide {
+        to: stand,
+        from_at: 2_000_000,
+        by: 3_000_000,
+        land: Some(fixture(1)),
+    };
+    w.c.glide(other, glide).expect("gliding");
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    let p = landing(&mut w, b);
+    let apart =
+        (i128::from(p.x - stand.x).pow(2) + i128::from(p.z - stand.z).pow(2)).isqrt() as i64;
+    assert!(
+        apart >= Size::Standard.apart_mm(Size::Standard) * 1000,
+        "lands {apart} µm from where the other is going"
+    );
+}
+
+/// #6718: a rise lands clear of the next seat's way where it can: the chair's stand point lies 300 mm from the line
+/// from a second chair's stand point to its seat, so a body standing there would refuse a sit into it (P4e R1); the
+/// riser lands a landing room or more off that line instead.
+#[test]
+fn a_rise_lands_clear_of_the_next_places_way() {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    let next = w.mint.mint().expect("id");
+    let sit_at = Vec3::new(300_000, chair().height, 0);
+    w.slots
+        .add(PlaceAt {
+            thing: next,
+            point: sit_at,
+            place: chair(),
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let way = (w.slots.place(next).unwrap().stand().unwrap(), sit_at);
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
+    assert!(
+        w.slots.climbs().into_iter().all(|cl| cl.body != b),
+        "it rises beside its place, never climbs out for the way"
+    );
+    let p = landing(&mut w, b);
+    // The line runs along z at the second chair's x, from its seat (z 0) to its stand point (z 300 mm).
+    assert_eq!((way.0.x, way.1.x), (300_000, 300_000), "the way, along z");
+    let off = if p.z < 0 {
+        (i128::from(p.x - 300_000).pow(2) + i128::from(p.z).pow(2)).isqrt() as i64
+    } else if p.z > way.0.z {
+        (i128::from(p.x - 300_000).pow(2) + i128::from(p.z - way.0.z).pow(2)).isqrt() as i64
+    } else {
+        (p.x - 300_000).abs()
+    };
+    assert!(
+        off >= crate::controller::LANDING_ROOM,
+        "lands {off} µm from the next place's way, at {p:?}"
+    );
+}
+
+/// Body 0 seated in the chair rises to its contact, with a second chair added first when `across` is set: turned a
+/// quarter, its way into its place (from its stand point to its seat) runs through the chair's stand point, so every
+/// point the rise may land on lies within a landing room of it. Whether the rise was handed off, whether the body
+/// climbed out, and where it lands.
+fn rise_across_a_way(across: bool) -> (bool, bool, Vec3) {
+    let mut w = world(chair());
+    let b = w.bodies[0];
+    if across {
+        let facing = Quat::from_yaw_mdeg(90_000).expect("a quarter turn");
+        let [x, z] = chair().stand;
+        let d = facing.rotate(Vec3::new(x, 0, z)).expect("turned");
+        let mine = w.slots.place(w.chair).unwrap().stand().unwrap();
+        let next = w.mint.mint().expect("id");
+        w.slots
+            .add(PlaceAt {
+                thing: next,
+                point: Vec3::new(mine.x - d.x / 2, chair().height, mine.z - d.z / 2),
+                place: chair(),
+                facing,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+    }
+    assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    let climbed = w.slots.climbs().into_iter().any(|cl| cl.body == b);
+    (matches!(handed, Some(Ok(_))), climbed, landing(&mut w, b))
+}
+
+/// #6718 (review of #7355): with no point clear of another seat's way to land on, a rise lands as it did before: where
+/// it lands with no such seat, never climbed out or refused for the way.
+#[test]
+fn a_rise_with_no_point_clear_of_a_way_lands_as_before() {
+    // Every point a rise may land on lies within its bound of the stand point: under a landing room of the way.
+    assert!(
+        super::rise_bound(STANDARD_BUILD) < crate::controller::LANDING_ROOM,
+        "no point clear of the way"
+    );
+    let (handed, climbed, alone) = rise_across_a_way(false);
+    assert!(handed && !climbed, "alone, it rises beside its place");
+    let (handed, climbed, across) = rise_across_a_way(true);
+    assert!(handed, "the rise is handed off");
+    assert!(!climbed, "never climbed out for the way");
+    assert_eq!(
+        (across.x, across.z),
+        (alone.x, alone.z),
+        "where it lands alone"
+    );
+}
+
 /// #6995: a body is marked among the near where it is held, its place's point on the floor, whether it sat there or a
 /// restart handed it back in: one path. Before, a restart handed it in with its mark left where it had been added
 /// standing; added at the chair's stand point, it took the landing of the chair's own rise, which climbed out instead.
@@ -2111,7 +2471,15 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     second.point = Vec3::new(3_000_000, second.point.y, 0);
     w.slots.add(second).expect("a second place");
     w.slots
-        .restore(&mut w.c, other, (bench, None), None, Stance::Sit, 1_000_000)
+        .restore(
+            &mut w.c,
+            other,
+            (bench, None),
+            None,
+            None,
+            Stance::Sit,
+            1_000_000,
+        )
         .expect("restored into the second place");
     assert_eq!(
         w.c.near().body(other),
@@ -2121,6 +2489,43 @@ fn a_restored_body_is_marked_where_it_is_held_as_one_that_sat() {
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     assert!(matches!(handed, Some(Ok(_))), "{handed:?}");
     assert!(w.slots.climbs().is_empty(), "rose at its stand point");
+}
+
+/// #6185: a walker near a seated body sees it where it sits, its place's point on the floor, not at the origin of
+/// the walker's frame (the seated body's position is in its slot's frame). Before, walkers in Eden's rooms were held
+/// at two radii from every seated body there, all read at the room's origin.
+#[test]
+fn a_seated_body_is_near_where_it_sits() {
+    let sit = mv("souls:sit");
+    let place = chair();
+    let point = Vec3::new(0, place.height, 2_000_000);
+    let mut w = world_with(place, point, -5_000, 2_300_000);
+    let b = w.bodies[0];
+    assert!(w.sit(&[0], &sit)[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    let floor = w.slots.place(w.chair).unwrap().floor;
+    let held = w.slots.place(w.chair).unwrap().point;
+    let other = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let at = Vec3::new(held.x + 1_000_000, 0, held.z);
+    let placed = w.floors[&fixture(1)]
+        .place(other, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed)
+        .expect("added standing beside the chair");
+    let seen = crate::host::near_bodies(&w.c, other, floor, [at.x, at.z], 1_200_000);
+    let it = seen
+        .iter()
+        .find(|n| n.id == b)
+        .expect("the seated body is near");
+    assert_eq!(
+        (it.position.x, it.position.z),
+        (held.x, held.z),
+        "seen where it sits"
+    );
 }
 
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
@@ -3114,3 +3519,866 @@ fn i5695_a_restart_mid_rise_carries_the_body_down_to_its_floor() {
     assert!(matches!(q.support, Support::Surface { .. }));
     assert_eq!(slots.holder(w.chair), None);
 }
+
+/// #7265: a body seated in one place of a thing, asked to sit in another place of that same thing (a passenger taking
+/// the helm of the boat it sits in), moves over to it from its seat: handed from slot to slot under the sit's driver,
+/// never onto the floor, the place it left released at once and the new one held; the sit runs to its end there and
+/// leaves it seated. A rise from there stands it up as from any seat. A walk that takes its legs mid-sit hands it onto
+/// the floor and frees the seat, as after any sit's contact.
+#[test]
+fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
+    let sit = mv("souls:sit");
+    for cancelled in [false, true] {
+        let mut w = world(chair());
+        let mut place = chair();
+        place.slot = 2;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(-600_000, place.height, 0),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "seated in slot 1");
+        let geo = w.geo();
+        let over = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let out = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[over],
+            2_000_000,
+        );
+        let n = *out[0].1.as_ref().expect("moves over");
+        let in_slot = |w: &World, slot: u64| {
+            let p = w.c.body(b).expect("a body").pose;
+            assert_eq!(p.support, Support::Slot, "never on the floor");
+            assert_eq!(
+                p.frame,
+                Frame {
+                    node: w.chair,
+                    slot: Some(slot)
+                }
+            );
+            p.position
+        };
+        // Still in the frame of the place it sits in, as the world's tree has it, where it sat: never a jump. Both
+        // places are its own until contact.
+        assert_eq!(in_slot(&w, 1), Vec3::ZERO, "where it sat");
+        assert_eq!(
+            (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+            (Some(b), Some(b)),
+            "the place it leaves is kept until contact"
+        );
+        if cancelled {
+            // A walk that takes its legs before contact: back in the place it left, then handed onto the floor
+            // with both places free, as any seated body whose legs a walk takes: never stuck in a slot.
+            let d = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+            w.run(i64::MAX);
+            walks_away(&mut w, b, d);
+            continue;
+        }
+        // The world glides it there, in that frame, by the sit's contact; contact hands it over and frees the place
+        // it left.
+        let contact = w.moves.record(n).expect("in progress").contact_at();
+        assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+        let x = in_slot(&w, 1).x;
+        assert!(x < 0 && x > -600_000, "on its way: {x} µm");
+        assert!(
+            w.c.step(&w.floors, contact - 2_050_000, contact)
+                .refused
+                .is_empty()
+        );
+        assert_eq!(
+            in_slot(&w, 1),
+            Vec3::new(-600_000, 0, 0),
+            "at the new place"
+        );
+        w.run(contact + 1);
+        assert_eq!(in_slot(&w, 2), Vec3::ZERO, "handed over, at its place");
+        assert_eq!(
+            (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+            (None, Some(b)),
+            "the place it left is free"
+        );
+        w.run(i64::MAX);
+        assert!(
+            w.due.is_empty() && w.moves.is_empty(),
+            "nothing left running"
+        );
+        assert_eq!(w.slots.holder_in(w.chair, 2), Some(b), "seated in slot 2");
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+        let geo = w.geo();
+        w.slots
+            .rise(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &geo,
+                b,
+                &mv("souls:rise"),
+                9_000_000,
+            )
+            .expect("rises from its new place");
+        w.run(i64::MAX);
+        assert!(
+            matches!(
+                w.c.body(b).expect("a body").pose.support,
+                Support::Surface { .. }
+            ),
+            "stood up"
+        );
+        assert_eq!(w.slots.held_by(b), None);
+    }
+}
+
+/// #7265: a body seated in one thing asking for a place of another is refused as before (`place-already-held`), and
+/// stays seated: moving over is within one thing only.
+#[test]
+fn i7265_a_body_seated_in_one_thing_is_refused_another_things_place() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let other = w.mint.mint().expect("id");
+    let mut place = chair();
+    place.slot = 1;
+    w.slots
+        .add(PlaceAt {
+            thing: other,
+            point: Vec3::new(-600_000, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let r = Request {
+        body: b,
+        thing: other,
+        slot: Some(1),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[r],
+        2_000_000,
+    );
+    assert_eq!(
+        out[0].1.as_ref().expect_err("refused").name,
+        "place-already-held"
+    );
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+}
+
+/// #7265: moving over is a step within the thing, never a walk: a place of the same thing farther than a climb out
+/// reaches (`CLIMB_BOUND`) from the one the body sits in is refused `out-of-reach`, saying so, and it stays seated.
+#[test]
+fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_seated() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut place = chair();
+    place.slot = 2;
+    w.slots
+        .add(PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(-(super::CLIMB_BOUND + 100_000), place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let r = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[r],
+        2_000_000,
+    );
+    let e = out[0].1.as_ref().expect_err("refused");
+    assert_eq!(e.name, "out-of-reach");
+    assert!(e.detail.contains("step over"), "says why: {e}");
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+    assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
+}
+
+/// #7265: a move over passes through nobody and nothing but its own thing. A body standing between the two places,
+/// or a cut in the floor between them that is neither water nor the thing's own boxes, refuses it `place-way-taken`,
+/// saying so, and the body stays seated where it was.
+#[test]
+fn i7265_a_move_over_through_a_body_or_another_cut_is_refused_and_the_body_stays_seated() {
+    let sit = mv("souls:sit");
+    for blocked_by_body in [true, false] {
+        let mut w = world(chair());
+        let mut place = chair();
+        place.slot = 2;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(-600_000, place.height, 0),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        if blocked_by_body {
+            let id = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(-300_000, 0, 0), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+        } else {
+            // The floor is cut from 450 mm west of the seat it sits in to 100 mm east of it: its way west is over
+            // that cut, not water, while both places' stand points stand on floor.
+            let piece = |x0: i32, x1: i32| {
+                let corners = vec![
+                    [x0, 0, -5_000],
+                    [x1, 0, -5_000],
+                    [x1, 0, 5_000],
+                    [x0, 0, 5_000],
+                ];
+                Piece {
+                    outline: vec![corners.clone()],
+                    vertices: corners,
+                    triangles: vec![[0, 2, 1], [0, 3, 2]],
+                    ground: crate::gaits::Ground::Dry,
+                }
+            };
+            let cut = Surface::new(fixture(1), vec![piece(-5_000, -450), piece(100, 5_000)]);
+            w.floors.insert(fixture(1), cut);
+        }
+        let geo = w.geo();
+        let r = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let out = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[r],
+            2_000_000,
+        );
+        let e = out[0].1.as_ref().expect_err("refused");
+        assert_eq!(e.name, "place-way-taken", "by body {blocked_by_body}: {e}");
+        assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.frame,
+            Frame {
+                node: w.chair,
+                slot: Some(1)
+            },
+            "where it sat"
+        );
+        assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
+    }
+}
+
+/// #7265: a world restarted while a body glides from one place of its thing to another comes back with the body in
+/// one seat, the one it sat in (the world's tree has it there until contact, and its logged frame is that place's);
+/// the place it was moving to is free. The restart hands back what the log had (`restore`, K18c): the pose's slot and
+/// position. The body comes back where the log had it, mid-way, and glides to its place: never moved at once.
+#[test]
+fn i7265_a_restart_mid_move_over_seats_the_body_in_one_place_with_its_pose_agreeing() {
+    let sit = mv("souls:sit");
+    let with_second = |w: &mut World| {
+        let mut place = chair();
+        place.slot = 2;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(-600_000, place.height, 0),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+    };
+    let mut w = world(chair());
+    with_second(&mut w);
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let mut t = 2_000_000;
+    while w.c.body(b).expect("a body").pose.position.x > -200_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    // What the log has mid-glide: the body in slot 1's frame, between its old place and its new one.
+    let logged = w.c.body(b).expect("a body").pose;
+    assert!(
+        logged.position.x <= -200_000 && logged.position.x > -600_000,
+        "mid-glide: {logged:?}"
+    );
+    let stance = w.slots.stance(b);
+    let from = w
+        .slots
+        .held_off_spot(b, w.c.body(b).expect("a body").pose.position);
+    assert_eq!(
+        from,
+        Some(0),
+        "the place it moves from, as the log keeps it"
+    );
+    // The restart: the bodies standing again, the places registered anew, the body restored as the log had it.
+    let mut w = world(chair());
+    with_second(&mut w);
+    w.slots
+        .restore(
+            &mut w.c,
+            b,
+            (logged.frame.node, logged.frame.slot),
+            Some(logged.position),
+            from,
+            stance.unwrap_or(Stance::Sit),
+            3_000_000,
+        )
+        .expect("restored");
+    assert_eq!(
+        w.slots.spot_of(b),
+        Some((w.chair, 1, 0)),
+        "in one place: the one its logged frame names"
+    );
+    assert_eq!(
+        w.slots.holder_in(w.chair, 2),
+        None,
+        "the place it was moving to is free"
+    );
+    let frame = Frame {
+        node: w.chair,
+        slot: Some(1),
+    };
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.support, p.frame, p.position),
+        (Support::Slot, frame, logged.position),
+        "restored where the log had it, never moved at once"
+    );
+    let mut last = p.position.x;
+    for t in (3_050_000..=6_000_000).step_by(50_000) {
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        let x = w.c.body(b).expect("a body").pose.position.x;
+        assert!(
+            x >= last && x - last <= 100_000,
+            "glides back a little each step: {last} -> {x}"
+        );
+        last = x;
+    }
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.support, p.frame, p.position),
+        (Support::Slot, frame, Vec3::ZERO),
+        "then at its place"
+    );
+    assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+}
+
+/// #7265 review: a world restarted while a body moves over from the first of three places in a row comes back with the
+/// body in the place it held, cut past the middle one, and glides back to it from where the log had it: the place it
+/// moved from is a fact the log keeps, never guessed from where it was. With a body standing in that way back, it
+/// stays where the log had it, seated in that place, and the restart names why.
+#[test]
+fn i7265_a_restart_mid_move_over_returns_the_body_to_the_place_it_held() {
+    let sit = mv("souls:sit");
+    // Slot 1: places 0, 1 and 2 in a row, 200 mm apart going west; slot 2, 600 mm west.
+    let places = |w: &World| {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, more: Vec<Vec3>| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more,
+            turns: Vec::new(),
+        };
+        vec![
+            at(
+                chair(),
+                0,
+                vec![Vec3::new(-200_000, 0, 0), Vec3::new(-400_000, 0, 0)],
+            ),
+            at(second, -600_000, Vec::new()),
+        ]
+    };
+    for in_the_way in [false, true] {
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        let b = w.bodies[0];
+        w.sit(&[0], &sit)[0].1.clone().expect("sat");
+        w.run(i64::MAX);
+        assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 0)), "in place 0");
+        let geo = w.geo();
+        let over = Request {
+            body: b,
+            thing: w.chair,
+            slot: Some(2),
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[over],
+            2_000_000,
+        )[0]
+        .1
+        .as_ref()
+        .expect("moves over");
+        let mut t = 2_000_000;
+        while w.c.body(b).expect("a body").pose.position.x > -250_000 {
+            t += 50_000;
+            assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+        }
+        let logged = w.c.body(b).expect("a body").pose;
+        assert!(
+            logged.position.x < -200_000 && logged.position.x > -400_000,
+            "cut past the middle place: {logged:?}"
+        );
+        let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
+        let from = w
+            .slots
+            .held_off_spot(b, w.c.body(b).expect("a body").pose.position);
+        assert_eq!(
+            from,
+            Some(0),
+            "the place it moves from, as the log keeps it"
+        );
+        // The restart.
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        if in_the_way {
+            let id = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, Vec3::new(-150_000, 0, 0), Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+        }
+        let why = w
+            .slots
+            .restore(
+                &mut w.c,
+                b,
+                (logged.frame.node, logged.frame.slot),
+                Some(logged.position),
+                from,
+                stance,
+                3_000_000,
+            )
+            .expect("restored");
+        assert_eq!(
+            w.slots.spot_of(b),
+            Some((w.chair, 1, 0)),
+            "in the place it held"
+        );
+        assert_eq!(w.slots.holder_in(w.chair, 2), None, "slot 2 is free");
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            logged.position,
+            "where the log had it"
+        );
+        let mut last = logged.position.x;
+        for t in (3_050_000..=6_000_000).step_by(50_000) {
+            assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+            let x = w.c.body(b).expect("a body").pose.position.x;
+            assert!(x >= last && x - last <= 100_000, "{last} -> {x}");
+            last = x;
+        }
+        let p = w.c.body(b).expect("a body").pose;
+        if in_the_way {
+            assert_eq!(
+                why.map(|r| r.name),
+                Some("place-way-taken"),
+                "the reason named"
+            );
+            assert_eq!(p.position, logged.position, "never moved");
+        } else {
+            assert_eq!(why, None);
+            assert_eq!(p.position, Vec3::ZERO, "back at the place it held");
+        }
+        assert_eq!(p.support, Support::Slot);
+        assert_eq!(w.slots.seated(), vec![(b, w.chair, Stance::Sit)]);
+    }
+}
+
+/// #7265 review: a move over cut before its contact glides the body back to the place it left, seated there. A world
+/// restarted during that glide back comes back with the body in that place, never another, from where the log had it:
+/// the log keeps the place a seated body is held in while it is away from its spot. With no place kept (an older log),
+/// a slot of several places is refused by name, never guessed.
+#[test]
+fn i7265_a_restart_during_the_glide_back_returns_the_body_to_the_place_it_held() {
+    let sit = mv("souls:sit");
+    // Slot 1: places 0, 1 and 2 in a row, 200 mm apart going west; slot 2, 600 mm west.
+    let places = |w: &World| {
+        let mut second = chair();
+        second.slot = 2;
+        let at = |place: Place, x: i64, more: Vec<Vec3>| PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more,
+            turns: Vec::new(),
+        };
+        vec![
+            at(
+                chair(),
+                0,
+                vec![Vec3::new(-200_000, 0, 0), Vec3::new(-400_000, 0, 0)],
+            ),
+            at(second, -600_000, Vec::new()),
+        ]
+    };
+    let mut w = world(chair());
+    w.slots.replace(w.chair, places(&w)).expect("the places");
+    let b = w.bodies[0];
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let n = *w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    let mut t = 2_000_000;
+    while w.c.body(b).expect("a body").pose.position.x > -450_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    // Cut before contact: back to the place it left, seated there, gliding.
+    w.slots.cancel(
+        &mut w.c,
+        &mut w.due,
+        &mut w.moves,
+        &w.floors,
+        b,
+        n,
+        t,
+        Name::new("test:cut").expect("a name"),
+    );
+    assert_eq!(w.slots.spot_of(b), Some((w.chair, 1, 0)), "back in place 0");
+    while w.c.body(b).expect("a body").pose.position.x < -300_000 {
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    let logged = w.c.body(b).expect("a body").pose;
+    assert!(
+        logged.position.x < -200_000 && logged.position.x > -400_000,
+        "gliding back, past the middle place: {logged:?}"
+    );
+    let from = w.slots.held_off_spot(b, logged.position);
+    assert_eq!(
+        from,
+        Some(0),
+        "the place it is held in, as the log keeps it"
+    );
+    let stance = w.slots.stance(b).unwrap_or(Stance::Sit);
+    for kept in [from, None] {
+        let mut w = world(chair());
+        w.slots.replace(w.chair, places(&w)).expect("the places");
+        let r = w.slots.restore(
+            &mut w.c,
+            b,
+            (logged.frame.node, logged.frame.slot),
+            Some(logged.position),
+            kept,
+            stance,
+            3_000_000,
+        );
+        if kept.is_none() {
+            assert_eq!(r.map_err(|e| e.name), Err("place-unkept"), "never a guess");
+            continue;
+        }
+        assert_eq!(r.expect("restored"), None);
+        assert_eq!(
+            w.slots.spot_of(b),
+            Some((w.chair, 1, 0)),
+            "in the place it held"
+        );
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            logged.position,
+            "where the log had it"
+        );
+        w.c.step(&w.floors, 3_000_000, 6_000_000);
+        assert_eq!(
+            w.c.body(b).expect("a body").pose.position,
+            Vec3::ZERO,
+            "back at its place"
+        );
+        assert_eq!(w.slots.held_off_spot(b, Vec3::ZERO), None, "at its spot");
+    }
+}
+
+/// #7292: while a body moves over between two places of its thing it holds both until contact, but it is one holder:
+/// a sit asked of the thing then, with no place free, is refused `place-taken` naming it once, and the seats count it
+/// once. The other body asks from the floor, gliding past nothing.
+#[test]
+fn i7292_a_body_moving_over_is_named_and_counted_once() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let mut place = chair();
+    place.slot = 2;
+    w.slots
+        .add(PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(-600_000, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("a place");
+    let (b, other) = (w.bodies[0], w.bodies[1]);
+    w.sit(&[0], &sit)[0].1.clone().expect("sat");
+    w.run(i64::MAX);
+    let geo = w.geo();
+    let over = Request {
+        body: b,
+        thing: w.chair,
+        slot: Some(2),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("moves over");
+    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let x = w.c.body(b).expect("a body").pose.position.x;
+    assert!(x < 0 && x > -600_000, "gliding over: {x} µm");
+    assert_eq!(
+        (w.slots.holder_in(w.chair, 1), w.slots.holder_in(w.chair, 2)),
+        (Some(b), Some(b)),
+        "both places its own until contact"
+    );
+    assert_eq!(w.slots.holders(w.chair), vec![b], "one holder");
+    assert_eq!(w.slots.len(), 1, "one body holds a place");
+    let geo = w.geo();
+    let ask = Request {
+        body: other,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[ask],
+        2_050_000,
+    );
+    let e = out[0].1.as_ref().expect_err("no place free");
+    println!("#7292 a sit during the glide: {e}");
+    assert_eq!(e.name, "place-taken");
+    assert_eq!(
+        e.detail,
+        format!("{}: held by {}", show(w.chair), show(b)),
+        "the mover named once"
+    );
+}
+
+/// #7292: a move over's way is measured from where another body moving over is, not from the place it goes to. A chair
+/// of four places: body b moves over from its place (the chair's point) to one 1 m west; just after it sets off, body c,
+/// seated 800 mm north of b's first place, asks to move over to the place 800 mm south, its way straight across where b
+/// still is. It is refused, naming b, and stays seated: never glided through b, which was measured at the place west.
+#[test]
+fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    for (slot, x, z) in [(2, -1_000_000, 0), (3, 0, 800_000), (4, 0, -800_000)] {
+        let mut place = chair();
+        place.slot = slot;
+        w.slots
+            .add(PlaceAt {
+                thing: w.chair,
+                point: Vec3::new(x, place.height, z),
+                place,
+                facing: Quat::IDENTITY,
+                floor: fixture(1),
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+    }
+    let (b, c) = (w.bodies[0], w.bodies[1]);
+    for (body, slot) in [(b, 1), (c, 3)] {
+        w.slots
+            .restore(
+                &mut w.c,
+                body,
+                (w.chair, Some(slot)),
+                Some(Vec3::ZERO),
+                None,
+                Stance::Sit,
+                1_000_000,
+            )
+            .expect("seated");
+    }
+    let geo = w.geo();
+    let over = |body: Id, slot: u64| Request {
+        body,
+        thing: w.chair,
+        slot: Some(slot),
+        mv: &sit,
+        stance: Stance::Sit,
+    };
+    let (b_over, c_over) = (over(b, 2), over(c, 4));
+    w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[b_over],
+        2_000_000,
+    )[0]
+    .1
+    .as_ref()
+    .expect("b moves over");
+    assert!(w.c.step(&w.floors, 50_000, 2_050_000).refused.is_empty());
+    let x = w.c.body(b).expect("a body").pose.position.x;
+    assert!(x <= 0 && x > -300_000, "b has just set off: {x} µm");
+    let geo = w.geo();
+    let out = w.slots.commit(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &geo,
+        &w.floors,
+        &[c_over],
+        2_050_000,
+    );
+    let e = out[0].1.as_ref().expect_err("b is in the way");
+    println!("#7292 c's move over across b: {e}");
+    assert!(
+        matches!(e.name, "place-way-taken" | "place-way-crossing"),
+        "{e}"
+    );
+    assert!(e.detail.contains(&show(b)), "names b: {e}");
+    assert_eq!(w.slots.holder_in(w.chair, 3), Some(c), "c stays seated");
+}
+
+/// #7373: places reached by a line of holds.
+mod holds;

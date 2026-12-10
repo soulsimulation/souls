@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pinnedClient } from '../../../tools/lib/pinned-client.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const LABELS = JSON.parse(readFileSync(join(here, 'labels.json'), 'utf8'));
@@ -75,10 +76,10 @@ export function commandOf(kind, entry, nodes) {
   return { id: r.id, args: ['about', r.id, ...aliases.flatMap((a) => ['--alias', a])], title: entry.title, what: entry.what };
 }
 
-function main(argv) {
+function main(argv, served) {
   const dry = argv.includes('--dry-run');
   const gi = argv.indexOf('--god');
-  const god = gi >= 0 ? resolve(argv[gi + 1]) : resolve(here, '../../../v2/client/src/creator/souls-god.mjs');
+  const god = gi >= 0 ? resolve(argv[gi + 1]) : served;
   const call = (args) => {
     const r = spawnSync(process.execPath, [god, ...(dry && !['describe', 'status'].includes(args[0]) ? ['check'] : []), ...args], { encoding: 'utf8', env: process.env });
     const line = String(r.stdout).trim().split('\n').at(-1);
@@ -119,4 +120,8 @@ function main(argv) {
   process.exit(counts.refused || counts.unresolved || counts.ambiguous ? 1 : 0);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+// without --god: the creator's command of the client people are served (v2/client/release.json; #7364)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  main(argv, argv.includes('--god') ? null : join((await pinnedClient()).src, 'creator/souls-god.mjs'));
+}

@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
-// It does, for one machine, the six things the directory does today on its own disk, and nothing else:
+// It does, for one machine, the seven things the directory does today on its own disk, and nothing else:
 //
 //   request   run one placement or archive request, in turn: a create's placement (placeRequest) from the records the
 //             call carries (`create`: the stored create, the name's record, the list's row; #7105), never from a store
-//             of its own; a call with none is an archive request (archiveRequest)
+//             of its own; a call with none is an archive request (archiveRequest). The answer names the request's
+//             last refusal (`last_refused`) until a run of it succeeds
 //   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
 //   tokens    write one world's `tokens` and `tokens.souls`, whole, renamed into place, answered after the folder's sync
 //   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
 //   souls     the Souls and activities a world's health.json counts, with the file's age
 //   facts     the machine's facts line (machine-facts.sh) and the slice's four numbers (directoryd's worlds::list::fit)
+//   route     write the front's route of a world placed on another listed machine (#6540): its machine, its gateway
+//             at that machine's listed address, and the stream and history paths that machine's own route names
 //
 // `POST /v1/<verb>` with `authorization: Bearer <host key>` and a JSON body; the answer is JSON, a refusal
 // `{"refused": "<name>"}`. A call must come from loopback or from the directory's listed address, carry the machine's
@@ -32,9 +35,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beneath, bucketNamed, checkedConfig, data, placeRequest, readStoreSettings } from '../place-created-world.mjs';
 import { archiveRequest } from '../archive-world.mjs';
-import { readMachines } from '../../origin/world-routes.mjs';
+import { readMachines, readWorldRoutes } from '../../origin/world-routes.mjs';
+import { updateWorldRoute } from '../proxy/route-config.mjs';
 
-export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts'];
+export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts', 'route'];
 export const PORT = 7340;
 const KEY_FILE = '/etc/souls/host.key', CONFIG = '/etc/souls/placement.json', SLICE = '/sys/fs/cgroup/souls.slice';
 const BODY = 64 << 10, TOKENS_BODY = 1 << 20, SEND_MS = 10_000, AT_ONCE = 16;
@@ -85,6 +89,15 @@ const loopback = address => /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(address) || ad
 /** An address a private network uses (RFC 1918, shared 100.64/10) or loopback: the only kind this listens on. */
 export const privateAddress = a => loopback(a) || /^10\./.test(a) || /^192\.168\./.test(a)
   || /^172\.(1[6-9]|2\d|3[01])\./.test(a) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a);
+
+/** The name a failed request's asker is shown: the step's refusal (`archive-stop-pending`, the leading name of
+ * `placement-command-failed: ...`), else the system's error code (`request-failed-enoent`), never a message's text,
+ * which may hold a path or a command's output. */
+export function refusalName(error) {
+  const named = /^([a-z][a-z0-9-]{1,63})(?::|$)/.exec(String(error?.message ?? ''))?.[1];
+  if (named) return named;
+  return typeof error?.code === 'string' && /^E[A-Z0-9]{1,30}$/.test(error.code) ? `request-failed-${error.code.toLowerCase()}` : 'request-failed';
+}
 
 /** Bytes a child prints, bounded in time and size. */
 function output(program, args, { most = BODY, within = SEND_MS, ...options } = {}) {
@@ -172,18 +185,21 @@ export async function sliceNumbers(slice) {
 }
 
 /**
- * The six verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
+ * The seven verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
  * `place` and `archive` with their own options (`placeOptions`, `archiveOptions`), `ask` the gateway, `facts` the facts
  * line, `slice` the slice's folder. → `{ answer(verb, body), idle() }`; `answer` throws Refused for a refusal.
  */
 export function verbs(config, { now = Date.now, clock = () => performance.now(), kind = () => storeKind(config), place = placeRequest, archive = archiveRequest, placeOptions, archiveOptions, ask = askGateway, write = writeTokens,
-  facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error } = {}) {
+  facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error, machines = () => readMachines() } = {}) {
   checkedConfig(config);
   // One placement at a time, as systemd runs the inbox's: a repeated request while its own is waiting is the same one.
   // A request is held in memory only: the caller asks again until `status` says placed (the directory asks again at
   // each click today), and the placement finds its own receipt when asked twice.
   let chain = Promise.resolve();
   const waiting = new Map(), given = new Map();
+  // Each request's last refusal, by name, until a run of it succeeds: the next ask of it is answered with that name
+  // (#7507), so its asker sees which step stopped it instead of a bare `pending`. One entry per request that failed.
+  const refused = new Map();
   const worldFolder = async world => {
     if (typeof world !== 'string' || !WORLD.test(world)) refuse('host-world-invalid');
     const folder = join(config.worldsRoot, 'worlds', world);
@@ -195,6 +211,7 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
   const answer = {
     async request({ request, create, for_s: holds }) {
       if (typeof request !== 'string' || !REQUEST.test(request)) refuse('host-request-invalid');
+      const last = refused.get(request);
       if (create !== undefined && (!records(create) || !Number.isInteger(holds) || holds < 1 || holds * 1000 > RECORDS_FOR_MS)) refuse('host-body-invalid');
       // The newest records win: a click asked again while its placement waits sends them anew. One that comes after
       // the placement finished but before its job ends is dropped with the job's; the click after it asks again.
@@ -206,12 +223,16 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
               const store = givenStore(request, () => given.get(request), { clock, kind: await kind() });
               await place(config, request, { ...placeOptions, store });
             } else if (!await archive(config, request, archiveOptions)) throw Error('placement-records-missing');
-          } catch (error) { log(`host: request ${request} refused (${error?.message ?? error})`); }
-          finally { waiting.delete(request); given.delete(request); }
+            refused.delete(request);
+          } catch (error) {
+            log(`host: request ${request} refused (${error?.message ?? error})`);
+            refused.set(request, refusalName(error));
+          } finally { waiting.delete(request); given.delete(request); }
         });
         waiting.set(request, job); chain = job;
       }
-      return { request, accepted: true };
+      // Not `refused`: that key makes the directory's client take the whole call as refused (host.rs `http`).
+      return last ? { request, accepted: true, last_refused: last } : { request, accepted: true };
     },
     // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
     // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.
@@ -226,7 +247,13 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
         try { st = await lstat(join(folder, file)); value = st.isFile() ? JSON.parse(await data(join(folder, file))) : null; } catch { /* below */ }
         if (!value || typeof value !== 'object') return { state: 'unknown', why: 'unreadable' };
         if (value.name !== name || value.lineage !== lineage) continue;
-        if (value.ready === true) return { state: 'placed', request: value.request, instance: value.instance, creator: value.creator, port: value.port };
+        if (value.ready === true) {
+          // The world's own route here (place-created-world's publishData): the paths the front's route names (#6540).
+          let own = null;
+          try { own = readWorldRoutes(config.worldRoutes)[name] ?? null; } catch { /* none */ }
+          const route = own ? { stream: own.stream, history: own.history } : null;
+          return { state: 'placed', request: value.request, instance: value.instance, creator: value.creator, port: value.port, route };
+        }
         if (now() < st.mtimeMs + PLACING_FOR_MS) unknown = 'placing';
       }
       return unknown ? { state: 'unknown', why: unknown } : { state: 'none' };
@@ -253,6 +280,16 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       try { if (!(await lstat(join(folder, 'health.json'))).isFile()) throw Error('not a file'); health = JSON.parse(await data(join(folder, 'health.json'))); } catch { return { world, souls: null, activities: null, at_unix_ms: null, age_ms: null }; }
       const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : null), at = n(health?.at_unix_ms);
       return { world, souls: n(health?.souls), activities: n(health?.activities), at_unix_ms: at, age_ms: at === null ? null : Math.max(0, now() - at) };
+    },
+    // #6540: the front's route of a world placed on another machine, written once its placement is confirmed there; the
+    // gateway is that machine's listed address, never one the caller names.
+    async route({ name, machine, port, stream, history }) {
+      const list = machines();
+      const path = (p) => typeof p === 'string' && /^\/s\/w\/[A-Za-z0-9._/-]{1,300}\/$/.test(p) && !p.includes('..');
+      if (typeof name !== 'string' || !SLUG.test(name) || !Number.isInteger(port) || port < 1 || port > 65535 || !path(stream) || !path(history)) refuse('host-body-invalid');
+      if (!list || typeof machine !== 'string' || !Object.hasOwn(list.machines, machine) || machine === list.here) refuse('host-machine-unlisted');
+      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list });
+      return { name, machine, written: true };
     },
     async facts() {
       const line = (await facts()).split('\n')[0];

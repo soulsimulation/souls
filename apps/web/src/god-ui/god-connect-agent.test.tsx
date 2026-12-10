@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 Object.assign(globalThis, { location: { origin: 'https://soul.example', pathname: '/w/hamlet/', search: '', hash: '', href: 'https://soul.example/w/hamlet/' } });
 const { Connect, OwnerGod } = await import('./GodModal.tsx');
 const { creatorPrompt } = await import('./god-api.ts');
-const { agentPaired, godAgentState } = await import('./god-agent-state.ts');
+const { agentPaired, gatewayState, godAgentState } = await import('./god-agent-state.ts');
 const { approvedElsewhere, isCreatorRequest, nextWaiting, waitingOf } = await import('./V2PairDialog.tsx');
 
 const GRANT = `creator-${'2b'.repeat(16)}-7`, GUIDE = 'https://soul.example/w/hamlet/creator.md';
@@ -29,7 +29,7 @@ test('the line for the agent names the world\'s creator guide and the creator gr
 test('#5006: on a new-engine world the creator\'s own tools (Build among them) show without the agent; elsewhere they wait for it', () => {
   const tools = <button data-build-open="place">Place</button>;
   const v2 = renderToStaticMarkup(<OwnerGod connectUrl={GUIDE} grant={GRANT} tools={tools} forsake={null} paired={false} ownTools />);
-  assert.match(v2, /data-gateway-state="not-connected"/, 'the line for the agent is still there');
+  assert.match(v2, /data-gateway-state="checking"/, 'the inbox not read yet: checking (#7517)');
   assert.match(v2, /data-god-tools="1"[^>]*><button data-build-open="place"/, 'and Build beside it');
   assert.doesNotMatch(v2, /data-god-console/, 'the command box waits for the agent');
   const old = renderToStaticMarkup(<OwnerGod connectUrl={GUIDE} tools={tools} forsake={null} paired={false} />);
@@ -67,4 +67,32 @@ test('#5764: a request approved on the agent\'s link gives the card on the open 
   assert.equal(approvedElsewhere(before, [{ id: 's_wren' }]), null, 'declined or run out: no new Soul, nothing to follow');
   assert.equal(approvedElsewhere(before, [{ id: 's_wren' }, { id: 's_a' }, { id: 's_b' }]), null, 'two new Souls: not guessed');
   assert.equal(approvedElsewhere(null, [{ id: 's_new' }]), null, 'no list when the card opened: not guessed');
+});
+
+test('#7517: after a reload, until the inbox has said, God Mode is checking: never Not connected, nor the line again', () => {
+  // the page just loaded: no inbox yet (the server snapshot), on a world the new engine runs
+  const html = renderToStaticMarkup(<OwnerGod connectUrl={GUIDE} grant={GRANT} tools={null} forsake={null} paired={false} ownTools />);
+  assert.match(html, /data-gateway-state="checking"[^>]*>Checking</);
+  assert.doesNotMatch(html, /Not connected/);
+  assert.doesNotMatch(html, /data-connect-line/, 'the line is not given again before the page knows');
+  // the mailbox read, the gateway's word not come yet: still checking; then connected (the box) or not (the line)
+  const v2 = (connected: boolean, unknown?: true) => ({ v2: true as const, connected, ...(unknown ? { unknown } : {}) });
+  assert.equal(gatewayState(agentPaired(0, null), null, GRANT), 'checking');
+  assert.equal(gatewayState(agentPaired(0, v2(false, true)), v2(false, true), GRANT), 'checking');
+  assert.equal(gatewayState(agentPaired(0, v2(true)), v2(true), GRANT), null, 'connected: the command box');
+  assert.equal(gatewayState(agentPaired(0, v2(false)), v2(false), GRANT), 'not-connected', 'said not connected: the line');
+  // the God button: loading, not "agent not connected"
+  assert.deepEqual(godAgentState(agentPaired(0, null), null, false, 0, true), { live: 'unknown', words: 'agent status loading' });
+  assert.equal(godAgentState(agentPaired(0, v2(false, true)), v2(false, true), false, 0, true).live, 'unknown');
+  assert.equal(godAgentState(agentPaired(0, v2(false)), v2(false), false, 0, true).live, 'off');
+  // #7583: after a reload, before the world's status has come (null: which engine, whether paired, not known yet):
+  // loading, never "agent not connected"; once the inbox has said, its word
+  assert.deepEqual(godAgentState(agentPaired(undefined, null), null, false, 0, null), { live: 'unknown', words: 'agent status loading' });
+  assert.equal(godAgentState(agentPaired(undefined, v2(false, true)), v2(false, true), false, 0, null).live, 'unknown');
+  assert.equal(godAgentState(agentPaired(undefined, v2(true)), v2(true), false, 0, null).live, 'on');
+  assert.equal(godAgentState(agentPaired(undefined, v2(false)), v2(false), false, 0, null).live, 'off');
+  // an old-engine world: paired, inbox not read yet, still checking; never paired, the line as before
+  assert.equal(gatewayState(true, null, null), 'checking');
+  assert.equal(gatewayState(false, null, null), 'not-paired');
+  assert.equal(gatewayState(true, { connected: false }, null), 'connecting');
 });

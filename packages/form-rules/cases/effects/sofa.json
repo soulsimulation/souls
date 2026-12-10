@@ -94,6 +94,7 @@
         }
       ],
       "after": { "t1": { "kind": "eden:sofa", "fields": { "cushions": "plump" }, "slots": { "seat_1": ["b1"] } } }
-    }
+    },
+    {"name": "perch_on_an_arm", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "t1"]}, "b1": {"hands": {"left": null, "right": null}}, "t1": {"kind": "eden:sofa"}}}, "do": [{"act": {"this": "t1", "form": "sit_on_arm", "args": {"arm": "arm_r"}}, "receipt": "r1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "arm_r"}}], "events": [{"event": "eden:perched_on_arm", "node": "t1", "changes": [0]}], "timers": []}}], "after": {"t1": {"kind": "eden:sofa", "slots": {"arm_r": ["b1"]}}}}
   ]
 }

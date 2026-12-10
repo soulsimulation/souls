@@ -826,6 +826,29 @@ impl Terrain {
         self.tops == other.tops
     }
 
+    /// Where `other`'s tops differ from these (#6815): the box of each top that one carries and the other does not.
+    /// A point outside every box has the same tops over it in both, so a body stands at the same height there.
+    pub fn tops_moved(&self, other: &Terrain) -> Vec<[i64; 4]> {
+        // Both lists are in [`Terrain::with_tops`]' one order: walked side by side.
+        let (a, b) = (&self.tops.list, &other.tops.list);
+        let (mut i, mut j, mut out) = (0, 0, Vec::new());
+        loop {
+            match (a.get(i), b.get(j)) {
+                (Some(x), Some(y)) if x == y => (i, j) = (i + 1, j + 1),
+                (Some(x), y) if y.is_none_or(|y| (x.2, x.1, &x.0) < (y.2, y.1, &y.0)) => {
+                    out.push(x.2);
+                    i += 1;
+                }
+                (_, Some(y)) => {
+                    out.push(y.2);
+                    j += 1;
+                }
+                _ => break,
+            }
+        }
+        out
+    }
+
     /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916, #5984): what a body
     /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
     /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
@@ -2267,12 +2290,12 @@ pub fn stands_in(
     radius: i64,
     body: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Id>, String> {
-    stands_in_but(tree, ground, part, to, place, turn, radius, body, &[])
+    stands_in_but(tree, ground, part, to, place, turn, &|_| radius, body, &[])
 }
 
 /// [`stands_in`], leaving out the bodies `but` (#5067: a crew's carriers who walk beside its part as it is set in
 /// will not stand where they stand now when it is seated; the seating is checked again, with them, when its track
-/// ends).
+/// ends), each body judged with its own `radius` (mm: #7566, its size class's, as the walkers' map cuts round it).
 #[allow(clippy::too_many_arguments)]
 pub fn stands_in_but(
     tree: &Tree,
@@ -2281,7 +2304,7 @@ pub fn stands_in_but(
     to: Frame,
     place: Vec3,
     turn: Quat,
-    radius: i64,
+    radius: &dyn Fn(Id) -> i64,
     body: &dyn Fn(&str) -> bool,
     but: &[Id],
 ) -> Result<Option<Id>, String> {
@@ -2302,7 +2325,7 @@ pub fn stands_in_but(
         let Ok(w) = xform_to(tree, h, g) else {
             continue;
         };
-        if body_in(&boxes, w.pos, radius) {
+        if body_in(&boxes, w.pos, radius(n.id())) {
             return Ok(Some(n.id()));
         }
     }
@@ -2936,5 +2959,71 @@ mod turned {
                 ([-2400, -50, 0, 50], 2000, 2100)
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod tops_moved {
+    //! #6815: where two sets of tops differ is the box of each top one has and the other has not, and nothing else.
+    use super::*;
+
+    fn cover(x: i64, z: i64, y: i64) -> Surface {
+        let s = 2_000_000;
+        Surface {
+            y,
+            ring: vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]],
+        }
+    }
+
+    #[test]
+    fn only_the_tops_that_differ_are_where_the_tops_moved() {
+        let raw = Terrain {
+            side: 20_000_000,
+            tiles: Default::default(),
+            tops: Default::default(),
+        };
+        let (a, b, c) = (
+            cover(0, 0, 200_000),
+            cover(10_000_000, 0, 200_000),
+            cover(0, 30_000_000, 40_000),
+        );
+        let before = raw.with_tops(&[a.clone(), b.clone()]);
+        assert!(
+            before
+                .tops_moved(&raw.with_tops(&[b.clone(), a.clone()]))
+                .is_empty(),
+            "the same tops in any order"
+        );
+        // `b` taken, `c` brought, `a` kept: the boxes of `b` and `c`, in the tops' order.
+        let after = raw.with_tops(&[a.clone(), c.clone()]);
+        let mut moved = before.tops_moved(&after);
+        moved.sort();
+        assert_eq!(
+            moved,
+            vec![
+                [0, 30_000_000, 2_000_000, 32_000_000],
+                [10_000_000, 0, 12_000_000, 2_000_000]
+            ]
+        );
+        // `a` raised: its box, once in each.
+        let raised = raw.with_tops(&[cover(0, 0, 300_000), b]);
+        assert_eq!(
+            before.tops_moved(&raised),
+            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+        );
+        assert!(after.tops_moved(&raw).len() == 2 && raw.tops_moved(&raw).is_empty());
+        // One box, two heights: only the height that differs; a top twice against once: the one left over.
+        let (low, high) = (cover(0, 0, 100_000), cover(0, 0, 300_000));
+        let both = raw.with_tops(&[high.clone(), low.clone()]);
+        assert_eq!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), cover(0, 0, 200_000)])),
+            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+        );
+        assert!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), high]))
+                .is_empty()
+        );
+        let twice = raw.with_tops(&[low.clone(), low.clone()]);
+        assert_eq!(twice.tops_moved(&raw.with_tops(&[low])).len(), 1);
     }
 }

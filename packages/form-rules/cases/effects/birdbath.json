@@ -1,0 +1,131 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:birdbath (#7202): a Soul holding a watering can tops it up to the brim, as a planter is watered; with a hand free it tips the old water out. The same held-can rule as a planter's water (garden) would top up a trough (washing).",
+ "cases": [
+  {
+   "name": "tip_out_then_top_up",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "a1",
+       "c1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "a1": {
+      "kind": "eden:birdbath"
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "a1",
+      "form": "tip_out"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "a1",
+        "field": "water",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:tipped_out",
+        "node": "a1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "c1",
+      "form": "take"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "c1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:taken",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "a1",
+      "form": "top_up"
+     },
+     "receipt": "r3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "a1",
+        "field": "water",
+        "n": 28,
+        "to": 3000
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:topped_up",
+        "node": "a1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "a1": {
+     "kind": "eden:birdbath",
+     "fields": {
+      "water": 3000
+     }
+    }
+   }
+  }
+ ]
+}

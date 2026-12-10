@@ -149,6 +149,18 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     await drain();
     timer = setInterval(() => { drain(); }, 20_000);
   })();
+  /** #5389: the viewer's hand on the page (run.mjs `--hand`): a left-button drag from the middle of the frame by
+   *  `by` = [dx, dy] pixels over half a second, or the wheel turned by `by` pixels in steps of 100. */
+  const hand = async ({ kind, by }) => {
+    if (!page) return;
+    const { width, height } = vp.viewport, x = width / 2, y = height / 2;
+    await page.mouse.move(x, y);
+    if (kind === 'drag') {
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) { await page.mouse.move(x + (by[0] * i) / 15, y + (by[1] * i) / 15); await page.waitForTimeout(33); }
+      await page.mouse.up();
+    } else for (let left = by; Math.abs(left) > 0.5; left -= Math.sign(left) * Math.min(100, Math.abs(left))) { await page.mouse.wheel(0, Math.sign(left) * Math.min(100, Math.abs(left))); await page.waitForTimeout(50); }
+  };
   /** The world tick the page shows now (its tick attribute), or null. */
   const tick = () => page?.evaluate(() => window.__reelTicks?.at(-1)?.tick ?? null).catch(() => null) ?? null;
   const kill = async () => { killed = true; clearInterval(timer); await browser?.close().catch(() => {}); };
@@ -172,5 +184,5 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     writeFileSync(f('.take.json'), JSON.stringify(meta));
     return meta;
   };
-  return { ready, stop, kill, tick };
+  return { ready, stop, kill, tick, hand };
 }

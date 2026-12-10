@@ -3910,6 +3910,110 @@ fn i3948_a_closed_containers_contents_stay_out_of_the_public_stream_until_taken_
     assert!(again.hides && !i3948_holds(&again.player, hidden));
 }
 
+#[test]
+/// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
+/// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
+/// entries about the held thing are published as usual.
+fn i7471_what_a_hidden_thing_holds_stays_out_of_the_public_stream() {
+    let h = header();
+    let d = scratch("i7471-held");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x74; 16]), n).unwrap();
+    let (crate_, holder, held) = (id(1), id(2), id(3));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, holder, h.zone, 3),
+            i3948_create(&h, 2, held, holder, 3),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let mut out = PublicWriter::open_hiding(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+        i3948_closed(&h),
+    )
+    .unwrap();
+    out.generation_parts = 16;
+    let gen0 = out.generation_dir();
+    let mut part = |out: &mut PublicWriter<_>, record: u64, number: u64, effects: Vec<Effect>| {
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        fs::read(gen0.join(number.to_string())).ok()
+    };
+    // A part's entries, not its rows (which may name what leaves the public state).
+    let entries = |b: &[u8]| StreamPart::read(b).unwrap().part;
+    // In the open: the held thing's entry is published.
+    let p0 = part(&mut out, 0, 0, vec![i3948_set(3, held, 1)]).unwrap();
+    assert!(i3948_names(&entries(&p0), held), "in the open, published");
+    // The holder goes into the crate, the thing in its hand.
+    let x1 = Id::new(Scope([0x75; 16]), 1).unwrap();
+    let p1 = part(&mut out, 1, 1, i3948_move(&h, 4, holder, crate_, x1));
+    assert!(p1.is_none_or(|b| {
+        let e = entries(&b);
+        !i3948_names(&e, holder) && !i3948_names(&e, held)
+    }));
+    assert!(!i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held));
+    // An entry about the held thing while hidden: not published.
+    let n = out.player.next();
+    let p2 = part(&mut out, 2, n, vec![i3948_set(6, held, 2)]);
+    assert!(
+        p2.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "what a hidden thing holds is kept out with it"
+    );
+    // A take-out whose arrive is refused: back in the crate, so what it holds stays out.
+    let x3 = Id::new(Scope([0x75; 16]), 3).unwrap();
+    let mut out_and_back = i3948_move(&h, 7, holder, h.zone, x3);
+    out_and_back.truncate(1);
+    let mut back = w3e_effect(
+        8,
+        crate_,
+        Audience::Everyone,
+        Body::Transfer(replica::effects::TransferRec::Return {
+            transfer: x3,
+            reason: replica::encode::Name::new("souls:refused").unwrap(),
+        }),
+    );
+    back.envelope.actor = Actor::World;
+    out_and_back.push(back);
+    let n = out.player.next();
+    part(&mut out, 3, n, out_and_back);
+    assert!(
+        !i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held),
+        "back in the crate"
+    );
+    let n = out.player.next();
+    let p3 = part(&mut out, 4, n, vec![i3948_set(9, held, 4)]);
+    assert!(
+        p3.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "a refused take-out stays private"
+    );
+    // Out again, with what it holds: public from then on.
+    let x2 = Id::new(Scope([0x75; 16]), 2).unwrap();
+    let n = out.player.next();
+    part(&mut out, 5, n, i3948_move(&h, 10, holder, h.zone, x2)).unwrap();
+    assert!(i3948_holds(&out.player, holder) && i3948_holds(&out.player, held));
+    let n = out.player.next();
+    let p4 = part(&mut out, 6, n, vec![i3948_set(12, held, 3)]).unwrap();
+    assert!(i3948_names(&entries(&p4), held), "out again, published");
+}
+
 /// #3948 with #4192's cuts by rows: a thing put into a closed container in the same cut as a public change leaves the
 /// public state (the cut is whole), and taken out with one comes back; the stream's state is always the source's
 /// public projection with closed contents left out.

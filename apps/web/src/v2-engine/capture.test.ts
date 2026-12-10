@@ -47,6 +47,11 @@ test('a thing\'s camera looks at it through its frames; a place\'s over what it 
   const eyes = aimAt(NODES, body, spot('w.7'), true)!;
   assert.deepEqual(eyes.eye.map((v) => +v.toFixed(3)), [5, 1.6, 5.35], 'yaw π/2 faces +z (the old take\'s atan2(dz, dx))');
   assert.ok(eyes.target[2] > 14);
+  // #7545: a Soul's face, 1.2 m in front of it (yaw π/2 faces +z), level with it, looking back at it
+  const face = aimAt(NODES, body, spot('w.7'), false, 'face')!;
+  assert.deepEqual(face.target.map((v) => +v.toFixed(3)), [5, 1.6, 5]);
+  assert.deepEqual(face.eye.map((v) => +v.toFixed(3)), [5, 1.6, 6.2]);
+  assert.deepEqual(aimAt(NODES, body, spot('w.4'), false, 'face'), desk, 'a thing has no face: framed as a thing');
   assert.equal(aimAt(NODES, () => null, spot('w.7')), null, 'a Soul the page does not draw cannot be aimed at');
 });
 
@@ -68,6 +73,15 @@ test('`v2.capture` waits for the page, aims through its pin and says what it sho
   host.v2!.capture.aim('lab-presentation-hall');
   assert.equal((pinned as { clear: boolean }).clear, false, 'a place is seen over its own roof');
   assert.equal(host.v2!.capture.aim('nothing here'), null);
+  // #7545: `aim(name, false, 'face')` frames a Soul's face and says so; a thing, or the Soul's own eyes, as before
+  const cap = host.v2!.capture as unknown as { aim(n: string, e?: boolean, f?: string): { aim: { eye: number[]; target: number[] }; frame?: string } | null };
+  const face = cap.aim('Ada', false, 'face')!;
+  assert.equal(face.frame, 'face');
+  assert.deepEqual((pinned as { eye: number[]; clear: boolean }).eye.map((v) => +v.toFixed(3)), [5, 1.6, 6.2]);
+  assert.equal((pinned as { clear: boolean }).clear, true, 'nothing between the camera and the face');
+  assert.equal(cap.aim('Ada')!.frame, undefined, 'without the word, the Soul as before');
+  assert.equal(cap.aim('presenter-desk', false, 'face')!.frame, undefined, 'a thing has no face');
+  assert.equal(cap.aim('Ada', true, 'face')!.frame, undefined, 'its own eyes win');
   assert.ok(host.v2!.capture.where().some((s) => s.name === 'Ada'));
   // the world as the client's `where --page` and `view` read it: a node's frame places its own points in the world
   const w = (host.v2 as unknown as { world: { nodes: Map<string, unknown>; tracks: Map<string, unknown>; frame(id: string | null): { elements: number[] } } }).world;

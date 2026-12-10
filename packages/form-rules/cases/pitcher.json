@@ -50,6 +50,20 @@
       "state": { "actor": "b1", "nodes": { "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 } }, "p2": { "kind": "eden:pitcher", "fields": { "water": 750 } }, "b1": { "hands": { "left": "p1", "right": null } } } },
       "asker": { "sees": ["public"] },
       "expect": { "verdict": "no", "reason": "no_room", "need": 3, "detail": { "node": "p2", "field": "water", "room": 250, "amount": 500 }, "fix": null }
+    },
+    {
+      "name": "pour_on_a_planter_grams_into_its_drying_milligrams",
+      "act": { "this": "p1", "form": "pour", "args": { "into": "q1", "amount": 500 } },
+      "state": { "actor": "b1", "now_us": 0, "nodes": { "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 } }, "q1": { "kind": "eden:planter", "fields": { "water": { "value": 400000, "per_s": -15, "set_us": 0 } } }, "b1": { "hands": { "left": "p1", "right": null } } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "pour_on_a_planter_with_less_than_a_gram_of_room",
+      "act": { "this": "p1", "form": "pour", "args": { "into": "q1", "amount": 1 } },
+      "state": { "actor": "b1", "now_us": 0, "nodes": { "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 } }, "q1": { "kind": "eden:planter", "fields": { "water": { "value": 3999500, "per_s": -15, "set_us": 0 } } }, "b1": { "hands": { "left": "p1", "right": null } } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "no_room", "need": 3, "detail": { "node": "q1", "field": "water", "room": 0, "amount": 1 }, "fix": null }
     }
   ]
 }

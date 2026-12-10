@@ -5,13 +5,15 @@
   "state": {"under_way":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
   "points": {
     "west_landing": {"role":"stand","at_mm":[-2500,0,0],"yaw_mdeg":90000},
-    "east_landing": {"role":"stand","at_mm":[2500,0,0],"yaw_mdeg":-90000}
+    "east_landing": {"role":"stand","at_mm":[2500,0,0],"yaw_mdeg":-90000},
+    "tiller": {"role":"contact","at_mm":[0,950,-2300]},
+    "sheet": {"role":"contact","at_mm":[250,1000,-1500]}
   },
   "slots": {
-    "port": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-300],"stand":"west_landing"},
-    "starboard": {"admits":"body","posture":"sit","most":1,"at_mm":[500,750,-300],"stand":"east_landing"},
-    "port_aft": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-1500],"stand":"west_landing"},
-    "starboard_aft": {"admits":"body","posture":"sit","most":1,"at_mm":[500,750,-1500],"stand":"east_landing"}
+    "port": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-300],"stand":"west_landing","board_mm":4000},
+    "starboard": {"admits":"body","posture":"sit","most":1,"at_mm":[500,750,-300],"stand":"east_landing","board_mm":4000},
+    "port_aft": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-1500],"stand":"west_landing","board_mm":4000},
+    "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[0,750,-1900],"stand":"east_landing","board_mm":4000}
   },
   "geometry": {"bounds_mm":[3000,6500,5000]},
   "forms": {
@@ -19,9 +21,9 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
+        "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"this","order":"furthest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [
         {"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"},
@@ -34,19 +36,29 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
+    },
+    "steer": {
+      "who": "holder",
+      "starts": "act",
+      "takes": {
+        "toward": {"type":"thing","select":{"of":"things","in":"here","anchor":"me","order":"nearest","rank":1}}
+      },
+      "needs": [{"need":"state","field":"under_way","is":true}],
+      "steps": [{"step":"move","move":"steer","at":"tiller","toward":{"arg":"toward"}}],
+      "effects": []
+    },
+    "lower_sail": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need":"state","field":"under_way","is":true},{"need":"within_reach","point":"sheet"}],
+      "steps": [{"step":"move","move":"tug","at":"sheet"}],
+      "effects": [{"change":"set","field":"under_way","to":false,"event":"sail_lowered"}]
     }
   },
-  "ride": {
-    "seats": ["port","starboard","port_aft","starboard_aft"],
-    "stops": ["west_landing","east_landing"],
-    "returns": true,
-    "start": "sail",
-    "speed_mm_s": 2000,
-    "ground": "deep_water"
-  },
+  "vehicle": {"drive":"helm","steer":"steer","speed_mm_s":2000,"ground":"deep_water"},
   "motion": {"how":"fixed"},
   "loose": {"ever":true},
   "looks": {
@@ -77,13 +89,17 @@
     }
   },
   "text": {
-    "card": "A sailboat: sit aboard and it sails a set trip across the water and back.",
+    "card": "A sailboat: take the helm to raise the sail, then steer it across deep water.",
     "getting_around": "transport",
     "boat": "boat",
     "yacht": "yacht",
     "sailing_boat": "sailing boat",
-    "howto_sail": "Take a seat aboard while it is moored; it sets sail and brings you back."
+    "howto_sail": "Take the helm to raise the sail, then steer toward where you are going.",
+    "tiller": "tiller",
+    "helm": "helm",
+    "sheet": "sheet",
+    "rope": "rope"
   },
-  "card": {"text":"card","category":"getting_around","synonyms":["boat","yacht","sailing_boat"]},
-  "howtos": {"sail":{"text":"howto_sail","steps":[{"form":"sail"}]}}
+  "card": {"text":"card","category":"getting_around","synonyms":["boat","yacht","sailing_boat"],"parts":[{"name":"tiller","aka":["helm"],"at":"tiller"},{"name":"sheet","aka":["rope"],"at":"sheet"}]},
+  "howtos": {"sail":{"text":"howto_sail","steps":[{"form":"sail"},{"form":"steer"}]}}
 }
