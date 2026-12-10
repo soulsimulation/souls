@@ -750,9 +750,18 @@ pub(crate) fn clear_out(
 pub struct Around<'a> {
     /// A body as the world's controller has it: whether it lies, and its build; none when it has no such body.
     pub body: &'a dyn Fn(Id) -> Option<(bool, replica::kinds::sizes::Build)>,
-    /// Whether a body may go straight from one point to the other, on the crew's ground, through no box at a body's
-    /// height ([`walk_clear`] of the ground's fixed geometry with every part seated on it, in whatever holds it).
-    pub clear: &'a dyn Fn(&Tree, Vec3, Vec3) -> bool,
+    /// Whether a body of the given radius (mm, its size class's) may go straight from one point to the other, on the
+    /// crew's ground, through no box at a body's height ([`walk_clear`] of the ground's fixed geometry with every part
+    /// seated on it, in whatever holds it).
+    pub clear: &'a dyn Fn(&Tree, Vec3, Vec3, i64) -> bool,
+}
+
+/// The radius of `body`'s size class, mm, as the world's controller has its build (#7230): a step is judged by the
+/// carrier's own class, as the walkers' map cuts round it; standard for a body it has no build for.
+fn radius_of(around: &Around, body: Id) -> i64 {
+    (around.body)(body)
+        .map_or(replica::kinds::sizes::Size::Standard, |(_, b)| b.size)
+        .radius_mm()
 }
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
@@ -776,12 +785,12 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
         .collect()
 }
 
-/// Whether a body of [`sim::ground::HUMAN_RADIUS`] goes straight from `a` to `b` through none of `fixed`'s boxes at a
-/// body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of it added to
-/// the radius, so nothing between two points is missed.
-pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3) -> bool {
+/// Whether a body of `radius` (mm, its size class's: #7230) goes straight from `a` to `b` through none of `fixed`'s
+/// boxes at a body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of
+/// it added to the radius, so nothing between two points is missed.
+pub(crate) fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
     let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
-    let r = sim::ground::HUMAN_RADIUS * 1000 + BOX_STEP / 2 + 1;
+    let r = radius * 1000 + BOX_STEP / 2 + 1;
     along(a, b, BOX_STEP).iter().all(|p| {
         fixed.quads.iter().zip(&fixed.heights).all(|(q, [lo, hi])| {
             let meets = *lo < band[1] && *hi > band[0];
@@ -917,11 +926,17 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
         }
         Ok(true)
     };
-    let room = |other: i64| i128::from(BODY_WIDTH / 2 + other);
+    // #7230: judged by the carrier's own size class, as the walkers' map cuts round it.
+    let radius = radius_of(rule.around, c.body);
+    let room = |other: i64| i128::from(radius * 1000 + other);
     let crew = rule.carriers.iter().filter(|o| o.body != c.body).all(|o| {
         let w = walks.iter().find(|w| w.body == o.body);
         let theirs = w.map_or((o.feet, o.feet), |w| (w.from, w.to));
-        keep_apart((c.feet, to), theirs, i128::from(BODY_WIDTH))
+        keep_apart(
+            (c.feet, to),
+            theirs,
+            room(radius_of(rule.around, o.body) * 1000),
+        )
     });
     if !crew
         || !holds_on_the_way()?
@@ -939,7 +954,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
         seen.iter()
             .all(|o| off_segment(o.at, c.feet, to) >= room(o.reaches).min(on_plan(o.at, c.feet)))
     });
-    Ok(clear && (rule.around.clear)(rule.tree, c.feet, to))
+    Ok(clear && (rule.around.clear)(rule.tree, c.feet, to, radius))
 }
 
 /// The parts a part put into assembly `th`'s place `k` joins by default, a Soul's `part:put` and a creator's place
@@ -2825,7 +2840,8 @@ impl Assembly {
         // #5547: judged by the ground's own cut (`cut_round`), not a circle of the radius and margin: the strangers'
         // back stood 341 mm from a post, clear of that circle and off the cut ground, and the put was refused
         // `off-surface` at its commit.
-        let inside = |at: Vec3| {
+        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class.
+        let inside = |body: Id, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -2833,7 +2849,7 @@ impl Assembly {
                 target.to,
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS,
+                radius_of(around, body),
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
@@ -2849,7 +2865,7 @@ impl Assembly {
                     .chain(&f.walks)
                     .find(|w| w.body == c.body)
                     .map_or(c.feet, |w| w.to);
-                if inside(ends)? {
+                if inside(c.body, ends)? {
                     return Err(refusal(
                         "site.occupied",
                         format!(
@@ -2869,12 +2885,12 @@ impl Assembly {
                 .iter()
                 .find(|w| w.body == c.body)
                 .map_or(c.feet, |w| w.to);
-            if !inside(stands)? {
+            if !inside(c.body, stands)? {
                 continue;
             }
             let there = spot(c, end)?;
             let walked = |to: Vec3| -> R<bool> {
-                Ok(!inside(to)?
+                Ok(!inside(c.body, to)?
                     && out_of_reach(&[moved(c, to)], end).is_ok()
                     && walkable(c.body, c.feet, to))
             };
@@ -2927,7 +2943,8 @@ impl Assembly {
             let bases: Vec<Vec3> = there.iter().copied().chain([*stands]).collect();
             let step = |to: Vec3| may_step(&rule, c, &walks, to);
             let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
-            let Some(to) = clear_out(end.0, &bases, &inside, Some(&reaches), &step)? else {
+            let its_cut = |p: Vec3| inside(c.body, p);
+            let Some(to) = clear_out(end.0, &bases, &its_cut, Some(&reaches), &step)? else {
                 let its = there.map_or("none".to_owned(), |p| {
                     format!("{},{} m", metres(p.x), metres(p.z))
                 });
@@ -4528,7 +4545,7 @@ mod tests {
                             };
                             (b == self.stranger).then_some((self.lies, build))
                         },
-                        clear: &|_, _, _| self.open,
+                        clear: &|_, _, _, _| self.open,
                     },
                 )
                 .map(|(_, walks)| walks)
@@ -4662,6 +4679,103 @@ mod tests {
             dist(q, radial(dist(base, q))) <= 2,
             "on its own line: {q:?}"
         );
+    }
+
+    /// #7230: the step rule judges a carrier by its own size class, as the walkers' map does. Beside a trestle's leg (a
+    /// post of a holder that is not a rack), a large carrier (0.5 m) is still inside the leg's cut where a standard body
+    /// is stepped clear, so it is stepped further out, clear of its own class's cut; and a walk past a rail a standard
+    /// body passes is not clear for it.
+    #[test]
+    fn a_large_carrier_is_stepped_clear_of_its_own_classes_cut() {
+        use replica::kinds::sizes::{Build, Size};
+        let body = Id::new(replica::ids::Scope([0x72; 16]), 1).expect("an id");
+        let of = |size: Size| Build {
+            size,
+            ..Build::STANDARD
+        };
+        let (large, standard) = (of(Size::Large), of(Size::Standard));
+        let as_large = Around {
+            body: &|_| Some((false, large)),
+            clear: &|_, _, _, _| true,
+        };
+        let as_standard = Around {
+            body: &|_| Some((false, standard)),
+            clear: &|_, _, _, _| true,
+        };
+        let unknown = Around {
+            body: &|_| None,
+            clear: &|_, _, _, _| true,
+        };
+        assert_eq!(radius_of(&as_large, body), 500);
+        assert_eq!(radius_of(&as_standard, body), sim::ground::HUMAN_RADIUS);
+        assert_eq!(
+            radius_of(&unknown, body),
+            sim::ground::HUMAN_RADIUS,
+            "no build: standard"
+        );
+        // The leg, 0.1 m square, west of the carrier; the crew's middle further west, so its line out runs east.
+        let leg = [
+            [9_100_000, 13_450_000],
+            [9_200_000, 13_450_000],
+            [9_200_000, 13_550_000],
+            [9_100_000, 13_550_000],
+        ];
+        let middle = Vec3::new(8_000_000, 0, 13_500_000);
+        let cut = |around: &Around| {
+            let r = radius_of(around, body);
+            move |p: Vec3| Ok(sim::ground::cut_round(&leg, [p.x, p.z], r))
+        };
+        let (large_cut, standard_cut) = (cut(&as_large), cut(&as_standard));
+        let yes = |_: Vec3| Ok(true);
+        let out = |base: Vec3, inside: &dyn Fn(Vec3) -> R<bool>| {
+            clear_out(middle, &[base], inside, Some(&|_| true), &yes).expect("read")
+        };
+        // 0.3 m from the leg's face: a standard body steps just clear; a large one is still inside its own class's cut
+        // there and at every point within the cap, so it has no step and the put would be refused by the rule.
+        let near = Vec3::new(9_500_000, 0, 13_500_000);
+        assert_eq!(
+            standard_cut(near),
+            Ok(true),
+            "its place inside a standard body's cut"
+        );
+        let s = out(near, &standard_cut).expect("a standard body's point out");
+        assert_eq!(
+            large_cut(s),
+            Ok(true),
+            "a standard body's step leaves a large one inside: {s:?}"
+        );
+        assert_eq!(
+            out(near, &large_cut),
+            None,
+            "no step clear of a large body's cut within the cap"
+        );
+        // 0.5 m from the face: clear for a standard body, which is not stepped; a large one is stepped out of its cut.
+        let far = Vec3::new(9_700_000, 0, 13_500_000);
+        assert_eq!(standard_cut(far), Ok(false), "no step for a standard body");
+        assert_eq!(out(far, &standard_cut), None);
+        let l = out(far, &large_cut).expect("a large body's point out");
+        assert_eq!(
+            large_cut(l),
+            Ok(false),
+            "clear of its own class's cut: {l:?}"
+        );
+        assert!(
+            l.x > far.x && dist(far, l) <= STEP_OUT,
+            "out along its line, within the cap: {l:?}"
+        );
+        // The trestle's rail, 2 mm thick and 0.7 m up, 0.4 m beside the walk: clear for a standard body, not a large one.
+        let rail = Fixed::with_heights(
+            vec![[
+                [400_000, -900_000],
+                [402_000, -900_000],
+                [402_000, 900_000],
+                [400_000, 900_000],
+            ]],
+            vec![[700_000, 760_000]],
+        );
+        let (a, b) = (Vec3::ZERO, Vec3::new(0, 0, 100_000));
+        assert!(walk_clear(&rail, a, b, radius_of(&as_standard, body)));
+        assert!(!walk_clear(&rail, a, b, radius_of(&as_large, body)));
     }
 
     /// #5612: a crew whose places are both inside the ground its frame is cut round, at the engine's own readings of
@@ -5182,7 +5296,14 @@ mod tests {
             ];
             Fixed::with_heights(vec![q], vec![[lo * 1000, hi * 1000]])
         };
-        let walk = |f: &Fixed| walk_clear(f, Vec3::ZERO, Vec3::new(100_000, 0, 0));
+        let walk = |f: &Fixed| {
+            walk_clear(
+                f,
+                Vec3::ZERO,
+                Vec3::new(100_000, 0, 0),
+                sim::ground::HUMAN_RADIUS,
+            )
+        };
         assert!(!walk(&thin(50, 700, 760)), "a rail across it, 0.7 m up");
         assert!(!walk(&thin(379, 700, 760)), "within a body's radius");
         assert!(walk(&thin(400, 700, 760)), "beyond it");

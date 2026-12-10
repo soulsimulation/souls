@@ -35,6 +35,9 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 /// How far a small body's walkers' ground is cut beyond a box, µm: its class's radius and the ground's margin, and 1.
 const SMALL_CUT: i64 =
     (replica::kinds::sizes::Size::Small.radius_mm() + sim::ground::MARGIN + 1) * 1000;
+/// The same for a standard body (#7230).
+const STANDARD_CUT: i64 =
+    (replica::kinds::sizes::Size::Standard.radius_mm() + sim::ground::MARGIN + 1) * 1000;
 
 /// A line that names its test: tests run side by side and their lines are mixed together.
 macro_rules! say {
@@ -974,15 +977,27 @@ fn step_out_into_a_place_in_its_holders_middle() {
 /// A record, not proof of a way out: the front's way out is blocked (a block's own cut starts 5 mm beyond its place).
 /// The put is refused `site.occupied` naming a carrier of the crew, three times, and moves nobody. Then what
 /// `carry set-down` does is written down. It is not proven safe (#5612, condition 2), so nothing here says it is.
-/// #7221: the crew is small, so the block stands where a small body's cut of it starts 5 mm beyond the front's place
-/// (a block a standard body's cut away lets the step rule pass a step the walkers' map then refuses, #7230).
+/// #7221: the crew is small, so the block stands where a small body's cut of it starts 5 mm beyond the front's place.
 #[test]
 fn step_out_blocked_is_refused_and_moves_nobody() {
     // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
     // beyond the front's place.
-    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
+    blocked_is_refused_and_moves_nobody("p5612w", SMALL_CUT);
+}
+
+/// #7230: the same small crew, the block where a standard body's cut of it starts 5 mm beyond the front's place. The
+/// step rule judges the small carrier by its own class, as the walkers' map does: refused `site.occupied` by the rule,
+/// never `edit.would-bury` by the map at the commit.
+#[test]
+fn step_out_blocked_a_standard_cut_away_is_refused_by_the_step_rule() {
+    blocked_is_refused_and_moves_nobody("p7230w", STANDARD_CUT);
+}
+
+/// A small crew whose front's way out is blocked, the block's near face `cut` and 5 mm beyond the front's place.
+fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
+    let face = GOAL.0 + 935_000 + 5_000 + cut;
     let (mut c, span) = short_crew(
-        "p5612w",
+        tag,
         2,
         935_000,
         &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
