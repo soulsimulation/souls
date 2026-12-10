@@ -16,6 +16,7 @@ import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
+import { godHint, hintAccount, hintedOwner, keepGodGrant, keptGodGrant } from './god-ui/god-early.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
@@ -221,6 +222,8 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   }, [owner, status?.agents, joinHash]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the owner's agent inbox: the God button watches it; the modal keeps it fresh while open
   useEffect(() => { if (owner && god.open) return watchInbox(); }, [owner, god.open]);
+  // #7516: the grant the world gives its owner, kept for the line God Mode shows before the world answers next time
+  useEffect(() => { if (owner && status?.creatorGrant && session.ready && session.authed) { const a = hintAccount(session); if (a) keepGodGrant(a, status.creatorGrant); } }, [owner, status?.creatorGrant, session]);
 
   if (shotMode) return null;
   const ghostBar = ghost && (
@@ -237,6 +240,13 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     <OfferCard link={offerLink} signedIn={signedIn} onDone={() => { setOfferLink(null); history.replaceState(null, '', location.pathname + location.search); void refresh(); }} />
     {!signedIn && <div className="gp-block">{signInButton}{signInForm}</div>}
   </div></>;
+  // #7516: a returning owner's click on God shows God Mode at once, before the sign-in and the world have answered (about
+  // 2 s on soul.game): the line from the grant the world last gave this browser, and in place, that it is checking.
+  // The world's answer then fills it in, or closes it (GodButton) when this person is not its owner.
+  if (god.open && !owner && hintedOwner(godHint(), session)) {
+    const grant = keptGodGrant(godHint());
+    return <>{approvalModal}{ghostBar}{null}<OwnerGod loading connectUrl={grant ? G.creatorGuide('') : null} grant={grant} paired={false} tools={null} forsake={null} /></>;
+  }
   if (!status) return <>{approvalModal}{ghostBar}</>;
   const name = launcher?.world.name ?? status.name;
   const isNew = query.has('new');

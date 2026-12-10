@@ -38,7 +38,15 @@ export async function keepMakersHint(url: string, made: { mode: string; creator?
     if (r.ok && typeof account === 'string' && account.startsWith('acct_')) keepGodHintFor(world, account);
   } catch { /* not known in time: nothing kept */ }
 }
-export function dropGodHint() { try { localStorage.removeItem(KEY); } catch { /* storage disabled */ } }
+export function dropGodHint() { try { localStorage.removeItem(KEY); localStorage.removeItem(GRANT); } catch { /* storage disabled */ } }
+
+/** #7516: the creator grant the world last gave this browser's owner (its agent's line), kept with the hint's account,
+ *  so God Mode opened before the world answers again shows the line at once. Pairing with it still asks the owner. */
+const GRANT = 'sim.godGrant:' + worldKey;
+export function keepGodGrant(account: string, grant: string) { try { const v = JSON.stringify({ account, grant }); if (localStorage.getItem(GRANT) !== v) localStorage.setItem(GRANT, v); } catch { /* storage disabled */ } }
+export function keptGodGrant(account: string | null): string | null {
+  try { const k = JSON.parse(localStorage.getItem(GRANT) ?? 'null') as { account?: unknown; grant?: unknown } | null; return account && k?.account === account && typeof k.grant === 'string' ? k.grant : null; } catch { return null; }
+}
 
 /** Whether the hint draws the God button now: there is one, the page is not known to be signed out, and a known
  *  sign-in is the hint's own account. While the sign-in is still loading the hint stands (a status read before it is

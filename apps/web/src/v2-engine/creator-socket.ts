@@ -9,6 +9,7 @@
 // The token stays in memory only.
 import { MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
+import { godHint, hintedOwner } from '../god-ui/god-early.ts';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 
 /** An id as T3 writes it: `[scope, counter]`. */
@@ -293,8 +294,14 @@ export class V2Creator {
     this.whoAsked ??= (async () => {
       const place = placeNow(this.stream);
       if (!place) return { creator: false as const, refused: 'no-gateway' };
-      if (!(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
-      try { return { creator: true as const, grant: (await creatorToken(place)).grant }; } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
+      // #7516: a browser this world's owner used before asks the exchange at once (one round trip less before God Mode
+      // knows its owner); anyone else is first checked against the directory's view, as before
+      if (!hintedOwner(godHint(), pageSession()) && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
+      try {
+        const got = await creatorToken(place);
+        this.exchanged = { at: Date.now(), got };
+        return { creator: true as const, grant: got.grant };
+      } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
     })();
     const asked = this.whoAsked;
     // A refusal that can pass (the gateway not yet holding the world's creator, a 503) is asked again on the status's
@@ -303,12 +310,16 @@ export class V2Creator {
     return asked;
   }
   private whoAsked: Promise<{ creator: true; grant: string } | { creator: false; refused: string }> | null = null;
+  /** #7516: the exchange `who` just made, taken once by the socket opened soon after it (the mailbox, on God's open) */
+  private exchanged: { at: number; got: { token: string; grant: string } } | null = null;
 
   private open(): Promise<CreatorSession> {
     this.session ??= (async () => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s gateway is not reachable from this page.');
-      const [{ token, grant }, cborg] = await Promise.all([creatorToken(place), import('cborg')]);
+      const fresh = this.exchanged && Date.now() - this.exchanged.at < 30_000 ? this.exchanged.got : null;
+      this.exchanged = null;
+      const [{ token, grant }, cborg] = await Promise.all([fresh ?? creatorToken(place), import('cborg')]);
       const ws = new WebSocket(place.gateway);
       ws.binaryType = 'arraybuffer';
       return await new Promise<CreatorSession>((ok, fail) => {

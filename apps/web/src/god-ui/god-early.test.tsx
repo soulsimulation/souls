@@ -9,7 +9,8 @@ const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: str
 Object.assign(globalThis, { localStorage: storage, sessionStorage: storage,
   location: { origin: 'https://soul.example', pathname: '/w/hamlet/', search: '', hash: '', href: 'https://soul.example/w/hamlet/' } });
 const { GodButton } = await import('./GodButton.tsx');
-const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint } = await import('./god-early.ts');
+const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint, keepGodGrant, keptGodGrant, dropGodHint } = await import('./god-early.ts');
+const { OwnerGod } = await import('./GodModal.tsx');
 const { publishSession } = await import('../auth-session.ts');
 
 const session = (s: { ready: boolean; authed: boolean; scope?: string | null; label?: string | null }) =>
@@ -82,4 +83,21 @@ test('a successful create keeps the hint under the new world\'s key, as the worl
   await keepMakersHint('https://elsewhere.example/w/away/', { mode: 'dev', creator: 'kim', headers: {} });
   assert.deepEqual([...store.keys()].sort(), ['sim.godHint:dev-world', 'sim.godHint:willow-hollow'], 'an account not known, or another origin: nothing written');
   store.clear();
+});
+
+test('#7516: God opened before the world answers shows God Mode at once: the kept line for the hint\'s own account, and that it is checking', () => {
+  const GRANT = `creator-${'cd'.repeat(16)}-1`;
+  keepGodGrant('acct_god', GRANT);
+  assert.equal(keptGodGrant('acct_god'), GRANT);
+  assert.equal(keptGodGrant('acct_other'), null, 'another account\'s line is never shown');
+  assert.equal(keptGodGrant(null), null);
+  const early = renderToStaticMarkup(<OwnerGod loading connectUrl="https://soul.example/w/hamlet/creator.md" grant={keptGodGrant('acct_god')} paired={false} tools={null} forsake={null} />);
+  assert.match(early, /data-god-loading="1"/);
+  assert.match(early, new RegExp(`data-connect-line="[^"]*--creator ${GRANT}`), 'the line to copy, at once');
+  assert.match(early, /data-gateway-state="checking"/, 'not "Not connected": the world has not said yet');
+  assert.doesNotMatch(early, /data-forsake-open|data-god-tools/, 'nothing that needs the world\'s answer');
+  const first = renderToStaticMarkup(<OwnerGod loading connectUrl={null} grant={null} paired={false} tools={null} forsake={null} />);
+  assert.match(first, /data-god-loading="1"[^>]*>Loading God Mode/, 'no line kept yet: what is loading, in place');
+  dropGodHint();
+  assert.equal(keptGodGrant('acct_god'), null, 'dropped with the hint');
 });

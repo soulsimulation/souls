@@ -47,7 +47,7 @@ function Head({ title = 'God Mode', right, back }: { title?: string; right?: Rea
 }
 
 /** The owner's God Mode: one view, or the Forsake danger zone over it. */
-export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, forsake, paired, edits, ownTools = false }: { banner?: ReactNode; connectUrl: string | null; grant?: string | null; tools: ReactNode; prayers?: ReactNode; more?: ReactNode; forsake: ReactNode | null; paired: boolean; edits?: ReactNode; ownTools?: boolean }) {
+export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, forsake, paired, edits, ownTools = false, loading = false }: { banner?: ReactNode; connectUrl: string | null; grant?: string | null; tools: ReactNode; prayers?: ReactNode; more?: ReactNode; forsake: ReactNode | null; paired: boolean; edits?: ReactNode; ownTools?: boolean; loading?: boolean }) {
   const { section, inbox } = useGod();
   const connected = !!inbox?.connected;
   if (section === 'forsake' && forsake) return <Frame label="Forsake world" wide>
@@ -66,7 +66,9 @@ export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, fors
     <Head right={pill} />
     <div className="gm-scroll" data-god-panel="1" data-section="agent" data-gateway={live ? undefined : '1'}>
       {banner}
-      {!live && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting'} />}
+      {/* #7516: opened before the world has answered: what is known now, and what is still loading, in place */}
+      {loading && <p className="gm-loading" data-god-loading="1" role="status">{connectUrl ? 'Checking your sign-in with this world…' : 'Loading God Mode for this world…'}</p>}
+      {!live && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={loading ? 'checking' : grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting'} />}
       {!live && ownTools && <div className="gm-tools" data-god-tools="1">{tools}</div>}
       {live && <GodConsole paired={paired} tools={tools} prayers={prayers} />}
       {live && more}
@@ -76,7 +78,7 @@ export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, fors
   </Frame>;
 }
 
-const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected' } as const;
+const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected', checking: 'Checking' } as const;
 /** Until the agent is connected: its state, the one line to give it, and the steps after it. With `grant` (a world the
  *  new engine runs, #5006) the line names the creator grant the agent pairs with, and the request it makes comes up on
  *  this page as an approval card (V2PairDialog.tsx); the state is only whether the agent is connected now. */
