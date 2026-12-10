@@ -893,14 +893,14 @@ fn a_creators_kind_has_its_timed_fields_set_at_the_place() {
 }
 
 /// #7636: a timed field the world cannot read is refused by name when its kind is defined, never left out at the make:
-/// no default, a default whose numbers are not whole, an `n` that is not, a bound that is not.
+/// no default, a default with a part that is not a whole number or missing, an `n` or a bound that is not one.
 #[test]
 fn a_creators_kind_with_a_malformed_timed_field_is_refused_at_define() {
     let mut w = W::new();
     let root = w.root;
     for state in [
         r#""level":{"n":28,"type":"timed","min":0,"max":10}"#,
-        r#""level":{"n":28,"type":"timed","default":{"value":1.5,"per_s":-1,"set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":"full","per_s":-1,"set_us":0}}"#,
         r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":"down","set_us":0}}"#,
         r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1}}"#,
         r#""level":{"n":"28","type":"timed","default":{"value":10,"per_s":-1,"set_us":0}}"#,
