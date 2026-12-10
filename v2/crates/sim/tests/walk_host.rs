@@ -479,6 +479,45 @@ fn a_walker_goes_round_a_row_of_standing_bodies() {
     );
 }
 
+/// #7456: a walker boxed in between two rows of standing bodies, the crowded doorway's arrived walkers as #7384's
+/// spacing left them: two ahead of it 559 mm apart (less than two spaces), so it cannot pass between them, and a row
+/// behind. No straight way round clears them; it goes in two legs, sideways and through the 798 mm opening beside it,
+/// never into a body's space, and arrives.
+#[test]
+fn a_walker_boxed_in_between_two_rows_goes_out_through_an_opening() {
+    let (t, nodes) = town();
+    let ground = nodes["ground"];
+    let mut w = Walk::new(t);
+    let at = |x: i64, z: i64| Vec3::new(-35_000_000 + x * 1000, 0, 30_000_000 + z * 1000);
+    // Behind it: three; ahead: three, the two nearest 559 mm apart and the opening beside them 798 mm. Offsets in mm
+    // from the walker, its goal 5 m on.
+    for (k, (x, z)) in [
+        (429, 519),
+        (-190, 562),
+        (-908, 558),
+        (307, -147),
+        (-250, -195),
+        (-1048, -168),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.stand(id(20 + k as u64), ground, at(x, z));
+    }
+    w.add(id(1), ground, at(0, 0), ground, at(-834, -4930));
+    w.run(600);
+    let ended = w.ended();
+    println!("ended: {ended:?}; nearest {} mm", w.nearest / 1000);
+    assert!(
+        w.nearest >= 300_000,
+        "never into a body's space: nearest {} µm",
+        w.nearest
+    );
+    let (at, how) = ended.get(&id(1)).cloned().expect("the walk ends");
+    assert_eq!(how, "Done", "it goes out through the opening and arrives");
+    assert!(at <= 15_000_000, "within 15 s: {at} µs");
+}
+
 /// A2-2: bodies standing in a row beside a doorway's mouth, across the line a walker takes to it from the open ground:
 /// the walker goes round them, crosses, never steps into their space, and arrives in the room.
 #[test]
