@@ -817,3 +817,311 @@ fn switched_on_at(store: &Mem) -> Micros {
     }
     at.expect("`on` was set")
 }
+
+/// #6487 A3 and A4: Eden's toast (`content/kinds/celebration/toast.json`, its own entry, read as written) on a counter,
+/// with 2 and with 20 members, close round it (a small room's 4 m square, two of them on a sofa by it) and spread over a
+/// hall's span (up to 14 m from it, two on the sofa). The walker's own `toast` is a two-second wait, as the body's
+/// `raise_glass` takes two seconds. The proposer raises; within a second each member's part runs, the timer lowers it
+/// after six seconds and every part ends with it, and no member moves: each body's pose (its frame and its point) after
+/// the raise is the one it had before it. Then the proposer leaves its role, a guest takes it and raises, and the parts
+/// run again for everyone but the one who left. Lockstep, 50 ms a tick.
+#[test]
+fn a_toast_raises_two_and_twenty_close_and_spread_and_moves_nobody() {
+    for (n, spread) in [(2, false), (20, false), (2, true), (20, true)] {
+        toast_with(n, spread);
+    }
+}
+
+fn toast_with(n: usize, spread: bool) {
+    const TOAST: &str = include_str!("../../../../../content/kinds/celebration/toast.json");
+    let label = format!("{n} {}", if spread { "spread" } else { "close" });
+    let member = |k: usize| id(700 + k as u64);
+    let counter_at = Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000);
+    // Two of twenty sit (one of two); the rest stand.
+    let seated = if n == 2 { 1 } else { 2 };
+    let fronts = [
+        Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 740_000),
+        Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000),
+    ];
+    let standing: Vec<Vec3> = if spread {
+        let mut out = Vec::new();
+        for dz in [-9_000_000, -3_000_000, 3_000_000, 9_000_000] {
+            for dx in [
+                -10_500_000,
+                -7_000_000,
+                -3_500_000,
+                3_500_000,
+                7_000_000,
+                10_500_000,
+            ] {
+                out.push(Vec3::new(counter_at.x + dx, 0, counter_at.z + dz));
+            }
+        }
+        out
+    } else {
+        let mut out = Vec::new();
+        for dz in [-1_600_000, -800_000, 0, 800_000, 1_600_000] {
+            for dx in [-1_900_000, -1_100_000, 1_100_000, 1_900_000] {
+                out.push(Vec3::new(counter_at.x + dx, 0, counter_at.z + dz));
+            }
+        }
+        out
+    };
+    let at = move |k: usize| {
+        if k < seated {
+            fronts[k]
+        } else {
+            standing[k - seated]
+        }
+    };
+    let toast = parse(&TOAST.replace("\"eden:toast\"", "\"test:circle\"")).unwrap();
+    let walker = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
+      "forms": { "toast": { "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 2000000 }], "effects": [] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = toast.clone();
+        } else if kind == WALKER {
+            *entry = walker.clone();
+        }
+    }
+    let (g, counter) = (ground(), bar());
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(counter, BAR, g, counter_at),
+        create(sofa(), SOFA, g, sofa_at()),
+        // On the counter, 1 m up, in its frame.
+        create(circle(), CIRCLE, counter, Vec3::new(0, 1_000_000, 0)),
+    ];
+    for k in 0..n {
+        built.push(create(member(k), WALKER, g, at(k)));
+    }
+    let initial = world_of(zone_place(), built);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = Vec::new();
+        for k in 0..n {
+            placed.push(town.surfaces[&ground].place(member(k), frame, at(k), Quat::IDENTITY)?);
+        }
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        for p in sofa_places(ground) {
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    // Each intent arrives at `tick`; the world runs to `to`; the final answers, in arrival order of their Souls.
+    let all = |sent: Vec<Vec<u8>>, tick: i64, to: i64| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let k = sent.len();
+        for bytes in sent {
+            world
+                .events
+                .send(answers::Event::ArrivalAt {
+                    tick,
+                    bytes,
+                    reply: tx.clone(),
+                })
+                .unwrap();
+        }
+        let _ = ran(&world, to);
+        let out: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .collect();
+        assert_eq!(out.len(), k, "{label}: every intent answered: {out:?}");
+        out
+    };
+    let ok = |out: Vec<Result<Vec<u64>, String>>, what: &str| {
+        for a in out {
+            assert!(a.is_ok(), "{label}: {what}: {a:?}");
+        }
+    };
+    let sits = (0..seated)
+        .map(|k| intent_bytes(member(k), 1, "test:sit", Some(sofa()), BTreeMap::new()))
+        .collect();
+    ok(all(sits, 1, 200), "sat");
+    let joins = (0..n)
+        .map(|k| {
+            let form = if k == 0 {
+                "test:join_proposer"
+            } else {
+                "test:join_guest"
+            };
+            intent_bytes(member(k), 2, form, Some(circle()), BTreeMap::new())
+        })
+        .collect();
+    ok(all(joins, 201, 240), "joined");
+    let r = replay(&initial, &store);
+    let links: Vec<Id> = (0..n)
+        .map(|k| {
+            let role = if k == 0 { "proposer" } else { "guest" };
+            link_of(&r, circle(), role, member(k)).expect("the member's role link")
+        })
+        .collect();
+    let before = recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .len();
+    let raise = intent_bytes(member(0), 3, "test:raise", Some(circle()), BTreeMap::new());
+    ok(all(vec![raise], 241, 241 + 9 * SECOND), "raised");
+    let raised = switched_on_at(&store);
+    let lowered = toast_lowered_at(&store);
+    assert_eq!(
+        lowered - raised,
+        6_000_000,
+        "{label}: lowered six seconds after the raise"
+    );
+    let (runs, other) = part_runs(&store, &links);
+    for k in 0..n {
+        let mine: Vec<_> = runs.iter().filter(|r| r.body == member(k)).collect();
+        let first = mine.iter().map(|r| r.started).min();
+        let first = first.unwrap_or_else(|| panic!("{label}: member {k} raises"));
+        assert!(
+            first - raised <= 1_000_000,
+            "{label}: member {k} raises within a second: {} µs",
+            first - raised
+        );
+        for r in &mine {
+            assert!(
+                r.started < lowered,
+                "{label}: member {k} starts nothing after the lower"
+            );
+            let end = r.ended.as_ref().map(|e| e.0);
+            assert!(
+                end.is_some_and(|e| e <= lowered + 100_000),
+                "{label}: member {k}'s part ends with the lower: {end:?} (lowered {lowered})"
+            );
+        }
+    }
+    assert_eq!(other, 0, "{label}: nothing but the acts' own records");
+    // Nobody moved: every pose the world wrote for a member after the raise is the one it last had before it.
+    // (`after` counts those written.)
+    let mut last: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
+    let (mut moved, mut after) = (Vec::new(), 0);
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    for (offset, rec) in recover(&bytes).unwrap().records.iter().enumerate() {
+        if sim::recorder::is_input(rec) {
+            continue;
+        }
+        let p = Part::read(rec).unwrap();
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            let now = (pose.frame.node, pose.position);
+            after += usize::from(offset >= before);
+            if offset >= before
+                && let Some(was) = last.get(&body)
+                && *was != now
+            {
+                moved.push((body, *was, now));
+            }
+            if offset < before {
+                last.insert(body, now);
+            }
+        }
+    }
+    assert_eq!(
+        last.len(),
+        n,
+        "{label}: every member's pose written before the raise"
+    );
+    assert!(moved.is_empty(), "{label}: nobody moved: {moved:?}");
+    // The world writes a body's pose when it changes (the sits wrote theirs: those members' frame is the sofa); none
+    // written after the raise, or each the same, is nobody moved.
+    for k in 0..seated {
+        assert_eq!(
+            last[&member(k)].0,
+            sofa(),
+            "{label}: member {k} sits on the sofa"
+        );
+    }
+    // A4: the proposer leaves its role; a guest takes it and raises; the parts run again, not for the one who left.
+    let t = 241 + 9 * SECOND;
+    let leave = intent_bytes(
+        member(0),
+        4,
+        "test:leave_proposer",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    ok(all(vec![leave], t + 1, t + 20), "the proposer left");
+    let take = intent_bytes(
+        member(1),
+        3,
+        "test:join_proposer",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    ok(
+        all(vec![take], t + 21, t + 40),
+        "a guest took the proposer's role",
+    );
+    let again = intent_bytes(member(1), 4, "test:raise", Some(circle()), BTreeMap::new());
+    ok(
+        all(vec![again], t + 41, t + 41 + 2 * SECOND),
+        "the new proposer raised",
+    );
+    let r = replay(&initial, &store);
+    let mut links = links;
+    links.extend(link_of(&r, circle(), "proposer", member(1)));
+    let second = switched_on_at(&store);
+    let (runs, _) = part_runs(&store, &links);
+    for k in 0..n {
+        let again = runs
+            .iter()
+            .any(|r| r.body == member(k) && r.started >= second);
+        assert_eq!(again, k != 0, "{label}: member {k} raises again: {again}");
+    }
+    println!(
+        "#6487 {label}: raised at {raised}, lowered at {lowered}; {} part runs; {after} poses written after the raise, none moved",
+        runs.len()
+    );
+    world.stop();
+}
+
+/// The world time of the last entry that set the test circle's field 28 (the toast's `raised`) false.
+fn toast_lowered_at(store: &Mem) -> Micros {
+    let mut at = None;
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            if cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: 28, to: Value::Uint(0), .. } if *node == circle())
+            }) {
+                at = Some(e.envelope.at);
+            }
+        }
+    }
+    at.expect("the toast was lowered")
+}

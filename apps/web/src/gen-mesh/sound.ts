@@ -11,7 +11,8 @@ import {FluteAudio} from './flute-audio.ts';
 // Gain falls off with distance to the thing; at most MAX_VOICES loudest sources sound at once.
 //
 // New worlds only: it starts when the page publishes `window.__soulsEntity` (LiveWorld does that only for world-engine
-// worlds), and the AudioContext is created on the first pointer/key gesture (browsers refuse audio before one).
+// worlds). This module is loaded on the page's first pointer/key gesture (sound-start.ts, #6854), which also makes its
+// AudioContext (browsers refuse audio before one).
 // The navbar Audio menu independently toggles effects and music, remembered per browser.
 // `window.__edenSound.state()` reports emitters and voices; `.log()` lists which sources started where, `.events()` every
 // start and stop with its reason (tests, proof).
@@ -34,6 +35,7 @@ import { linkEnds } from './link-ends.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
+import { takeEarlyContext } from './sound-start.ts';
 import { musicGesture, musicLevel, musicTap, musicLog, musicPlaying, musicState, musicTrackSeconds, nextPiece, syncMusic } from './music.ts';
 import type * as THREE from 'three';
 
@@ -614,7 +616,7 @@ function unlock() {
   // only a tap may, and the music waits on this one (`unlocked`)
   if (ctx) { if (ctx.state !== 'running' && audible()) void ctx.resume().catch(() => {}); return; }
   if (typeof AudioContext === 'undefined') return;
-  try { ctx = new AudioContext(); master = ctx.createGain(); applyMaster(); master.connect(ctx.destination); meter = ctx.createAnalyser(); meter.fftSize = 2048; master.connect(meter); noise(ctx).stop(); } catch { ctx = null; }
+  try { ctx = takeEarlyContext() ?? new AudioContext(); master = ctx.createGain(); applyMaster(); master.connect(ctx.destination); meter = ctx.createAnalyser(); meter.fftSize = 2048; master.connect(meter); noise(ctx).stop(); } catch { ctx = null; }
 }
 function step(host: Host) {
   const model = host.layer.model; if (!model) return;
@@ -707,6 +709,10 @@ function step(host: Host) {
 // Listener preferences are shared with the React navbar; no separate floating controls.
 const setSettings = setAudioSettings;
 
+/** A gesture's work: the AudioContext made or woken, and the music let start or retried. */
+export function soundGesture() { unlock(); musicGesture(); }
+const gesture = soundGesture;
+
 /** Starts once per page; idles until a world-engine world publishes its host object. */
 export function startSoundLayer() {
   if (typeof window === 'undefined' || (window as unknown as { __edenSound?: unknown }).__edenSound) return;
@@ -759,7 +765,6 @@ export function startSoundLayer() {
   (window as unknown as { __edenMusic?: unknown }).__edenMusic = { state: musicState, log: musicLog, level: musicLevel, next: nextPiece, trackSeconds: musicTrackSeconds };
   // another tab took the sound, or this one came back: act now, not on the next (throttled, when hidden) tick
   audioFocus()?.subscribe(() => { applyMaster(); musicSync(); });
-  const gesture = () => { unlock(); musicGesture(); };
   for (const ev of ['pointerdown', 'keydown', 'touchstart', 'touchend', 'click'] as const) window.addEventListener(ev, gesture, { capture: true, passive: true });
   // lane W1: the first scan of the world's sound sources (~0.2 s at 2x CPU on Eden 2026) waits until the arrival is over.
   // Lane S3: the speaker and the music on every world page (old worlds too); the soundscape where a world has entities.

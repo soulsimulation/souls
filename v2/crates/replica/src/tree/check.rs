@@ -63,7 +63,12 @@ impl Rules {
             }
             return refuse(
                 "child-not-admitted",
-                format!("a definition sits at the root, not under {}", show(parent)),
+                format!(
+                    "{} ({}) is a definition: it sits at the root, not under {}",
+                    plain(kind),
+                    show(child),
+                    show(parent)
+                ),
             );
         }
         let own = self.kind(tree, child, kind)?;
@@ -79,8 +84,9 @@ impl Rules {
         refuse(
             "child-not-admitted",
             format!(
-                "{}{place} does not admit {} ({})",
+                "{} ({}){place} does not admit {} ({})",
                 plain(parent_kind),
+                show(parent),
                 plain(kind),
                 show(child)
             ),

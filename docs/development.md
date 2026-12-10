@@ -127,6 +127,27 @@ take ports from `--range` (default `5101-5149`), which must not include `--port`
 `GET /__sim/worlds.json` lists the worlds and templates. See [worlds](architecture/worlds.md). For the local edge
 worlds behind a loopback proxy, see `tools/core/multiworld/README.md`.
 
+## A local world on the new engine
+
+`v2/tools/dev/run.sh --port <p> --dir .local/<run>` starts one new-engine world on loopback (worldd, gatewayd, the
+directory with the dev sign-in, the stream's origin and the production front door's routes), with fake minds. It
+serves the world's agents, pairing and stream at `/w/dev/`, **not the world page**: `/w/dev/` in a browser answers
+"No page here", because on soul.game the launcher serves the page (`apps/web`) and run.sh starts no launcher.
+
+To see a local world in the page, as soul.game draws it, start it with the launcher in front:
+
+```sh
+pnpm --filter web build && pnpm assets:pull && pnpm build:viewer   # the page, its media and the people's character set
+node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/eden-2026.json --dir .local/<run>
+# prints `ready http://127.0.0.1:<port>/w/<slug>/`: open it (add `?as=Ada` to sign in as the creator)
+```
+
+It runs `run.sh` (the engine build is `v2/tools/dev/engine-build.mjs`'s shared one, or `V2_BIN`), the launcher with
+the dev sign-in and the production front door, and binds the page to the new engine with
+`tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
+is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
+screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
+
 ## Layout
 
 | Package | What |

@@ -961,10 +961,10 @@ mod from_entry {
         );
     }
 
-    /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
-    /// in join order, ties to the lower number; past the grips, none.
+    /// E202 (#5424, E103 D3, #7604): the side carriers hold the grips between the ends in order along the load, the
+    /// pairing whose farthest side is least far, then nearest in sum; a tie to the grip earlier along the measure given; past the grips, none.
     #[test]
-    fn e202_sides_hold_the_free_grip_they_stand_nearest() {
+    fn e202_sides_hold_the_grips_in_order_along_the_load() {
         use super::super::pair_sides;
         let g = [-1_400_000, 0, 1_400_000];
         assert_eq!(
@@ -973,8 +973,36 @@ mod from_entry {
         );
         assert_eq!(
             pair_sides(&g, &[0, 0]),
-            [Some(1), Some(0)],
-            "the second nearest free one, the lower on a tie"
+            [Some(0), Some(1)],
+            "two at one place: in join order, the first the grip earlier along (#7604)"
+        );
+        // #7604: a crew standing 350 mm off the middle of grips 400 mm apart: each side one grip along, not the last
+        // left with the far grip (nearest-first in join order gave it the grip 1.65 m away).
+        let four = [-650_000, -250_000, 250_000, 650_000];
+        let stood: Vec<i64> = four.iter().map(|g| g + 350_000).collect();
+        assert_eq!(
+            pair_sides(&four, &stood),
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
+        // Joined in another order, and grips listed from the load's + end (taken turned round): the same holds.
+        assert_eq!(
+            pair_sides(
+                &[650_000, 250_000, -250_000, -650_000],
+                &[stood[3], stood[1], stood[0], stood[2]]
+            ),
+            [Some(0), Some(2), Some(3), Some(1)]
+        );
+        assert_eq!(
+            pair_sides(&four, &[900_000]),
+            [Some(3)],
+            "one side: the grip nearest it"
+        );
+        // Three sides by four grips: the least sum (the three grips from -250 mm: 0, 200 and 550 mm off) sends the
+        // last 550 mm along, past a beam side's reach; the least farthest (from -650 mm: 400, 300, 150) sends none
+        // past 400 (#7604's second read).
+        assert_eq!(
+            pair_sides(&four, &[-250_000, 50_000, 100_000]),
+            [Some(0), Some(1), Some(2)]
         );
         assert_eq!(
             pair_sides(&[-1, 1], &[0]),

@@ -285,6 +285,12 @@ fn solids_near(tree: &Tree, h: Handle, ground: Handle, p: [i64; 2]) -> Option<i6
 /// room of it) whose solids come nearest, within [`NEAR`], as `kind id, n.nn m away`; else the edge of the walked
 /// ground there. Read only when a walk stalls.
 pub fn blocker(tree: &Tree, ground: Id, here: [i64; 2]) -> String {
+    blocker_but(tree, ground, here, &[])
+}
+
+/// [`blocker`], passing over the things in `but` and all on them: a round's legs (#7374) stand beside the thing
+/// they hold, which is never what blocks them.
+pub fn blocker_but(tree: &Tree, ground: Id, here: [i64; 2], but: &[Id]) -> String {
     let Some(g) = tree.handle(ground) else {
         return format!("the edge of the walked ground at {}", at(here));
     };
@@ -292,6 +298,9 @@ pub fn blocker(tree: &Tree, ground: Id, here: [i64; 2]) -> String {
     let mut stack: Vec<(Handle, u8)> = vec![(g, 0)];
     while let Some((h, depth)) = stack.pop() {
         for &c in tree.children(h).unwrap_or(&[]) {
+            if tree.node(c).is_some_and(|n| but.contains(&n.id())) {
+                continue;
+            }
             // Things far from the walker are skipped by their place, before their solids are read.
             let far = tree
                 .node(c)
@@ -327,7 +336,7 @@ pub fn blocker(tree: &Tree, ground: Id, here: [i64; 2]) -> String {
     }
 }
 
-fn at(p: [i64; 2]) -> String {
+pub(crate) fn at(p: [i64; 2]) -> String {
     format!("({:.2}, {:.2}) m", p[0] as f64 / 1e6, p[1] as f64 / 1e6)
 }
 

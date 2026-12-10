@@ -1043,10 +1043,25 @@ impl Tree {
         rules: &Rules,
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
+        self.commit_copied_then(header, part, 0, rules, then)
+    }
+
+    /// [`Tree::commit_then`], its first `copied` effects applied as a viewer applies them, without T2's checks: nodes
+    /// copied in as another tree, the world's, already holds and admitted them (#7607: a map's tree that lacks a body
+    /// born after it was built is given it under the floor it stands on, never judged again). The rest are committed
+    /// with `rules`, and only they are balanced. One transaction: all of it or none.
+    pub fn commit_copied_then<T>(
+        &mut self,
+        header: &Header,
+        part: &Part,
+        copied: usize,
+        rules: &Rules,
+        then: impl FnOnce() -> R<T>,
+    ) -> R<T> {
         if part.header != header.hash().to_bytes() {
             return refuse("header-mismatch", "the part names another header");
         }
-        self.run_then(header, &part.effects, Some(rules), then)
+        self.run_then(header, &part.effects, copied, Some(rules), then)
     }
 
     fn transact(&mut self, header: &Header, part: &Part, rules: Option<&Rules>) -> R<()> {
@@ -1063,21 +1078,23 @@ impl Tree {
         effects: &[Effect],
         rules: Option<&Rules>,
     ) -> R<()> {
-        self.run_then(header, effects, rules, || Ok(()))
+        self.run_then(header, effects, 0, rules, || Ok(()))
     }
 
+    /// The first `copied` of `effects` are applied without `rules` ([`Tree::commit_copied_then`]).
     fn run_then<T>(
         &mut self,
         header: &Header,
         effects: &[Effect],
+        copied: usize,
         rules: Option<&Rules>,
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
         self.changes += 1;
         let mut result = Ok(());
-        for e in effects {
-            result = self.entry(header, e, rules);
+        for (k, e) in effects.iter().enumerate() {
+            result = self.entry(header, e, rules.filter(|_| k >= copied));
             if result.is_err() {
                 break;
             }
@@ -1085,7 +1102,7 @@ impl Tree {
         if result.is_ok()
             && let Some(rules) = rules
         {
-            result = rules.balanced(self, effects);
+            result = rules.balanced(self, &effects[copied.min(effects.len())..]);
         }
         if result.is_ok() && self.gaps_met != self.gaps.len() {
             result = refuse(

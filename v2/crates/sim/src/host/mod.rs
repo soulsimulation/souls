@@ -126,6 +126,10 @@ pub trait Geometry {
     fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
         None
     }
+    /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
+    fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
+        None
+    }
 }
 
 /// The world's side of a crossing: the track a body is carried along across `link` at `speed`, or `None` while it
@@ -379,6 +383,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
+    }
+
+    fn apart(&self, other: Id) -> Option<i64> {
+        self.count();
+        self.geometry.apart(self.body, other)
     }
 
     fn set_timer(&mut self, after: Micros, name: Name) -> Id {
@@ -1114,6 +1123,20 @@ impl Geometry for Here<'_> {
                 &self.town.across(),
             ))),
         }
+    }
+
+    fn apart(&self, body: Id, other: Id) -> Option<i64> {
+        // A body held in a place (a seat, a bed) keeps its place's spacing, which the place's kind sets, not its
+        // class's: a walk to the stand point beside it is not kept off (#7557).
+        if self
+            .controller
+            .body(other)
+            .is_some_and(|b| matches!(b.pose.support, replica::pose::Support::Slot))
+        {
+            return None;
+        }
+        let (a, b) = (self.controller.build(body)?, self.controller.build(other)?);
+        Some(a.size.apart_mm(b.size) * 1000)
     }
 
     fn read(&self, node: Id) -> Option<Seen> {

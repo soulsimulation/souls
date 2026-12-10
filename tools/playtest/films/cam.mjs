@@ -43,8 +43,9 @@ try {
   const u = new URL(url); u.searchParams.set('hour', opt('hour', '16:30')); u.searchParams.set('dpr', '1'); u.searchParams.set('track', '/__lv/shot.json');
   await page.goto(u.href, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!document.body && !document.querySelector('.viewer-arrival') && !!document.querySelector('.viewer-history[data-viewer-ready="true"]'), null, { timeout: 300_000 });
+  // a real gesture: loads the page's sound (#6854) and unlocks it
+  await page.mouse.click(width / 2, height / 2);
   await page.waitForFunction(() => !!window.__edenSound && !!window.__soulsShot, null, { timeout: 60_000 }).catch(() => log('no sound or track handle'));
-  await page.mouse.click(width / 2, height / 2);   // a real gesture: unlocks the page's sound
   // the top bar takes some of the page: grow the window until the canvas itself is the asked size
   const drawn = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return c ? [c.clientWidth, c.clientHeight] : null; });
   if (drawn && (drawn[0] !== width || drawn[1] !== height)) await page.setViewportSize({ width: width + (width - drawn[0]), height: height + (height - drawn[1]) });

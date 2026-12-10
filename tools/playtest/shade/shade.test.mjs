@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { runner, templateFacts } from '../rack-bay/rack-bay.mjs';
-import { AT, CLOTH_OUT, LABELS, RAIL_OUT, between, buildFour, buildSix, takeDown } from './shade.mjs';
+import { AT, LABELS, between, buildFour, buildSix, takeDown } from './shade.mjs';
 const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
 
 test('the template exports its shade yard in the carpentry kinds, each named, where the trial expects it', () => {
@@ -64,14 +64,6 @@ test('the take-down takes the cloth off first and holds the bents while the rail
   assert.ok(unseat('cloth') < Math.min(unseat('r1'), unseat('r2')), 'the cloth off before either rail');
   assert.ok(said.indexOf(holds[1]) < Math.min(unseat('r1'), unseat('r2')), 'both bents held before the rails come out');
   assert.ok(Math.max(unseat('r1'), unseat('r2')) < Math.min(unseat('b1'), unseat('b2')), 'the bents last');
-  // A rail is unseated to its carriers' middle: both its ends stand outside the posts' line first, as far out as the
-  // build set it in from (rail_l's posts 0.85 m west of the site's middle, AT.railIn 0.9 m further), and clear of the
-  // bents' holders (#7181).
-  assert.ok(AT.site[0] - 0.85 - RAIL_OUT <= AT.railIn[0][0], 'at least as far out as the build sets a rail in from');
-  for (const rail of ['r1', 'r2']) {
-    const grips = said.slice(0, unseat(rail)).filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === rail);
-    assert.deepEqual(grips.map((w) => [w[4], w[w.indexOf('--out') + 1]]).sort(), [['back', String(RAIL_OUT)], ['front', String(RAIL_OUT)]], `${rail}: its ends stand outside`);
-  }
 });
 
 test('the rails\' and the cloth\'s carriers stand at their own places, the ones the world publishes: no distance of the driver\'s own (#7181)', async () => {
@@ -83,11 +75,8 @@ test('the rails\' and the cloth\'s carriers stand at their own places, the ones 
     const cloth = said.filter((w) => w[1] === 'carry' && w[2] === 'grip' && w[3] === 'cloth');
     const ends = cloth.filter((w) => /^(back|front)$/.test(w[4]));
     assert.equal(ends.length, 2, `${build.name}: the cloth gripped at both ends`);
-    // The build walks the cloth in from its own places; only the take-down's ends keep a stand-in (CLOTH_OUT).
-    for (const w of cloth) {
-      const from = w.includes('--from') ? w[w.indexOf('--from') + 1] : undefined;
-      assert.equal(from, build === takeDown && ends.includes(w) ? String(CLOTH_OUT) : undefined, `${build.name}: ${w.join(' ')}`);
-    }
+    // The build and the take-down alike: no stand-in distance (#7310).
+    for (const w of [...rails, ...cloth]) assert.ok(!w.includes('--from') && !w.includes('--out'), `${build.name}: ${w.join(' ')}`);
   }
 });
 

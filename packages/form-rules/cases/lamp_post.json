@@ -1,0 +1,35 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:lamp_post (#7374): swing_round needs nothing; the hand holds the post's grip while the legs take the body once round it. It changes no state of the post.",
+  "cases": [
+    {
+      "name": "swing_round_every_need_met",
+      "act": {
+        "this": "l1",
+        "form": "swing_round"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "l1": {
+            "kind": "eden:lamp_post"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    }
+  ]
+}

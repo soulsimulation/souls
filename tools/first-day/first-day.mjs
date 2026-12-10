@@ -39,8 +39,8 @@ import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCa
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
-import { seenWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, SOUL_LOOK, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
+import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
  *  failed Soul path is no reason: the World path has its own stack and agent. A stopped run (`aborted`) and no home
@@ -272,7 +272,7 @@ export async function firstDay(opts) {
       const keeper = await browser.context.newPage();
       await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
       // signed out, the account can make no world (the run stops at its sign-in check below)
-      const before = await seenWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
+      const before = await ownWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
       if (before) {
         archiveMade = async () => {
           CLEANUP.delete(archiveMade); archiveMade = null;
@@ -392,7 +392,7 @@ export async function firstDay(opts) {
     })();
     let cardShot = null;
     const p = await pairToApproval({
-      prompt, name: SOUL_NAME,
+      prompt, name: SOUL_NAME, look: SOUL_LOOK,
       turn: (text) => agent.turn('S4', text, { onEvent: firstEventCheck }),
       told: (text) => agent.turn('S6', text, { live: true }),
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),

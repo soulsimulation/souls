@@ -1,12 +1,19 @@
 //! #5612, a put steps its own carriers just clear of its part's cut, on a served world by Souls' intents. A crew's span
-//! is kept from its take, so a crew that took its frame from closer than the ground the standing frame is cut round
+//! is kept from its take, so a crew that took its part from closer than the ground the part is cut round where it goes
 //! had both its places inside that cut: its put was refused `site.occupied` with a next that moved nobody, for good.
 //!
-//! #7221: a take and a landing are on the walkers' map (#7128), so the crews here are of the Small class: a walker
-//! stops at its own class's cut, inside the standard body's cut a put judges, and so takes a part short. Spans here are
-//! set by where the two stand at a take, at stated points. Every put here is at a place the part has never rested in,
-//! so no old cut of it is there (#5583). Every position is read at rest ([`rest`]).
+//! #7566: a take and a landing are on the walkers' map (#7128), a walker stops at its own class's cut (#7221), and a put
+//! judges each carrier by its own class's cut too (its step, its seating's check and the commit's guard alike). So a
+//! crew of one class that takes a part standing and puts it standing needs no step: its places are half its span from
+//! the part's middle, beyond its class's cut of the same footprint ([`step_out_a_large_crews_frame_needs_no_step`]).
+//! Nor does a crew of two classes (#7579): a take holds the part off their middle where each stood beyond its own cut,
+//! and a put's places are where each stood from the part ([`step_out_a_mixed_crews_frame_small_and_large`]). A step
+//! is needed where the part is cut wider where it goes than where it was taken: here a panel taken lying, under a step
+//! high, and put standing ([`PANEL`]). Spans here are set
+//! by where the two stand at a take, at stated points. Every put here is at a place the part has never rested in, so no
+//! old cut of it is there (#5583). Every position is read at rest ([`rest`]).
 use super::*;
+use replica::kinds::sizes::Size;
 use replica::pose::Frame;
 use replica::world_model::show;
 use sim::activity::carry::GRIP_REACH;
@@ -21,12 +28,6 @@ const WIDTH: i64 = 2 * HUMAN_RADIUS * 1000;
 const YARD: (i64, i64) = (56_000_000, -26_000_000);
 const GOAL: (i64, i64) = (59_000_000, -26_000_000);
 
-/// A holder whose one place is in its middle, a kind of this test's own: it has no walk boxes.
-const CRADLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:cradle", "owner": "thing",
-  "slots": {"frame": {"admits": "thing", "kinds": ["mars:rack_upright"], "most": 1, "at_mm": [0, 100, 0]}},
-  "geometry": {"under": "open", "bounds_mm": [1419, 300, 600]},
-  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
-
 /// A block 0.2 m thick, 1 m wide and 1 m high: what stands in a carrier's way out.
 const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
   "geometry": {"bounds_mm": [200, 1000, 1000], "solids_mm": [[0, 0, 100, 500, 0, 0, 1000]]},
@@ -35,6 +36,9 @@ const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner"
 /// How far a small body's walkers' ground is cut beyond a box, µm: its class's radius and the ground's margin, and 1.
 const SMALL_CUT: i64 =
     (replica::kinds::sizes::Size::Small.radius_mm() + sim::ground::MARGIN + 1) * 1000;
+/// The same for a standard body (#7230).
+const STANDARD_CUT: i64 =
+    (replica::kinds::sizes::Size::Standard.radius_mm() + sim::ground::MARGIN + 1) * 1000;
 
 /// A line that names its test: tests run side by side and their lines are mixed together.
 macro_rules! say {
@@ -224,8 +228,9 @@ impl Goes {
         }
     }
 
-    /// Whether a body at `p` is inside the ground `part` is cut round where it goes, by the engine's own check.
-    fn cuts(&self, w: &Seeded, part: Id, p: Vec3) -> bool {
+    /// Whether a body of `radius` mm at `p` is inside the ground `part` is cut round where it goes, by the engine's own
+    /// check.
+    fn cuts(&self, w: &Seeded, part: Id, p: Vec3, radius: i64) -> bool {
         let (copy, _) = served_copy(w);
         let to = Frame {
             node: self.node,
@@ -237,17 +242,7 @@ impl Goes {
             self.at
         };
         let turn = Quat::IDENTITY;
-        cut_at(
-            copy.tree(),
-            w.ground,
-            part,
-            to,
-            place,
-            turn,
-            HUMAN_RADIUS,
-            p,
-        )
-        .unwrap()
+        cut_at(copy.tree(), w.ground, part, to, place, turn, radius, p).unwrap()
     }
 }
 
@@ -260,23 +255,28 @@ fn pair_to(c: &mut StandCrew, f: Vec3, b: Vec3, what: &str) {
     assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
 }
 
-/// Each carrier walks to exactly `half` µm (whole mm) either side of `mid`, rounded to the whole millimetre, along the
-/// frame's line. A walk goes about 70 mm a tick and ends within 50 mm of its point, so one sent from afar stops wherever
+/// The front walks to exactly `halves[0]` µm (whole mm) east of `mid`, rounded to the whole millimetre, and the back
+/// `halves[1]` west of it, along the part's line. A walk goes about 70 mm a tick and ends within 50 mm of its point, so one sent from afar stops wherever
 /// its ticks leave it (every span once came out the same). A last leg of more than 50 and less than 70 mm is one tick's
 /// step, which ends on its point, so each walks to 0.3 m off first, then what is left in equal legs of that length. A
 /// walk also ended on its point rounded to the whole millimetre (sent to x 59.916492 m it ended at 59.916000, and to
 /// 59.923169 at 59.923000), so every point here is on one: a span is a whole number of millimetres. A carrier more than
 /// 2 µm off its point fails the setup, saying where it was sent and where it is.
-fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
-    assert_eq!(half % 1000, 0, "SETUP: whole millimetres");
+fn pair_exactly(c: &mut StandCrew, mid: Vec3, halves: [i64; 2]) {
+    assert!(
+        halves.iter().all(|h| h % 1000 == 0),
+        "SETUP: whole millimetres"
+    );
     let whole = |v: i64| (v + 500).div_euclid(1000) * 1000;
     let mid = v3(whole(mid.x), 0, whole(mid.z));
     let bodies = [c.fb, c.bb];
-    let ends = |d: i64| (v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z));
-    let (f, b) = ends(half + 300_000);
+    let (f, b) = (
+        v3(mid.x + halves[0] + 300_000, 0, mid.z),
+        v3(mid.x - halves[1] - 300_000, 0, mid.z),
+    );
     pair_to(c, f, b, "near its edges");
     let g = c.g;
-    for k in 0..2 {
+    for (k, &half) in halves.iter().enumerate() {
         let side = if k == 0 { 1 } else { -1 };
         let to = v3(mid.x + side * half, 0, mid.z);
         let from = rest(&c.w, &bodies)[k];
@@ -301,30 +301,26 @@ fn pair_exactly(c: &mut StandCrew, mid: Vec3, half: i64) {
     }
 }
 
-/// A crew holding frame A again, its span short: the frame is carried off its stand, set down in the yard, and taken
-/// again with each carrier exactly `half` µm from its middle along its line ([`pair_exactly`]). Its span.
-fn short_crew(
+/// A crew whose two wear `worn` ([`stand_crew_env`]) holding the part `build` names (else frame A, from its stand),
+/// which it carries off, sets down in the yard and walks 1.5 m off either way along its line. The crew.
+fn crew_in_the_yard(
     tag: &str,
-    souls: u64,
-    half: i64,
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
-) -> (StandCrew, i64) {
-    short_crew_env(tag, souls, half, entries, build, &[], &mut |_| {})
+    worn: [Option<&str>; 2],
+) -> StandCrew {
+    crew_and_souls_in_the_yard(tag, 2, entries, build, worn)
 }
 
-/// [`short_crew`], the served world given `envs`, and `first` run once the crew first holds its frame.
-fn short_crew_env(
+/// [`crew_in_the_yard`] in a world of `souls` Souls: the crew's two, and the others where they were made.
+fn crew_and_souls_in_the_yard(
     tag: &str,
     souls: u64,
-    half: i64,
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
-    envs: &[(&str, &str)],
-    first: &mut dyn FnMut(&mut StandCrew),
-) -> (StandCrew, i64) {
-    let mut c = stand_crew_env(tag, souls, None, entries, build, envs, true);
-    first(&mut c);
+    worn: [Option<&str>; 2],
+) -> StandCrew {
+    let mut c = stand_crew_env(tag, souls, None, entries, build, &[], worn);
     let bodies = [c.fb, c.bb];
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
@@ -343,71 +339,106 @@ fn short_crew_env(
     assert_eq!(got.kind, 1, "set down in the yard: {got:?}");
     rest(&c.w, &bodies);
     let mid = where_is(&c.w, c.fa).2;
-    let ends = |d: i64| (v3(mid.x + d, 0, mid.z), v3(mid.x - d, 0, mid.z));
     // Off first: a walk of 50 mm or less ends where it starts.
-    let (f, b) = ends(1_500_000);
+    let (f, b) = (
+        v3(mid.x + 1_500_000, 0, mid.z),
+        v3(mid.x - 1_500_000, 0, mid.z),
+    );
     pair_to(&mut c, f, b, "off its edges");
     rest(&c.w, &bodies);
-    pair_exactly(&mut c, mid, half);
+    c
+}
+
+/// [`crew_in_the_yard`]'s crew takes its part again with the front exactly `halves[0]` µm east of where it lies and the
+/// back `halves[1]` west of it ([`pair_exactly`]). Its span.
+fn taken_again(tag: &str, c: &mut StandCrew, halves: [i64; 2]) -> i64 {
+    let bodies = [c.fb, c.bb];
+    let mid = where_is(&c.w, c.fa).2;
+    pair_exactly(c, mid, halves);
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
     assert!(
-        (span - 2 * half).abs() <= 4,
+        (span - halves[0] - halves[1]).abs() <= 4,
         "SETUP: the span {span} µm, not {}",
-        2 * half
+        halves[0] + halves[1]
     );
-    let part = c.fa;
+    let (crew, part) = (c.crew, c.fa);
     let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
     assert_eq!(got.kind, 1, "taken again: {got:?}");
     rest(&c.w, &bodies);
     say!("{tag}: taken with the two {span} µm apart");
+    span
+}
+
+/// In a world of `souls` Souls, a small crew holding the part `build` names again, its span short: taken again with
+/// each carrier exactly `half` µm from where it lies along its line. Its span.
+fn short_crew_of(
+    tag: &str,
+    souls: u64,
+    half: i64,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+) -> (StandCrew, i64) {
+    let mut c = crew_and_souls_in_the_yard(tag, souls, entries, build, [Some(SMALL); 2]);
+    let span = taken_again(tag, &mut c, [half; 2]);
     (c, span)
 }
 
 /// The front's and the back's places where the part goes, as [`worldd::assembly::Assembly::put`] works them out
-/// (#5528): half the span either way along the crew's line as it is once the part is turned as it is seated (unturned,
-/// on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
+/// (#5528, #7579): where each stood from the crew's node at the take, `ends` µm ahead and behind (half the span each for
+/// a crew that took its part from its middle), along the crew's line as it is once the part is turned as it is seated
+/// (unturned, on this unturned ground), so turned back by how the part is held in the crew's slot now. Not simply along x: a part
 /// held a degree off its turn has its places some 10 mm off that line. On the plan only, so for a part held upright: one
 /// held lying (a frame taken from where it lay), put standing, has its crew's line straight up, and both places in its
-/// middle. That is no result.
-fn places_at(c: &StandCrew, span: i64, goes: &Goes) -> [Vec3; 2] {
+/// middle. That is no result. A part held a little tilted (a panel taken lying, its width a tenth of a degree off its
+/// crew's line) has its places on the plan, its crew's line's height left off, as the engine's are.
+fn places_at(c: &StandCrew, ends: [i64; 2], goes: &Goes) -> [Vec3; 2] {
     let (copy, _) = served_copy(&c.w);
     let t = copy.tree();
     let part = t.node(t.handle(c.fa).unwrap()).unwrap();
     assert_eq!(part.parent(), Some(c.crew), "SETUP: the crew holds it");
     let held = part.place().unwrap();
-    places_held((held.position, held.orientation), span, goes.at).unwrap_or_else(|up| {
+    places_held((held.position, held.orientation), ends, goes.at).unwrap_or_else(|up| {
         panic!("NO RESULT: the part is held tilted, its crew's line {up} µm up")
     })
 }
 
 /// [`places_at`] for a part held at `held` (its position and turn in the crew's slot), or how far up or down half its
 /// crew's line goes when it is held tilted: there is no place on the plan then.
-fn places_held(held: (Vec3, Quat), span: i64, at: Vec3) -> Result<[Vec3; 2], i64> {
+fn places_held(held: (Vec3, Quat), ends: [i64; 2], at: Vec3) -> Result<[Vec3; 2], i64> {
     let [w, x, y, z] = held.1.parts();
     let back = Quat::new(w, -x, -y, -z).expect("not a half turn");
     let off = back.rotate(held.0).unwrap();
     let place = |d: i64| {
         let o = back.rotate(Vec3::new(d, 0, 0)).unwrap();
-        match o.y.abs() <= 1 {
+        match o.y.abs() <= d.abs() / 20 {
             true => Ok(v3(at.x - off.x + o.x, 0, at.z - off.z + o.z)),
             false => Err(o.y),
         }
     };
-    Ok([place(span / 2)?, place(-(span / 2))?])
+    Ok([place(ends[0])?, place(-ends[1])?])
 }
 
 /// The crew's part carried so its middle is at `goes`, and how its carriers stand there: each one's feet and its place
-/// (half the span from the middle), each inside the part's cut or not. Panics unless one carrier's feet and place are
-/// both inside: else the put needs no step.
-fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2]) {
+/// (half the span from the middle), each inside the part's cut for its body's class (`classes`) or not. Panics unless one
+/// carrier's feet and place are both inside: else the put needs no step.
+fn carried_to(
+    c: &mut StandCrew,
+    span: i64,
+    goes: &Goes,
+    classes: [Size; 2],
+) -> ([Vec3; 2], [Vec3; 2]) {
     let (end, _) = c.led(v3(goes.at.x + span / 2, 0, goes.at.z), span);
     assert_eq!(end.kind, 1, "carried to where it goes: {end:?}");
     let feet = rest(&c.w, &[c.fb, c.bb]);
-    let places = places_at(c, span, goes);
+    let places = places_at(c, [span / 2; 2], goes);
     let mut needs = false;
-    for (who, (f, p)) in ["front", "back"].iter().zip(feet.iter().zip(&places)) {
-        let (a, b) = (goes.cuts(&c.w, c.fa, *f), goes.cuts(&c.w, c.fa, *p));
+    for (k, (f, p)) in feet.iter().zip(&places).enumerate() {
+        let who = ["front", "back"][k];
+        let (a, b) = (
+            goes.cuts(&c.w, c.fa, *f, classes[k].radius_mm()),
+            goes.cuts(&c.w, c.fa, *p, classes[k].radius_mm()),
+        );
         say!(
             "the {who}: feet {f:?}, {} µm from the middle, in the cut: {a}; its place {p:?}, {} µm, in the cut: {b}",
             plan(*f, goes.at),
@@ -424,30 +455,6 @@ fn carried_to(c: &mut StandCrew, span: i64, goes: &Goes) -> ([Vec3; 2], [Vec3; 2
         "SETUP: a carrier's feet and place are both inside the cut"
     );
     ([feet[0], feet[1]], places)
-}
-
-/// The crew led so its front ends exactly on `to` (whole mm), as [`pair_exactly`] walks a carrier alone: a walk from
-/// afar ends anywhere within 50 mm of its point (#6717: where follows its route's length), so the crew is led 0.3 m
-/// short first, then on in equal legs of 50 to 70 mm, each one tick's step that ends on its point.
-fn led_exactly(c: &mut StandCrew, span: i64, to: Vec3) {
-    let whole = |v: i64| (v + 500).div_euclid(1000) * 1000;
-    let bodies = [c.fb, c.bb];
-    let (end, _) = c.led(v3(to.x - 300_000, 0, to.z), span);
-    assert_eq!(end.kind, 1, "SETUP: led 0.3 m short: {end:?}");
-    let from = rest(&c.w, &bodies)[0];
-    let legs = plan(from, to) / 65_000 + 1;
-    for n in 1..=legs {
-        let at = |a: i64, b: i64| a + (b - a) * n / legs;
-        let leg = v3(whole(at(from.x, to.x)), 0, whole(at(from.z, to.z)));
-        let (end, _) = c.led(leg, span);
-        assert_eq!(end.kind, 1, "SETUP: led, leg {n} of {legs}: {end:?}");
-        rest(&c.w, &bodies);
-    }
-    let there = rest(&c.w, &bodies)[0];
-    assert!(
-        plan(there, to) <= 2,
-        "SETUP: the front, led to {to:?}, is at {there:?}"
-    );
 }
 
 /// What the world said of a body in an entry of its own (`worldd::unstick`), and whether it moved it.
@@ -690,8 +697,8 @@ fn base_used(end: Vec3, feet: Vec3, place: Vec3, places: &[Vec3; 2]) -> Option<(
     }
 }
 
-/// After a put went in: the part is in its place, and each carrier, at rest, is clear of it, on the ground as cut round
-/// it, within reach of where it held it, and two radii from the other; one who moved is at most [`CAP`] from the one
+/// After a put went in: the part is in its place, and each carrier, at rest, is clear of it for its body's class
+/// (`classes`), on its class's ground as cut round it, within reach of where it held it, and two radii from the other; one who moved is at most [`CAP`] from the one
 /// base its step was from ([`base_used`]). A step on neither base's own line is on a line turned from one (#7187):
 /// its base is then the nearer of the two, which must itself be in the cut.
 fn stepped_clear(
@@ -700,13 +707,15 @@ fn stepped_clear(
     feet: &[Vec3; 2],
     places: &[Vec3; 2],
     grips: &BTreeMap<Id, Vec3>,
+    classes: [Size; 2],
 ) -> Vec<Vec3> {
     assert_eq!(where_is(&c.w, c.fa).0, Some(goes.node), "in its place");
     let ends = rest(&c.w, &[c.fb, c.bb]);
     let (copy, rules) = served_copy(&c.w);
     let t = copy.tree();
     let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
-    let town = committed_town(&copy, rules, c.g);
+    let mut town = committed_town(&copy, rules, c.g);
+    town.prepare_classes(classes).unwrap();
     for (k, (body, end)) in [c.fb, c.bb].iter().zip(&ends).enumerate() {
         let grip = x.point(grips[body]).unwrap();
         say!(
@@ -716,11 +725,11 @@ fn stepped_clear(
             plan(*end, grip)
         );
         assert!(
-            !goes.cuts(&c.w, c.fa, *end),
+            !goes.cuts(&c.w, c.fa, *end, classes[k].radius_mm()),
             "carrier {k} is clear: {end:?}"
         );
         assert!(
-            town.surfaces[&c.g].holds([end.x, end.z]),
+            town.surfaces_for(classes[k]).unwrap()[&c.g].holds([end.x, end.z]),
             "carrier {k} is on the ground: {end:?}"
         );
         assert!(plan(*end, grip) <= GRIP_REACH, "carrier {k} reaches");
@@ -729,7 +738,7 @@ fn stepped_clear(
         if *end == feet[k] {
             say!("carrier {k} did not move");
             assert!(
-                !goes.cuts(&c.w, c.fa, feet[k]),
+                !goes.cuts(&c.w, c.fa, feet[k], classes[k].radius_mm()),
                 "carrier {k} stood still, so it was clear"
             );
             continue;
@@ -739,17 +748,29 @@ fn stepped_clear(
         say!(
             "carrier {k} moved to {end:?}: {from_place} µm from its place (in the cut: {}), {from_feet} µm from its \
              feet {:?}; base: {base:?}",
-            goes.cuts(&c.w, c.fa, places[k]),
+            goes.cuts(&c.w, c.fa, places[k], classes[k].radius_mm()),
             feet[k]
         );
         let (from_base, inside) = match base {
-            Some((Base::Place, n)) => (from_place, n == 0 || goes.cuts(&c.w, c.fa, places[k])),
-            Some((Base::Feet, _)) => (from_feet, goes.cuts(&c.w, c.fa, feet[k])),
+            Some((Base::Place, n)) => (
+                from_place,
+                n == 0 || goes.cuts(&c.w, c.fa, places[k], classes[k].radius_mm()),
+            ),
+            Some((Base::Feet, _)) => (
+                from_feet,
+                goes.cuts(&c.w, c.fa, feet[k], classes[k].radius_mm()),
+            ),
             // #7221: off both bases' own lines, a step is on a line turned from one (#7187): the nearer base is its
             // base, and it was in the cut.
             None => match from_place <= from_feet {
-                true => (from_place, goes.cuts(&c.w, c.fa, places[k])),
-                false => (from_feet, goes.cuts(&c.w, c.fa, feet[k])),
+                true => (
+                    from_place,
+                    goes.cuts(&c.w, c.fa, places[k], classes[k].radius_mm()),
+                ),
+                false => (
+                    from_feet,
+                    goes.cuts(&c.w, c.fa, feet[k], classes[k].radius_mm()),
+                ),
             },
         };
         assert!(
@@ -849,151 +870,190 @@ fn put_up_to_three_times(
     unreachable!("three rounds at most")
 }
 
-/// A crew whose carriers took the frame from exactly `half` µm from its middle puts it at a point, carrier `k` sending.
-fn point_put(tag: &str, half: i64, k: usize) {
-    let (c, span) = short_crew(tag, 2, half, &|_| {}, &mut |_, _| None);
-    put_at_the_point(c, span, k);
-}
-
-/// A crew whose span needs a step puts its part at a point, carrier `k` sending: it goes in, each one who moved is
-/// clear of it, and both walk off.
-fn put_at_the_point(mut c: StandCrew, span: i64, k: usize) {
-    let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, k, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put at the point: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    both_walk_off(&mut c, goes.at);
-}
-
-/// A span of 1.870000 m, the stuck starts', the front sending.
-#[test]
-fn step_out_a_short_crews_put_at_a_point_goes_in() {
-    point_put("p5612a", 935_000, 0);
-    no_window_left_open();
-}
-
-/// The same span, the back sending.
-#[test]
-fn step_out_a_short_crews_put_at_a_point_goes_in_sent_by_the_back() {
-    point_put("p5612b", 935_000, 1);
-    no_window_left_open();
-}
-
-/// A span of 1.844 m, set by walks: a whole millimetre shorter than the shortest take by a client's own `carry grip`
-/// so far (1.844619 m of 47). It is not one of those takes.
-#[test]
-fn step_out_the_shortest_span_seen_goes_in() {
-    point_put("p5612c", 922_000, 0);
-    no_window_left_open();
-}
-
-/// A span of 1.900 m, set by walks: its places are 2 mm inside the cut.
-#[test]
-fn step_out_a_span_a_few_millimetres_short_goes_in() {
-    point_put("p5612d", 950_000, 0);
-    no_window_left_open();
-}
-
-/// The carpentry kinds, added to a world's entries. A kind is a part only where another kind's link names it (the
-/// bent's is its rail's), so the whole family goes in.
-fn carpentry(entries: &Path) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
-    for f in std::fs::read_dir(from).unwrap() {
-        let p = f.unwrap().path();
-        if p.extension().is_some_and(|x| x == "json") {
-            std::fs::copy(&p, entries.join(p.file_name().unwrap())).unwrap();
-        }
+/// The class of the body a carrier wears ([`stand_crew_env`]'s `worn`): a standard body's when it wears none.
+fn class_worn(preset: Option<&str>) -> Size {
+    match preset {
+        Some(SMALL) => Size::Small,
+        Some(LARGE) => Size::Large,
+        None => Size::Standard,
+        Some(other) => panic!("SETUP: no preset {other}"),
     }
 }
 
-/// A part that is not a rack's: the shade's timber bent, whose posts are 1.8 m apart over their outsides, where a
-/// frame's are 1.22 m. Its crew takes it from 1.225 m from its middle, inside the ground it cuts, and puts it at a
-/// point by the same checks as a frame's crew.
-#[test]
-fn step_out_a_timber_bents_crew_steps_clear_of_it() {
-    let (c, span) = short_crew("p5612n", 2, 1_225_000, &carpentry, &mut |edit, y| {
-        let (x, z) = (52 * M, -32 * M);
-        let bent = edit(vec![on_ground(y.w, y.rules, "mars:timber_bent", (x, z))])[&1];
-        let beside = |d: i64| v3(x + d, 0, z);
-        Some((bent, beside(1_350_000), beside(-1_350_000)))
-    });
-    let (copy, _) = served_copy(&c.w);
-    let t = copy.tree();
-    let kind = t.node(t.handle(c.fa).unwrap()).unwrap().kind().clone();
-    assert!(
-        kind.as_str().starts_with("mars:timber_bent@"),
-        "the crew holds the bent: {kind:?}"
-    );
-    put_at_the_point(c, span, 0);
-    no_window_left_open();
+/// A panel 1.8 m wide, 1.2 m high and 40 mm thick, held at its two side edges, a kind of this test's own (not a rack's).
+/// It stands, so another kind's link names it ([`PANEL_CAP`]). Lying on its face it is under a stride high, so the
+/// walkers' ground is not cut round it, and a crew may stand anywhere beside its ends to take it; standing it is cut
+/// round, a small body's ground 1.161 m either side of its middle along its width.
+const PANEL: &str = r#"{"format": "souls-entry/1", "kind": "yard:panel", "owner": "thing",
+  "state": {"hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 1, "audience": {"rule": "everyone"}},
+            "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "points": {"grip_l": {"role": "grip", "at_mm": [-850, 300, 0]}, "grip_r": {"role": "grip", "at_mm": [850, 300, 0]},
+             "seat_l": {"role": "joint", "connector": "cap_seat", "mates": "cap_end", "at_mm": [-850, 1200, 0], "yaw_mdeg": 0},
+             "seat_r": {"role": "joint", "connector": "cap_seat", "mates": "cap_end", "at_mm": [850, 1200, 0], "yaw_mdeg": 0}},
+  "geometry": {"bounds_mm": [1800, 1200, 40], "solids_mm": [[0, 0, 900, 20, 0, 0, 1200]]},
+  "children": {"crew": {"kind": "mars:carry_activity", "most": 2}},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// The cap seated across a panel's top, whose link names the panel, so the panel is a standing part.
+const PANEL_CAP: &str = r#"{"format": "souls-entry/1", "kind": "yard:panel_cap", "owner": "thing",
+  "links": {"joint": {"n": 1, "from": "yard:panel", "most": 2, "most_per": 2, "audience": {"rule": "everyone"}}},
+  "points": {"end_l": {"role": "joint", "connector": "cap_end", "mates": "cap_seat", "at_mm": [-850, 0, 0], "yaw_mdeg": 180000},
+             "end_r": {"role": "joint", "connector": "cap_end", "mates": "cap_seat", "at_mm": [850, 0, 0], "yaw_mdeg": 0}},
+  "geometry": {"bounds_mm": [1800, 40, 40]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// How far from the panel's middle each small carrier takes it, µm: 1.075 m, 86 mm inside a small body's cut of it
+/// standing (half its width, the class's radius and the margin, and 1: 1.161 m). Its first clear point out along its
+/// line, 90 mm out, is within the step's cap.
+const PANEL_TAKE: i64 = 1_075_000;
+
+/// A quarter turn about +x the other way: a panel so turned lies on its back, its top along −z, its front face up.
+fn lying() -> Quat {
+    (759_250_120..759_250_130)
+        .find_map(|k| Quat::new(k, -k, 0, 0).ok())
+        .expect("a quarter turn in its one form")
 }
 
-/// A crew with its frame's span 1.87 m, and the one place of a holder ([`CRADLE`]) at [`GOAL`].
-fn short_crew_and_cradle(tag: &str, souls: u64) -> (StandCrew, i64, Goes) {
-    let mut cradle = None;
-    let (c, span) = short_crew(
+/// A small crew holding a panel ([`PANEL`]) it took lying on its back, each carrier [`PANEL_TAKE`] from its middle along
+/// its width, with `more` run on the entries and `then` with the creator's place once the panel lies. Its span.
+fn panel_crew(
+    tag: &str,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    panel_crew_from(tag, PANEL_TAKE, more, then)
+}
+
+/// [`panel_crew`], each carrier `half` µm from the panel's middle.
+fn panel_crew_from(
+    tag: &str,
+    half: i64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    panel_crew_in(tag, 2, half, more, then)
+}
+
+/// [`panel_crew`] in a world of `souls` Souls.
+fn panel_crew_of(
+    tag: &str,
+    souls: u64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    panel_crew_in(tag, souls, PANEL_TAKE, more, then)
+}
+
+/// [`panel_crew_from`] in a world of `souls` Souls.
+fn panel_crew_in(
+    tag: &str,
+    souls: u64,
+    half: i64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    let (c, span) = short_crew_of(
         tag,
         souls,
-        935_000,
-        &|d| std::fs::write(d.join("yard_cradle.json"), CRADLE).unwrap(),
+        half,
+        &|d| {
+            std::fs::write(d.join("yard_panel.json"), PANEL).unwrap();
+            std::fs::write(d.join("yard_panel_cap.json"), PANEL_CAP).unwrap();
+            more(d);
+        },
         &mut |edit, y| {
-            cradle = Some(edit(vec![on_ground(y.w, y.rules, "yard:cradle", GOAL)])[&1]);
-            None
+            let (x, z) = (52 * M, -32 * M);
+            let mut op = on_ground(y.w, y.rules, "yard:panel", (x, z));
+            if let Op::Place { at, .. } = &mut op {
+                // On its back, its face 20 mm under its origin: its back on the ground.
+                at.position.y = 20_000;
+                at.orientation = lying();
+            }
+            let panel = edit(vec![op])[&1];
+            then(edit, &y);
+            let beside = |d: i64| v3(x + d, 0, z);
+            Some((panel, beside(half), beside(-half)))
         },
     );
-    let cradle = cradle.unwrap();
-    let goes = {
-        let (copy, _) = served_copy(&c.w);
-        let t = copy.tree();
-        let (slot, at) =
-            slot_points(t, t.handle(cradle).unwrap(), t.handle(c.g).unwrap()).unwrap()[0];
-        Goes {
-            node: cradle,
-            slot: Some(slot),
-            at: v3(at.x, 0, at.z),
-        }
-    };
-    (c, span, goes)
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    // Its turn in its crew's slot: the crew's node is turned about the upright only.
+    let held = t.node(t.handle(c.fa).unwrap()).unwrap().place().unwrap();
+    let up = held.orientation.rotate(Vec3::new(0, 1 << 20, 0)).unwrap();
+    say!("{tag}: the panel is held with its up along {up:?} in its crew's slot");
+    assert!(
+        up.y.abs() < 1 << 10,
+        "SETUP: the crew holds the panel lying: its up {up:?}"
+    );
+    (c, span)
 }
 
-/// Into a place in its holder's middle (a kind of this test's own, not a rack's), the 1.87 m span.
+/// #7566: a non-rack part whose crew needs a step. A small crew takes a panel lying on its back, where the walkers'
+/// ground is not cut, from 1.075 m either side of its middle, and puts it standing at a point: each carrier's place is
+/// 86 mm inside its own class's cut of it there. The put goes in, each carrier stepped just clear of that cut, within
+/// the cap, and the panel stands.
 #[test]
-fn step_out_into_a_place_in_its_holders_middle() {
-    let (mut c, span, goes) = short_crew_and_cradle("p5612m", 2);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put in the middle place: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    both_walk_off(&mut c, goes.at);
+fn step_out_a_panel_taken_lying_is_put_standing_and_its_crew_steps_clear() {
+    let (c, span) = panel_crew("p7566a", &|_| {}, &mut |_, _| {});
+    put_standing(c, span);
     no_window_left_open();
 }
 
-/// A record, not proof of a way out: the front's way out is blocked (a block's own cut starts 5 mm beyond its place).
-/// The put is refused `site.occupied` naming a carrier of the crew, three times, and moves nobody. Then what
-/// `carry set-down` does is written down. It is not proven safe (#5612, condition 2), so nothing here says it is.
-/// #7221: the crew is small, so the block stands where a small body's cut of it starts 5 mm beyond the front's place
-/// (a block a standard body's cut away lets the step rule pass a step the walkers' map then refuses, #7230).
+/// A small crew whose span needs a step puts its part at a point, the front sending: it goes in, each carrier is
+/// stepped just clear of it, and the part stands. Both walk off.
+fn put_standing(mut c: StandCrew, span: i64) {
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
+    assert_eq!(got.kind, 1, "put at the point: {got:?}");
+    let ends = stepped_clear(&c, &goes, &feet, &places, &held, [Size::Small; 2]);
+    for (k, (end, place)) in ends.iter().zip(&places).enumerate() {
+        assert!(
+            plan(*end, *place) > 0,
+            "carrier {k} was stepped out of its place"
+        );
+    }
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
+    let up = x.rot.rotate(Vec3::new(0, 1 << 20, 0)).unwrap();
+    assert_eq!(up, Vec3::new(0, 1 << 20, 0), "the panel stands");
+    both_walk_off(&mut c, goes.at);
+}
+
+/// A record, not proof of a way out: the front's way out is blocked. The put is refused `site.occupied` naming a carrier
+/// of the crew, three times, and moves nobody. Then what `carry set-down` does is written down. It is not proven safe
+/// (#5612, condition 2), so nothing here says it is. The crew is small, so the block stands where a small body's cut of
+/// it starts 5 mm beyond the front's place.
 #[test]
-fn step_out_blocked_is_refused_and_moves_nobody() {
-    // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
-    // beyond the front's place.
-    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
-    let (mut c, span) = short_crew(
-        "p5612w",
-        2,
-        935_000,
+fn step_out_a_panel_blocked_a_small_cut_away_is_refused_and_moves_nobody() {
+    blocked_is_refused_and_moves_nobody("p7566w", SMALL_CUT);
+}
+
+/// #7230: the same small crew, the block where a standard body's cut of it starts 5 mm beyond the front's place, so a
+/// small body's cut of it starts 85 mm beyond: every point out along the front's line within the cap is inside the
+/// panel's small cut or the block's. The step rule judges the small carrier by its own class, as the walkers' map
+/// does: refused `site.occupied` by the rule, never `edit.would-bury` by the map at the commit.
+#[test]
+fn step_out_a_panel_blocked_a_standard_cut_away_is_refused_and_moves_nobody() {
+    blocked_is_refused_and_moves_nobody("p7566x", STANDARD_CUT);
+}
+
+/// A small panel crew ([`panel_crew`]) whose front's way out is blocked, the block's near face `cut` and 5 mm beyond the
+/// front's place.
+fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
+    let face = GOAL.0 + PANEL_TAKE + 5_000 + cut;
+    let (mut c, span) = panel_crew(
+        tag,
         &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
         &mut |edit, y| {
             let at = (face + 100_000, GOAL.1);
             edit(vec![on_ground(y.w, y.rules, "yard:block", at)]);
-            None
         },
     );
     let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes);
+    let (feet, places) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
     let crew = c.crew;
     for round in 0..3 {
         open_window(&c.w);
@@ -1009,176 +1069,153 @@ fn step_out_blocked_is_refused_and_moves_nobody() {
         assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
         close_window(&c, "a refused put");
     }
-    let got = c.hands[1].act("carry:set-down", crew, BTreeMap::new());
-    say!("not proof of safety: the back's set-down: {got:?}");
+    // #7579: never the same put. No body of any class stands clear of the panel there along its line within reach
+    // (the block is in the way out, and no class is smaller): the next is another place. Followed: carried 1 m
+    // west, the put goes in, the front stepped clear of the panel and of the block.
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    let next = got.detail.split_once("next: ").map(|(_, n)| n.to_owned());
+    say!("the next: {next:?}");
+    assert_eq!(
+        next.as_deref(),
+        Some(
+            format!(
+                "carry {} to another place, then part put there: no body of any class can stand clear of it at {} \
+                 59.000,-26.000",
+                show(crew),
+                show(crew)
+            )
+            .as_str()
+        ),
+        "{got:?}"
+    );
+    close_window(&c, "a refused put");
+    let west = Goes {
+        at: v3(GOAL.0 - 1_000_000, 0, GOAL.1),
+        ..goes
+    };
+    let (feet, places) = carried_to(&mut c, span, &west, [Size::Small; 2]);
+    let held = grips(&c);
+    let got = put_up_to_three_times(&mut c, 0, &west, &feet, &places);
+    assert_eq!(got.kind, 1, "put at another place: {got:?}");
+    stepped_clear(&c, &west, &feet, &places, &held, [Size::Small; 2]);
+    both_walk_off(&mut c, west.at);
+    no_window_left_open();
+}
+
+/// `x,z` (metres) as the engine prints a point, µm.
+fn printed_point(text: &str) -> Vec3 {
+    let (x, z) = text.split_once(',').expect("x,z");
+    let m = |t: &str| {
+        let (whole, mm) = t.split_once('.').expect("metres");
+        let sign = if whole.starts_with('-') { -1 } else { 1 };
+        sign * (whole.trim_start_matches('-').parse::<i64>().unwrap() * M
+            + mm.parse::<i64>().unwrap() * 1000)
+    };
+    v3(m(x), 0, m(z))
+}
+
+/// #7579: a small panel crew whose places are 150 mm inside its cut where the panel goes, beyond the step's cap. The
+/// put is refused, and its next is not the same put: set down, each carrier walks to the point it names, then the crew
+/// takes the panel again and puts it. Followed to the letter: the set-down leaves both carriers on their class's
+/// ground, clear of the panel lying there; each walk ends clear; the take keeps each where it stood; and the same put
+/// goes in, nobody stepped.
+#[test]
+fn step_out_a_panel_crew_past_the_cap_follows_its_next_and_puts_it() {
+    let half = 1_011_000;
+    let (mut c, span) = panel_crew_from("p7579r", half, &|_| {}, &mut |_, _| {});
+    let goes = Goes::point(c.g);
+    let (feet, places) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let crew = c.crew;
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the front puts it: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "site.occupied"));
+    assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet, "nobody moved");
+    close_window(&c, "a refused put");
+    let _ = places;
+    let next = got
+        .detail
+        .split_once("next: ")
+        .expect("a next")
+        .1
+        .to_owned();
+    let (crew_s, part_s) = (show(crew), show(c.fa));
+    let (set_down, rest_of) = next.split_once(", then ").expect("a set-down, then walks");
+    assert_eq!(set_down, format!("carry set-down {crew_s}"), "{next}");
+    let tail = format!(", then part take {crew_s} {part_s}, then the same put");
+    let walks = rest_of.strip_suffix(tail.as_str()).expect(&next);
+    let mut to = [None, None];
+    for w in walks.split(", ") {
+        let (body, point) = w.split_once(" walk to ").expect(w);
+        let k = [c.fb, c.bb]
+            .iter()
+            .position(|b| show(*b) == body)
+            .expect(body);
+        to[k] = Some(printed_point(point));
+    }
+    say!("the next: {next}; walks {to:?}");
+    let g = c.g;
+    // Set down: straight down, the panel lying where it was held, and both carriers still on their class's ground.
+    let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "set down: {got:?}");
     let at = rest(&c.w, &[c.fb, c.bb]);
-    let (copy, rules) = served_copy(&c.w);
-    let town = committed_town(&copy, rules, c.g);
-    for (k, p) in at.iter().enumerate() {
-        let holds = town.surfaces[&c.g].holds([p.x, p.z]);
-        say!(
-            "not proof of safety: carrier {k} at {p:?}; ground built again from the log holds it: {holds}"
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(g),
+        "the panel lies on the ground"
+    );
+    {
+        let (copy, rules) = served_copy(&c.w);
+        let mut town = committed_town(&copy, rules, g);
+        town.prepare_classes([Size::Small]).unwrap();
+        for (k, p) in at.iter().enumerate() {
+            assert!(
+                town.surfaces_for(Size::Small).unwrap()[&g].holds([p.x, p.z]),
+                "carrier {k} is on its class's ground after the set-down: {p:?}"
+            );
+        }
+    }
+    for (k, p) in to.iter().enumerate() {
+        if let Some(p) = p {
+            c.hands[k].walk_to(g, *p);
+            let got = socket_end(&mut c.hands[k].s);
+            assert_eq!(got.kind, 1, "carrier {k} walks to {p:?}: {got:?}");
+        }
+    }
+    let stood = rest(&c.w, &[c.fb, c.bb]);
+    let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, c.fa.to_value())]));
+    assert_eq!(got.kind, 1, "taken again: {got:?}");
+    let feet2 = rest(&c.w, &[c.fb, c.bb]);
+    assert_eq!(feet2, stood, "a take moves nobody");
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the put again: {got:?}");
+    assert_eq!(got.kind, 1, "the put goes in: {got:?}");
+    let ends = rest(&c.w, &[c.fb, c.bb]);
+    for (k, end) in ends.iter().enumerate() {
+        say!("carrier {k}: {} µm from the middle", plan(*end, goes.at));
+        assert!(
+            !goes.cuts(&c.w, c.fa, *end, Size::Small.radius_mm()),
+            "carrier {k} ends beyond its own class's cut"
         );
     }
-    for s in said_of_all(&c.w, &entries_now(&c.w)) {
-        say!("not proof of safety: the world said: {}", s.text());
-    }
+    close_window(&c, "the put");
+    both_walk_off(&mut c, goes.at);
     no_window_left_open();
 }
 
-/// A trestle and its rail, kinds of this test's own (not a rack's): two legs 2.5 m apart along z and a rail between
-/// them `up` mm up. The rail is lower than a step where it lies, so it has no boxes of its own: the walkers' ground is
-/// not cut round it, however high it is seated.
-fn trestle(up: i64) -> String {
-    format!(
-        r#"{{"format": "souls-entry/1", "kind": "yard:trestle", "owner": "thing",
-  "slots": {{"rail": {{"admits": "thing", "kinds": ["yard:rail"], "most": 1, "at_mm": [0, {up}, 0]}}}},
-  "geometry": {{"under": "open", "bounds_mm": [120, {top}, 2620],
-               "solids_mm": [[0, -1250, 60, 60, 0, 0, {top}], [0, 1250, 60, 60, 0, 0, {top}]]}},
-  "motion": {{"how": "fixed"}}, "loose": {{"ever": true}}, "text": {{"card": "card"}}, "card": {{"text": "card"}}}}"#,
-        top = up + 200
-    )
-}
-const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing",
-  "state": {"hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
-  "points": {"grip_l": {"role": "grip", "at_mm": [0, 30, -1000]}, "grip_r": {"role": "grip", "at_mm": [0, 30, 1000]}},
-  "geometry": {"bounds_mm": [60, 60, 2400]},
-  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+/// A holder with one place for a panel at its middle, 0.1 m up (a kind of this test's own, not a rack's).
+const PANEL_CRADLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:panel_cradle", "owner": "thing",
+  "slots": {"panel": {"admits": "thing", "kinds": ["yard:panel"], "most": 1, "at_mm": [0, 100, 0]}},
+  "geometry": {"under": "open", "bounds_mm": [400, 300, 600]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
-/// How far east of the put's middle the near face of what is seated across the front's way out is, µm: 1.230 m. A body
-/// at the front's place, 0.935 m out, is 15 mm clear of it, so the crew's own walk reaches its place; one at its first
-/// clear point, 0.955 m out, is 5 mm into it.
-const NEAR: i64 = 1_230_000;
+/// How near another body may be to a point the third Soul is sent to, µm, for its walk to say how the ground is there:
+/// two standard bodies' radii and 0.14 m, which a granted standing spot keeps, and 0.1 m to spare.
+const NOBODY_NEAR: i64 = 2 * HUMAN_RADIUS * 1000 + 240_000;
 
-/// The put of a crew whose front could only step into something in its way: refused as main refuses it, three times
-/// over, and nobody moves ([`put_up_to_three_times`]).
-fn refused_before_anyone_moves(c: &mut StandCrew, span: i64, what: &str) {
-    let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(c, span, &goes);
-    refused_from(c, &goes, &feet, &places, what);
-}
-
-/// [`refused_before_anyone_moves`] for a crew already carried to `goes`, its carriers' `feet` and `places`.
-fn refused_from(c: &mut StandCrew, goes: &Goes, feet: &[Vec3; 2], places: &[Vec3; 2], what: &str) {
-    let got = put_up_to_three_times(c, 0, goes, feet, places);
-    let said = (got.kind, got.reason.as_str());
-    assert_eq!(said, (2, "site.occupied"), "{what}: {got:?}");
-    // The front, as it alone cannot step here: who is named depends on who cannot, not on who is first.
-    let front = format!("{} ", show(c.fb));
-    assert!(got.detail.starts_with(&front), "{what}: {got:?}");
-    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "{what}: still held");
-}
-
-/// A crew (span 1.87 m) whose front's way out is crossed by a rail seated `up` mm up in a trestle beside the point.
-fn by_a_rail(tag: &str, up: i64) -> (StandCrew, i64) {
-    let mut made = None;
-    let entries = |d: &Path| {
-        std::fs::write(d.join("yard_trestle.json"), trestle(up)).unwrap();
-        std::fs::write(d.join("yard_rail.json"), RAIL).unwrap();
-    };
-    let (c, span) = short_crew(tag, 2, 935_000, &entries, &mut |edit, y| {
-        let at = (GOAL.0 + NEAR + 30_000, GOAL.1);
-        let holder = edit(vec![on_ground(y.w, y.rules, "yard:trestle", at)])[&1];
-        let slot = {
-            let (copy, _) = served_copy(y.w);
-            let t = copy.tree();
-            let g = t.handle(y.w.ground).unwrap();
-            slot_points(t, t.handle(holder).unwrap(), g).unwrap()[0].0
-        };
-        let rail = edit(vec![in_slot(1, y.rules, "yard:rail", holder, slot)])[&1];
-        made = Some((holder, rail));
-        None
-    });
-    let (holder, rail) = made.unwrap();
-    assert_eq!(where_is(&c.w, rail).0, Some(holder), "SETUP: the rail");
-    (c, span)
-}
-
-/// A rail seated 0.7 m up in a trestle (not a rack) crosses the front's way out: refused before anyone moves. The
-/// walkers' ground is not cut round it, so only the put's own box check sees it.
-#[test]
-fn step_out_never_through_a_rail_seated_in_a_trestle() {
-    let (mut c, span) = by_a_rail("p5612r", 700);
-    refused_before_anyone_moves(&mut c, span, "a rail 0.7 m up");
-    no_window_left_open();
-}
-
-/// The same rail seated 1.9 m up, high enough to walk under, is in nobody's way: the put goes in.
-#[test]
-fn step_out_under_a_rail_high_enough_to_walk_under() {
-    let (mut c, span) = by_a_rail("p5612h", 1_900);
-    let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put under the rail: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    no_window_left_open();
-}
-
-/// The beams of the bay beside the point (the low ones 0.25 m up, the high ones 0.86 m) cross the front's way out:
-/// refused before anyone moves. A beam has no boxes of its own either, and the put is at a point, not into that bay.
-#[test]
-fn step_out_never_through_a_beam_of_the_next_bay() {
-    let (mut c, span) = short_crew("p5612k", 2, 935_000, &|_| {}, &mut |edit, y| {
-        // The near beams' line is 572 mm west of the bay's middle, and a beam is 51 mm wide.
-        let at = (GOAL.0 + NEAR + 25_500 + 572_000, GOAL.1);
-        let bay = edit(vec![on_ground(y.w, y.rules, "mars:rack_bay", at)])[&1];
-        // One batch, frames first: a frame alone stands held by nobody.
-        let parts = [
-            ("mars:rack_upright", "upright_a"),
-            ("mars:rack_upright", "upright_b"),
-            ("mars:rack_beam", "beam_low_l"),
-            ("mars:rack_beam", "beam_low_r"),
-            ("mars:rack_beam", "beam_high_l"),
-            ("mars:rack_beam", "beam_high_r"),
-        ];
-        let ops = parts
-            .iter()
-            .enumerate()
-            .map(|(k, (kind, slot))| in_slot(k as u64 + 1, y.rules, kind, bay, y.slots[*slot]))
-            .collect();
-        edit(ops);
-        None
-    });
-    refused_before_anyone_moves(&mut c, span, "the next bay's beams");
-    no_window_left_open();
-}
-
-/// A crew (span 1.87 m) and a third Soul, not of the crew, sent to `out` µm beyond the front's first clear point.
-fn with_a_third(tag: &str, out: i64) -> (StandCrew, i64) {
-    let (mut c, span) = short_crew(tag, 3, 935_000, &|_| {}, &mut |_, _| None);
-    third_at(&mut c, out);
-    (c, span)
-}
-
-/// The third Soul walks to `out` beyond the front's first clear point, from 3 m further out.
-fn third_at(c: &mut StandCrew, out: i64) {
-    let g = c.g;
-    for x in [out + 3 * M, out] {
-        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 + x, 0, GOAL.1));
-        let got = socket_end(&mut c.hands[2].s);
-        assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
-    }
-}
-
-/// A Soul standing about 2 m beyond the front's new point is in nobody's way: the put goes in, and it stays there.
-#[test]
-fn step_out_past_a_soul_standing_two_metres_off() {
-    let (mut c, span) = with_a_third("p5612f", 2 * M);
-    let third = body_of(&c.w, c.w.souls[2]);
-    let at = rest(&c.w, &[third])[0];
-    let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put with a Soul 2 m off: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
-    no_window_left_open();
-}
-
-/// Where the third Soul gets to when it is sent to `to`: the walk's end, and how far it stands from `to`, at rest, µm.
+/// The third Soul ([`panel_crew_of`] with 3) walks to `to`: its answer, and how far from `to` its body comes to rest.
 fn sent(c: &mut StandCrew, to: Vec3) -> (Got, i64) {
     let g = c.g;
     c.hands[2].walk_to(g, to);
@@ -1188,12 +1225,7 @@ fn sent(c: &mut StandCrew, to: Vec3) -> (Got, i64) {
     (got, plan(at, to))
 }
 
-/// How near another body may be to a point the third Soul is sent to, µm, for its walk to say how the ground is there:
-/// two bodies' radii and 0.14 m, which a granted standing spot keeps, and 0.1 m to spare.
-const NOBODY_NEAR: i64 = WIDTH + 240_000;
-
-/// Every Soul's body and how far it is from `to`, said; no body but the third Soul's is within [`NOBODY_NEAR`] of it,
-/// or the test stops: a walk stopped there could be stopped by a body.
+/// Every Soul's body and how far it is from `to`, said; no body but the third Soul's is within [`NOBODY_NEAR`] of it.
 fn nobody_near(c: &StandCrew, to: Vec3, what: &str) {
     for k in 0..c.hands.len() {
         let body = body_of(&c.w, c.w.souls[k]);
@@ -1207,9 +1239,8 @@ fn nobody_near(c: &StandCrew, to: Vec3, what: &str) {
     }
 }
 
-/// The third Soul walks to exactly `to` (whole millimetres), coming to it along x from `side` (1 east, -1 west): 0.3 m
-/// off first, then legs of one tick each ([`pair_exactly`]), so it ends on the point itself and not up to 50 mm short.
-/// How far from it it stands, and the last walk's answer.
+/// The third Soul sent to `to` exactly: first 0.3 m off it on the `side` of x, then in legs of at most 65 mm (each
+/// within the 50 mm a walk ends short by, rounded to whole millimetres). Its last answer and how far from `to` it is.
 fn third_exactly(c: &mut StandCrew, to: Vec3, side: i64) -> (Got, i64) {
     let third = body_of(&c.w, c.w.souls[2]);
     let (got, off) = sent(c, v3(to.x + side * 300_000, 0, to.z));
@@ -1229,18 +1260,53 @@ fn third_exactly(c: &mut StandCrew, to: Vec3, side: i64) -> (Got, i64) {
     (last.0, plan(at, to))
 }
 
-/// Whether the running world's own ground is cut round the part a put has just put down, asked by a third Soul's walks
-/// (a town built again from the log could differ, #5583): sent to the middle of where the frame's east post goes and to a control
-/// 1.5 m beside it, it reaches both before the put, and after it the control alone. The walks say how the ground is
-/// at those two points only, not where the carriers stand, and the third Soul never comes near them. Without this, that
-/// the world walked nobody out after the put says nothing: it only looks at its bodies when their ground is cut again.
-fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str) {
-    // A post is 76 mm square, its middle 0.572 m from the frame's, and the ground is cut 341 mm round it: the nearest
-    // ground a body stands on is then 379 mm from the post's middle, so no walk ends within its own 50 mm of it.
-    let post = v3(goes.at.x + 572_000, 0, goes.at.z);
-    let control = v3(post.x, 0, goes.at.z + 1_500_000);
-    let away = v3(post.x, 0, goes.at.z + 3 * M);
-    for (to, name) in [(post, "the post"), (control, "the control")] {
+/// A small panel crew ([`panel_crew_of`]) and a third Soul of the small class too, so it may stand wherever a carrier
+/// of the crew may. With `cradle`, a [`PANEL_CRADLE`] at [`GOAL`] and where the panel goes is its place; else the point.
+fn panel_crew_and_a_third(tag: &str, cradle: bool) -> (StandCrew, i64, Goes) {
+    let mut holder = None;
+    let (mut c, span) = panel_crew_of(
+        tag,
+        3,
+        &|d| std::fs::write(d.join("yard_panel_cradle.json"), PANEL_CRADLE).unwrap(),
+        &mut |edit, y| {
+            if cradle {
+                holder = Some(edit(vec![on_ground(y.w, y.rules, "yard:panel_cradle", GOAL)])[&1]);
+            }
+        },
+    );
+    wear_preset(&mut c.hands[2], SMALL);
+    let goes = match holder {
+        None => Goes::point(c.g),
+        Some(holder) => {
+            let (copy, _) = served_copy(&c.w);
+            let t = copy.tree();
+            let (slot, at) =
+                slot_points(t, t.handle(holder).unwrap(), t.handle(c.g).unwrap()).unwrap()[0];
+            Goes {
+                node: holder,
+                slot: Some(slot),
+                at: v3(at.x, 0, at.z),
+            }
+        }
+    };
+    (c, span, goes)
+}
+
+/// How near the small third Soul comes to the middle of a standing panel's face, at least, µm, once the ground is cut
+/// round it: half the panel's thickness (20 mm) and a small body's cut ([`SMALL_CUT`]), less 11 mm (a walk may end
+/// short by 10 mm, and the cut's 1).
+const PANEL_FACE_NEAREST: i64 = 20_000 + SMALL_CUT - 11_000;
+
+/// #7584 (as `cut_again_after_the_put` was on a frame before #7566): the running world's walkers' ground is cut again
+/// round a panel a small crew put standing. Before the put the small third Soul walks to a point on the panel's face
+/// line and to a control 1.5 m beyond; after it, and again with the crew gone, the control is reached and the point is
+/// not: it stops at least [`PANEL_FACE_NEAREST`] from it. Then it stands exactly where each carrier ended, with nobody
+/// near, and on a control beside it.
+fn panel_cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str) {
+    let face = v3(goes.at.x + 572_000, 0, goes.at.z);
+    let control = v3(face.x, 0, goes.at.z + 1_500_000);
+    let away = v3(face.x, 0, goes.at.z + 3 * M);
+    for (to, name) in [(face, "the face"), (control, "the control")] {
         let (got, off) = sent(c, to);
         say!("{what}, before the put: sent to {name} {to:?}: {off} µm off, {got:?}");
         assert!(
@@ -1250,11 +1316,11 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     }
     let (got, off) = sent(c, away);
     assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
-    let (feet, places) = carried_to(c, span, goes);
+    let (feet, places) = carried_to(c, span, goes, [Size::Small; 2]);
     let held = grips(c);
     let got = put_up_to_three_times(c, 0, goes, &feet, &places);
     assert_eq!(got.kind, 1, "{what}: {got:?}");
-    let ends = stepped_clear(c, goes, &feet, &places, &held);
+    let ends = stepped_clear(c, goes, &feet, &places, &held, [Size::Small; 2]);
     open_window(&c.w);
     let (got, off) = sent(c, control);
     say!("{what}, after the put: sent to the control: {off} µm off, {got:?}");
@@ -1262,14 +1328,12 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
         got.kind == 1 && off <= 60_000,
         "the control is reached after"
     );
-    let (got, off) = sent(c, post);
-    say!("{what}, after the put: sent to the post: {off} µm off, {got:?}");
+    let (got, off) = sent(c, face);
+    say!("{what}, after the put: sent to the face: {off} µm off, {got:?}");
     assert!(
-        off >= 370_000,
-        "{what}: the running ground is not cut round the part: the third Soul got to {off} µm from the post's middle"
+        off >= PANEL_FACE_NEAREST,
+        "{what}: the running ground is not cut round the panel: the third Soul got to {off} µm from its face's middle"
     );
-    // A stop short of the post can be the ground's or a body's: the carriers stood beside it. With each gone at least
-    // 0.6 m further off (a 1 m walk was sent), it is still stopped, and reaches the control again.
     let crew = c.crew;
     for k in 0..2 {
         let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
@@ -1277,19 +1341,19 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     }
     walk_both_off(c, goes.at);
     nobody_near(c, control, "the control");
-    nobody_near(c, post, "the post");
+    nobody_near(c, face, "the face");
     let (got, off) = sent(c, control);
     say!("{what}, the crew gone: sent to the control: {off} µm off, {got:?}");
     assert!(got.kind == 1 && off <= 60_000, "the control, the crew gone");
-    let (got, off) = sent(c, post);
-    say!("{what}, the crew gone: sent to the post: {off} µm off, {got:?}");
+    let (got, off) = sent(c, face);
+    say!("{what}, the crew gone: sent to the face: {off} µm off, {got:?}");
     assert!(
-        off >= 370_000,
-        "{what}: with the crew gone, the third Soul got to {off} µm from the post's middle: it was not the ground"
+        off >= PANEL_FACE_NEAREST,
+        "{what}: with the crew gone, the third Soul got to {off} µm from the face's middle: it was not the ground"
     );
-    // Each carrier's own point at the put's end, on the same running ground, with nobody near: the third Soul stands on
-    // it exactly (to the whole millimetre, rounded outward). This says the ground holds a body there now. It is not a
-    // reading of the ground while the carrier stood there. Beside each, a control 0.3 m further out.
+    // Each carrier's own point at the put's end, on the same running ground, with nobody near: the third Soul, of the
+    // carriers' class, stands on it exactly (to the whole millimetre, rounded outward). Beside each, a control 0.3 m
+    // further out.
     for (k, end) in ends.iter().enumerate() {
         let side = if end.x >= goes.at.x { 1 } else { -1 };
         let whole = |v: i64| v.div_euclid(1000) * 1000;
@@ -1313,8 +1377,6 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
             got.kind == 1 && off <= 2,
             "{what}: STOP: the third Soul cannot stand where carrier {k} ended, with nobody near"
         );
-        // 2 m out: each carrier stands about 1 m off its own end, so a point 1 m out lies within a body of it, and the
-        // walk ends beside it (#5605).
         let (got, off) = sent(c, v3(far.x + side * 2 * M, 0, far.z));
         assert!(
             got.kind == 1 && off <= 60_000,
@@ -1327,618 +1389,117 @@ fn cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str
     );
 }
 
-/// The ground is cut again after a put at a point, in the running world itself.
+/// #7584: the running ground is cut again after a small crew puts a panel standing at a point.
 #[test]
-fn step_out_the_running_ground_is_cut_again_after_a_put_at_a_point() {
-    let (mut c, span) = short_crew("p5612g", 3, 935_000, &|_| {}, &mut |_, _| None);
+fn step_out_a_panel_the_running_ground_is_cut_again_after_a_put_at_a_point() {
+    let (mut c, span, goes) = panel_crew_and_a_third("p7584g", false);
+    panel_cut_again_after_the_put(&mut c, span, &goes, "a panel put at a point");
+    no_window_left_open();
+}
+
+/// #7584: and after a put of the panel into a place, a holder of this test's own (not a rack).
+#[test]
+fn step_out_a_panel_the_running_ground_is_cut_again_after_a_put_into_a_place() {
+    let (mut c, span, goes) = panel_crew_and_a_third("p7584j", true);
+    panel_cut_again_after_the_put(&mut c, span, &goes, "a panel put into a place");
+    no_window_left_open();
+}
+
+/// Half a frame's width over its posts' outsides, µm: 1.219 m wide.
+const FRAME_HALF: i64 = 610_000;
+
+/// #7566, #7579: a crew whose two wear `worn` takes a frame standing from as near as each one's own class's walkers'
+/// ground lets it stand (10 mm beyond its cut of the frame), carries it to a point and puts it there standing. Each
+/// one's place is where it stood from the frame at the take, beyond its own class's cut of the same footprint, whatever
+/// the other's class: the put goes in at once and nobody is stepped (each ends where it stood or at its place).
+fn crew_puts_a_frame(tag: &str, worn: [Option<&str>; 2]) {
+    let classes = worn.map(class_worn);
+    let mut c = crew_in_the_yard(tag, &|_| {}, &mut |_, _| None, worn);
+    let halves = classes.map(|s| FRAME_HALF + (s.radius_mm() + sim::ground::CUT_ROOM + 10) * 1000);
+    let span = taken_again(tag, &mut c, halves);
     let goes = Goes::point(c.g);
-    cut_again_after_the_put(&mut c, span, &goes, "a put at a point");
-    no_window_left_open();
-}
-
-/// And after a put into a place (a kind of this test's own, not a rack's).
-#[test]
-fn step_out_the_running_ground_is_cut_again_after_a_put_into_a_place() {
-    let (mut c, span, goes) = short_crew_and_cradle("p5612j", 3);
-    cut_again_after_the_put(&mut c, span, &goes, "a put into a place");
-    no_window_left_open();
-}
-
-/// How far out along its line (east and west of the put's middle) and off it each carrier stands, µm.
-fn say_where(c: &StandCrew, goes: &Goes, what: &str) -> Vec<Vec3> {
+    // Led so the frame's middle is over the point: the front as far east of it as it stood from the frame.
+    let (end, _) = c.led(v3(goes.at.x + halves[0], 0, goes.at.z), span);
+    assert_eq!(end.kind, 1, "carried to where it goes: {end:?}");
     let at = rest(&c.w, &[c.fb, c.bb]);
-    for (who, p) in ["front", "back"].iter().zip(&at) {
+    let feet = [at[0], at[1]];
+    let places = places_at(&c, halves, &goes);
+    for k in 0..2 {
+        let inside = goes.cuts(&c.w, c.fa, places[k], classes[k].radius_mm());
         say!(
-            "{what}: the {who} at {p:?}: {} µm out along the line, {} µm off it",
-            (p.x - goes.at.x).abs(),
-            p.z - goes.at.z
+            "carrier {k} ({:?}): stood {} µm from the frame's middle at the take; feet {:?}; place {:?}, {} µm from \
+             the middle, inside its own class's cut: {inside}",
+            classes[k],
+            halves[k],
+            feet[k],
+            places[k],
+            plan(places[k], goes.at),
         );
+        assert!(!inside, "carrier {k}'s place is beyond its own class's cut");
     }
-    at
-}
-
-/// A carrier at exactly 951.000 mm on clean ground: the span is 1.902 m, so the front's place, and where the crew is led
-/// to ([`led_exactly`]), is 951 mm out, a millimetre inside the cut as the put judges it. Nothing has stood at the point before, shown by the
-/// third Soul, who walks to where the post goes. The put goes in, the front stepped clear.
-#[test]
-fn step_out_from_951_mm_on_clean_ground() {
-    let (mut c, span) = short_crew("p5612x", 3, 951_000, &|_| {}, &mut |_, _| None);
-    let goes = Goes::point(c.g);
-    let post = v3(goes.at.x + 572_000, 0, goes.at.z);
-    let (got, off) = sent(&mut c, post);
-    say!("before the put, the third Soul sent to the post: {off} µm off, {got:?}");
-    assert!(got.kind == 1 && off <= 60_000, "SETUP: no cut there before");
-    let (got, off) = sent(&mut c, v3(post.x, 0, goes.at.z + 3 * M));
-    assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
-    carried_to(&mut c, span, &goes);
-    led_exactly(&mut c, span, v3(goes.at.x + span / 2, 0, goes.at.z));
-    let at = say_where(&c, &goes, "at the put, clean ground");
-    let out = plan(at[0], goes.at);
-    assert!(
-        (out - 951_000).abs() <= 2 && goes.cuts(&c.w, c.fa, at[0]),
-        "SETUP: the front at 951 mm, inside the cut: {out} µm"
-    );
-    let (feet, places) = ([at[0], at[1]], places_at(&c, span, &goes));
     let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(
-        got.kind, 1,
-        "put from 951 mm, the set-in and the commit: {got:?}"
-    );
-    stepped_clear(&c, &goes, &feet, &places, &held);
+    open_window(&c.w);
+    let crew = c.crew;
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    say!("the front puts it: {got:?}");
+    assert_eq!(got.kind, 1, "put at the point at once: {got:?}");
+    assert_eq!(where_is(&c.w, c.fa).0, Some(goes.node), "in its place");
+    let ends = rest(&c.w, &[c.fb, c.bb]);
+    let (copy, rules) = served_copy(&c.w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
+    let mut town = committed_town(&copy, rules, c.g);
+    town.prepare_classes(classes).unwrap();
+    for (k, (body, end)) in [c.fb, c.bb].iter().zip(&ends).enumerate() {
+        let grip = x.point(held[body]).unwrap();
+        say!(
+            "carrier {k}: ends {end:?}, {} µm from its feet, {} µm from its place, {} µm from its hold",
+            plan(*end, feet[k]),
+            plan(*end, places[k]),
+            plan(*end, grip)
+        );
+        // Not stepped: where it stood, or walked to its place (to the millimetre: the place worked out here is the
+        // engine's to within its turn's rounding).
+        assert!(
+            *end == feet[k] || plan(*end, places[k]) <= 1_000,
+            "carrier {k} is not stepped: it ends where it stood or at its place"
+        );
+        assert!(
+            !goes.cuts(&c.w, c.fa, *end, classes[k].radius_mm()),
+            "carrier {k} ends beyond its own class's cut"
+        );
+        assert!(
+            town.surfaces_for(classes[k]).unwrap()[&c.g].holds([end.x, end.z]),
+            "carrier {k} is on its class's ground"
+        );
+        assert!(plan(*end, grip) <= GRIP_REACH, "carrier {k} reaches");
+    }
+    close_window(&c, "the put");
     both_walk_off(&mut c, goes.at);
     no_window_left_open();
 }
 
-/// What the client's own code sends for `req` (`step_out_client.mjs`), asked as the Soul whose body is `me`, the crew's
-/// front and back where the running world has them now ([`rest`]): each verb and its parameters.
-fn client_sends(
-    c: &StandCrew,
-    ends: [Id; 2],
-    me: Id,
-    req: &str,
-) -> Vec<(String, BTreeMap<u64, Value>)> {
-    use replica::world_model::plain;
-    use std::fmt::Write as _;
-    let full = |id: Id| format!("{:032x}-{}", id.scope().0[0], id.counter());
-    let at = rest(&c.w, &ends);
-    let (copy, _) = served_copy(&c.w);
-    let t = copy.tree();
-    let g = t.handle(c.g).unwrap();
-    let mut rows = String::new();
-    let mut row = |id: Id, parent: Id, slot: Option<u64>, kind: &str, p: Vec3, q: [f64; 2]| {
-        let (id, parent) = (full(id), full(parent));
-        let slot = slot.map_or("null".into(), |s| s.to_string());
-        let comma = if rows.is_empty() { "" } else { "," };
-        let _ = write!(
-            rows,
-            "{comma}{{\"id\":\"{id}\",\"parent\":\"{parent}\",\"slot\":{slot},\"kind\":\"{kind}\",\
-             \"pos\":[{},{},{}],\"rot\":[{},0,{},0]}}",
-            p.x, p.y, p.z, q[0], q[1]
-        );
-    };
-    let one = f64::from(1 << 30);
-    let mut stack: Vec<_> = t.children(g).unwrap().iter().map(|h| (*h, c.g)).collect();
-    while let Some((h, parent)) = stack.pop() {
-        let n = t.node(h).unwrap();
-        stack.extend(t.children(h).unwrap().iter().map(|k| (*k, n.id())));
-        if ends.contains(&n.id()) {
-            continue;
-        }
-        let Ok(x) = xform_to(t, h, g) else { continue };
-        let ax = x.rot.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
-        let half = -(ax.z as f64).atan2(ax.x as f64) / 2.0;
-        let turn = [half.cos() * one, half.sin() * one];
-        row(
-            n.id(),
-            parent,
-            n.slot(),
-            plain(n.kind().as_str()),
-            x.pos,
-            turn,
-        );
-    }
-    for (id, p) in ends.iter().zip(&at) {
-        row(*id, c.g, None, "humanoid", *p, [one, 0.0]);
-    }
-    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut kinds = Vec::new();
-    for f in std::fs::read_dir(base.join("../../../content/kinds/construction")).unwrap() {
-        let p = f.unwrap().path();
-        if p.extension().is_some_and(|e| e == "json") {
-            let text = std::fs::read_to_string(&p).unwrap();
-            let j = json::parse(&text).unwrap();
-            if let Some(k) = j.get("kind").and_then(json::Value::str) {
-                kinds.push(format!("\"{k}\":{text}"));
-            }
-        }
-    }
-    let snap = format!(
-        "{{\"ground\":\"{}\",\"me\":\"{}\",\"held\":\"{}\",\"ends\":[\"{}\",\"{}\"],\"req\":{req},\
-         \"rows\":[{rows}],\"kinds\":{{{}}}}}",
-        full(c.g),
-        full(me),
-        full(c.fa),
-        full(ends[0]),
-        full(ends[1]),
-        kinds.join(",")
-    );
-    let mut child = Command::new("node")
-        .arg(base.join("tests/edit_served/step_out_client.mjs"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("node");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(snap.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    let j = json::parse(text.trim()).unwrap_or_else(|e| panic!("the client's code: {e:?}: {text}"));
-    let Some(json::Value::Arr(sends)) = j.get("sends") else {
-        panic!("the client's code refuses {req}: {text}");
-    };
-    let whole = |v: &json::Value| match v {
-        json::Value::Int(i) => i64::try_from(*i).unwrap(),
-        v => v.to_json().parse::<f64>().unwrap().round() as i64,
-    };
-    let named = [c.g, c.crew, c.fa];
-    let value = |v: &json::Value| match v {
-        json::Value::Arr(a) => Value::Array(a.iter().map(|n| int(whole(n))).collect()),
-        // An id: the ground's, or its crew's on a crew's walk (#5373).
-        json::Value::Str(s) => named
-            .iter()
-            .find(|id| full(**id) == *s)
-            .unwrap_or_else(|| panic!("{req} names {s}"))
-            .to_value(),
-        v => panic!("a parameter {v:?}"),
-    };
-    let sends: Vec<_> = sends
-        .iter()
-        .map(|s| {
-            let params = s.get("params").and_then(json::Value::obj).unwrap_or(&[]);
-            let of = |(k, v): &(String, json::Value)| (k.parse().unwrap(), value(v));
-            let verb = s.get("verb").and_then(json::Value::str).unwrap();
-            (verb.to_owned(), params.iter().map(of).collect())
-        })
-        .collect();
-    say!("the client, {req}: {sends:?}");
-    sends
-}
-
-/// How many times the crew takes its frame by the client's own `carry grip` in [`step_out_real_grips_short_spans_go_in`],
-/// set before it was first run; every one is said, whatever came of it.
-const GRIPS: usize = 64;
-
-/// Test 5 of #5612's design: real spans. First a known case, through a real take: the two stand at points that are
-/// known exactly, take the frame, and a put whose way out is blocked is refused, naming where the carrier stands and its
-/// place: both are what the reads here say, to the millimetre the engine prints, or nothing is counted. Then
-/// [`GRIPS`] takes, each by the client's own `carry grip` walks (its code's, not the whole client's), in one world, the
-/// carriers sent to starts 1.6 to 3.2 m off on sides that change. Each span is said. One whose put needs the step (a
-/// carrier's feet and its real place, as the engine works it out, both in the cut by the engine's own check) is
-/// counted: its frame is carried by the client's `carry to` to a point no part has rested at, and put there, the front
-/// and the back sending in turn, at that point and `here` in turn. It goes in at the first ask, each carrier clear and
-/// on the ground, at most the cap from its place. A walk or a take refused is an attempt, said and never sent again.
+/// A crew of two large bodies.
 #[test]
-#[ignore = "nightly: 64 takes by the client's own grips, about 15 min; nightly runs it"]
-fn step_out_real_grips_short_spans_go_in() {
-    // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
-    // beyond the front's place.
-    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
-    let (mut c, span) = short_crew(
-        "p5612v",
-        2,
-        935_000,
-        &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
-        &mut |edit, y| {
-            let at = (face + 100_000, GOAL.1);
-            edit(vec![on_ground(y.w, y.rules, "yard:block", at)]);
-            None
-        },
-    );
-    let crew = c.crew;
-    let ends = [c.fb, c.bb];
-    // The known case. [`short_crew`] has put the two at exact points, so the span is known, and checks they are there.
-    assert_eq!(span, 1_870_000, "KNOWN CASE: the span at the take");
-    let known = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &known);
-    open_window(&c.w);
-    let got = c.hands[0].act("part:put", crew, known.params());
-    say!("KNOWN CASE: the put: {got:?}");
-    close_window(&c, "KNOWN CASE");
-    let k = place_as_the_engine_has_it(&c, &got, &places).expect("KNOWN CASE: a place");
-    let at = format!("(at {},{} m;", as_printed(feet[k].x), as_printed(feet[k].z));
-    assert!(
-        got.detail.contains(&at),
-        "KNOWN CASE: the reads have carrier {k} {at} the engine does not: {}",
-        got.detail
-    );
-    say!("KNOWN CASE: carrier {k}'s place and where it stands, both as the engine prints them");
-
-    // Where a counted frame is put, each used once, and where it is set down to be taken from next.
-    let goals = (0..12).map(|n| v3((53 + 3 * (n % 4)) * M, 0, -(29 + 3 * (n / 4)) * M));
-    let mut goals = goals.collect::<Vec<_>>().into_iter();
-    let yard = v3(YARD.0, 0, YARD.1);
-    let full = |id: Id| format!("{:032x}-{}", id.scope().0[0], id.counter());
-    let (mut spans, mut short, mut clear) = (Vec::new(), 0, 0);
-    let mut counted: BTreeMap<(usize, bool), u32> = BTreeMap::new();
-    let g = c.g;
-    let part = c.fa;
-    // The client's `carry to` sends its front's walk; from each place it is asked again until it has got there.
-    let carry_to = |c: &mut StandCrew, to: Vec3| {
-        let req = format!(
-            "{{\"do\":\"to\",\"crew\":\"{}\",\"where\":\"{:.3},{:.3}\",\"clear\":false}}",
-            full(crew),
-            to.x as f64 / 1e6,
-            to.z as f64 / 1e6
-        );
-        for (verb, p) in client_sends(c, ends, ends[0], &req) {
-            let got = c.hands[0].act(&verb, g, p);
-            say!("carry to {to:?}: {got:?}");
-            if got.kind != 1 {
-                return false;
-            }
-        }
-        true
-    };
-    assert!(carry_to(&mut c, yard), "SETUP: back to the yard");
-    let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
-    assert_eq!(got.kind, 1, "SETUP: set down: {got:?}");
-    let mut began = Vec::new();
-    for n in 0..GRIPS {
-        began.push((n, last_entry(&entries_now(&c.w))));
-        let mid = where_is(&c.w, part).2;
-        let far = 1.6e6 + 0.4e6 * (n % 5) as f64;
-        let start = |k: usize, more: f64| {
-            let a = std::f64::consts::TAU * k as f64 / 8.0 + more;
-            v3(
-                mid.x + (far * a.cos()) as i64,
-                0,
-                mid.z + (far * a.sin()) as i64,
-            )
-        };
-        let starts = [
-            start(n, 0.1 * n as f64),
-            start(n + 3 + n / 8, 0.07 * n as f64),
-        ];
-        for (k, to) in starts.iter().enumerate() {
-            c.hands[k].walk_to(g, *to);
-            let got = socket_end(&mut c.hands[k].s);
-            if got.kind != 1 {
-                say!("ATTEMPT {n}: carrier {k}'s walk to its start: {got:?}");
-            }
-        }
-        let mut refused = false;
-        for (k, end) in ["front", "back"].iter().enumerate() {
-            let req = format!(
-                "{{\"do\":\"grip\",\"thing\":\"{}\",\"end\":\"{end}\"}}",
-                full(part)
-            );
-            for (verb, p) in client_sends(&c, ends, ends[k], &req) {
-                let got = c.hands[k].act(&verb, g, p);
-                if got.kind != 1 {
-                    say!("ATTEMPT {n}: carry grip {end} refused, not sent again: {got:?}");
-                    refused = true;
-                }
-            }
-        }
-        if refused {
-            say!("ATTEMPT {n}: no take");
-            continue;
-        }
-        let stood = rest(&c.w, &ends);
-        let span = plan(stood[0], stood[1]);
-        let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
-        if got.kind != 1 {
-            say!("ATTEMPT {n}: span {span} µm, the take refused, not sent again: {got:?}");
-            continue;
-        }
-        spans.push(span);
-        let goal = goals.next();
-        // A frame's two places are both clear from twice 952.001 mm. Only a shorter span's put can need the step.
-        if span >= 1_904_002 || goal.is_none() {
-            let why = if goal.is_some() {
-                "wide"
-            } else {
-                "no fresh point left"
-            };
-            say!("ATTEMPT {n}: span {span} µm, not put: {why}");
-            if let (Some(p), true) = (goal, span >= 1_904_002) {
-                goals = std::iter::once(p)
-                    .chain(goals)
-                    .collect::<Vec<_>>()
-                    .into_iter();
-            }
-        } else if let Some(goal) = goal {
-            short += 1;
-            // The sender and the form of put with the fewest counted so far.
-            let forms = [(0, false), (1, false), (0, true), (1, true)];
-            let (k, here) = forms
-                .into_iter()
-                .min_by_key(|f| counted.get(f).copied().unwrap_or(0))
-                .unwrap();
-            let what = format!(
-                "ATTEMPT {n}: span {span} µm, SHORT, the {} sends, {}",
-                ["front", "back"][k],
-                if here { "here" } else { "a point" }
-            );
-            assert!(carry_to(&mut c, goal), "{what}: carried to a fresh point");
-            let feet = rest(&c.w, &ends);
-            let feet = [feet[0], feet[1]];
-            let mut goes = Goes {
-                node: g,
-                slot: None,
-                at: goal,
-            };
-            let mut params = goes.params();
-            if here {
-                let req = format!(
-                    "{{\"kind\":\"part\",\"do\":\"put\",\"crew\":\"{}\",\"into\":\"here\"}}",
-                    full(crew)
-                );
-                let sends = client_sends(&c, ends, ends[k], &req);
-                assert_eq!(sends.len(), 1, "{what}: one put");
-                assert_eq!(sends[0].0, "part:put", "{what}");
-                params = sends[0].1.clone();
-                let Some(Value::Array(p)) = params.get(&3) else {
-                    panic!("{what}: `here` is a point: {params:?}");
-                };
-                let um = |v: &Value| match v {
-                    Value::Uint(n) => i64::try_from(*n).unwrap(),
-                    Value::Nint(n) => -1 - i64::try_from(*n).unwrap(),
-                    v => panic!("{v:?}"),
-                };
-                goes.at = v3(um(&p[0]), 0, um(&p[2]));
-            }
-            let places = places_at(&c, span, &goes);
-            let cut = |p: Vec3| goes.cuts(&c.w, part, p);
-            let needs: Vec<bool> = (0..2).map(|k| cut(feet[k]) && cut(places[k])).collect();
-            for k in 0..2 {
-                say!(
-                    "{what}: carrier {k}: feet {:?}, {} µm out, in the cut: {}; its place {:?}, {} µm out, in the cut: {}",
-                    feet[k],
-                    plan(feet[k], goes.at),
-                    cut(feet[k]),
-                    places[k],
-                    plan(places[k], goes.at),
-                    cut(places[k])
-                );
-            }
-            let held = grips(&c);
-            open_window(&c.w);
-            let got = c.hands[k].act("part:put", crew, params);
-            say!("{what}: {got:?}");
-            place_as_the_engine_has_it(&c, &got, &places);
-            assert_eq!(got.kind, 1, "{what}: put at the first ask: {got:?}");
-            stepped_clear(&c, &goes, &feet, &places, &held);
-            if needs.contains(&true) {
-                *counted.entry((k, here)).or_default() += 1;
-                say!("{what}: COUNTED");
-            } else {
-                clear += 1;
-                say!("{what}: not counted: each carrier's feet or place happened to be clear");
-            }
-            // Taken up again from where it is, and off to the yard, for the next take.
-            for (k, end) in ["front", "back"].iter().enumerate() {
-                let req = format!(
-                    "{{\"do\":\"grip\",\"thing\":\"{}\",\"end\":\"{end}\"}}",
-                    full(part)
-                );
-                for (verb, p) in client_sends(&c, ends, ends[k], &req) {
-                    let got = c.hands[k].act(&verb, g, p);
-                    assert_eq!(got.kind, 1, "{what}: up again: {got:?}");
-                }
-            }
-            let got = c.hands[0].act("part:take", crew, BTreeMap::from([(1, part.to_value())]));
-            assert_eq!(got.kind, 1, "{what}: taken up again: {got:?}");
-            assert!(carry_to(&mut c, yard), "{what}: back to the yard");
-        }
-        let got = c.hands[0].act("carry:set-down", crew, BTreeMap::new());
-        assert_eq!(got.kind, 1, "ATTEMPT {n}: set down: {got:?}");
-    }
-    // No counted put's window has a move in it ([`close_window`]). The rest of the takes are not claimed free of them.
-    for s in said_of_all(&c.w, &entries_now(&c.w)) {
-        let attempt = began.iter().rev().find(|(_, from)| s.sequence > *from);
-        let attempt = attempt.map_or("the setup".to_owned(), |(n, _)| format!("attempt {n}"));
-        say!("THE WORLD SAID, in {attempt}: {}", s.text());
-    }
-    say!(
-        "RESULT: {GRIPS} attempts, {} takes, spans {spans:?}; {short} short and put, {clear} of them not needing the \
-         step; counted by (sender, here): {counted:?}",
-        spans.len()
-    );
-    for f in [(0, false), (1, false), (0, true), (1, true)] {
-        if !counted.contains_key(&f) {
-            say!(
-                "NOT SHOWN: the {} sending, {}",
-                ["front", "back"][f.0],
-                if f.1 { "here" } else { "at a point" }
-            );
-        }
-    }
-    assert!(
-        !counted.is_empty(),
-        "no real short span whose put needed the step in {GRIPS} attempts: not shown"
-    );
-    no_window_left_open();
+fn step_out_a_large_crews_frame_needs_no_step() {
+    crew_puts_a_frame("p7566l", [Some(LARGE), Some(LARGE)]);
 }
 
-/// Every `souls:asleep` the world has said of `body` (its wind-down's own record, B16).
-fn asleep(w: &Seeded, body: Id) -> bool {
-    entries_now(w)
-        .iter()
-        .filter(|e| e.envelope.node == body)
-        .flat_map(|e| e.events.iter().flatten())
-        .any(|ev| ev.name.as_str() == "souls:asleep")
-}
-
-/// Every row of body `body` in the log, in order: where it is, and whether it lies.
-fn rows_of(w: &Seeded, body: Id) -> Vec<(Vec3, bool)> {
-    let mut out = Vec::new();
-    for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
-        .unwrap()
-        .records
-    {
-        if sim::recorder::is_input(&r) {
-            continue;
-        }
-        let p = replica::effects::Part::read(&r).unwrap();
-        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-            for (b, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if b == body {
-                    let lies = stance == Some(sim::controller::Stance::Lie);
-                    out.push((pose.position, lies));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Whether body `body`'s last row says it lies.
-fn lies(w: &Seeded, body: Id) -> bool {
-    rows_of(w, body).last().is_some_and(|r| r.1)
-}
-
-/// A third Soul goes to sleep on open ground by the world's own wind-down (its clocks shortened: 40 s after its last act
-/// it sets off for a place to sleep, and 3 s in, it lies down where it has got to), and a crew (span 1.87 m) is ready.
-/// The put's point is chosen from where the sleeper's node then is: the front's first clear point is `off` µm square
-/// to the crew's line from it. Its node does not move as it lies down. The put, and where the node is.
-fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
-    // Every Soul's clock is shortened, the crew's too. Waiting for the sleeper with the crew already holding its frame
-    // (25 s clocks), a carrier was held up on the crew's next walk, both times it was tried (`souls:crew-held-up`,
-    // nothing in its way: #5625, its cause not known). Here the clocks are 40 s and the third Soul acts before the
-    // crew's part of the setup, so it is asleep by its end or soon after. That neither explains nor fixes the hold-up.
-    let envs = [("WORLDD_WIND_DOWN", "40,2,3600,3600,3")];
-    let (c, span) = short_crew_env(
-        tag,
-        3,
-        935_000,
-        &|_| {},
-        &mut |_, _| None,
-        &envs,
-        &mut |c| {
-            let g = c.g;
-            c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + 2_600_000));
-            let got = socket_end(&mut c.hands[2].s);
-            assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
-        },
-    );
-    let g = c.g;
-    // It has a body only once it has acted.
-    let third = body_of(&c.w, c.w.souls[2]);
-    let t0 = Instant::now();
-    while !(asleep(&c.w, third) && lies(&c.w, third)) {
-        let waited = t0.elapsed();
-        assert!(waited < Duration::from_secs(90), "SETUP: it never slept");
-        pass(&c.w, Duration::from_millis(500));
-    }
-    let node = rest(&c.w, &[third])[0];
-    let rows = rows_of(&c.w, third);
-    let lay = rows.iter().position(|r| r.1).expect("a row lying");
-    let (before, at) = (rows[lay - 1].0, rows[lay].0);
-    say!("the sleeper stood at {before:?}, lay down at {at:?}, and is at {node:?}");
-    assert!(
-        rows[lay..].iter().all(|r| *r == (at, true)) && node == at,
-        "its node stays where it lay down: {:?}",
-        &rows[lay..]
-    );
-    assert!(plan(before, at) <= 100_000, "it lay down where it stood");
-    let whole = |v: i64| v.div_euclid(1000) * 1000;
-    let mut goes = Goes::point(g);
-    goes.at = v3(whole(node.x - 955_000), 0, whole(node.z - off));
-    say!("the put's point is {:?}", goes.at);
-    (c, span, goes, node)
-}
-
-/// A Soul asleep on the ground, its node 1.5 m beside the front's way out: nearer than its whole body may reach and a
-/// body's radius, so the step on the carrier's own line is never taken. The step is then tried on that line turned
-/// away (#7187), and the put goes in: each carrier stepped clear of the part, none nearer the sleeper than it stood,
-/// and the sleeper stays and sleeps on.
+/// A small front and a standard back.
 #[test]
-fn step_out_never_onto_a_sleepers_head_or_feet() {
-    let (mut c, span, goes, node) = beside_a_sleeper("p5612s", 1_500_000);
-    let third = body_of(&c.w, c.w.souls[2]);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "near a sleeper, on a turned line: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    let now = rest(&c.w, &[c.fb, c.bb]);
-    for k in 0..2 {
-        assert!(
-            plan(now[k], node) >= plan(feet[k], node),
-            "carrier {k} stepped toward the sleeper: from {:?} to {:?}, its node {node:?}",
-            feet[k],
-            now[k]
-        );
-    }
-    assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
-    assert!(lies(&c.w, third), "and sleeps on");
-    no_window_left_open();
+fn step_out_a_mixed_crews_frame_small_and_standard() {
+    crew_puts_a_frame("p7566s", [Some(SMALL), None]);
 }
 
-/// A Soul asleep 2.6 m beside it, its whole body clear: the put goes in, and it sleeps on.
+/// #7579: a small front and a large back. Before, its places were half its span either side of the frame's middle, so
+/// the large back's was 140 mm inside its own class's cut: refused `site.occupied` for good.
 #[test]
-fn step_out_past_a_sleeper_just_clear() {
-    let (mut c, span, goes, node) = beside_a_sleeper("p5612t", 2_600_000);
-    let third = body_of(&c.w, c.w.souls[2]);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put beside a sleeper clear of it: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    assert_eq!(rest(&c.w, &[third])[0], node, "the sleeper stays");
-    assert!(lies(&c.w, third), "and sleeps on");
-    no_window_left_open();
+fn step_out_a_mixed_crews_frame_small_and_large() {
+    crew_puts_a_frame("p7579m", [Some(SMALL), Some(LARGE)]);
 }
 
-/// The control for the sleeper's refusal: a Soul standing, awake, 1.5 m beside the front's way out is in nobody's way,
-/// so the put goes in. Only its lying down makes the same place too near.
+/// #7579: a large front and a standard back (the large front's place was 100 mm inside its own class's cut).
 #[test]
-fn step_out_past_a_soul_standing_where_the_sleeper_lies() {
-    let (mut c, span) = short_crew("p5612u", 3, 935_000, &|_| {}, &mut |_, _| None);
-    let g = c.g;
-    for z in [3_500_000, 1_500_000] {
-        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + z));
-        let got = socket_end(&mut c.hands[2].s);
-        assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
-    }
-    let third = body_of(&c.w, c.w.souls[2]);
-    let at = rest(&c.w, &[third])[0];
-    assert!(!lies(&c.w, third), "SETUP: it stands");
-    let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes);
-    let held = grips(&c);
-    let got = put_up_to_three_times(&mut c, 0, &goes, &feet, &places);
-    assert_eq!(got.kind, 1, "put beside a standing Soul: {got:?}");
-    stepped_clear(&c, &goes, &feet, &places, &held);
-    assert_eq!(rest(&c.w, &[third])[0], at, "the third Soul stays");
-    no_window_left_open();
-}
-
-/// A creator's place of a thing of the kind `kind` into slot `slot` of `holder`, the batch's name `name`.
-fn in_slot(name: u64, rules: &replica::tree::Rules, kind: &str, holder: Id, slot: u64) -> Op {
-    let kind = rules
-        .kinds
-        .keys()
-        .find(|k| k.starts_with(&format!("{kind}@")))
-        .unwrap_or_else(|| panic!("the kind {kind}"))
-        .clone();
-    Op::Place {
-        name,
-        kind: Name::new(&kind).unwrap(),
-        parent: Ref::Node(holder),
-        at: Spot {
-            slot: Some(slot),
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-            support: Support::Slot,
-        },
-        audience: Audience::Everyone,
-        fields: BTreeMap::new(),
-    }
+fn step_out_a_mixed_crews_frame_large_and_standard() {
+    crew_puts_a_frame("p7579n", [Some(LARGE), None]);
 }

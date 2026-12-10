@@ -16,7 +16,6 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -555,7 +554,7 @@ async fn g1c_unsafe_edits_through_the_gateway_are_refused_by_name_and_nothing_is
     });
     let world = answers::start(b.replica, toggles::rules(), sim::log::Mem::default(), cfg).unwrap();
 
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-g1c-buildsafe.sock");
+    let path = std::env::temp_dir().join(format!("gw-g1c-buildsafe-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
@@ -745,7 +744,7 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
     let store = sim::log::Mem::with(Vec::new());
     let world = answers::start(b.replica, toggles::rules(), store.clone(), cfg).unwrap();
 
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-g1d-walkers.sock");
+    let path = std::env::temp_dir().join(format!("gw-g1d-walkers-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
