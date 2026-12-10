@@ -3858,7 +3858,12 @@ mod tests {
             actor: replica::effects::Actor::World,
             planned: 0,
             ops: vec![
-                place(1, "eden:laundry_line", Ref::Node(id(1)), spot(None, Vec3::ZERO)),
+                place(
+                    1,
+                    "eden:laundry_line",
+                    Ref::Node(id(1)),
+                    spot(None, Vec3::ZERO),
+                ),
                 place(2, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
                 place(3, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
                 place(4, "eden:camp_linen", Ref::New(1), spot(Some(1), stated)),
@@ -3874,7 +3879,10 @@ mod tests {
         assert_eq!(at(1).position, Vec3::new(-600_000, 144_000, 0));
         assert_eq!(at(2).position, Vec3::new(0, 144_000, 0));
         assert_eq!(at(3).position, stated);
-        let hung = at(1).orientation.rotate(Vec3::new(0, 0, 150_000)).expect("turned");
+        let hung = at(1)
+            .orientation
+            .rotate(Vec3::new(0, 0, 150_000))
+            .expect("turned");
         assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
         assert_eq!(at(0).position, Vec3::ZERO);
     }
