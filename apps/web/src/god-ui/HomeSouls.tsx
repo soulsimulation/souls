@@ -41,8 +41,8 @@ export function HomeSouls() {
       try {
         const headers = await userAuthHeaders(), list = await readMySouls(headers);
         if (live && list) { setSouls(list); writeHeld(list.length); }
-        // #7598: a Soul with no kept photo gets its portrait drawn from its look here, shown and kept (home-portraits.ts)
-        if (live && list?.some((s) => !s.photoUrl && s.body)) void import('./home-portraits.ts').then((k) => k.keepHomePortraits(list, k.drawWithKit,
+        // #7598, #7620: a Soul with no kept photo gets its portrait drawn from its look (or its seeded one), shown and kept (home-portraits.ts)
+        if (live && list?.some((s) => !s.photoUrl && s.bornAt === null)) void import('./home-portraits.ts').then((k) => k.keepHomePortraits(list, k.drawWithKit,
           k.keepThroughDirectory(BASE, headers), (id, url) => { if (live) setSouls((now) => now?.map((s) => (s.id === id ? { ...s, photoUrl: url } : s)) ?? now); }));
       } catch { if (live) setSouls([]); }
     })();

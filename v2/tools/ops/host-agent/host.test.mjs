@@ -8,7 +8,8 @@ import { connect, createServer } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { privateAddress, server, sliceNumbers, verbs } from './host.mjs';
+import { givenStore, privateAddress, RECORDS_FOR_MS, server, sliceNumbers, verbs } from './host.mjs';
+import { placeRequest } from '../place-created-world.mjs';
 
 const KEY = 'c'.repeat(64), WORLD = `${'1'.repeat(32)}-${'e'.repeat(32)}-0`, LINEAGE = '1'.repeat(32);
 const NOW = 1_800_000_000_000;
@@ -24,7 +25,8 @@ async function fixture(options = {}) {
   const placed = [], logs = [], f = {};
   const agent = verbs(config, { now: () => NOW, log: line => logs.push(line),
     archive: async (c, request) => { await f.gate; placed.push(['archive', request]); return request.startsWith('f'); },
-    place: async (c, request) => { placed.push(['place', request]); },
+    place: async (c, request, options) => { placed.push(['place', request, JSON.parse(await options.store.get(`world-create/${request}`)).request, options.store.kind]); },
+    kind: async () => 'none',
     facts: async () => 'machine-facts/1 cores=8 mem_gb=31.3\n', slice: join(dir, 'slice'), ...options });
   // A caller's address comes from a header only in this test, so one loopback server can stand for any source.
   const http = server(agent, { key: KEY, directory: '10.0.0.1', source: req => req.headers['x-test-source'] ?? req.socket.remoteAddress, log: line => logs.push(line), sendMs: 500 }); // scrub-guard: allow (made-up private address)
@@ -45,16 +47,81 @@ async function fixture(options = {}) {
   return Object.assign(f, { dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
 }
 
-test('A1 request: a placement or an archive request is run, once at a time, and a repeat while waiting is the same one', async () => {
+const RECORDS = request => ({ intent: { request, row: { name: 'new-world' } }, name: 'a1', row: { name: 'new-world' } });
+
+test('A1 request: a placement (from the records it carries) or an archive request is run, once at a time, and a repeat while waiting is the same one', async () => {
   const f = await fixture();
   try {
-    const one = 'a'.repeat(64), archived = 'f'.repeat(64);
+    const archived = 'f'.repeat(64), one = 'a'.repeat(64), bare = 'b'.repeat(64);
     let open; f.gate = new Promise(yes => { open = yes; });
-    assert.deepEqual(await f.call('request', { request: one }), { status: 202, body: { request: one, accepted: true } });
-    await f.call('request', { request: one });
-    await f.call('request', { request: archived });
+    assert.deepEqual(await f.call('request', { request: archived }), { status: 202, body: { request: archived, accepted: true } });
+    assert.deepEqual(await f.call('request', { request: one, create: RECORDS(one), for_s: 60 }), { status: 202, body: { request: one, accepted: true } });
+    await f.call('request', { request: one, create: RECORDS(one), for_s: 60 });
+    // #7105: a request with no records is an archive request only; never placed from a store of the machine's own.
+    await f.call('request', { request: bare });
     open(); await f.agent.idle();
-    assert.deepEqual(f.placed, [['archive', one], ['place', one], ['archive', archived]]);
+    assert.deepEqual(f.placed, [['archive', archived], ['place', one, one, 'none'], ['archive', bare]]);
+    assert.ok(f.logs.some(l => l.includes(`request ${bare} refused (placement-records-missing)`)), f.logs.join('\n'));
+    for (const [create, holds] of [[{ intent: {}, name: 'not hex', row: {} }, 60], [{ ...RECORDS(one), intent: [] }, 60], [RECORDS(one), 61], [RECORDS(one), undefined]])
+      assert.equal((await f.call('request', { request: one, create, for_s: holds })).body.refused, 'host-body-invalid', JSON.stringify([create, holds]));
+  } finally { await f.close(); }
+});
+
+// The directory's records of one create (directoryd's create, #7105), as the CBOR the placement's `record` reads.
+const cbor = value => {
+  const head = (major, n) => (n < 24 ? Buffer.from([major * 32 + n]) : Buffer.from([major * 32 + 24, n]));
+  if (typeof value === 'number') return head(0, value);
+  if (Buffer.isBuffer(value)) return Buffer.concat([head(2, value.length), value]);
+  if (Array.isArray(value)) return Buffer.concat([head(4, value.length), ...value.map(cbor)]);
+  return Buffer.concat([head(5, value.size), ...[...value].flatMap(([k, v]) => [cbor(k), cbor(v)])]);
+};
+
+test('#7105 a machine places a create from the records its request carried, holds no copy of the directory\'s store, and refuses records past their time', async () => {
+  let clock = 0;
+  const f = await fixture({ place: placeRequest, kind: async () => 'none' });
+  try {
+    const request = 'a'.repeat(64), lineage = '1'.repeat(32), zone = 'e'.repeat(32), creator = `${'2'.repeat(32)}:0`;
+    const row = { name: 'new-world', label: 'Owner', template: 'eden-2026', lineage, zone: `${zone}:0`, creator, made: NOW / 1000, ready: false };
+    const create = { intent: { request, row, ask: { name: row.name, label: row.label, template: row.template, creator } },
+      name: cbor(new Map([[1, Buffer.from(row.name)], [2, Buffer.from(lineage, 'hex')], [3, [Buffer.from(zone, 'hex'), 0]],
+        [4, [Buffer.from('2'.repeat(32), 'hex'), 0]], [5, Buffer.from(zone, 'hex')]])).toString('hex'),
+      row: { name: row.name, lineage, zone: row.zone, creator } };
+    await mkdir(join(f.config.templates, row.template), { recursive: true });
+    await writeFile(join(f.config.templates, row.template, 'template'), cbor(new Map([[1, Buffer.from(row.template)], [2, Buffer.from(zone, 'hex')],
+      [3, [Buffer.from(zone, 'hex'), 0]], [4, Buffer.alloc(34)]])));
+    const steps = [], configured = [];
+    const placeOptions = {
+      asSouls: async step => { steps.push(step); },
+      run: async (program, args) => {
+        if (program !== '/usr/bin/systemctl') return configured.push(...args);
+        await mkdir(join(f.config.routesOut, 'slugs'), { recursive: true }); await writeFile(join(f.config.routesOut, 'slugs', row.name), '');
+      },
+    };
+    let open, held;
+    const hold = () => { held = new Promise(yes => { open = yes; }); };
+    const agent = verbs(f.config, { now: () => NOW, clock: () => clock, kind: async () => { await held; return 'none'; }, placeOptions, log: line => f.logs.push(line) });
+    // Past the bound the call named before the placement read them (the placement held until the clock moved):
+    // nothing is written, the refusal is named.
+    hold();
+    await agent.answer('request', { request, create, for_s: 15 });
+    clock += 15_001; open();
+    await agent.idle();
+    assert.ok(f.logs.some(l => l.includes('placement-records-stale')), f.logs.join('\n'));
+    assert.deepEqual(await readdir(join(f.config.placement, 'status')), []);
+    // The newest records win: the same click asked again while the placement waits renews their time, and it is placed
+    // through to ready, the world's history not pinned to a directory folder, and no store on the machine.
+    hold();
+    await agent.answer('request', { request, create, for_s: 60 });
+    clock += 59_000;
+    await agent.answer('request', { request, create, for_s: 60 });
+    clock += 59_000; open();
+    await agent.idle();
+    assert.deepEqual(steps, ['prepare', 'probe', 'publish']);
+    assert.equal((await agent.answer('status', { name: row.name, lineage })).state, 'placed');
+    assert.ok(!configured.includes('--folder-store'));
+    assert.ok(!(await readdir(f.config.worldsRoot)).includes('directory'), 'the machine holds no copy of the directory\'s store');
+    // A store read past the time refuses, whatever the key.
+    await assert.rejects(givenStore(request, () => ({ create, until: RECORDS_FOR_MS }), { clock: () => RECORDS_FOR_MS + 1 }).get('world-list'), /placement-records-stale/);
   } finally { await f.close(); }
 });
 

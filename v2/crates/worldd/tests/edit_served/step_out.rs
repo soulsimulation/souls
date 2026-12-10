@@ -18,7 +18,7 @@ use replica::pose::Frame;
 use replica::world_model::show;
 use sim::activity::carry::GRIP_REACH;
 use sim::ground::HUMAN_RADIUS;
-use sim::ground::scene::{cut_at, xform_to};
+use sim::ground::scene::{cut_at, slot_points, xform_to};
 
 /// The farthest beyond its place a carrier is stepped, µm (`worldd::assembly`'s cap).
 const CAP: i64 = 100_000;
@@ -309,7 +309,18 @@ fn crew_in_the_yard(
     build: &mut BuildYard<'_>,
     worn: [Option<&str>; 2],
 ) -> StandCrew {
-    let mut c = stand_crew_env(tag, 2, None, entries, build, &[], worn);
+    crew_and_souls_in_the_yard(tag, 2, entries, build, worn)
+}
+
+/// [`crew_in_the_yard`] in a world of `souls` Souls: the crew's two, and the others where they were made.
+fn crew_and_souls_in_the_yard(
+    tag: &str,
+    souls: u64,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+    worn: [Option<&str>; 2],
+) -> StandCrew {
+    let mut c = stand_crew_env(tag, souls, None, entries, build, &[], worn);
     let bodies = [c.fb, c.bb];
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
@@ -359,15 +370,16 @@ fn taken_again(tag: &str, c: &mut StandCrew, halves: [i64; 2]) -> i64 {
     span
 }
 
-/// A small crew holding the part `build` names again, its span short: taken again with each carrier exactly `half` µm
-/// from where it lies along its line. Its span.
-fn short_crew(
+/// In a world of `souls` Souls, a small crew holding the part `build` names again, its span short: taken again with
+/// each carrier exactly `half` µm from where it lies along its line. Its span.
+fn short_crew_of(
     tag: &str,
+    souls: u64,
     half: i64,
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> (StandCrew, i64) {
-    let mut c = crew_in_the_yard(tag, entries, build, [Some(SMALL); 2]);
+    let mut c = crew_and_souls_in_the_yard(tag, souls, entries, build, [Some(SMALL); 2]);
     let span = taken_again(tag, &mut c, [half; 2]);
     (c, span)
 }
@@ -919,8 +931,30 @@ fn panel_crew_from(
     more: &dyn Fn(&Path),
     then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
 ) -> (StandCrew, i64) {
-    let (c, span) = short_crew(
+    panel_crew_in(tag, 2, half, more, then)
+}
+
+/// [`panel_crew`] in a world of `souls` Souls.
+fn panel_crew_of(
+    tag: &str,
+    souls: u64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    panel_crew_in(tag, souls, PANEL_TAKE, more, then)
+}
+
+/// [`panel_crew_from`] in a world of `souls` Souls.
+fn panel_crew_in(
+    tag: &str,
+    souls: u64,
+    half: i64,
+    more: &dyn Fn(&Path),
+    then: &mut dyn FnMut(&mut PlaceEdit<'_>, &Yard<'_>),
+) -> (StandCrew, i64) {
+    let (c, span) = short_crew_of(
         tag,
+        souls,
         half,
         &|d| {
             std::fs::write(d.join("yard_panel.json"), PANEL).unwrap();
@@ -1168,6 +1202,206 @@ fn step_out_a_panel_crew_past_the_cap_follows_its_next_and_puts_it() {
     }
     close_window(&c, "the put");
     both_walk_off(&mut c, goes.at);
+    no_window_left_open();
+}
+
+/// A holder with one place for a panel at its middle, 0.1 m up (a kind of this test's own, not a rack's).
+const PANEL_CRADLE: &str = r#"{"format": "souls-entry/1", "kind": "yard:panel_cradle", "owner": "thing",
+  "slots": {"panel": {"admits": "thing", "kinds": ["yard:panel"], "most": 1, "at_mm": [0, 100, 0]}},
+  "geometry": {"under": "open", "bounds_mm": [400, 300, 600]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// How near another body may be to a point the third Soul is sent to, µm, for its walk to say how the ground is there:
+/// two standard bodies' radii and 0.14 m, which a granted standing spot keeps, and 0.1 m to spare.
+const NOBODY_NEAR: i64 = 2 * HUMAN_RADIUS * 1000 + 240_000;
+
+/// The third Soul ([`panel_crew_of`] with 3) walks to `to`: its answer, and how far from `to` its body comes to rest.
+fn sent(c: &mut StandCrew, to: Vec3) -> (Got, i64) {
+    let g = c.g;
+    c.hands[2].walk_to(g, to);
+    let got = socket_end(&mut c.hands[2].s);
+    let third = body_of(&c.w, c.w.souls[2]);
+    let at = rest(&c.w, &[third])[0];
+    (got, plan(at, to))
+}
+
+/// Every Soul's body and how far it is from `to`, said; no body but the third Soul's is within [`NOBODY_NEAR`] of it.
+fn nobody_near(c: &StandCrew, to: Vec3, what: &str) {
+    for k in 0..c.hands.len() {
+        let body = body_of(&c.w, c.w.souls[k]);
+        let at = rest(&c.w, &[body])[0];
+        let off = plan(at, to);
+        say!("{what}: Soul {k}'s body is at {at:?}, {off} µm from {to:?}");
+        assert!(
+            k == 2 || off >= NOBODY_NEAR,
+            "SETUP: {what}: Soul {k} is {off} µm from the point, near enough to be in the way"
+        );
+    }
+}
+
+/// The third Soul sent to `to` exactly: first 0.3 m off it on the `side` of x, then in legs of at most 65 mm (each
+/// within the 50 mm a walk ends short by, rounded to whole millimetres). Its last answer and how far from `to` it is.
+fn third_exactly(c: &mut StandCrew, to: Vec3, side: i64) -> (Got, i64) {
+    let third = body_of(&c.w, c.w.souls[2]);
+    let (got, off) = sent(c, v3(to.x + side * 300_000, 0, to.z));
+    say!("the third Soul, 0.3 m off {to:?}: {off} µm off that, {got:?}");
+    assert!(got.kind == 1 && off <= 60_000, "0.3 m off the point");
+    let from = rest(&c.w, &[third])[0];
+    let legs = plan(from, to) / 65_000 + 1;
+    let mut last = (got, 0);
+    for n in 1..=legs {
+        let at = |a: i64, b: i64| (a + (b - a) * n / legs + 500).div_euclid(1000) * 1000;
+        last = sent(c, v3(at(from.x, to.x), 0, at(from.z, to.z)));
+        if last.0.kind != 1 {
+            break;
+        }
+    }
+    let at = rest(&c.w, &[third])[0];
+    (last.0, plan(at, to))
+}
+
+/// A small panel crew ([`panel_crew_of`]) and a third Soul of the small class too, so it may stand wherever a carrier
+/// of the crew may. With `cradle`, a [`PANEL_CRADLE`] at [`GOAL`] and where the panel goes is its place; else the point.
+fn panel_crew_and_a_third(tag: &str, cradle: bool) -> (StandCrew, i64, Goes) {
+    let mut holder = None;
+    let (mut c, span) = panel_crew_of(
+        tag,
+        3,
+        &|d| std::fs::write(d.join("yard_panel_cradle.json"), PANEL_CRADLE).unwrap(),
+        &mut |edit, y| {
+            if cradle {
+                holder = Some(edit(vec![on_ground(y.w, y.rules, "yard:panel_cradle", GOAL)])[&1]);
+            }
+        },
+    );
+    wear_preset(&mut c.hands[2], SMALL);
+    let goes = match holder {
+        None => Goes::point(c.g),
+        Some(holder) => {
+            let (copy, _) = served_copy(&c.w);
+            let t = copy.tree();
+            let (slot, at) =
+                slot_points(t, t.handle(holder).unwrap(), t.handle(c.g).unwrap()).unwrap()[0];
+            Goes {
+                node: holder,
+                slot: Some(slot),
+                at: v3(at.x, 0, at.z),
+            }
+        }
+    };
+    (c, span, goes)
+}
+
+/// How near the small third Soul comes to the middle of a standing panel's face, at least, µm, once the ground is cut
+/// round it: half the panel's thickness (20 mm) and a small body's cut ([`SMALL_CUT`]), less 11 mm (a walk may end
+/// short by 10 mm, and the cut's 1).
+const PANEL_FACE_NEAREST: i64 = 20_000 + SMALL_CUT - 11_000;
+
+/// #7584 (as `cut_again_after_the_put` was on a frame before #7566): the running world's walkers' ground is cut again
+/// round a panel a small crew put standing. Before the put the small third Soul walks to a point on the panel's face
+/// line and to a control 1.5 m beyond; after it, and again with the crew gone, the control is reached and the point is
+/// not: it stops at least [`PANEL_FACE_NEAREST`] from it. Then it stands exactly where each carrier ended, with nobody
+/// near, and on a control beside it.
+fn panel_cut_again_after_the_put(c: &mut StandCrew, span: i64, goes: &Goes, what: &str) {
+    let face = v3(goes.at.x + 572_000, 0, goes.at.z);
+    let control = v3(face.x, 0, goes.at.z + 1_500_000);
+    let away = v3(face.x, 0, goes.at.z + 3 * M);
+    for (to, name) in [(face, "the face"), (control, "the control")] {
+        let (got, off) = sent(c, to);
+        say!("{what}, before the put: sent to {name} {to:?}: {off} µm off, {got:?}");
+        assert!(
+            got.kind == 1 && off <= 60_000,
+            "SETUP: {name} is reached before"
+        );
+    }
+    let (got, off) = sent(c, away);
+    assert!(got.kind == 1 && off <= 60_000, "SETUP: away again: {got:?}");
+    let (feet, places) = carried_to(c, span, goes, [Size::Small; 2]);
+    let held = grips(c);
+    let got = put_up_to_three_times(c, 0, goes, &feet, &places);
+    assert_eq!(got.kind, 1, "{what}: {got:?}");
+    let ends = stepped_clear(c, goes, &feet, &places, &held, [Size::Small; 2]);
+    open_window(&c.w);
+    let (got, off) = sent(c, control);
+    say!("{what}, after the put: sent to the control: {off} µm off, {got:?}");
+    assert!(
+        got.kind == 1 && off <= 60_000,
+        "the control is reached after"
+    );
+    let (got, off) = sent(c, face);
+    say!("{what}, after the put: sent to the face: {off} µm off, {got:?}");
+    assert!(
+        off >= PANEL_FACE_NEAREST,
+        "{what}: the running ground is not cut round the panel: the third Soul got to {off} µm from its face's middle"
+    );
+    let crew = c.crew;
+    for k in 0..2 {
+        let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
+        say!("{what}: carrier {k} leaves the crew: {got:?}");
+    }
+    walk_both_off(c, goes.at);
+    nobody_near(c, control, "the control");
+    nobody_near(c, face, "the face");
+    let (got, off) = sent(c, control);
+    say!("{what}, the crew gone: sent to the control: {off} µm off, {got:?}");
+    assert!(got.kind == 1 && off <= 60_000, "the control, the crew gone");
+    let (got, off) = sent(c, face);
+    say!("{what}, the crew gone: sent to the face: {off} µm off, {got:?}");
+    assert!(
+        off >= PANEL_FACE_NEAREST,
+        "{what}: with the crew gone, the third Soul got to {off} µm from the face's middle: it was not the ground"
+    );
+    // Each carrier's own point at the put's end, on the same running ground, with nobody near: the third Soul, of the
+    // carriers' class, stands on it exactly (to the whole millimetre, rounded outward). Beside each, a control 0.3 m
+    // further out.
+    for (k, end) in ends.iter().enumerate() {
+        let side = if end.x >= goes.at.x { 1 } else { -1 };
+        let whole = |v: i64| v.div_euclid(1000) * 1000;
+        let out = if side == 1 {
+            whole(end.x + 999)
+        } else {
+            whole(end.x)
+        };
+        let to = v3(out, 0, (end.z + 500).div_euclid(1000) * 1000);
+        let far = v3(to.x + side * 300_000, 0, to.z);
+        nobody_near(c, to, "a carrier's point");
+        let (got, off) = sent(c, far);
+        say!("{what}: the control beside carrier {k}'s point: {off} µm off, {got:?}");
+        assert!(got.kind == 1 && off <= 60_000, "the control beside it");
+        let (got, off) = third_exactly(c, to, side);
+        say!(
+            "{what}: carrier {k} ended at {end:?}; the third Soul sent to {to:?}, {} µm from it: {off} µm off, {got:?}",
+            plan(to, *end)
+        );
+        assert!(
+            got.kind == 1 && off <= 2,
+            "{what}: STOP: the third Soul cannot stand where carrier {k} ended, with nobody near"
+        );
+        let (got, off) = sent(c, v3(far.x + side * 2 * M, 0, far.z));
+        assert!(
+            got.kind == 1 && off <= 60_000,
+            "away again: {off} µm off, {got:?}"
+        );
+    }
+    close_window(
+        c,
+        "from the put to the end of the running ground's readings",
+    );
+}
+
+/// #7584: the running ground is cut again after a small crew puts a panel standing at a point.
+#[test]
+fn step_out_a_panel_the_running_ground_is_cut_again_after_a_put_at_a_point() {
+    let (mut c, span, goes) = panel_crew_and_a_third("p7584g", false);
+    panel_cut_again_after_the_put(&mut c, span, &goes, "a panel put at a point");
+    no_window_left_open();
+}
+
+/// #7584: and after a put of the panel into a place, a holder of this test's own (not a rack).
+#[test]
+fn step_out_a_panel_the_running_ground_is_cut_again_after_a_put_into_a_place() {
+    let (mut c, span, goes) = panel_crew_and_a_third("p7584j", true);
+    panel_cut_again_after_the_put(&mut c, span, &goes, "a panel put into a place");
     no_window_left_open();
 }
 
