@@ -2237,24 +2237,32 @@ mod serving_tests {
 
     /// #7520: the directory started with a private address that comes up only after a delay (its first binds fail as
     /// an address not up yet) serves its own listener at once and the private one once the address exists; nothing
-    /// ends meanwhile, and the wait is said on its log.
+    /// ends meanwhile, and the wait is said on its log. #7712: the private address's port is held by the test from
+    /// the start and handed to the fifth bind, never let go, so a test running beside it cannot take it while the
+    /// binds fail; each step waits on the listener's state (the fifth bind, the handover), never on time.
     #[test]
     fn t7520_a_private_address_that_comes_up_late_is_served_once_it_is() {
         let own = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let own_at = own.local_addr().unwrap();
-        // a free port of loopback stands in for the machine's listed address
-        let at = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        // a port of loopback, held from now on, stands in for the machine's listed address
+        let held = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let at = held.local_addr().unwrap();
+        let held = Mutex::new(Some(held));
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let (handed, handover) = std::sync::mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
         let tries = Arc::new(AtomicUsize::new(0));
         let t = tries.clone();
         let bind = move |a: std::net::SocketAddr| {
+            assert_eq!(a, at);
             if t.fetch_add(1, Ordering::SeqCst) < 4 {
-                Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable))
-            } else {
-                TcpListener::bind(a)
+                return Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable));
             }
+            // the address comes up when the test says so
+            let _ = gate.lock().unwrap().recv();
+            let l = held.lock().unwrap().take();
+            let _ = handed.send(());
+            l.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AddrInUse))
         };
         let private = listen::first_with(at, &bind).unwrap();
         assert!(matches!(private, listen::Private::Later(_)), "{private:?}");
@@ -2265,25 +2273,23 @@ mod serving_tests {
         serve_private(private, Arc::new(|peer| peer.is_loopback()), &app, bind);
         let served = app.clone();
         std::thread::spawn(move || serve(own, &served, 4));
-        // its own listener answers at once, while the private address is not bound yet
+        // its own listener answers at once, while the private address is not up
         let mut c = TcpStream::connect(own_at).unwrap();
         ask(&mut c);
         assert!(answer(c).starts_with("HTTP/1.1 404"));
-        assert!(TcpStream::connect(at).is_err(), "not bound yet");
+        let said = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(!said.contains("is up after"), "not up yet: {said}");
         // once the address is up, the private listener answers a listed machine
-        let mut up = None;
-        for _ in 0..100 {
-            if let Ok(c) = TcpStream::connect(at) {
-                up = Some(c);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let mut c = up.expect("the private listener once its address is up");
+        open.send(()).unwrap();
+        handover
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the fifth bind takes the address");
+        let mut c = TcpStream::connect(at).expect("the private listener once its address is up");
         write!(c, "GET /v1/worlds HTTP/1.1\r\ncontent-length: 0\r\n\r\n").unwrap();
+        let got = answer(c);
         assert!(
-            answer(c).contains("not-on-this-address"),
-            "the private listener's rule"
+            got.contains("not-on-this-address"),
+            "the private listener's rule: {got}"
         );
         assert_eq!(tries.load(Ordering::SeqCst), 5);
         let said = String::from_utf8(log.lock().unwrap().clone()).unwrap();
