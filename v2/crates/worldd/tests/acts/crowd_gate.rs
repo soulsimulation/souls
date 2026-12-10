@@ -798,6 +798,8 @@ struct Measured {
     walk_close_first: Option<Close>,
     /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
     walk_close_kinds: BTreeMap<&'static str, (usize, Close)>,
+    /// The traced pair's first walking tick under 300 mm ([`pair_traced`]), when it never came to rest so near.
+    pair_close: Option<i64>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
@@ -1467,6 +1469,9 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`).
                         let squeezing = moving[a] != moving[b]
                             && d >= skills::route::ROOM + skills::route::SLACK;
+                        if pair_traced().is_some_and(|p| (p.1.min(p.2), p.1.max(p.2)) == (a, b)) {
+                            m.pair_close.get_or_insert(t);
+                        }
                         if !rising && !squeezing {
                             m.walk_close += 1;
                             m.walk_close_first.get_or_insert((a, b, d / 1000, t));
@@ -1519,7 +1524,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             .rest_pairs
             .iter()
             .find(|p| (p.0, p.1) == (a.min(b), a.max(b)))
-            .map_or(end, |p| p.3);
+            .map_or(m.pair_close.unwrap_or(end), |p| p.3);
         for k in [a, b] {
             for o in orders.iter().filter(|o| o.body == k && o.sent <= t0 + 20) {
                 println!(
