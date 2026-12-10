@@ -2023,3 +2023,29 @@ fn i7607_a_set_on_a_node_the_town_lacks_copies_it_as_the_world_has_it() {
     assert_eq!(n.parent(), Some(t.ground), "where the world has it");
     assert_eq!(n.fields().get(&replica::tint::F_TINT), Some(&red), "tinted");
 }
+
+/// #7650: a start finds the steps from one thing's floor onto another's ([`crate::links::floor_joins_on`]) on its
+/// threads, each thread a share of the buildings; the same joins, in the same order, as on one. Two buildings whose
+/// floors meet edge to edge, as above, share a step.
+#[test]
+fn floor_joins_on_threads_are_the_joins_on_one() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (x, z) = clear_row(&t);
+    for (at, n) in [((x + 8, z + 2), 1), ((x + 8, z + 6), 11)] {
+        let p = building_at(&t, at, n);
+        let (r, _) = rebuilt(&t, &p);
+        t.install(r, &p)
+            .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    }
+    let bs: Vec<&Building> = t.buildings.iter().collect();
+    let one = crate::links::floor_joins_on(&bs, 1);
+    assert!(!one.is_empty(), "the two share a step");
+    for threads in [2, 3, 8] {
+        assert_eq!(
+            format!("{one:?}"),
+            format!("{:?}", crate::links::floor_joins_on(&bs, threads)),
+            "on {threads} threads"
+        );
+    }
+}

@@ -244,6 +244,14 @@ fn machine() -> Name {
     Name::new("souls:supervisor").unwrap_or_else(|| unreachable!("a name"))
 }
 
+/// The folder of local archive fences: `$SOULS_ARCHIVE_FENCES`, else the placement's own.
+pub fn archive_fences() -> PathBuf {
+    std::env::var_os("SOULS_ARCHIVE_FENCES").map_or_else(
+        || PathBuf::from("/etc/souls/placement-data/archived"),
+        PathBuf::from,
+    )
+}
+
 /// A known local archive fence wins even during a Store outage. An unavailable Store otherwise leaves the
 /// established pin-cache path intact; the caller still requires its ordinary valid cached pin/build.
 pub fn archive_guard<S: Store>(store: S, fences: &Path, world: &World) -> Result<(), String> {

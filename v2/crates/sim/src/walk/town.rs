@@ -2473,7 +2473,9 @@ impl Town {
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
         // ground cover it finds, as a local edit's do ([`Town::recut`]). It reads nothing the cut makes, so a start
-        // reads it beside the cut (#7618: a quarter second of every start).
+        // reads it beside the cut (#7618: a quarter second of every start). A thread of its own does not see
+        // `scene::without_under_boxes`' flag, which is per thread; nor did the cut's threads before it. Its only
+        // callers are checks that cut one floor or the open ground on the calling thread, never a town on threads.
         let (cuts, index) = if threads > 1 {
             std::thread::scope(|s| {
                 let index = s.spawn(|| Index::of(tree, ground, terrain.clone()));
@@ -4062,18 +4064,20 @@ impl World for Town {
             let Some(l) = find_link(link_at, buildings, id) else {
                 continue;
             };
-            // A wide link is taken in turns while anyone waits for it or is inside it on its turn (A2-4).
+            // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
+            // track whatever its width, so a walker coming to its other end waits its turn outside the mouth, not on
+            // the spot the one inside lands on, nor walks onto the line toward it).
             if !narrow(l) {
-                let busy = marks.iter().any(|m| m.waiting.map(|w| w.0) == Some(id))
-                    || (turns.crowded.contains(&id)
-                        && marks.iter().any(|m| m.crossing == Some(id)));
+                let busy = marks
+                    .iter()
+                    .any(|m| m.waiting.map(|w| w.0) == Some(id) || m.crossing == Some(id));
                 if !busy {
-                    if turns.crowded.remove(&id) {
+                    if turns.wide_in_turns.remove(&id) {
                         turns.forget(l);
                     }
                     continue;
                 }
-                turns.crowded.insert(id);
+                turns.wide_in_turns.insert(id);
             }
             let mut f = Facts::default();
             for m in marks {
@@ -5252,7 +5256,7 @@ fn link_seen(
     link: Id,
 ) -> Option<Seen> {
     let l = find_link(link_at, buildings, link)?;
-    if !narrow(l) && !turns.is_some_and(|t| t.crowded.contains(&link)) {
+    if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
     let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
@@ -5298,6 +5302,30 @@ impl Links for Town {
         let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
         (self.size_of(body) == Size::Standard).then_some(())?;
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
+    }
+
+    fn end_on(&self, link: Id, node: Id) -> Option<(Vec3, Vec3)> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        l.ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor == node)
+            .map(|e| (e.a, e.b))
+    }
+
+    /// The open ground is the world's frame; a floor's is its building's (`frame_of`), as a crossing's line is followed
+    /// (`Town::track`).
+    fn line_point(&self, here: Id, to: Id, at: Vec3) -> Option<Vec3> {
+        let world = if to == self.ground {
+            at
+        } else {
+            self.frame_of(to)?.point(at).ok()?
+        };
+        if here == self.ground {
+            Some(world)
+        } else {
+            crate::links::back(&self.frame_of(here)?, world).ok()
+        }
     }
 
     fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
@@ -5770,6 +5798,61 @@ mod start_classes_tests {
         ]
     }
 
+    /// #7650: the digest of Eden's walk map as a start builds it (on the start's threads): its pieces, layout, flags,
+    /// open squares, buildings, joins and links, and each building's links (the steps between floors among them). Two
+    /// builds that print the same digest built the same walk map. Needs the exported Eden facts;
+    /// `cargo test -p sim --release --lib eden_walk_map_digest -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the exported Eden facts file"]
+    fn eden_walk_map_digest() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.local/import-eden/eden-2026.facts.json"
+        );
+        let text = std::fs::read_to_string(path).expect("the Eden facts");
+        let imported = import_eden::load(&text).unwrap();
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let doors = Doors::new(header, imported.rules, next);
+        let (town, _) =
+            Town::with_planner_on(imported.tree, ground, doors, crate::ground::START_THREADS)
+                .unwrap();
+        let geometry = Geometry {
+            map: town.map.clone(),
+            surfaces: town.surfaces.clone(),
+            buildings: town.buildings.clone(),
+            basis: town.basis.clone(),
+            link_at: town.link_at.clone(),
+            passages: town.passages.clone(),
+            square_pieces: town.square_pieces.clone(),
+        };
+        let mut all = shape(&geometry).join("\n");
+        all.push_str(&format!(
+            "{:?}",
+            town.buildings.iter().map(|b| &b.links).collect::<Vec<_>>()
+        ));
+        let d = replica::ids::sha256(all.as_bytes());
+        let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+        println!("walk map digest {hex} ({} bytes)", all.len());
+    }
+
+    /// [`shape`] of `size`'s geometry in `town`: a prepared class's, or the standard class's (the town's own fields).
+    fn shape_of(town: &Town, size: Size) -> [String; 7] {
+        if size != Size::Standard {
+            return shape(&town.classes[&size]);
+        }
+        shape(&Geometry {
+            map: town.map.clone(),
+            surfaces: town.surfaces.clone(),
+            buildings: town.buildings.clone(),
+            basis: town.basis.clone(),
+            link_at: town.link_at.clone(),
+            passages: town.passages.clone(),
+            square_pieces: town.square_pieces.clone(),
+        })
+    }
+
     /// S12: a world's start cuts each class once on its threads, beside the standard cut, and copies it to the
     /// planner; both towns hold the geometry the old path gave (one thread, then [`Town::prepare_classes`] on each).
     #[test]
@@ -5783,7 +5866,7 @@ mod start_classes_tests {
             "known reach joined",
             "link_at",
         ];
-        let classes = [Size::Large, Size::Giant];
+        let classes = [Size::Standard, Size::Large, Size::Giant];
         for seed in [1, 7] {
             let towns = |new: bool| {
                 let facts = testworld::generate(seed, 0).unwrap();
@@ -5818,7 +5901,7 @@ mod start_classes_tests {
                     "seed {seed} {which}: the classes"
                 );
                 for size in classes {
-                    let (x, y) = (shape(&a.classes[&size]), shape(&b.classes[&size]));
+                    let (x, y) = (shape_of(a, size), shape_of(b, size));
                     assert!(x[4] != "[]", "seed {seed} has buildings");
                     for (k, (x, y)) in x.iter().zip(&y).enumerate() {
                         assert!(

@@ -127,6 +127,9 @@ struct State<'a> {
     soul: Option<Id>,
     now: Micros,
     nodes: BTreeMap<String, Value>,
+    /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
+    /// them as it reads the world's entries.
+    defined: BTreeMap<String, Value>,
 }
 
 impl State<'_> {
@@ -152,6 +155,15 @@ impl State<'_> {
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
         }
+        if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
+            let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
+            if self.entry(&kind).is_none()
+                && !self.defined.contains_key(&kind)
+                && let Some(e) = replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+            {
+                self.defined.insert(kind, e);
+            }
+        }
     }
 
     /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
@@ -160,7 +172,15 @@ impl State<'_> {
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
         let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
         let mut out = vec![("kind".to_owned(), Value::s(&kind))];
-        if let Some(entry) = self.entry(&kind) {
+        // A kind the world defines is read from its record as the world holds it (#7636), as `acts::entry_in` does.
+        let entry = self
+            .entry(&kind)
+            .map(std::borrow::Cow::Borrowed)
+            .or_else(|| {
+                replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+                    .map(std::borrow::Cow::Owned)
+            });
+        if let Some(entry) = entry {
             let stored = n.fields();
             let mut fields = Vec::new();
             for (name, def) in entry.get("state").and_then(Value::obj).unwrap_or(&[]) {
@@ -361,6 +381,7 @@ pub fn check(
         soul,
         now,
         nodes: BTreeMap::new(),
+        defined: BTreeMap::new(),
     };
     let held = s.actor();
     s.add(node);
@@ -466,7 +487,7 @@ pub fn check(
         if let Some(k) = n.get("kind").and_then(Value::str)
             && k != this_kind
             && !by_kind.iter().any(|(x, _)| x == k)
-            && let Some(e) = kinds.get(k)
+            && let Some(e) = kinds.get(k).or_else(|| s.defined.get(k))
         {
             by_kind.push((k.to_owned(), e.clone()));
         }

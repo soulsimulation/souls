@@ -500,6 +500,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
                 stands: Vec::new(),
+                shape: None,
                 within: None,
                 // The kind's defaults when its entry gives none (`replica::activity`'s 7 and 8): one member, turned
                 least: 1,
@@ -2057,11 +2058,17 @@ impl Stage {
                 continue;
             }
             let before = self.c.body(body).map(|b| b.pose.position);
-            match self
-                .slots
-                .restore(&mut self.c, body, (thing, Some(s)), None, stance, self.now)
-            {
-                Ok(()) => {
+            match self.slots.restore(
+                &mut self.c,
+                body,
+                (thing, Some(s)),
+                None,
+                None,
+                stance,
+                self.now,
+            ) {
+                // Seated; a way back that a body stands in keeps it where it was, still seated (#7265).
+                Ok(_) => {
                     seated = true;
                     if let Some(p) = before {
                         self.seated_from.insert(body, p);
@@ -3019,10 +3026,15 @@ impl Stage {
             self.seat(t);
         }
         for (body, thing, slot, was, stance) in seated {
-            if let Err(r) =
-                self.slots
-                    .restore(&mut self.c, body, (thing, slot), was, stance, self.now)
-            {
+            if let Err(r) = self.slots.restore(
+                &mut self.c,
+                body,
+                (thing, slot),
+                was,
+                None,
+                stance,
+                self.now,
+            ) {
                 eprintln!(
                     "a seated body could not be seated again: {}: {}",
                     r.name, r.detail

@@ -290,7 +290,22 @@ export function validateEntry(entry) {
     only(h, ['text', 'steps'], p, err);
     if (!(h.text in text)) err(`${p}.text`, 'names an entry of the text table');
     if (!Array.isArray(h.steps) || h.steps.length === 0) err(`${p}.steps`, 'a list of forms');
-    else h.steps.forEach((s, i) => { if (!isObj(s) || !(s.form in forms)) err(`${p}.steps.${i}.form`, 'names a form of this kind'); });
+    else h.steps.forEach((s, i) => {
+      if (!isObj(s) || !(s.form in forms)) { err(`${p}.steps.${i}.form`, 'names a form of this kind'); return; }
+      only(s, ['form', 'args'], `${p}.steps.${i}`, err);
+      // #7615: the values a step's act is sent with, as an agent reads them: a count or duration its form takes, or one
+      // of a choice's values (a legal first move, the side a step takes).
+      if (s.args === undefined) return;
+      if (!isObj(s.args)) { err(`${p}.steps.${i}.args`, 'an object of argument name to value'); return; }
+      const takes = isObj(forms[s.form].takes) ? forms[s.form].takes : {};
+      for (const [k, v] of Object.entries(s.args)) {
+        const t = takes[k], ap = `${p}.steps.${i}.args.${k}`;
+        if (!isObj(t)) err(ap, `not an argument ${s.form} takes`);
+        else if (t.type === 'count' || t.type === 'duration') { if (!(isInt(v) && v >= 0)) err(ap, 'a whole number, zero or more'); }
+        else if (Array.isArray(t.of)) { if (!t.of.includes(v)) err(ap, `one of ${t.of.join(', ')}`); }
+        else err(ap, 'a how-to gives counts, durations and choices; a thing, a slot or words are the agent\'s');
+      }
+    });
   }
   return errors;
 }
