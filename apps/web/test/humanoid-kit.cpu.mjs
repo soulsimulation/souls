@@ -113,7 +113,8 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
   ok(`widest ${frame} body: trunk and legs within 0.33 m`,w.trunk.every(x=>x<=0.33),f(w.trunk));
   const hv=await half({frame,weight:max('weight')});ok(`heaviest ${frame} body (other shape at default): trunk half-extents`,true,f(hv.trunk)+' all '+f(hv.all));
   // looks fix round: a 1.6 belly and arms bowed out round it reach 0.377 m forward (z); x stays within today's + 2 cm
-  ok(`widest ${frame} body: with arms within today's widest + 2 cm (x), 0.39 m (z)`,w.all[0]<=TODAY[0]+0.02&&w.all[1]<=0.39,f(w.all));
+  // 0.42 (was 0.39): the heavy trunk was widened so weight reads from the front (looks fix round, second pass)
+  ok(`widest ${frame} body: with arms within today's widest + 2 cm (x), 0.42 m (z)`,w.all[0]<=TODAY[0]+0.02&&w.all[1]<=0.42,f(w.all));
   // the tallest default body still keeps its trunk inside the engine's 0.28 m collider (integrator's decision, #7423)
   const tall=await half({frame,height:max('height')});ok(`tallest default ${frame} body: trunk within the 0.28 m collider`,tall.trunk.every(x=>x<=0.28),f(tall.trunk));}}
 console.log(JSON.stringify({bytesFetched:kit.bytes,files:kit.files}));

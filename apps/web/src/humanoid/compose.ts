@@ -100,17 +100,17 @@ const SHAPE: Record<'chest' | 'hips' | 'thin', Record<string, [number, 'trunk' |
  *  limbs are a stick figure's, so an average adult (1) already carries `at 1`; below 1 it gives back FADE of that by 0.8 (slim, not a stick).
  *  INNER: the share of fill on the side facing the body (an arm's underside in the T bind pose, a thigh's inside), so heavy
  *  arms and thighs grow outward and forward instead of into the trunk and each other. */
-const LIMB_FILL: Record<string, readonly [number, number, number]> = {UpperArm: [0.42, 0.95, 0.25], LowerArm: [0.26, 0.6, 0.2], UpperLeg: [0.2, 0.6, 0.2], LowerLeg: [0.15, 0.5, 0.2]};
+const LIMB_FILL: Record<string, readonly [number, number, number]> = {UpperArm: [0.42, 1.3, 0.25], LowerArm: [0.26, 0.8, 0.2], UpperLeg: [0.2, 1.3, 0.2], LowerLeg: [0.15, 0.8, 0.2]};
 const INNER = 0.5, FADE = 0.55;
 /** Weight above 1 bows the arm out from a wider trunk (m per unit of weight, at the elbow; nothing at the shoulder joint or the
  *  wrist, so the hand stays where the pose puts it): the T bind pose's +y is the arm's outer side when it hangs. */
-const ARM_BOW = 0.08;
+const ARM_BOW = 0.12;
 /** Weight above 1 fills the trunk as a field over height, so the belly is one rounded swell, not a step at a bone: per unit of
  *  weight, the trunk's half-width (x), front (z > axis) and back grow by these shares, at heights t (0 at the hip joint, 1 at the
  *  neck), smoothstepped between knots. The belly peaks low and forward; the neck thickens; the shoulder line hardly moves. */
 const TRUNK_FIELD: readonly (readonly [number, number, number, number])[] = [
-  [-0.6, 0.1, 0, 0.1], [-0.25, 0.3, 0.8, 0.3], [0, 0.7, 1.7, 0.4], [0.16, 0.95, 2.6, 0.45], [0.36, 0.85, 2.0, 0.42], [0.6, 0.5, 0.9, 0.38],
-  [0.8, 0.25, 0.55, 0.3], [0.93, 0.1, 0.3, 0.25], [1.02, 0.5, 0.55, 0.5], [1.15, 0.35, 0.4, 0.3]];
+  [-0.6, 0.15, 0, 0.1], [-0.25, 0.6, 0.8, 0.35], [0, 1.15, 1.7, 0.45], [0.16, 1.45, 2.6, 0.5], [0.36, 1.3, 2.0, 0.47], [0.6, 0.9, 0.9, 0.42],
+  [0.8, 0.45, 0.55, 0.32], [0.93, 0.15, 0.3, 0.25], [1.02, 0.5, 0.55, 0.5], [1.15, 0.35, 0.4, 0.3]];
 const TRUNK_BONES: Record<string, number> = {Body: 1, Hips: 1, Abdomen: 1, Torso: 1, Chest: 1, Neck: 1, ShoulderL: 0.6, ShoulderR: 0.6};
 /** The thighs take the field's forward part only, so cloth draped from the belly (a skirt, a long hem) and the front of the
  *  upper thigh come forward with the belly instead of leaving a shelf at the waistband. */
