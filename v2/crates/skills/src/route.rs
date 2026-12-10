@@ -128,6 +128,9 @@ pub const BESIDE: i64 = 3 * ROOM + SLACK;
 /// How far apart the points a walk looks at for room to stand are, µm, out to [`RANGE`] (#7557): the nearest point
 /// outside every room at rest, sixteen ways round, one ring at a time.
 pub const OUT_STEP: i64 = 25_000;
+/// How many times a walk walks out of rooms at rest near one goal (#7557): a crowd that keeps closing round it ends it
+/// short ([`F_SHORT`]) rather than walk it out and back in for good.
+pub const WALKS_OUT: u32 = 4;
 /// A walk to its own granted spot (N9) held near it this many ticks in all, its spot not taken, ends as near as the
 /// crowd allows: past a way round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4).
 pub const CROWD_TICKS: u32 = DETOUR_AFTER + DETOUR_TICKS;
@@ -225,10 +228,13 @@ pub struct Route {
     /// Bodies at rest that held it inside their room at rest (#7557): each keeps that whole room against this walker
     /// until it moves, so the walk, once out, waits and ends outside it, never walking back in.
     kept_off: Vec<Id>,
-    /// Ticks, since it last stood outside every room at rest, it found no point outside them to walk to (#7557).
+    /// Ticks, since it last stood outside every room at rest, it would have come to rest inside one (#7557).
     cramped: u32,
     /// Its way round is a walk out of a room at rest (#7557): walked until it is out, however near its point.
     out: bool,
+    /// The goal it last walked out of a room at rest near, and how many times (#7557): at most [`WALKS_OUT`] each, a
+    /// new route to the same goal counted with the old, so it never walks out and back in for good.
+    walked_out: Option<(Vec3, u32)>,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
@@ -287,6 +293,7 @@ impl Route {
             kept_off: Vec::new(),
             cramped: 0,
             out: false,
+            walked_out: None,
             landed: None,
             crowd: 0,
             kept: 0,
@@ -955,6 +962,22 @@ impl Skill for Route {
                 self.detour = e.map(|e| (e, l, DETOUR_TICKS));
                 e
             }
+            // #7557: a walk out of a room at rest that ran out of ticks still inside it: as near as the crowd
+            // allows, where it stands (F_SHORT, A2-4).
+            Some(_) if self.out && inside => {
+                (self.detour, self.exit, self.out) = (None, None, false);
+                let _ = host.emit(
+                    vec![Change::Set {
+                        node: body,
+                        field: F_SHORT,
+                        to: Value::Uint(1),
+                        by: None,
+                    }],
+                    None,
+                );
+                walk(host, [0, 0]);
+                return Progress::Done;
+            }
             _ => {
                 (self.detour, self.exit, self.out) = (None, None, false);
                 None
@@ -1240,9 +1263,9 @@ impl Skill for Route {
         // #7557: it never comes to rest inside the room at rest of a body at rest near it. Each body whose room it is
         // in is kept off from now until it moves (the guard keeps that whole room from it), and it walks out (a way
         // round's leg, guarded as every step) to the nearest point outside every such room that a straight walk
-        // reaches as the guard lets it: it ends only out there. Each tick it would come to rest inside and is not
-        // given a way out here, it counts; at CROWD_TICKS since it was last outside (no way out, or none it gets
-        // along), its walk is refused by name (`walk.no-room-to-stand`), and the refusal moves it nowhere.
+        // reaches as the guard lets it: it ends there. At most WALKS_OUT times near a goal: back inside after them, with
+        // no such point to walk to, or held on its way out CROWD_TICKS ticks since it was last outside, it ends where it stands as near
+        // as the crowd allows ([`F_SHORT`], A2-4), as a walk with no room does.
         if !inside {
             self.cramped = 0;
         }
@@ -1252,7 +1275,11 @@ impl Skill for Route {
                     self.kept_off.push(*i);
                 }
             }
-            let out = if self.out {
+            let k = self
+                .walked_out
+                .filter(|(g, _)| *g == leg.to)
+                .map_or(0, |(_, k)| k);
+            let out = if self.out || k >= WALKS_OUT {
                 None
             } else {
                 self.room_to_stand(host, p, &near, &rooms)
@@ -1261,12 +1288,22 @@ impl Skill for Route {
                 Some(s) => {
                     (self.detour, self.exit, self.out) =
                         (Some((s, self.leg, DETOUR_TICKS)), None, true);
+                    self.walked_out = Some((leg.to, k + 1));
                 }
                 None => {
                     self.cramped += 1;
-                    if self.cramped >= CROWD_TICKS {
+                    if !self.out || self.cramped >= CROWD_TICKS {
+                        let _ = host.emit(
+                            vec![Change::Set {
+                                node: body,
+                                field: F_SHORT,
+                                to: Value::Uint(1),
+                                by: None,
+                            }],
+                            None,
+                        );
                         walk(host, [0, 0]);
-                        return Progress::Failed(name("walk.no-room-to-stand"));
+                        return Progress::Done;
                     }
                 }
             }
@@ -1521,7 +1558,8 @@ impl Route {
         host.apart(n.id)
     }
 
-    /// The nearest point to `p` outside every room at rest in `rooms` (each body's position and room, with [`SLACK`])
+    /// The nearest point to `p` outside every room at rest in `rooms` (each body's position and room, with [`SLACK`]),
+    /// not in a doorway's mouth,
     /// that a straight walk from `p` reaches as the guard lets it, and the world answers itself (`Ask::Toward`):
     /// on the way it comes no nearer a body with a room at rest than that room, nor any other than two radii, or than
     /// the body is now when that is less (`clear_by`). Sixteen ways round, [`OUT_STEP`] apart, out to [`RANGE`]
@@ -1552,10 +1590,15 @@ impl Route {
             (707, -707),
             (924, -383),
         ];
+        // Outside every room, and where the walk may end: never in a doorway's mouth (A2-2), where it would walk
+        // back in.
         let outside = |s: Vec3| {
             rooms
                 .iter()
                 .all(|(_, q, a)| len([s.x - q.x, s.z - q.z]) >= a + SLACK)
+                && !self
+                    .landed
+                    .is_some_and(|l| len([s.x - l.x, s.z - l.z]) < MOUTH)
         };
         for k in 1..=RANGE / OUT_STEP {
             let r = k * OUT_STEP;

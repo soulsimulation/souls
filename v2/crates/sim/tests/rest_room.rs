@@ -184,10 +184,10 @@ fn a_large_body_stops_outside_a_standard_ones_room_and_a_walker_still_passes_a_n
 
 /// No room to stand: a walker inside a ring of six bodies at rest 0.5 m round it, each within the room the two keep
 /// at rest, and every way out between two of them narrower than the guard's rooms. It has no point outside every room
-/// at rest to walk to, so after `CROWD_TICKS` ticks its walk is refused by name, `walk.no-room-to-stand`, and the
-/// refusal moves it nowhere: it stands where it stood.
+/// at rest to walk to, so it ends where it stands as near as the crowd allows (`F_SHORT`), as on main: no move at its
+/// end, never a step through the ring.
 #[test]
-fn a_walker_with_no_room_to_stand_is_refused_by_name_where_it_stands() {
+fn a_walker_with_no_room_to_stand_ends_short_where_it_stands() {
     let (mut t, _) = common::town(b"souls/7557-rest-room/4");
     let ground = t.ground;
     let mut c = Runner::new(TICK);
@@ -224,14 +224,19 @@ fn a_walker_with_no_room_to_stand_is_refused_by_name_where_it_stands() {
         at.z
     );
     assert!(
-        matches!(c.ended.get(&id(9)), Some((_, Progress::Failed(n))) if n.as_str() == "walk.no-room-to-stand"),
-        "refused by name: {:?}",
-        c.ended.get(&id(9))
+        matches!(c.ended.get(&id(9)), Some((_, Progress::Done))),
+        "the walk is done"
+    );
+    assert!(
+        c.fields
+            .get(&id(9))
+            .is_some_and(|f| f.contains_key(&F_SHORT)),
+        "it says it ended short"
     );
     assert_eq!(
         (at.x, at.z),
         (before.x, before.z),
-        "the refusal moves it nowhere"
+        "its end moves it nowhere"
     );
     assert!(
         flat(at, Vec3::new(0, 0, 0)) < 250_000,
