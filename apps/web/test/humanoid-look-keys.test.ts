@@ -47,3 +47,8 @@ test('the engine\'s look limit is the one this test checks', () => {
   const src = readFileSync(new URL('../../../v2/crates/skills/src/wear.rs', import.meta.url), 'utf8');
   assert.match(src, new RegExp(`pub const LOOK_MOST: usize = ${LOOK_MOST};`));
 });
+
+test('the engine tools\' pinned default look key is lookKey({}) (v2/tools/import-body/presets.ts DEFAULT_LOOK_KEY)', () => {
+  const src = readFileSync(new URL('../../../v2/tools/import-body/presets.ts', import.meta.url), 'utf8');
+  assert.equal(/DEFAULT_LOOK_KEY = '(humanoid2-[0-9a-f]{16})'/.exec(src)?.[1], L.lookKey({}));
+});

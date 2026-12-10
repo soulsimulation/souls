@@ -17,7 +17,6 @@ import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/body-authorin
 import { coreAsset } from '../../../tools/body-authoring/admit/core-revisions.ts';
 import { PIP_PRESET } from '../../../tools/body-authoring/admit/pip.ts';
 import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/body-authoring/admit/shared-bodies.ts';
-import { lookKey } from '../../../apps/web/src/humanoid/look.ts';
 import { BODY_SOURCE_FILES } from '../../web/body-assets.ts';
 import { decodeBaked } from '../../web/src/crowd/bake.ts';
 import { decoderBytes } from './decode-draco.ts';
@@ -41,9 +40,12 @@ function releasedLegacy(preset: string): unknown {
   const modelUrl = `/world-assets/littlemartians/characters/${model.file.replace(/^kin\//, '')}`;
   return { family: 'floater', type: 'ceramic', model: model.id, modelUrl, avatar: { kind: 'body', modelUrl, bodyType: 'ceramic' }, radius: .35, hoverHeight: 1.45, motion: structuredClone(LITTLE_MARTIANS_MOTION) };
 }
-/** The default look's body record: lookKey drops every added param at its default, so it keeps its first key. */
+/** The default look's template key. lookKey (apps/web/src/humanoid/look.ts) drops every added param at its default, so the
+ *  default look keeps its first key; apps/web/test/humanoid-look-keys.test.ts checks this pin against lookKey({}). Pinned,
+ *  not imported: look.ts needs the workspace's packages, which the engine's jobs do not install. */
+export const DEFAULT_LOOK_KEY = 'humanoid2-fe611a595001c0a6';
 function canonicalDefaultLook() {
-  return { family: 'humanoid', model: lookKey({}), params: {} };
+  return { family: 'humanoid', model: DEFAULT_LOOK_KEY, params: {} };
 }
 export const legacyDefaults = [null, { family: 'humanoid' }, { family: 'humanoid', type: 'humanoid' }, canonicalDefaultLook()];
 const rigidActions = ['go', 'stand', 'turn', 'look', 'speak', 'rest', 'wake']; // Existing validator's RIGID_CORE.
