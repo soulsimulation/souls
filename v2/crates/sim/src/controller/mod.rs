@@ -2015,8 +2015,9 @@ impl Controller {
                     .iter()
                     .any(|&(o, d)| {
                         o != *id
-                            && d < mine.room_mm(self.bodies.get(&o).map_or(Size::Standard, |b| b.build.size))
-                                * 1000
+                            && d < mine.room_mm(
+                                self.bodies.get(&o).map_or(Size::Standard, |b| b.build.size),
+                            ) * 1000
                     })
             };
             if left <= reach && taken(at, &landings) {
