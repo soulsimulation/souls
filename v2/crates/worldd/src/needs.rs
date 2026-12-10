@@ -67,6 +67,16 @@ fn plain(kind: &str) -> &str {
     kind.split_once('@').map_or(kind, |(p, _)| p)
 }
 
+/// The kind a form's link is named by: its entry's (#7616), as its link effect names it and who-may reads it
+/// (`sim::forms::may`), so a thing that borrows an entry holds the links that entry's forms made; the node's own kind
+/// only for an entry that names none.
+fn link_kind<'a>(entry: &'a Value, node_kind: &'a str) -> &'a str {
+    entry
+        .get("kind")
+        .and_then(Value::str)
+        .unwrap_or_else(|| plain(node_kind))
+}
+
 fn int(v: &Cbor) -> Option<i128> {
     match v {
         Cbor::Uint(n) => Some(i128::from(*n)),
@@ -397,7 +407,7 @@ pub fn check(
             && let Some(link) = n.get("link").and_then(Value::str)
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
-            let ty = replica::audience::link_type(plain(k.kind().as_str()), link);
+            let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
             let far = tree
                 .links_at(node)
                 .iter()
@@ -604,4 +614,23 @@ pub fn hand_reach(
             .to_json()
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
+    /// that borrows the entry finds the links the entry's forms made.
+    #[test]
+    fn a_link_is_named_by_the_entrys_kind() {
+        let entry = replica::rules::json::parse(r#"{"kind": "lib:board"}"#).unwrap();
+        assert_eq!(link_kind(&entry, "own:stand@2"), "lib:board");
+        assert_eq!(
+            replica::audience::link_type(link_kind(&entry, "own:stand@2"), "white"),
+            replica::audience::link_type("lib:board", "white")
+        );
+        let none = replica::rules::json::parse("{}").unwrap();
+        assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
+    }
 }
