@@ -13,7 +13,7 @@
     "hang": {
       "who": "anyone",
       "starts": "act",
-      "takes": { "linen": { "type": "thing" } },
+      "takes": { "linen": { "type": "thing", "select": {"of": "things", "kind": "eden:camp_linen", "in": "held", "anchor": "me", "order": "nearest", "rank": 1} } },
       "needs": [
         { "need": "held_by_actor", "thing": { "arg": "linen" } },
         { "need": "slot_free", "slot": "line" }

@@ -666,15 +666,15 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   entry whose roles are its links may say it.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
-  be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
-  `here` or `parent`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
+  be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of
+  them, `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/souls/issues/2709)).
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
   A `thing` argument the act leaves out is bound by its selector when the act commits (#3914): `in: this` the
-  thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
-  thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
+  thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, `held` what
+  the actor holds (#7638: a guitar put back on its stand, a thing put in a bin), never the thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
