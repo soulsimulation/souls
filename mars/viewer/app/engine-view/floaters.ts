@@ -294,15 +294,15 @@ const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u)
  * the page draws from (recorded-body.ts groundPoses: the floor, under the seat too; the seat's height is the take's
  * `seatHeight`). A ride's seat carries no seat height and is drawn as before. `mem` is the view's memory: a rise's
  * seat height, and a sit whose seat reached the page late, which eases over the time left to its contact. A take
- * without `inSeat` is drawn seated, with no easing, while its activity sits.
+ * without `inSlot` is drawn seated, with no easing, while its activity sits.
  */
 export function settled(body: FloaterBody, e: Pick<SampledEntity, 'activity' | 'state'>, t = 0, mem: SeatMemory = {}): FloaterBody {
   const sleep = (e.state?.sleepPose as { standingFraction?: number } | undefined)?.standingFraction;
   if (typeof sleep === 'number') return { ...body, hoverHeight: body.radius + 0.15 + (body.hoverHeight - body.radius - 0.15) * Math.min(Math.max(sleep, 0), 1) };
   const seen = e.state?.seatHeight, seatH = typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? seen : null;
-  // the record is read only beside the take's `inSeat` (which height the pose carries); a take without it is drawn
+  // the record is read only beside the take's `inSlot` (which height the pose carries); a take without it is drawn
   // seated or not by its activity, as the old engine's are
-  const move = e.state?.inSeat !== undefined ? seatMoveOf(e.state.seatMove) : null;
+  const move = e.state?.inSlot !== undefined ? seatMoveOf(e.state.seatMove) : null;
   if (seatH !== null) mem.height = seatH;
   let f = 0, height = seatH;
   if (move?.kind === 'sit' && t >= move.start) {

@@ -71,7 +71,7 @@ const wrap = (a: number) => {
 /** A thinned field's value as numbers + a shape key (which hands are present); null = cleared. */
 function fieldVec(field: string, v: unknown): { shape: string; v: number[] } | null {
   if (v === null || v === undefined) return null;
-  // a number (speed in cm/s; #5979 inSeat, 0 or 1 at its keyframes)
+  // a number (speed in cm/s; #5979 inSlot, 0 or 1 at its keyframes)
   if (field !== 'hands') return typeof v === 'number' ? { shape: 's', v: [v] } : null;
   const h = v as { left?: number[]; right?: number[] };
   if (!h.left && !h.right) return null;

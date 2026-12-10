@@ -1135,6 +1135,7 @@
           ]
         }
       }
-    }
+    },
+    {"name": "carry_course_weight_taken_from_its_rest_and_put_back", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "cc1"]}, "cc1": {"kind": "eden:carry_course", "slots": {"rack": ["w1"]}}, "w1": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "cc1", "form": "take_weight", "args": {"weight": "w1"}}, "receipt": "carry_course-t1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "w1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:took_a_weight", "node": "cc1", "changes": [0]}]}}, {"act": {"this": "cc1", "form": "put_back_weight", "args": {"weight": "w1"}}, "receipt": "carry_course-t2", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "w1", "to": {"node": "cc1", "slot": "rack"}}], "events": [{"event": "eden:put_the_weight_back", "node": "cc1", "changes": [0]}]}}]}
   ]
 }

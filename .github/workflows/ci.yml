@@ -260,8 +260,9 @@ jobs:
         run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it and the lockfile.
       # The decoder job (#5744) too, for the replica WASM package it builds.
+      # ops-tools too (#7782), for the worldd and publish-template the placement dry run stages.
       - name: Install the pinned Rust toolchain
-        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -271,7 +272,7 @@ jobs:
       # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below).
       - name: Restore cargo cache
         id: cargo-cache
-        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -396,6 +397,9 @@ jobs:
               # caddy for the stream proxy's site file (v2/tools/ops/proxy/stream-soul-game.test.mjs), which skips without it (#7684)
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
               node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              # #7782: release.sh placement's dry run, on this head's worldd and publish-template (the v2 cargo cache).
+              (cd v2 && cargo build -q -p worldd -p templates)
+              bash v2/tools/ops/tests/placement-dry-run.sh
               ;;
             client-cli)
               # V3-client-cli
@@ -526,7 +530,8 @@ jobs:
     if: needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
     # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.

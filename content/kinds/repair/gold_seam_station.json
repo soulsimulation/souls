@@ -10,7 +10,10 @@
     "crack": { "role": "contact", "at_mm": [0, 1200, 200] }
   },
   "geometry": { "bounds_mm": [600, 1280, 480] },
+  "slots": {"brush_rest": {"admits": "thing", "kinds": ["eden:lacquer_brush"], "most": 1, "at_mm": [240, 1030, -170]}},
   "forms": {
+    "take_brush": {"who": "anyone", "starts": "act", "takes": {"brush": {"type": "thing", "select": {"of": "things", "kind": "eden:lacquer_brush", "in": "this", "anchor": "this", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "work"}], "effects": [{"change": "reparent", "what": {"arg": "brush"}, "into": "actor_hand", "event": "took_the_brush"}]},
+    "put_back_brush": {"who": "anyone", "starts": "act", "takes": {"brush": {"type": "thing", "select": {"of": "things", "kind": "eden:lacquer_brush", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "brush"}}, {"need": "slot_free", "slot": "brush_rest"}], "steps": [{"step": "walk_to", "point": "work"}], "effects": [{"change": "reparent", "what": {"arg": "brush"}, "into": "brush_rest", "event": "put_the_brush_back"}]},
     "restore": {
       "who": "anyone",
       "starts": "act",
@@ -46,10 +49,10 @@
     "restore": "restore",
     "repair": "repair",
     "kintsugi": "kintsugi",
-    "howto_restore": "Holding the lacquer brush, restore the bowl with six short dabs at the crack. The cracks stay traced in gold, and the brush stays in your hand."
+    "howto_restore": "Take the lacquer brush from its rest, restore the bowl with six short dabs at the crack, then put the brush back. The cracks stay traced in gold."
   },
   "card": { "text": "card", "category": "art", "synonyms": ["restore", "repair", "kintsugi"] },
   "howtos": {
-    "restore": { "text": "howto_restore", "steps": [{ "form": "restore" }] }
+    "restore": { "text": "howto_restore", "steps": [{ "form": "take_brush" }, { "form": "restore" }, { "form": "put_back_brush" }] }
   }
 }
