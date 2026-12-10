@@ -9,6 +9,7 @@ mod common;
 use common::{humanoid, id, stand, walk};
 use replica::bodies::{Class, SkillShape, Want};
 use replica::encode::Name;
+use replica::host::Progress;
 use replica::ids::Id;
 use replica::pose::{Frame, Vec3};
 use sim::host::Runner;
@@ -302,9 +303,9 @@ fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
 /// #6719 review: a wide doorway is taken in turns while anyone is inside it, so a crossing let in under its turns is
 /// held at its end while its landing is taken (#6263), now at any wide link. The hold has a bound: on N2's test world
 /// two walk in through the doorway one behind the other, the second is carried while the first is inside, and a body
-/// then comes to stand, for good, where the second lands (its goal). The second lands within `HOLD_MAX` ticks, its walk
-/// ends by name (N10's `goal-unreachable`, its goal taken), and it is stepped out of every body's room: carried by
-/// nothing, held by nothing, on a surface.
+/// then comes to stand, for good, where the second lands (its goal). The second lands within `HOLD_MAX` ticks (on a
+/// free spot along the end, or by the bound, its walk then ending by name, N10's `goal-unreachable`), out of every
+/// body's room: carried by nothing, held by nothing, on a surface.
 #[test]
 fn i6719_a_crossing_let_in_under_a_wide_links_turns_is_never_held_for_good() {
     let (mut t, nodes) = common::town(b"souls/crossers-test/1");
@@ -367,6 +368,19 @@ fn i6719_a_crossing_let_in_under_a_wide_links_turns_is_never_held_for_good() {
         c.controller.carrying(second).is_some()
     });
     let held = held.count() as i64;
+    let nearest_to = |c: &Runner| {
+        let w = *c.controller.body(second).expect("the second");
+        c.controller
+            .bodies()
+            .filter(|o| o.id != second && sim::walk::node_of(o) == sim::walk::node_of(&w))
+            .map(|o| {
+                let (p, q) = (o.pose.position, w.pose.position);
+                (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+            })
+            .min()
+    };
+    // Where it lands: apart from every body, unless the bound set it down, which the ladder steps out of after.
+    let landed = nearest_to(&c);
     // Then the ladder's own end: a walk held from its goal ends by name (N10) and is stepped out of every body's room.
     for _ in 0..100 {
         ladder.step(&mut c, &mut t).expect("a step");
@@ -381,25 +395,17 @@ fn i6719_a_crossing_let_in_under_a_wide_links_turns_is_never_held_for_good() {
         })
         .collect();
     let w = *c.controller.body(second).expect("the second");
-    let nearest = c
-        .controller
-        .bodies()
-        .filter(|o| o.id != second && sim::walk::node_of(o) == sim::walk::node_of(&w))
-        .map(|o| {
-            let (p, q) = (o.pose.position, w.pose.position);
-            (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
-        })
-        .min();
+    let nearest = nearest_to(&c);
     println!(
-        "#6719 review: held at the doorway's end {held} ticks (bound {}), walk ended {ended:?}, nearest body {:?} mm",
+        "#6719 review: held at the doorway's end {held} ticks (bound {}), landed {:?} mm from the nearest body, walk ended {ended:?}, then {:?} mm",
         sim::controller::HOLD_MAX,
+        landed.map(|d| d / 1000),
         nearest.map(|d| d / 1000)
     );
     assert!(
         held < bound,
         "landed within HOLD_MAX ticks, never held for good"
     );
-    assert!(!ended.is_empty(), "its walk ended by name, its goal taken");
     assert!(!c.controller.held(second), "held by nothing");
     assert_eq!(
         sim::walk::node_of(&w),
@@ -410,8 +416,93 @@ fn i6719_a_crossing_let_in_under_a_wide_links_turns_is_never_held_for_good() {
         matches!(w.pose.support, replica::pose::Support::Surface { .. }),
         "on a surface"
     );
+    let room = 2 * sim::ground::HUMAN_RADIUS * 1000;
     assert!(
-        nearest.is_none_or(|d| d >= 2 * sim::ground::HUMAN_RADIUS * 1000),
-        "out of every body's room"
+        landed.is_none_or(|d| d >= sim::host::LANDING_ROOM)
+            || !ended.is_empty() && nearest.is_none_or(|d| d >= room),
+        "landed out of every body's room, or set down by the bound and stepped out of it"
+    );
+}
+
+/// #7664: two walk through one doorway from its two sides and reach its two ends together, on N2's test world (as in
+/// #6719's test, the one inside started from 0.4 m nearer the doorway to 0.325 m further in). Both ask to cross in one
+/// tick, or one in the tick the other is let in: the doorway's turns read the last tick, so they hold neither. One
+/// begins its crossing; the other is held back (no crossing begins toward one coming), drops its ask and waits out of
+/// the mouth, stepping back off the end it stands on (a gap of 0). Their centres never come within two rooms while
+/// either moves, carried or walking. On main both were carried from the two ends at once and passed through each other
+/// (1 to 51 mm); with the crossing held back alone, the one held stood on its end and the other landed 18 to 68 mm
+/// from it.
+#[test]
+fn i7664_two_reaching_a_doorways_two_ends_together_keep_two_rooms_apart() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let k = legs
+        .iter()
+        .position(|l| l.link.is_some())
+        .expect("a doorway");
+    let (link, outer) = (legs[k].link, legs[k].to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs
+        .iter()
+        .find(|l| l.link == link)
+        .expect("out through the same doorway")
+        .to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| {
+        toward(
+            outer,
+            Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z),
+            m,
+        )
+    };
+    let into = |m: i64| toward(inner, inside, m);
+    let (mut nearest, mut ends) = (Vec::new(), Vec::new());
+    for lead in [-400_000, -150_000, 0, 50_000, 175_000, 325_000] {
+        let (mut t, _) = common::town(b"souls/crossers-test/1");
+        let mut c = Runner::new(TICK);
+        let a = stand(&t, id(1), ground, out(2_000_000));
+        let b = stand(&t, id(2), floor, into(2_000_000 + lead));
+        walk(&mut c, &mut t, a, SPEED, floor, into(3_000_000)).expect("the walk in");
+        walk(&mut c, &mut t, b, SPEED, ground, out(3_000_000)).expect("the walk out");
+        let at = |c: &Runner, t: &Town, who: Id| {
+            let m = c.controller.body(who).expect("a walker");
+            up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
+        };
+        let (mut was, mut near) = ((at(&c, &t, id(1)), at(&c, &t, id(2))), (i64::MAX, 0));
+        for tick in 0..600 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let now = (at(&c, &t, id(1)), at(&c, &t, id(2)));
+            let d = (i128::from(now.0.x - now.1.x).pow(2) + i128::from(now.0.z - now.1.z).pow(2))
+                .isqrt() as i64;
+            if (now.0 != was.0 || now.1 != was.1) && d < near.0 {
+                near = (d, tick);
+            }
+            was = now;
+        }
+        println!("#7664 doorway, the one inside {lead} µm further in: nearest {near:?} (µm, tick)");
+        nearest.push((lead, near));
+        // Each walk arrives, or ends by a name the world publishes, within the ticks: a frozen walker fails.
+        ends.push((
+            lead,
+            [id(1), id(2)].map(|w| c.ended.get(&w).map(|e| e.1.clone())),
+        ));
+    }
+    assert!(
+        ends.iter().all(|(_, e)| e
+            .iter()
+            .all(|p| matches!(p, Some(Progress::Done | Progress::Failed(_))))),
+        "both walks arrive or end by name: {ends:?}"
+    );
+    assert!(
+        nearest
+            .iter()
+            .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
+        "two reaching a doorway's two ends together came within two rooms: {nearest:?}"
     );
 }

@@ -1494,3 +1494,23 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
         "last leave releases its membership marker"
     );
 }
+
+/// #7725: every field an activity's node carries, the node's own ([`replica::activity::NODE_FIELDS`]) and those the
+/// runners here add on it (a crew's grips, goal, load and set-down; a members-only scope), takes its own number: a
+/// runner's field on a node number its reader takes for another reads as a malformed node, and the activity is lost at
+/// a restart.
+#[test]
+fn an_activity_nodes_fields_each_take_their_own_number() {
+    let mut all: Vec<u64> = replica::activity::NODE_FIELDS.to_vec();
+    all.extend([
+        super::carry::grips::F_GRIPS,
+        super::carry::F_GOAL,
+        super::carry::F_LOAD,
+        super::carry::F_SET_DOWN,
+        super::F_MEMBER_SCOPE,
+    ]);
+    let mut seen = BTreeSet::new();
+    let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();
+    assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
+    assert_eq!(crate::structure::F_KEPT, replica::activity::F_KEPT);
+}

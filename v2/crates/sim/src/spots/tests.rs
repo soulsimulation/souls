@@ -288,7 +288,11 @@ fn a_co_member_at_rest_keeps_its_room_and_the_place_is_nudged_off_it() {
         ),
     ] {
         let p = at(&of, x, size);
-        assert!(flat(p, Vec3::ZERO) >= PITCH, "{why}: another place: {p:?}");
+        // #7483: a place kept for another's room is left for the nearest fine place, not a full ring.
+        assert!(
+            flat(p, Vec3::ZERO) >= NEAR_PITCH,
+            "{why}: another place: {p:?}"
+        );
         assert!(flat(p, Vec3::new(x, 0, 0)) >= room(size), "{why}: {p:?}");
     }
 }
@@ -328,7 +332,7 @@ fn a_stepped_place_is_tested_by_every_rule_that_keeps_a_place() {
     let p = spots.of(first.who, &first.target).unwrap().unwrap();
     assert!(flat(p, holder) >= HOLDER_ROOM, "clear of the holder: {p:?}");
     assert!(flat(p, member) >= body, "clear of the member: {p:?}");
-    assert!(flat(p, Vec3::ZERO) >= PITCH, "another place: {p:?}");
+    assert!(flat(p, Vec3::ZERO) >= NEAR_PITCH, "another place: {p:?}");
 
     // A second walker whose place the activity put 500 mm from the first's.
     let second = ask(4, -500_000);
