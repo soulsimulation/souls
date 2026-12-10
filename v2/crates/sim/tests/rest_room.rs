@@ -11,7 +11,7 @@ mod common;
 use common::{humanoid, id, route, stand, walk};
 use replica::host::{F_SHORT, Progress};
 use replica::kinds::sizes::{Build, Size};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{Frame, Quat, Support, Vec3};
 use sim::host::Runner;
 use sim::walk::World;
 
@@ -242,4 +242,58 @@ fn a_walker_with_no_room_to_stand_ends_short_where_it_stands() {
         flat(at, Vec3::new(0, 0, 0)) < 250_000,
         "it stayed inside the ring"
     );
+}
+
+/// A body held in a place (a seat, a bed) keeps its place's spacing, not its class's room at rest (`Host::apart`): a
+/// walker sent to a point 0.2 m from a seated body walks to it, as before, and is done within its goal tolerance
+/// inside what would be the room at rest, neither ending short nor walking out. The
+/// same body standing there keeps its room at rest (both radii), and the walk ends short outside it.
+#[test]
+fn a_walker_is_not_kept_off_a_seated_body_by_its_room_at_rest() {
+    let apart = Size::Standard.apart_mm(Size::Standard) * 1000;
+    for seated in [true, false] {
+        let (mut t, _) = common::town(b"souls/7557-rest-room/5");
+        let ground = t.ground;
+        let mut c = Runner::new(TICK);
+        let mut b = stand(&t, id(1), ground, Vec3::new(0, 0, 0));
+        if seated {
+            b.pose.support = Support::Slot;
+        }
+        c.add_body(humanoid(), b).unwrap();
+        let w = stand(&t, id(2), ground, Vec3::new(-3_000_000, 0, 0));
+        let goal = Vec3::new(-200_000, 0, 0);
+        walk(&mut c, &mut t, w, SPEED, ground, goal).unwrap();
+        run(&mut c, &mut t, 600);
+        let at = c.controller.body(id(2)).unwrap().pose.position;
+        let short = c
+            .fields
+            .get(&id(2))
+            .is_some_and(|f| f.contains_key(&F_SHORT));
+        println!(
+            "#7557 seated {seated}: {:?}, short {short}, {} mm from the body",
+            c.ended.get(&id(2)),
+            flat(at, Vec3::new(0, 0, 0)) / 1000
+        );
+        assert!(
+            matches!(c.ended.get(&id(2)), Some((_, Progress::Done))),
+            "the walk is done"
+        );
+        if seated {
+            assert!(!short, "beside a seated body: not ended short");
+            assert!(
+                flat(at, goal) <= skills::route::AT_GOAL,
+                "it reached its goal beside the seated body"
+            );
+            assert!(
+                flat(at, Vec3::new(0, 0, 0)) < apart,
+                "it is done inside what would be a standing body's room"
+            );
+        } else {
+            assert!(short, "beside a standing body: ended short");
+            assert!(
+                flat(at, Vec3::new(0, 0, 0)) >= apart - 10_000,
+                "outside the standing body's room at rest"
+            );
+        }
+    }
 }
