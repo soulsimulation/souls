@@ -682,6 +682,10 @@ pub fn check_on(
     Ok((g, v))
 }
 
+/// A part's guards and verdict by class ([`check_on_classes`]): the standard guard, each other class's guard, and the
+/// bodies it would bury.
+pub type ClassVerdict = (Guard, BTreeMap<Size, Guard>, Vec<Unsafe>);
+
 /// [`check_on`] with each body judged on its own class's map (#7230): `classes` names each body not of the standard
 /// class, and the guard of each class among `bodies` is made as [`guard_kept_classes`] makes it. Also gives the class
 /// guards, so a later verdict ([`judge_by_class`]) judges each body as this one did.
@@ -692,7 +696,7 @@ pub fn check_on_classes(
     bodies: &[Who],
     known: &Known,
     classes: &BTreeMap<Id, Size>,
-) -> Result<(Guard, BTreeMap<Size, Guard>, Vec<Unsafe>), String> {
+) -> Result<ClassVerdict, String> {
     let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
     let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
     let v = judge_by_class(&g, &by_class, classes, bodies);

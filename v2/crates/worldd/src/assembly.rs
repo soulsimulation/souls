@@ -2820,7 +2820,7 @@ impl Assembly {
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
         self.seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2829,6 +2829,7 @@ impl Assembly {
                 &target,
                 reach,
                 &walking,
+                &|b| radius_of(around, b),
             )
             .map_err(|r| next_put(r, activity, &target))?;
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
@@ -3210,8 +3211,16 @@ impl Assembly {
     }
 
     /// The seatings whose track has ended by `now`, written on `tree`: each waits in [`Assembly::ready`], or is refused
-    /// into [`Assembly::refused`], the part left in its crew's slot.
-    pub fn due(&mut self, tree: &mut Tree, acts: &Activities, mint: &mut Minter, now: Micros) {
+    /// into [`Assembly::refused`], the part left in its crew's slot. A body where the part goes is judged by its
+    /// `radius` (mm, its size class's: #7566), as the put judged it.
+    pub fn due(
+        &mut self,
+        tree: &mut Tree,
+        acts: &Activities,
+        mint: &mut Minter,
+        now: Micros,
+        radius: &dyn Fn(Id) -> i64,
+    ) {
         let ended: Vec<Id> = self
             .setting
             .iter()
@@ -3239,7 +3248,7 @@ impl Assembly {
             // Checked again as the world is now: another crew may have filled the slot, or a Soul stepped in.
             let done = self.aim(tree, activity, s.ground).and_then(|()| {
                 self.seating
-                    .check(
+                    .check_by(
                         tree,
                         acts,
                         &mut mint.clone(),
@@ -3248,6 +3257,7 @@ impl Assembly {
                         &s.target,
                         s.reach,
                         &[],
+                        radius,
                     )
                     .map_err(|r| next_put(r, activity, &s.target))?;
                 self.seating
