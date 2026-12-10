@@ -864,7 +864,7 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-730, back - 210)), (3, at(-970, front + 210))],
+        &[(0, at(-730, back - 100)), (3, at(-970, front + 100))],
         "Souls 1 and 4 beyond the seated rail's end places, 120 mm off its line",
     );
     let line = (x - 850) * 1000;
