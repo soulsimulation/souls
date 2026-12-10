@@ -87,10 +87,11 @@ export function hatPieces(kind: Look['hat'], fit: HeadFit, headBone: number): Pi
     const band = ring(1, 0.028, 16, false); band.scale(rx * 1.04, 1, rz * 1.04);
     return [cloth(at(band, 0, rim + 0.025, cz))];
   }
-  if (kind === 'helmet') { // a bike helmet: a high faceted shell with vents and a short peak
-    const shell = dome(rx * 1.13 + 0.008, ry * 1.18 + 0.012, rz * 1.12 + 0.008, 10, 4), peak = new THREE.CircleGeometry(1, 8, 0, Math.PI); peak.scale(rx * 0.7, 0.035, 1);
-    const vents = [-1, 0, 1].map(k => at(new THREE.BoxGeometry(0.012, 0.008, rz * 1.5), k * rx * 0.42, rim + 0.012 + (ry * 1.18 + 0.012) * (k ? 0.93 : 1.0), cz, 0, 0, -k * 0.45));
-    return [cloth(at(shell, 0, rim + 0.012, cz)), cloth(at(peak, 0, rim + 0.02, cz + rz * 1.06, Math.PI / 2 + 0.35, 0, 0), 'gearDark'), ...vents.map(v => cloth(v, 'gearDark'))];
+  if (kind === 'helmet') { // a bike helmet: a high faceted shell with vents and a short peak, seated low on the skull like a cap
+    const base = rim - 0.008, hx = rx * 1.06 + 0.006, hy = ry * 1.12 + 0.01, hz = rz * 1.06 + 0.006;
+    const shell = dome(hx, hy, hz, 10, 4), peak = new THREE.CircleGeometry(1, 8, 0, Math.PI); peak.scale(rx * 0.7, 0.035, 1);
+    const vents = [-1, 0, 1].map(k => at(new THREE.BoxGeometry(0.012, 0.008, rz * 1.5), k * rx * 0.42, base + hy * (k ? 0.93 : 1.0), cz, 0, 0, -k * 0.45));
+    return [cloth(at(shell, 0, base, cz)), cloth(at(peak, 0, base + 0.008, cz + hz * 0.98, Math.PI / 2 + 0.35, 0, 0), 'gearDark'), ...vents.map(v => cloth(v, 'gearDark'))];
   }
   if (kind === 'brim') { // a small-brim felt hat: taller, pinched crown, band, narrow brim
     const crown = dome(rx * 1.02, ry * 1.32, rz * 1.02, 12, 4), cp = crown.attributes.position;
