@@ -525,8 +525,9 @@ mod tests {
                 let mut t = next.unwrap_or(now + RECHECK_US).max(now + 1);
                 if answers && w.0.len() > before {
                     let at = now + d.lead() / 2;
-                    for world in w.0[before..].to_vec() {
-                        assert_eq!(up(&mut d, &mut w, &world, None, at), "alarm");
+                    let batch: Vec<String> = w.0[before..].into();
+                    for world in &batch {
+                        assert_eq!(up(&mut d, &mut w, world, None, at), "alarm");
                     }
                     t = t.min(at);
                 }
