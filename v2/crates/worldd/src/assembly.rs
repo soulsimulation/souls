@@ -93,8 +93,9 @@
 //!   is fed so, not only a joist: a sheet or a beam slid onto what bears it, from up to its length and a put's reach
 //!   off in any direction, bounded by the sweep and the support rule, not by its kind.
 //!
-//! - **An assembly's facts** (#5374, E209): what its empty places wait on ([`sim::structure::F_WAITS`]) and its braced
-//!   places ([`sim::structure::F_BRACED`]), one entry, written in the same part as each change to its places, a take,
+//! - **An assembly's facts** (#5374, E209): what its empty places wait on ([`sim::structure::F_WAITS`]), its braced
+//!   places ([`sim::structure::F_BRACED`]) and what keeps each filled place filled ([`sim::structure::F_KEEPS`],
+//!   #5453), one entry, written in the same part as each change to its places, a take,
 //!   an unseat, a raise into or a lowering out of a place, a seating ([`Assembly::waits_written`]; `crate::engine` adds
 //!   it to a lone holder's lay-down and a retiring holder's set-down), its value computed again at that part's commit
 //!   from the world as it is then ([`waits_at_commit`]), so a part for the same assembly committed meanwhile never
@@ -1935,9 +1936,10 @@ pub fn turned_into_slots(
 }
 
 /// The changes that set assembly `bay`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
-/// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]) and its
-/// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]), those the fields do not hold already; empty
-/// when both hold them, None when `bay` is no assembly.
+/// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]), its
+/// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]) and what keeps each filled place filled
+/// ([`sim::structure::F_KEEPS`], [`Structure::keeps`], #5453), those the fields do not hold already; empty when all
+/// hold them, None when `bay` is no assembly.
 pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::effects::Change>> {
     let (sets, held) = waits_change(tree, s, bay)?;
     Some(
@@ -1949,13 +1951,14 @@ pub fn waits_set(tree: &Tree, s: &Structure, bay: Id) -> Option<Vec<replica::eff
     )
 }
 
-/// The changes that set assembly `bay`'s [`sim::structure::F_WAITS`] and [`sim::structure::F_BRACED`] as `tree` has
-/// it, in that order, and whether each field holds it already; None when `bay` is no assembly.
+/// The changes that set assembly `bay`'s [`sim::structure::F_WAITS`], [`sim::structure::F_BRACED`] and
+/// [`sim::structure::F_KEEPS`] as `tree` has it, in that order, and whether each field holds it already; None when
+/// `bay` is no assembly.
 fn waits_change(
     tree: &Tree,
     s: &Structure,
     bay: Id,
-) -> Option<(Vec<replica::effects::Change>, [bool; 2])> {
+) -> Option<(Vec<replica::effects::Change>, [bool; 3])> {
     let th = tree.handle(bay)?;
     let braced = replica::encode::Value::Array(
         s.braced(tree, bay)?
@@ -1969,6 +1972,10 @@ fn waits_change(
             Structure::waits_value(&s.waits(tree, bay)?),
         ),
         (sim::structure::F_BRACED, braced),
+        (
+            sim::structure::F_KEEPS,
+            Structure::keeps_value(&s.keeps(tree, bay)?),
+        ),
     ];
     let fields = tree.node(th)?.fields();
     let held = to.clone().map(|(f, v)| fields.get(&f) == Some(&v));
@@ -1986,7 +1993,9 @@ fn waits_change(
 
 /// Whether `field` is one of an assembly's facts the world writes after each change to its places (E209).
 fn is_fact(field: u64) -> bool {
-    field == sim::structure::F_WAITS || field == sim::structure::F_BRACED
+    field == sim::structure::F_WAITS
+        || field == sim::structure::F_BRACED
+        || field == sim::structure::F_KEEPS
 }
 
 /// The assembly an entry sets the facts of ([`is_fact`]), when that is all it does.

@@ -463,3 +463,53 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
         }
     }
 }
+
+/// #5453 (task 1): on the two-bay plan, what keeps each filled place agrees with a real take-out at three stages: three
+/// frames held with bay 1's beams, both bays with every frame let go, and bay 1's joists and sheets on.
+#[test]
+fn plan_two_bays_keeps_agree_with_a_real_take_out_at_three_stages() {
+    let bay = |k: u8| -> Vec<String> {
+        ["low", "high"]
+            .iter()
+            .flat_map(|l| ["l", "r"].map(|side| format!("beam_{k}_{l}_{side}")))
+            .collect()
+    };
+    let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut b = Build::rows();
+    for f in ["frame_1", "frame_2", "frame_3"] {
+        accepted(b.raise(f, 2), &format!("{f} raised and held"));
+    }
+    for p in bay(1) {
+        accepted(b.put(&p), &p);
+    }
+    let keeps = b.w.keeps_agree("three frames held, bay 1's beams");
+    assert_eq!(keeps["frame_3"], list(&[]), "nothing joins frame 3 yet");
+    assert_eq!(keeps["beam_1_low_l"], list(&[]), "held frames: a beam may go");
+    let mut beams = bay(1);
+    beams.sort();
+    assert_eq!(keeps["frame_1"], beams, "bay 1's beams hang on frame 1");
+    for p in bay(2) {
+        accepted(b.put(&p), &p);
+    }
+    for f in ["frame_1", "frame_2", "frame_3"] {
+        accepted(b.let_go(f), &format!("{f} let go"));
+    }
+    let keeps = b.w.keeps_agree("both bays, every frame let go");
+    // Frame 3 needs both its levels, and bay 2's other beams hang on it; frame 2 stays braced by bay 1.
+    assert_eq!(
+        keeps["beam_2_high_l"],
+        list(&["beam_2_high_r", "beam_2_low_l", "beam_2_low_r", "frame_3"]),
+    );
+    let mut deck: Vec<String> = (1..=5).map(|j| format!("joist_1_{j}")).collect();
+    deck.extend(["sheet_1_1".to_owned(), "sheet_1_2".to_owned()]);
+    for p in &deck {
+        accepted(b.put(p), p);
+    }
+    let keeps = b.w.keeps_agree("bay 1's joists and sheets on");
+    assert_eq!(keeps["sheet_1_1"], list(&[]), "nothing on a sheet");
+    assert!(
+        keeps["beam_1_high_l"].iter().any(|p| p.starts_with("joist_1_")),
+        "the joists rest on the high beam: {:?}",
+        keeps["beam_1_high_l"]
+    );
+}

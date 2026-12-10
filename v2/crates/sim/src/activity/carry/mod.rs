@@ -168,6 +168,75 @@ pub const F_LOAD: u64 = 149;
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
 /// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
 pub const F_SET_DOWN: u64 = 151;
+/// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
+/// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
+/// there), as [`Pose::to_value`] writes a pose; `[]` once it is laid back there. Written in the same part as the take
+/// or lift that takes it up from rest, when it has none ([`origin_taken`]), so a part set down on the way and taken
+/// again keeps its first; set to `[]` in the same part as the put or set-down that lays it back at it
+/// ([`origin_laid`]), so a part laid home is plain stock again. A part taken out of an assembly's place records
+/// nothing. Only on the part's node, so it goes with the part. 161: 160 is `structure::F_KEEPS`.
+pub const F_ORIGIN: u64 = 161;
+/// How near a part laid on its origin's support is on the plan to its origin's point, µm, to be laid back at it
+/// ([`origin_laid`]): a put at that point lays it there; a crew's set-down rests it between its carriers.
+pub const ORIGIN_NEAR: i64 = 100_000;
+
+/// `part`'s origin ([`F_ORIGIN`]) as `tree` holds it; None when it has none.
+pub fn origin(tree: &Tree, part: Id) -> Option<Pose> {
+    let n = tree.node(tree.handle(part)?)?;
+    match n.fields().get(&F_ORIGIN)? {
+        replica::encode::Value::Array(v) if v.len() == 1 => Pose::from_value(&v[0]).ok(),
+        _ => None,
+    }
+}
+
+/// The change that records where `part` lies or stands in `tree` now as its origin ([`F_ORIGIN`]), for the take or
+/// lift that takes it up from rest; None when it has an origin already or is nowhere. The caller asks it only for a
+/// part that is not in an assembly's place.
+pub fn origin_taken(tree: &Tree, part: Id) -> Option<Change> {
+    if origin(tree, part).is_some() {
+        return None;
+    }
+    let n = tree.node(tree.handle(part)?)?;
+    let at = n.place()?;
+    let pose = Pose {
+        frame: Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        },
+        position: at.position,
+        orientation: at.orientation,
+        support: at.support,
+    };
+    Some(Change::Set {
+        node: part,
+        field: F_ORIGIN,
+        to: replica::encode::Value::Array(vec![pose.to_value()]),
+        by: None,
+    })
+}
+
+/// The change that clears `part`'s origin ([`F_ORIGIN`] to `[]`) when it is laid in frame `to` at `position` there, at
+/// its origin: the same node and slot, and in no slot within [`ORIGIN_NEAR`] of its point on the plan. None when it has
+/// no origin or is laid elsewhere.
+pub fn origin_laid(tree: &Tree, part: Id, to: Frame, position: Vec3) -> Option<Change> {
+    let o = origin(tree, part)?;
+    if o.frame != to {
+        return None;
+    }
+    let (dx, dz) = (
+        i128::from(position.x - o.position.x),
+        i128::from(position.z - o.position.z),
+    );
+    if to.slot.is_none() && dx * dx + dz * dz > i128::from(ORIGIN_NEAR).pow(2) {
+        return None;
+    }
+    Some(Change::Set {
+        node: part,
+        field: F_ORIGIN,
+        to: replica::encode::Value::Array(Vec::new()),
+        by: None,
+    })
+}
 /// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
 /// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],
@@ -2211,15 +2280,26 @@ impl Carry {
                 support: Support::Slot,
             },
         };
-        let entries = vec![
-            (
-                self.activity,
+        let mut entries = vec![(
+            self.activity,
+            self.audience,
+            EffectBody::Changes(vec![ChangeRec {
+                change: sample(self.activity, at, self.ground, from.0, from.1),
+                rest: Rest::new(),
+            }]),
+        )];
+        // #5453: a load lifted from rest records where it lay, once.
+        if let Some(change) = origin_taken(tree, self.board) {
+            entries.push((
+                self.board,
                 self.audience,
                 EffectBody::Changes(vec![ChangeRec {
-                    change: sample(self.activity, at, self.ground, from.0, from.1),
+                    change,
                     rest: Rest::new(),
                 }]),
-            ),
+            ));
+        }
+        entries.extend([
             (self.board, self.audience, EffectBody::Transfer(leave)),
             (
                 self.activity,
@@ -2229,7 +2309,7 @@ impl Carry {
                     carried: Vec::new(),
                 }),
             ),
-        ];
+        ]);
         self.write(tree, at, entries)?;
         self.track.push((at, c, q));
         self.span = len([front.x - back.x, front.z - back.z]);
@@ -2702,7 +2782,19 @@ impl Carry {
                 },
             },
         };
-        Ok(vec![
+        let mut out = Vec::new();
+        // #5453: a load laid back where it came from is plain stock again.
+        if let Some(change) = origin_laid(tree, self.board, Frame { node, slot: None }, position) {
+            out.push((
+                self.board,
+                self.audience,
+                EffectBody::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+            ));
+        }
+        out.extend([
             (self.board, self.audience, EffectBody::Transfer(leave)),
             (
                 node,
@@ -2712,6 +2804,7 @@ impl Carry {
                     carried: Vec::new(),
                 }),
             ),
-        ])
+        ]);
+        Ok(out)
     }
 }

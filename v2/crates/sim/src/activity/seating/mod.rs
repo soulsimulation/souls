@@ -9,7 +9,9 @@
 //! - **Taking** ([`Seating::take`]): from wherever the part is (a stand's slot, the ground, a bay's slot) into the
 //!   crew node's slot, in one commit: each joint at the part undone (written by the node that owns the link), the
 //!   crew's node set on the ground where the carry starts (moved off the part when the crew held it), and the part's
-//!   change of parent (T1's leave and arrive under one transfer id). Taking out of a bay is this, checked by B18.
+//!   change of parent (T1's leave and arrive under one transfer id). Taking out of a bay is this, checked by B18. A part
+//!   taken up from rest in no assembly records where it was (`carry::F_ORIGIN`, #5453), once; a put that lays it back
+//!   there clears it.
 //! - **Setting in** ([`Seating::set_in`]): at the slot, the crew's node is handed from its mover to a straight track
 //!   (T4, `v2/docs/pose.md` rule 8) at constant orientation, from where the carry ended to where the part is in its
 //!   slot. The part rides the node's slot all the way, so it has one motion owner at every moment (rule 7): the slot,
@@ -51,6 +53,7 @@ use replica::world_model::{Audience, End, show};
 
 use super::Activities;
 pub use super::carry::SLOT;
+use super::carry::{origin_laid, origin_taken};
 use crate::ground::HUMAN_RADIUS;
 use crate::ground::scene::stands_in_but;
 use crate::slots::hands::{Entry, in_slot};
@@ -434,6 +437,15 @@ impl Seating {
             let by = ends[usize::from(owner == End::Second)];
             out.push((by, a, changes(vec![Change::Unlink { link: e.link }])));
         }
+        // #5453: a part taken up from rest, in no assembly, records where it lay or stood, once.
+        let loose = tree
+            .node(ph)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .is_some_and(|p| !self.structure.is_assembly(p.kind().as_str()));
+        if loose && let Some(c) = origin_taken(tree, part) {
+            out.push((part, a, changes(vec![c])));
+        }
         let id = minted(mint)?;
         let into = Pose {
             frame: Frame {
@@ -513,6 +525,10 @@ impl Seating {
             orientation: target.turn,
             support,
         };
+        // #5453: a part laid back where it came from is plain stock again.
+        if let Some(c) = origin_laid(tree, part, target.to, target.place) {
+            out.push((part, a, changes(vec![c])));
+        }
         out.push((part, a, leave(&self.header, id, part, into)));
         out.push((target.to.node, a, arrive(id)));
         if !target.joins.is_empty() {

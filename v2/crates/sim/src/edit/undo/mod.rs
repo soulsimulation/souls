@@ -238,7 +238,11 @@ fn settled(tree: &Tree, id: Id) -> Option<Hash> {
         .and_then(|h| tree.node(h))
         .is_some_and(|n| n.parent().is_none());
     // An assembly's facts (E209) are the world's reading of its places, written again after each change to them.
-    let fact = |k| k == crate::structure::F_WAITS || k == crate::structure::F_BRACED;
+    let fact = |k| {
+        k == crate::structure::F_WAITS
+            || k == crate::structure::F_BRACED
+            || k == crate::structure::F_KEEPS
+    };
     node_hash_without(tree, id, |k, v| {
         fact(k)
             || replica::edit::claims::neutral(k).as_ref() == Some(v)

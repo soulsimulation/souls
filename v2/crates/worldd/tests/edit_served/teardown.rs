@@ -1261,6 +1261,13 @@ impl Kinds {
     }
 }
 
+/// #5453: `part`'s origin as the served tree holds it ([`sim::activity::carry::F_ORIGIN`]): where it lay or stood before
+/// a crew first took it up, until it is laid back there.
+fn origin_at(w: &Seeded, part: Id) -> Option<replica::pose::Pose> {
+    let (copy, _) = served_copy(w);
+    sim::activity::carry::origin(copy.tree(), part)
+}
+
 /// The take-down without the deck (N5), on the scripted build's kinds, by six Souls' ordinary intents:
 ///
 /// - built: two frames held by two each, four beams, the holders let go, five 2x4s across the 1.8 m beams;
@@ -1272,11 +1279,44 @@ impl Kinds {
 /// - wrong: a holder letting go of an unbraced frame is refused `support.holders`;
 /// - (4) each frame lowered out of its slot by its holders, away from the bay, laid down; its holders let go;
 /// - (5) every part on the ground within 1 m of where it lay or stood before the build (a frame by its foot).
+///
+/// #5453: once built, each seated part's origin is its pile, on the ground; each part laid back on its pile is plain
+/// stock again (its origin `[]`).
 #[test]
 fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
     let mut k = Kinds::serve("tdk");
     k.build();
     let (bay, g) = (k.bay(), k.w.ground);
+    let mut piles: Vec<(Id, (i64, i64))> = vec![
+        (k.frames()[0], (0, FRAME_Z[0])),
+        (k.frames()[1], (0, FRAME_Z[1])),
+    ];
+    for (slot, _, pile) in KBEAM {
+        piles.push((k.beam(slot), (pile, 0)));
+    }
+    for (j, dz) in KJ_Z.iter().enumerate() {
+        piles.push((k.joist(j), (0, *dz)));
+    }
+    for (part, (dx, dz)) in &piles {
+        assert_eq!(where_is(&k.w, *part).0, Some(bay), "{} seated", show(*part));
+        let o = origin_at(&k.w, *part).unwrap_or_else(|| panic!("{}'s origin", show(*part)));
+        let pile = Bay::at(*dx, *dz);
+        println!(
+            "{}'s origin: on {}, at ({}, {}) mm; its pile ({}, {}) mm",
+            show(*part),
+            show(o.frame.node),
+            o.position.x / 1000,
+            o.position.z / 1000,
+            pile.x / 1000,
+            pile.z / 1000
+        );
+        assert_eq!(o.frame.node, g, "{}'s origin is on the ground", show(*part));
+        assert!(
+            (o.position.x - pile.x).abs() < 1_000 && (o.position.z - pile.z).abs() < 1_000,
+            "{}'s origin is its pile",
+            show(*part)
+        );
+    }
 
     // Wrong: a 1.8 m beam out from under the 2x4s.
     k.walk(
@@ -1314,6 +1354,12 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         assert_eq!(joints_at(&k.w, k.joist(j)), 0, "j{}'s joints undone", j + 1);
         std::thread::sleep(Duration::from_millis(1500));
         k.lay(0, c, (0, dz), &format!("j{} laid on its pile", j + 1));
+        assert_eq!(
+            origin_at(&k.w, k.joist(j)),
+            None,
+            "j{} laid back: no origin",
+            j + 1
+        );
         k.leave(0, c);
         k.leave(5, c);
     }
@@ -1351,6 +1397,7 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         }
         std::thread::sleep(Duration::from_millis(1500));
         k.lay(0, c, (pile, 0), &format!("{slot} laid on its pile"));
+        assert_eq!(origin_at(&k.w, beam), None, "{slot} laid back: no origin");
         k.leave(0, c);
         k.leave(5, c);
     }
@@ -1412,15 +1459,8 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
     }
 
     // (5) Every part on its pile.
-    let mut piles: Vec<(Id, (i64, i64))> = vec![
-        (k.frames()[0], (0, FRAME_Z[0])),
-        (k.frames()[1], (0, FRAME_Z[1])),
-    ];
-    for (slot, _, pile) in KBEAM {
-        piles.push((k.beam(slot), (pile, 0)));
-    }
-    for (j, dz) in KJ_Z.iter().enumerate() {
-        piles.push((k.joist(j), (0, *dz)));
+    for f in k.frames() {
+        println!("{} lowered: its origin {:?}", show(f), origin_at(&k.w, f));
     }
     for (part, (dx, dz)) in piles {
         let (parent, _, at) = where_is(&k.w, part);

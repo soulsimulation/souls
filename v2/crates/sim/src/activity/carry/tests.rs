@@ -519,6 +519,12 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         .expect("on the ground");
         (at.pos, at.rot)
     };
+    let lay_pose = {
+        let t = &s.town.tree;
+        let n = t.node(t.handle(s.board).expect("the board")).expect("a node");
+        (n.parent(), n.place().expect("a place").position)
+    };
+    assert_eq!(super::origin(&s.town.tree, s.board), None, "no origin before");
     carry
         .lift(
             &mut s.town.tree,
@@ -529,6 +535,13 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
             lift,
         )
         .expect("lifted");
+    // #5453: the lift from rest records where the board lay, in the same part.
+    let o = super::origin(&s.town.tree, s.board).expect("an origin");
+    assert_eq!(
+        (Some(o.frame.node), o.position),
+        lay_pose,
+        "the origin is where it lay"
+    );
 
     // A4: E23's group read from the tree, and its check.
     let parent = |t: &Tree, id: Id| {
@@ -652,6 +665,11 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         assert_eq!(done, t0 + k * TICK >= t1);
     }
     assert_eq!(parent(&s.town.tree, s.board), s.door.floor);
+    assert_eq!(
+        super::origin(&s.town.tree, s.board),
+        Some(o),
+        "set down elsewhere, it keeps its origin"
+    );
     let spans: Vec<i64> = grips
         .iter()
         .map(|(f, b)| {
