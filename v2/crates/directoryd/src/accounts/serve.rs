@@ -1779,6 +1779,8 @@ mod view_token_reads_tests {
     struct Bucket {
         objects: Memory,
         reads: AtomicUsize,
+        /// Reads of the list's own object (#7591).
+        lists: AtomicUsize,
     }
 
     const READ: Duration = Duration::from_millis(140);
@@ -1786,6 +1788,9 @@ mod view_token_reads_tests {
     impl ObjectStore for Bucket {
         fn get(&self, key: &str) -> R<Option<Object>> {
             self.reads.fetch_add(1, Ordering::SeqCst);
+            if key == crate::worlds::list::KEY {
+                self.lists.fetch_add(1, Ordering::SeqCst);
+            }
             std::thread::sleep(READ);
             self.objects.get(key)
         }
@@ -1805,6 +1810,7 @@ mod view_token_reads_tests {
         let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
             objects: Memory::default(),
             reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
         }));
         let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
         let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
@@ -1883,6 +1889,90 @@ mod view_token_reads_tests {
             bucket.reads.load(Ordering::SeqCst),
             2,
             "the list, and the account's one world's record"
+        );
+    }
+
+    /// #7591: a view token for an account with two creator grants reads the list once, and each grant's own world's
+    /// record: never the list once a grant.
+    #[test]
+    fn i7591_a_view_token_for_two_creator_grants_reads_the_list_once() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let grants = [
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        ];
+        for g in &grants {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let mut rows = Vec::new();
+        for (n, creator) in [(1u8, a.principal), (2, other)] {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                creator,
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"].as_array().map(Vec::len), Some(2), "{body}");
+        assert_eq!(bucket.lists.load(Ordering::SeqCst), 1, "the list, once");
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            3,
+            "the list, and each grant's one world's record"
         );
     }
 }
