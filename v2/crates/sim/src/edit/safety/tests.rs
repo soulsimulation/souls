@@ -510,14 +510,18 @@ fn a_body_standing_inside_its_thing_is_refused_in_use() {
     let (_, v) = w.check(creator(), vec![Change::Remove { node: shell }], &all);
     print("the shell a body stands in removed", &v);
     assert_eq!(
-        v.iter().map(|u| (u.name, u.soul, u.thing)).collect::<Vec<_>>(),
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
         vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
     );
     let away = on(g, Vec3::new(14 * M, 0, -10 * M), surface(g));
     let (_, v) = w.check(creator(), vec![w.moved(shell, away)], &all);
     print("the shell a body stands in moved", &v);
     assert_eq!(
-        v.iter().map(|u| (u.name, u.soul, u.thing)).collect::<Vec<_>>(),
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
         vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
     );
 }
