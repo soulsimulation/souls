@@ -1,28 +1,27 @@
 //! #7497: a take's approach held off by a crowd at rest round its thing. A Soul's `pick_up` of a cup from the crowded
 //! side of a long table stayed `running` for over a minute, with no progress and no word. Here a can lies 2.2 m south
-//! of the first walker, ringed 0.5 m round by six bodies standing still (none of them walking), too close together for
-//! a body to pass between them. The first walker asks to take the can: its approach walks to the can's place and is
+//! of the first walker, ringed 1.75 m round by 19 bodies standing still (none of them walking), too close together for
+//! a body to pass between them, so held outside the ring it is out of the can's reach. The first walker asks to take the can: its approach walks to the can's place and is
 //! held outside the ring by the bodies nearer it. Its run must end, done or by name, within a bounded time.
 use super::*;
 
-/// The ring round the can, 0.5 m out: six bodies, 0.5 m apart, the second walker first.
+/// How far out the ring stands round the can, µm: a body held outside it is beyond a hand's reach of the can (its
+/// half size and 1.5 m).
+const OUT: i64 = 1_750_000;
+/// The bodies in the ring: 0.58 m apart, too close for a walker to pass between two (two bodies' room each side).
+const RING: u64 = 19;
+
+/// The ring round the can, the second walker first, standing still.
 fn ring() -> Vec<(Id, Vec3)> {
     let can = south(2_200_000);
-    [
-        (0, 500_000),
-        (433_013, 250_000),
-        (433_013, -250_000),
-        (0, -500_000),
-        (-433_013, -250_000),
-        (-433_013, 250_000),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(k, (dx, dz))| {
-        let who = if k == 0 { w2() } else { id(90 + k as u64) };
-        (who, Vec3::new(can.x + dx, 0, can.z + dz))
-    })
-    .collect()
+    (0..RING)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / RING as f64;
+            let (dx, dz) = ((a.sin() * OUT as f64) as i64, (a.cos() * OUT as f64) as i64);
+            let who = if k == 0 { w2() } else { id(100 + k) };
+            (who, Vec3::new(can.x + dx, 0, can.z + dz))
+        })
+        .collect()
 }
 
 /// The first walker where it stands, and the ring round the can.
