@@ -840,6 +840,15 @@ pub struct Slots {
     runs_changed: std::collections::BTreeSet<Id>,
     /// The stop each rise from a moving seat was started at: where it stands the body.
     rising: BTreeMap<Spot, PlaceAt>,
+    /// Each place's line of holds (#7373, [`holds`]): each hold's offset from the slot's point in its frame, µm, foot to
+    /// top. A place with none is got into as before.
+    holds: BTreeMap<Key, Vec<Vec3>>,
+    /// The line each climb down begun at a rise's contact publishes, and where and when it lands, by body: taken by
+    /// [`Slots::fire`] onto the rise's record.
+    down: BTreeMap<Id, (replica::moves::HoldLine, replica::moves::Landing)>,
+    /// The bodies climbing down a thing's line of holds, by body: the thing, and the floor and point it lands on at the
+    /// foot. On the thing until it lands there ([`Slots::climbing_on`]).
+    on_line: BTreeMap<Id, (Id, Id, Vec3)>,
     /// What each ride's trip end sets back (`crate::courses::rides::trip_ends`), and whether its seats were between
     /// stops when last asked ([`Slots::trip_ended`]).
     trips: BTreeMap<Id, (Vec<(u64, replica::encode::Value)>, bool)>,
@@ -1206,6 +1215,30 @@ impl Slots {
         self.trips.remove(&thing);
         self.places.extend(next);
         Ok(())
+    }
+
+    /// Gives `thing`'s place in `slot` its line of holds (#7373): each hold's offset from the slot's point in the slot's
+    /// frame, µm, foot to top; none takes it away. Kept by thing and slot, so it holds wherever the thing is placed.
+    pub fn set_holds(&mut self, thing: Id, slot: u64, holds: Vec<Vec3>) {
+        if holds.is_empty() {
+            self.holds.remove(&(thing, slot));
+        } else {
+            self.holds.insert((thing, slot), holds);
+        }
+    }
+
+    /// A body still climbing down `thing`'s line of holds (#7373): the world carries it toward the foot it lands at. The
+    /// thing is in use while it does, as it is while a body holds one of its places.
+    pub fn climbing_on(&self, c: &Controller, thing: Id) -> Option<Id> {
+        self.on_line
+            .iter()
+            .find(|(b, (t, floor, at))| *t == thing && c.lands_at(**b) == Some((*floor, *at)))
+            .map(|(b, _)| *b)
+    }
+
+    /// `thing`'s place in `slot`'s line of holds ([`Slots::set_holds`]); empty when it has none.
+    pub fn holds_of(&self, thing: Id, slot: u64) -> &[Vec3] {
+        self.holds.get(&(thing, slot)).map_or(&[], Vec::as_slice)
     }
 
     /// Seats registered, every slot counted.
@@ -1627,13 +1660,20 @@ impl Slots {
             None => at,
         };
         let reach = self.reach_of(r.body);
-        if at.place.height > reach {
+        // A place with a line of holds is climbed to (#7373): its lowest hold is what the body reaches from the floor.
+        let held_line = self.holds_of(r.thing, slot).to_vec();
+        let height = held_line
+            .iter()
+            .map(|h| at.place.height.saturating_add(h.y))
+            .min()
+            .unwrap_or(at.place.height);
+        if height > reach {
             return refuse(
                 "place-out-of-reach",
                 format!(
                     "{}: {} µm above the floor, standing reach {} µm",
                     show(r.thing),
-                    at.place.height,
+                    height,
                     reach
                 ),
             );
@@ -1679,8 +1719,13 @@ impl Slots {
         // A body handed in standing to a place above it (#5695) rises with its glide at a walk's climb at most: the
         // move's start-up, and so its contact and the hand-in, waits as long as that climb takes.
         let rise = Self::raised(c, at, spot, r.body, r.stance);
-        let paced = rise
-            .map(|(top, y)| climb_glide(top - y))
+        // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
+        // (#7373): the start-up lasts as long as that climb takes.
+        let climb = Self::hold_climb(c, at, spot, r.body, &held_line)?;
+        let paced = climb
+            .as_ref()
+            .map(|(pts, _)| holds::up_time(pts))
+            .or_else(|| rise.map(|(top, y)| climb_glide(top - y)))
             .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
             .map(|least| {
                 let mut mv = r.mv.clone();
@@ -1695,7 +1740,10 @@ impl Slots {
         {
             c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
         }
-        let from = self.glide_on(c, moves, floors, at, spot, r.body, rise, instance, now);
+        let from = match &climb {
+            Some((pts, to)) => self.climb_on(c, moves, at, r, pts, *to, instance, now),
+            None => self.glide_on(c, moves, floors, at, spot, r.body, rise, instance, now),
+        };
         let key = (r.thing, slot, spot);
         self.held.insert(
             key,
@@ -1964,6 +2012,83 @@ impl Slots {
         }
     }
 
+    /// A climb up `holds` into place `spot` of seat `at` (#7373): the way from where `body` stands through each hold's
+    /// point to the place, on the place's floor's frame, and the place's point. None when the place has no holds or
+    /// the body is not on that floor's frame (it is handed in at contact as before).
+    fn hold_climb(
+        c: &Controller,
+        at: &PlaceAt,
+        spot: u32,
+        body: Id,
+        holds: &[Vec3],
+    ) -> R<Option<(Vec<Vec3>, Vec3)>> {
+        let Some(p) = c.body(body).map(|b| b.pose) else {
+            return Ok(None);
+        };
+        if holds.is_empty() || p.frame.node != at.floor {
+            return Ok(None);
+        }
+        let d = at.facing.rotate(at.spot(spot)).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a place".into(),
+        })?;
+        let to = Vec3::new(at.point.x + d.x, at.point.y + d.y, at.point.z + d.z);
+        let mut pts = vec![p.position];
+        pts.extend(holds::points(at, holds)?);
+        pts.push(to);
+        Ok(Some((pts, to)))
+    }
+
+    /// The glide of a climb up a line of holds (#7373, [`Slots::hold_climb`]): from where the body stands through each
+    /// hold to its place `to`, arriving at the move's contact, and the line and its contacts written on the move's
+    /// record. Where it began.
+    #[allow(clippy::too_many_arguments)]
+    fn climb_on(
+        &self,
+        c: &mut Controller,
+        moves: &mut Moves,
+        at: &PlaceAt,
+        r: &Request,
+        pts: &[Vec3],
+        to: Vec3,
+        instance: Instance,
+        now: Micros,
+    ) -> Option<Vec3> {
+        let by = *moves.record(instance)?.ends.first()?;
+        let from = pts[0];
+        let via = pts[1..pts.len() - 1].to_vec();
+        let g = crate::controller::Glide {
+            to,
+            from_at: now,
+            by,
+            land: None,
+        };
+        c.glide_along(r.body, g, via.clone()).ok()?;
+        let len = pts
+            .windows(2)
+            .map(|w| {
+                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                i64::try_from((d(w[0].x, w[1].x) + d(w[0].y, w[1].y) + d(w[0].z, w[1].z)).isqrt())
+                    .unwrap_or(i64::MAX)
+            })
+            .fold(0i64, i64::saturating_add);
+        let line = holds::contacts(
+            at.floor,
+            &via,
+            to,
+            from,
+            to,
+            true,
+            r.stance == Stance::Stand,
+            &c.limbs(r.body, replica::bodies::Class::Locomotion),
+            &c.limbs(r.body, replica::bodies::Class::Manipulator),
+            now,
+            &|d| holds::eased_time(len, now, by, d),
+        );
+        moves.hold_line(instance, line);
+        Some(from)
+    }
+
     /// The height of place `spot` in seat `at` and `body`'s own, on the floor's frame, when `body` is handed in
     /// standing (`stance`) and that place stands more than [`RESUME_ABOVE`] above it (#5695): a raised standing place,
     /// which it rises to with its glide. None for a sit or a lie, a place level with it, or a body off the floor's frame.
@@ -2065,6 +2190,7 @@ impl Slots {
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
     /// seat began, over as long as it had glided (at least a tick, and for a body part-way up to a raised standing
     /// place at least [`climb_glide`] of its way down, #5695), and stands it on the seat's floor.
+    #[allow(clippy::too_many_arguments)]
     fn glide_back(
         c: &mut Controller,
         at: &PlaceAt,
@@ -2072,19 +2198,39 @@ impl Slots {
         from: Option<Vec3>,
         start: Micros,
         now: Micros,
+        line: &[Vec3],
     ) {
         let Some(p) = from else {
             return;
         };
-        let down = c.body(body).map_or(0, |b| (b.pose.position.y - p.y).abs());
-        let least = climb_glide(down).max(TICK);
+        let here = c.body(body).map(|b| b.pose.position);
+        let down = here.map_or(0, |q| (q.y - p.y).abs());
+        // Part-way up a line of holds (#7373), it climbs back down through the holds below it, never straight across.
+        let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| {
+            line.iter().rev().filter(|h| h.y < q.y).copied().collect()
+        });
+        let mut least = climb_glide(down).max(TICK);
+        if let Some(q) = here
+            && !via.is_empty()
+        {
+            let pts: Vec<Vec3> = std::iter::once(q)
+                .chain(via.iter().copied())
+                .chain(std::iter::once(p))
+                .collect();
+            least = least.max(holds::up_time(&pts));
+        }
         let g = crate::controller::Glide {
             to: p,
             from_at: now,
             by: now.saturating_add(now.saturating_sub(start).max(least)),
             land: Some(at.floor),
         };
-        let _ = c.glide(body, g);
+        let _ = c.glide_along(body, g, via);
+    }
+
+    /// The points of `at`'s place's line of holds on its floor's frame (#7373); empty when it has none.
+    fn hold_points(&self, at: &PlaceAt) -> Vec<Vec3> {
+        holds::points(at, self.holds_of(at.thing, at.place.slot)).unwrap_or_default()
     }
 
     fn set(&mut self, key: Spot, state: State) {
@@ -2547,7 +2693,8 @@ impl Slots {
                         moves.cancel(c, due, instance, now, lit(r.name));
                         self.release(key);
                         if let State::Lowering { from, .. } = hold.state {
-                            Self::glide_back(c, &at, body, from, start, now);
+                            let line = self.hold_points(&at);
+                            Self::glide_back(c, &at, body, from, start, now, &line);
                         }
                     }
                 }
@@ -2560,6 +2707,12 @@ impl Slots {
                     Ok(_) => {
                         let _ = c.set(body, d, Part::Stance(Stance::Stand));
                         self.release(key);
+                        // A climb down a line of holds (#7373): its record carries the line, its contacts and where and
+                        // when it lands at the foot.
+                        if let Some((line, land)) = self.down.remove(&body) {
+                            moves.land(instance, land);
+                            moves.hold_line(instance, line);
+                        }
                         // A step off the seat: its record says where and when it lands (#6951).
                         if let (Some(by), Some((on, position))) =
                             (c.glide_ends(body), c.lands_at(body))
@@ -2658,7 +2811,8 @@ impl Slots {
             let body = self.held.get(&key).map(|h| h.body);
             self.release(key);
             if let Some(body) = body {
-                Self::glide_back(c, at, body, from, start, now);
+                let line = self.hold_points(at);
+                Self::glide_back(c, at, body, from, start, now, &line);
             }
             return None;
         }
@@ -2703,6 +2857,8 @@ impl Slots {
         now: Micros,
         step_off: bool,
     ) -> R<HandOff> {
+        self.down.remove(&body);
+        self.on_line.remove(&body);
         let build = c.build(body).ok_or_else(|| Refusal {
             name: "body-missing",
             detail: show(body),
@@ -2879,6 +3035,59 @@ impl Slots {
         };
         if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
+            // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
+            // height kept, and carried down through each hold to where it stands at the foot, never set down at once.
+            let line = self.hold_points(at);
+            if !line.is_empty() {
+                let mut from = placed;
+                from.pose.position = here.point;
+                let h = c.stand(body, driver, from, now)?;
+                let down: Vec<Vec3> = line.iter().rev().copied().collect();
+                let track = holds::down_track(at.floor, &down, placed.pose.position);
+                let speed = track.speed.max(1);
+                let when = move |d: i64| {
+                    now.saturating_add(
+                        Micros::try_from(i128::from(d) * 1_000_000 / i128::from(speed))
+                            .unwrap_or(Micros::MAX),
+                    )
+                };
+                let mut all = vec![here.point];
+                all.extend(down.iter().copied());
+                all.push(placed.pose.position);
+                let len = all
+                    .windows(2)
+                    .map(|w| {
+                        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                        i64::try_from(
+                            (d(w[0].x, w[1].x) + d(w[0].y, w[1].y) + d(w[0].z, w[1].z)).isqrt(),
+                        )
+                        .unwrap_or(i64::MAX)
+                    })
+                    .fold(0i64, i64::saturating_add);
+                let stood_line = holds::contacts(
+                    at.floor,
+                    &line,
+                    here.point,
+                    here.point,
+                    placed.pose.position,
+                    false,
+                    stood,
+                    &c.limbs(body, replica::bodies::Class::Locomotion),
+                    &c.limbs(body, replica::bodies::Class::Manipulator),
+                    now,
+                    &when,
+                );
+                c.carry(body, track)?;
+                let land = replica::moves::Landing {
+                    at: when(len),
+                    on: at.floor,
+                    position: placed.pose.position,
+                };
+                self.on_line
+                    .insert(body, (at.thing, at.floor, placed.pose.position));
+                self.down.insert(body, (stood_line, land));
+                return Ok(h);
+            }
             let (dx, dz) = (
                 i128::from(placed.pose.position.x - here.point.x),
                 i128::from(placed.pose.position.z - here.point.z),
@@ -3189,6 +3398,7 @@ pub fn clear_spot_where(
 }
 
 pub mod hands;
+pub mod holds;
 pub use hands::{
     Cx, Entry, Hand, Holding, Log, free_hands, hands, in_slot, occupies, steer, transfer,
 };

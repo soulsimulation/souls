@@ -21,6 +21,8 @@
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
 //! - `kind.board-too-far`: such a place boarded from farther than [`BOARD_MOST_MM`] (`board_mm`);
+//! - `kind.holds-not-a-line`: such a place's line of holds (`holds_mm`, #7373) empty, reaching outside the bounds, not
+//!   rising hold by hold from the floor to the place, or rising more than [`HOLD_STEP_MOST_MM`] in one step;
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -764,9 +766,50 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                 ),
             ));
         }
+        // A line of holds (#7373): each hold on the thing, rising from the floor to the place, no step more than
+        // [`HOLD_STEP_MOST_MM`] up, so a body climbs it hold by hold.
+        if let Some(rows) = d.get("holds_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err((
+                    "kind.holds-not-a-line",
+                    format!("{}: {why}", what("holds_mm")),
+                ))
+            };
+            let Some(rows) = rows.arr().filter(|r| !r.is_empty()) else {
+                return bad("a list of holds, each [x, y, z] in whole mm".to_owned());
+            };
+            let mut below = 0;
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("holds_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                if (k > 0 && p[1] <= below) || p[1] - below > HOLD_STEP_MOST_MM {
+                    return bad(format!(
+                        "row {k} is {} mm above what is below it; each hold rises, at most {HOLD_STEP_MOST_MM} mm",
+                        p[1] - below
+                    ));
+                }
+                below = p[1];
+            }
+            if at[1] < below || at[1] - below > HOLD_STEP_MOST_MM {
+                return bad(format!(
+                    "the place is {} mm above the top hold; it is at most {HOLD_STEP_MOST_MM} mm above it",
+                    at[1] - below
+                ));
+            }
+        }
     }
     Ok(())
 }
+
+/// The most a line of holds rises from the floor to its first hold, between two holds, or from its top hold to its
+/// place, mm (#7373): a body's step up.
+pub const HOLD_STEP_MOST_MM: i64 = 600;
 
 /// The most records [`stored`] keeps read.
 const STORED_MOST: usize = 4096;
@@ -1654,6 +1697,51 @@ mod tests {
             place(b, "[0, 450]", "[0, 0, 500]", ""),
             Err("kind.invalid"),
             "a point is three numbers"
+        );
+    }
+
+    /// #7373: a place's line of holds lies on its thing and rises from the floor to the place hold by hold, each step
+    /// at most [`HOLD_STEP_MOST_MM`]; or the record is refused by name.
+    #[test]
+    fn a_places_line_of_holds_rises_hold_by_hold_on_its_thing() {
+        let place = |holds: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:steps", "owner": "thing",
+                    "geometry": {{"bounds_mm": [600, 2000, 900]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 700]}}}},
+                    "slots": {{"top": {{"admits": "body", "posture": "sit", "at_mm": [0, 1550, 0],
+                                        "stand": "foot", "holds_mm": {holds}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        assert_eq!(
+            place("[[0, 350, 290], [0, 750, 215], [0, 1150, 145]]"),
+            Ok(())
+        );
+        for (holds, why) in [
+            ("[]", "no holds"),
+            ("[[0, 650, 290], [0, 1150, 145]]", "a first step of 650 mm"),
+            (
+                "[[0, 350, 290], [0, 750, 215]]",
+                "800 mm from the top hold to the place",
+            ),
+            (
+                "[[0, 350, 290], [0, 350, 215], [0, 1150, 145]]",
+                "two holds level",
+            ),
+            (
+                "[[0, 350, 290], [0, 750, 451], [0, 1150, 145]]",
+                "past the bounds",
+            ),
+        ] {
+            assert_eq!(place(holds), Err("kind.holds-not-a-line"), "{why}");
+        }
+        assert_eq!(
+            place("[[0, 350]]"),
+            Err("kind.invalid"),
+            "a hold is three numbers"
         );
     }
 }

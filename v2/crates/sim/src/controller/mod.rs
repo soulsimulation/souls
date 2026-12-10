@@ -362,6 +362,41 @@ pub struct Glide {
 }
 
 impl Glide {
+    /// Where the glide has the body after the step that ends at `t`, from `from` through each of `via`'s points to `to`
+    /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
+    /// straight line of that length; [`Glide::at`] itself when `via` is empty.
+    pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        if via.is_empty() {
+            return self.at(from, t);
+        }
+        let mut pts = Vec::with_capacity(via.len() + 2);
+        pts.push(from);
+        pts.extend_from_slice(via);
+        pts.push(self.to);
+        let lens: Vec<i64> = pts
+            .windows(2)
+            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
+            .collect();
+        let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
+        // How far along: a straight glide of the line's length from 0, read on its x.
+        let straight = Glide {
+            to: Vec3::new(total, 0, 0),
+            ..*self
+        };
+        let mut left = straight.at(Vec3::ZERO, t).x;
+        for (w, &len) in pts.windows(2).zip(&lens) {
+            if left <= len {
+                let f = |a: i64, b: i64| {
+                    a + i64::try_from(i128::from(b - a) * i128::from(left) / i128::from(len.max(1)))
+                        .unwrap_or(0)
+                };
+                return Vec3::new(f(w[0].x, w[1].x), f(w[0].y, w[1].y), f(w[0].z, w[1].z));
+            }
+            left -= len;
+        }
+        self.to
+    }
+
     /// Where the glide has the body after the step that ends at `t`, from `from`: `from + (to - from) * (3k²n - 2k³) /
     /// n³` on each axis, `k` the time since `from_at` and `n` the glide's length, in whole µs, rounded toward zero;
     /// exactly `to` once `k >= n` (and for a glide of no length).
@@ -508,6 +543,9 @@ struct Slot {
     lands: Option<Ground>,
     /// The glide under way, and where the body was when it began ([`Controller::glide`]).
     glide: Option<(Glide, Vec3)>,
+    /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
+    /// [`Controller::glide_along`]); empty for a straight glide.
+    glide_via: Vec<Vec3>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -780,6 +818,7 @@ impl Controller {
                 ground: Ground::Dry,
                 lands: None,
                 glide: None,
+                glide_via: Vec::new(),
             },
         );
         Ok(())
@@ -815,6 +854,20 @@ impl Controller {
     /// The body as the mover last left it, or as it sits in its slot.
     pub fn body(&self, body: Id) -> Option<&Moved> {
         self.get(body).map(|s| &s.moved)
+    }
+
+    /// The names of `body`'s family's resources of `class`, in its order (#7373: its legs and its hands, each a limb a
+    /// line of holds' contacts name).
+    pub fn limbs(&self, body: Id, class: Class) -> Vec<Name> {
+        self.get(body).map_or_else(Vec::new, |s| {
+            s.claims
+                .family()
+                .resources
+                .iter()
+                .filter(|r| r.class == class)
+                .map(|r| r.name.clone())
+                .collect()
+        })
     }
 
     /// The admitted build, retained separately from the mover's position.
@@ -1434,6 +1487,15 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
+        s.glide_via = Vec::new();
+        Ok(())
+    }
+
+    /// [`Controller::glide`] through `via`'s points in order before its end (#7373: a line of holds climbed): eased as a
+    /// straight glide is, over the whole line's length, so it passes each point and never cuts a corner between them.
+    pub fn glide_along(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide(body, g)?;
+        self.slot(body)?.glide_via = via;
         Ok(())
     }
 
@@ -2026,7 +2088,7 @@ impl Slot {
             return;
         }
         let end = at;
-        let p = g.at(from, end);
+        let p = g.along(from, &self.glide_via, end);
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));

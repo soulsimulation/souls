@@ -341,6 +341,13 @@ impl Moves {
         }
     }
 
+    /// Writes on move `instance`'s record the line of holds it climbs and its contacts ([`MoveRecord::holds`], #7373).
+    pub fn hold_line(&mut self, instance: Instance, line: replica::moves::HoldLine) {
+        if let Some(l) = self.live.get_mut(&instance) {
+            l.record.holds = Some(line);
+        }
+    }
+
     /// The move a timer the due list handed back belongs to, before [`Moves::fire`] runs it.
     pub fn instance_of(&self, t: &Timer) -> Option<Instance> {
         self.by_timer.get(&t.id).copied()
