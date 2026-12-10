@@ -484,7 +484,11 @@ fn plan_two_bays_keeps_agree_with_a_real_take_out_at_three_stages() {
     }
     let keeps = b.w.keeps_agree("three frames held, bay 1's beams");
     assert_eq!(keeps["frame_3"], list(&[]), "nothing joins frame 3 yet");
-    assert_eq!(keeps["beam_1_low_l"], list(&[]), "held frames: a beam may go");
+    assert_eq!(
+        keeps["beam_1_low_l"],
+        list(&[]),
+        "held frames: a beam may go"
+    );
     let mut beams = bay(1);
     beams.sort();
     assert_eq!(keeps["frame_1"], beams, "bay 1's beams hang on frame 1");
@@ -508,7 +512,9 @@ fn plan_two_bays_keeps_agree_with_a_real_take_out_at_three_stages() {
     let keeps = b.w.keeps_agree("bay 1's joists and sheets on");
     assert_eq!(keeps["sheet_1_1"], list(&[]), "nothing on a sheet");
     assert!(
-        keeps["beam_1_high_l"].iter().any(|p| p.starts_with("joist_1_")),
+        keeps["beam_1_high_l"]
+            .iter()
+            .any(|p| p.starts_with("joist_1_")),
         "the joists rest on the high beam: {:?}",
         keeps["beam_1_high_l"]
     );

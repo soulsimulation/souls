@@ -1119,7 +1119,10 @@ fn origin_a_part_set_down_on_the_way_and_taken_again_keeps_its_first_until_laid_
             Change::Set { field, to, .. } if *field == F_ORIGIN && *to != Value::Array(Vec::new())
         )))
     });
-    assert!(!wrote_origin, "taken again, the origin is not written again");
+    assert!(
+        !wrote_origin,
+        "taken again, the origin is not written again"
+    );
     assert_eq!(w.place_of(b1), home);
     assert_eq!(origin(&w.tree, b1), None, "laid back, plain stock again");
     let field = w

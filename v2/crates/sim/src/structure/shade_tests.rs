@@ -826,7 +826,16 @@ fn shade_keeps_agree_with_a_real_take_out_at_three_stages() {
     );
     let keeps = w.keeps_agree("the cloth on");
     assert_eq!(keeps["cloth"], list(&[]), "the cloth leaves first");
-    assert_eq!(keeps["rail_l"], list(&["bent_a", "bent_b", "cloth", "rail_r"]));
-    assert_eq!(keeps["rail_r"], list(&["bent_a", "bent_b", "cloth", "rail_l"]));
-    assert_eq!(keeps["bent_b"], list(&["bent_a", "cloth", "rail_l", "rail_r"]));
+    assert_eq!(
+        keeps["rail_l"],
+        list(&["bent_a", "bent_b", "cloth", "rail_r"])
+    );
+    assert_eq!(
+        keeps["rail_r"],
+        list(&["bent_a", "bent_b", "cloth", "rail_l"])
+    );
+    assert_eq!(
+        keeps["bent_b"],
+        list(&["bent_a", "cloth", "rail_l", "rail_r"])
+    );
 }
