@@ -87,7 +87,7 @@ const SITTING: &str = r#"{ "format": "souls-entry/1", "kind": "test:vessel", "ow
       "steps": [{ "step": "walk_to", "point": "landing" }, { "step": "sit", "slot": "place" }], "effects": [] } } }"#;
 
 /// #7681: a thing no body class can take any place of (as the place-classes fact says) has its sitting forms listed
-/// for every class: a large body is refused by name too, as a standard one is, where a walk to an own point (judged
+/// for every class: a medium body is refused by name too, as a standard one is, where a walk to an own point (judged
 /// for a standard body) leaves it to its own walk. The listing follows the fact as the edit checker judges it again:
 /// an edit that gives the place ground lifts the refusal (`Acts::places_again`), and one that takes it away adds it.
 #[test]
@@ -95,19 +95,22 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
     let r = world();
     let now = 1_000_000;
     let entry = parse(SITTING).unwrap();
-    // Each ask by a large body fresh from the fixture, so one ask's run never stands in another's way.
+    // Each ask by a medium body fresh from the fixture, so one ask's run never stands in another's way.
     let ask = |acts: &mut Acts, n: u64| {
-        let mut b = bodies().expect("the bodies");
-        b.runner
-            .controller
-            .admit_height(
-                w1(),
-                replica::kinds::sizes::Build {
-                    size: replica::kinds::sizes::Size::Large,
-                    ..replica::kinds::sizes::Build::STANDARD
-                },
-            )
-            .expect("a large body");
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let build = replica::kinds::sizes::Build {
+            size: replica::kinds::sizes::Size::Medium,
+            ..replica::kinds::sizes::Build::STANDARD
+        };
+        let placed = town.surfaces[&ground]
+            .place_built(w1(), frame, at1(), Quat::IDENTITY, build)
+            .expect("a medium body placed");
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body(humanoid(), placed).expect("a medium body");
         b.begin(now);
         acts.start(
             r.tree(),
@@ -126,14 +129,14 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
         header(ground()),
         Scope([0x63; 16]),
     );
-    // Listed for a standard body alone: the large body is left to its own walk.
+    // Listed for a standard body alone: the medium body is left to its own walk.
     let mut standard = NoReach::default();
     standard.insert(r.tree(), vessel(), "board", "landing", NO_PLACE);
     acts.no_reach(std::sync::Arc::new(standard));
     let own = ask(&mut acts, 1);
     assert!(
         !matches!(&own, Err(e) if e.name == NO_PLACE),
-        "a standard-only listing is not the large body's: {own:?}"
+        "a standard-only listing is not the medium body's: {own:?}"
     );
     // From the place-classes fact: no class can take its place.
     let mut listed = NoReach::default();
@@ -151,7 +154,7 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
             assert_eq!(e.name, NO_PLACE);
             assert!(e.detail.contains("a body of any class"), "{}", e.detail);
         }
-        other => panic!("refused by name for a large body: {other:?}"),
+        other => panic!("refused by name for a medium body: {other:?}"),
     }
     // An edit gives the place ground: the checker says so, and the refusal is lifted.
     acts.places_again(r.tree(), &[(vessel(), false)]);
