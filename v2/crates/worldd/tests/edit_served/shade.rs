@@ -1019,17 +1019,17 @@ fn shade_the_cloth_walked_in_from_nine_tenths_of_a_metre_then_six_is_seated() {
     );
 }
 
-/// #7315: walked in, out again and back in, the cloth's ends never stand in a post's room at any walk's end: the walk
-/// out keeps the distance beyond its places it had, measured by the same rule as the walk in.
+/// #7315: one walk takes the cloth's ends out beyond their places (in to 0.6 m east of its slot, its ends' places in the
+/// posts' room), and the next walks it in (to 0.3 m): the back end, already beyond, is never brought back into a
+/// post's room, nor pressed against its edge.
 #[test]
-fn shade_the_cloth_walked_in_out_and_in_again_keeps_its_ends_out_of_the_posts() {
+fn shade_the_cloth_walked_out_beyond_then_in_keeps_its_ends_out_of_the_posts() {
     cloth_walked_in(
         "shadecloth7315b",
         &[
             (3_500, "beside the site"),
             (600, "0.6 m east of the slot"),
-            (2_000, "out, 2 m east of the slot"),
-            (600, "in again, 0.6 m east of the slot"),
+            (300, "0.3 m east of the slot"),
         ],
     );
 }
@@ -1148,14 +1148,14 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     // The leader's walks, as `carry to <crew> x,z` sends them: to the goal with its own offset, naming the crew.
     let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     // The bents' posts (100 mm square, 850 mm either side of the site's middle, on each bent's line), and how far a
-    // body's centre stays off each: a body's room.
+    // body's centre stays off each: a body's room, and 5 mm more, so an end held against a room's edge counts too.
     let posts = [
         at(-850, -1_500),
         at(850, -1_500),
         at(-850, 1_500),
         at(850, 1_500),
     ];
-    let room = sim::ground::HUMAN_RADIUS * 1000;
+    let room = sim::ground::HUMAN_RADIUS * 1000 + 5_000;
     let in_room = |p: Vec3| {
         posts.iter().any(|q| {
             let (dx, dz) = (
@@ -1179,14 +1179,17 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
         for (k, b) in bodies.iter().enumerate() {
             println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
         }
-        println!("the cloth's crew walks in, {what}: {got:?}, set down {:?}", set_downs(&w));
+        println!(
+            "the cloth's crew walks in, {what}: {got:?}, set down {:?}",
+            set_downs(&w)
+        );
         done(got, what);
         for k in [0, 1] {
             still(&w, w.souls[k]);
             let p = body_at(&w, bodies[k]);
             assert!(
                 !in_room(p),
-                "{what}: Soul {}, an end, in a post's room at {p:?}",
+                "{what}: Soul {}, an end, in or against a post's room at {p:?}",
                 k + 1
             );
         }

@@ -7541,15 +7541,18 @@ impl Engine {
             .filter(|k| k.ground == node && !k.lowering() && !k.lifting())?;
         let (at, turn) = carry.track.last().map(|(_, p, q)| (*p, *q))?;
         let members = self.activities.members(a)?;
-        let feet = stands(c, body).ok()?.1;
-        let to = Vec3::new(goal.x - (feet.x - at.x), at.y, goal.z - (feet.z - at.z));
-        // #7315: each end's place where the walk ends is measured from the carry's own span about the walker's goal,
-        // as its keepers' places are ([`crew_place`]), never from where the ends stand now: after a walk that took them
-        // beyond, where they stand is beyond already, and the next walk in would judge from there.
+        // #7315: the crew's node and each end's place where the walk ends are measured from the carry's own span about
+        // the walker's goal, as its keepers' places are ([`crew_place`]), never from where the walker and the ends
+        // stand now: after a walk that took them beyond, they stand beyond already, and the next walk in would put the
+        // node, and every place and hold judged from it, that much off.
         let (fe, be) = carry.ends().ok()??;
         let heading = [fe[0] - be[0], fe[1] - be[1]];
         let leader = members.iter().position(|m| m.body == body)?;
         let lead = crew_place(carry, leader, body, 0)?;
+        let to = {
+            let d = on_plan(lead, heading);
+            Vec3::new(goal.x - d[0], at.y, goal.z - d[1])
+        };
         let place_of = |k: usize, e: &crate::assembly::Carrier| -> Option<Vec3> {
             let own = crew_place(carry, k, e.body, 0)?;
             let d = on_plan([own[0] - lead[0], own[1] - lead[1]], heading);
