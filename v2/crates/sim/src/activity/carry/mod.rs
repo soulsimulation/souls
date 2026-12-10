@@ -924,12 +924,13 @@ fn len(d: Xz) -> i64 {
 }
 
 /// Which grip between its ends each side carrier of a load holds (E202, #5424, #7604): the sides in order along the
-/// load with the grips in order along it, the pairing that keeps the sum of each side's distance from its grip least
-/// (on a line that pairing never crosses). A crew standing off the load's middle by more than half a grip's pitch has
-/// each side one grip along, never one side left with the far grip. On a tie a side takes the grip earlier along
-/// `grips`' measure. `grips`: where each of those grips lies along the load, in its own order (from its own − end: `side 1`
-/// first); `sides`: where each side carrier stands along it, from the same origin, in join order. Each side's grip as
-/// its index in `grips`; with more sides than grips, the sides the pairing leaves out hold none.
+/// load with the grips in order along it (on a line, the nearest pairings never cross), the pairing whose farthest side
+/// stands least far from its grip, and of those the one least far in sum. A crew standing off the load's middle by more
+/// than half a grip's pitch has each side one grip along, never one side left with the far grip; and no side is sent
+/// farther than another order would send it, the reach each is checked by. On a tie a side takes the grip earlier
+/// along `grips`' measure. `grips`: where each of those grips lies along the load, in its own order (from its own −
+/// end: `side 1` first); `sides`: where each side carrier stands along it, from the same origin, in join order. Each
+/// side's grip as its index in `grips`; with more sides than grips, the sides the pairing leaves out hold none.
 /// [`Load::check_sides`] and [`grips::assign`] both pair by it, so the lift checks the hold it says.
 pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     let mut g: Vec<usize> = (0..grips.len()).collect();
@@ -937,26 +938,40 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     let mut s: Vec<usize> = (0..sides.len()).collect();
     s.sort_by_key(|k| (sides[*k], *k));
     let (n, m) = (s.len(), g.len());
-    // `best[i][j]`: the least sum pairing sides `s[i..]` with grips `g[j..]`, every side held while the grips last.
-    let mut best = vec![vec![0_i128; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            let take =
-                (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs() + best[i + 1][j + 1];
-            best[i][j] = if n - i < m - j {
-                take.min(best[i][j + 1])
-            } else if n - i > m - j {
-                take.min(best[i + 1][j])
-            } else {
-                take
-            };
+    let apart = |i: usize, j: usize| (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs();
+    // `table[i][j]`: the least over the pairings of sides `s[i..]` with grips `g[j..]` (every side held while the
+    // grips last) of what `take` makes of a pair and the rest's least; none where no pairing is allowed.
+    let least = |take: &dyn Fn(i128, i128) -> Option<i128>| {
+        let mut table = vec![vec![Some(0_i128); m + 1]; n + 1];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                let paired = table[i + 1][j + 1].and_then(|rest| take(apart(i, j), rest));
+                let skipped = if n - i < m - j {
+                    table[i][j + 1]
+                } else if n - i > m - j {
+                    table[i + 1][j]
+                } else {
+                    None
+                };
+                table[i][j] = match (paired, skipped) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
         }
-    }
+        table
+    };
+    // The farthest any side must stand from its grip, then the least sum within it.
+    let farthest = least(&|d, rest| Some(d.max(rest)))[0][0].unwrap_or(0);
+    let sum = least(&|d, rest| (d <= farthest).then_some(d + rest));
     let mut out = vec![None; n];
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
-        let take = (i128::from(sides[s[i]]) - i128::from(grips[g[j]])).abs() + best[i + 1][j + 1];
-        if take == best[i][j] {
+        let d = apart(i, j);
+        let paired = sum[i + 1][j + 1]
+            .filter(|_| d <= farthest)
+            .map(|rest| d + rest);
+        if paired.is_some() && paired == sum[i][j] {
             out[s[i]] = Some(g[j]);
             (i, j) = (i + 1, j + 1);
         } else if n - i < m - j {

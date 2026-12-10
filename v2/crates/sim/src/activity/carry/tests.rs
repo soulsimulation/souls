@@ -962,7 +962,7 @@ mod from_entry {
     }
 
     /// E202 (#5424, E103 D3, #7604): the side carriers hold the grips between the ends in order along the load, the
-    /// pairing nearest in sum; a tie to the grip earlier along the measure given; past the grips, none.
+    /// pairing whose farthest side is least far, then nearest in sum; a tie to the grip earlier along the measure given; past the grips, none.
     #[test]
     fn e202_sides_hold_the_grips_in_order_along_the_load() {
         use super::super::pair_sides;
@@ -996,6 +996,13 @@ mod from_entry {
             pair_sides(&four, &[900_000]),
             [Some(3)],
             "one side: the grip nearest it"
+        );
+        // Three sides by four grips: the least sum (the three grips from -250 mm: 0, 200 and 550 mm off) sends the
+        // last 550 mm along, past a beam side's reach; the least farthest (from -650 mm: 400, 300, 150) sends none
+        // past 400 (#7604's second read).
+        assert_eq!(
+            pair_sides(&four, &[-250_000, 50_000, 100_000]),
+            [Some(0), Some(1), Some(2)]
         );
         assert_eq!(
             pair_sides(&[-1, 1], &[0]),
