@@ -315,6 +315,38 @@
      "point": "switch"
     }
    }
+  },
+  {
+   "name": "bollard_light_swing_round_every_need_met",
+   "act": {
+    "this": "l1",
+    "form": "swing_round"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "l1": {
+      "kind": "eden:bollard_light",
+      "fields": {
+       "on": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
   }
  ]
 }

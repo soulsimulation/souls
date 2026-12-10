@@ -13,7 +13,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 // ground sit, lying and swimming. Kept unchanged. Transitions and chore clips (about 15 MiB in the source) are left out
 // to stay compact; the library's fallbacks cover them.
 const CLIPS=['Idle','Walk','Dance_Loop','Sitting_Idle_Loop','GroundSit_Idle_Loop','LayToIdle','Swim_Fwd_Loop'];
-const require=createRequire(join(root,'mars/viewer/package.json'));
+const require=createRequire(join(root,'apps/web/package.json'));
 const T=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/build/three.module.js')).href);
 
 export const MONSTER_MANIFEST={type:'humanoid',license:'owned',rightsConfirmed:true,rig:'quaternius/1',name:'Grumble the monster',

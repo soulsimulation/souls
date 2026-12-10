@@ -877,15 +877,26 @@ pub enum Effect {
     Put { what: Of, slot: u64, on: Option<Id> },
     /// A link of type `ty` (the tree's, `replica::audience::link_type`) from the actor to the node, owned by the node
     /// and seen by everyone (F15): its end the actor's Soul when `soul`, else its body. At most `most` of that type
-    /// on the node (the kind's `most`, C24).
+    /// on the node (the kind's `most`, C24). With `next` (a role's link type, `from: {"next": <role>}`, #6485) its end
+    /// is instead the holder of that role on the node who joined next after the actor, wrapping to the first: a turn
+    /// passed round.
     Link {
         ty: Name,
         soul: bool,
         most: Option<u64>,
+        next: Option<Name>,
     },
     /// The node's own links of type `ty` taken down (F15): the actor's (its Soul's when `soul`, else its body's), or
-    /// every one when `all`.
-    Unlink { ty: Name, soul: bool, all: bool },
+    /// every one when `all`. With `to` (a role's link type, `"to": {"next": <role>}`, the actor's own only) the link
+    /// the actor held passes on: it goes to the holder of that role who joined next after the actor, wrapping, and
+    /// with no other holder it is only taken down (a turn handed on as its holder leaves, the round ended when it was
+    /// the last).
+    Unlink {
+        ty: Name,
+        soul: bool,
+        all: bool,
+        to: Option<Name>,
+    },
     /// Form `form` (`namespace:form`) of the node, started by the world `after` µs from the effect's instant (C24); it
     /// replaces that form's timer pending on the node, or, when `keep` (the entry's `keep_pending`, #6372), keeps a
     /// pending one and sets none.
@@ -1051,6 +1062,7 @@ fn set_to(entry: &Value, field: &str, to: &Value, args: &Args) -> Result<encode:
         }
     };
     match to {
+        Value::Arr(items) if ty == Some("list") => list_literal(entry, field, def, items),
         Value::Bool(b) => Ok(encode::Value::Uint(u64::from(*b))),
         Value::Int(n) => int(*n),
         Value::Str(v) => named(v),
@@ -1077,6 +1089,69 @@ fn set_to(entry: &Value, field: &str, to: &Value, args: &Args) -> Result<encode:
             ),
         },
     }
+}
+
+/// A list field's whole value from a literal list in a `set` (#7333: a board set out, a rack's shelves cleared): each
+/// record's fields keyed 1, 2, ... in its `of` order, as a hatch's answered list is (`field_value`), an `enum`'s value a
+/// name in the kind's namespace. More records than its `most`, a record without one of its fields or with another, or a
+/// value its field does not take is `effect-malformed`.
+fn list_literal(
+    entry: &Value,
+    field: &str,
+    def: Option<&Value>,
+    items: &[Value],
+) -> Result<encode::Value, Refusal> {
+    let bad = |why: String| refuse("effect-malformed", format!("set.to: {field}: {why}"));
+    let of = def
+        .and_then(|d| d.get("of"))
+        .and_then(Value::obj)
+        .unwrap_or(&[]);
+    let most = match def.and_then(|d| d.get("most")) {
+        Some(Value::Int(m)) => usize::try_from(*m).unwrap_or(0),
+        _ => 0,
+    };
+    if items.len() > most {
+        return bad(format!("{} records; at most {most}", items.len()));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for r in items {
+        let Some(given) = r.obj() else {
+            return bad("a record is an object".into());
+        };
+        if let Some((k, _)) = given.iter().find(|(k, _)| !of.iter().any(|(o, _)| o == k)) {
+            return bad(format!("{k} is not a field of its records"));
+        }
+        let mut record = BTreeMap::new();
+        for (k, (name, d)) in (1u64..).zip(of) {
+            let v = match (d.get("type").and_then(Value::str), r.get(name)) {
+                (Some("bool"), Some(Value::Bool(b))) => encode::Value::Uint(u64::from(*b)),
+                (Some("int" | "duration"), Some(Value::Int(n))) => {
+                    match (u64::try_from(*n), i64::try_from(*n)) {
+                        (Ok(u), _) => encode::Value::Uint(u),
+                        (_, Ok(i)) if d.get("type").and_then(Value::str) == Some("int") => {
+                            encode::Value::Nint(i.unsigned_abs() - 1)
+                        }
+                        _ => return bad(format!("{name}: {n} is out of range")),
+                    }
+                }
+                (Some("enum"), Some(Value::Str(v)))
+                    if enum_values(Some(d))
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|x| x.str() == Some(v.as_str())) =>
+                {
+                    match Name::new(&format!("{}:{v}", namespace(entry))) {
+                        Some(n) => encode::Value::Text(n),
+                        None => return bad(format!("{name}: {v}")),
+                    }
+                }
+                _ => return bad(format!("{name}: missing, or not a value of its type")),
+            };
+            record.insert(k, v);
+        }
+        out.push(encode::Value::Map(record));
+    }
+    Ok(encode::Value::Array(out))
 }
 
 /// A slot of the kind by name: its number, 1, 2, ... in the entry's order (as `replica::kinds::entry` numbers it).
@@ -1164,7 +1239,8 @@ pub fn bind_effects_in(
 /// argument; the value as [`set_to`] reads it, F14), `transfer` (between two things, or between two fields of the
 /// node with `into_field`, #4103; its amount a whole number, `"room"` or a count argument), `create` into the actor's
 /// hand, a slot or where the body stands (`into`: `"actor_hand"`, a slot's name or `"here"`, #6520; `set`, the made thing's fields, [`Init`], #4104),
-/// `remove`, and `link` and `unlink` (`from`: `"actor"`, or `"all"` to unlink) of a
+/// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
+/// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
 /// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
@@ -1585,27 +1661,57 @@ fn link(entry: &Value, change: &str, e: &Value) -> Result<Effect, Refusal> {
         .and_then(|a| a.get("rule"))
         .and_then(Value::str)
         .unwrap_or_default();
-    match (change, e.get("from").and_then(Value::str)) {
-        // A link seen by its owner or its members needs that audience's node, which T8 writes.
-        ("link", Some("actor")) if rule != "everyone" => {
+    let most = match def.get("most") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok(),
+        _ => None,
+    };
+    // `{"next": <role>}`: the role's holder after the actor (#6485), its role a link from the same end as this one:
+    // the end a link is made from (`from`), or the end an unlink of the actor's passes its link on to (`to`).
+    let role = |at: &str| -> Result<Option<Name>, Refusal> {
+        let Some(r) = e.get(at).and_then(|f| f.get("next")) else {
+            return Ok(None);
+        };
+        let r = text(Some(r), &format!("link.{at}.next"))?;
+        let Some(role) = entry.get("links").and_then(|l| l.get(r)) else {
+            return refuse("link-unknown", r);
+        };
+        if (role.get("from").and_then(Value::str) == Some("soul")) != soul {
+            return refuse(
+                "effect-malformed",
+                format!("link.{at}.next: {r} is not from the same end as {t}"),
+            );
+        }
+        Ok(Some(a_name(&replica::audience::link_type(kind, r))?))
+    };
+    let next = role("from")?;
+    let to = role("to")?;
+    let from = e.get("from").and_then(Value::str);
+    let linking = next.is_some() || from == Some("actor");
+    match (change, from) {
+        ("link", _) if to.is_some() => refuse("effect-malformed", "link.to: an unlink's"),
+        // A link seen by its owner or its members needs that audience's node, which T8 writes (a link passed on too).
+        (c, _) if ((c == "link" && linking) || to.is_some()) && rule != "everyone" => {
             refuse("effect-not-built", format!("a {t} link seen by {rule}"))
         }
-        ("link", Some("actor")) => Ok(Effect::Link {
+        ("link", _) if linking => Ok(Effect::Link {
             ty,
             soul,
-            most: match def.get("most") {
-                Some(Value::Int(n)) => u64::try_from(*n).ok(),
-                _ => None,
-            },
+            most,
+            next,
         }),
+        ("unlink", Some("all")) if to.is_some() => {
+            refuse("effect-malformed", "unlink.to: the actor's own link only")
+        }
+        ("unlink", _) if next.is_some() => refuse("effect-malformed", "unlink.from.next: a link's"),
         ("unlink", Some(from @ ("actor" | "all"))) => Ok(Effect::Unlink {
             ty,
             soul,
             all: from == "all",
+            to,
         }),
         _ => refuse(
             "effect-malformed",
-            "link.from: \"actor\", or \"all\" to unlink",
+            "link.from: \"actor\", {\"next\": <role>} to link, or \"all\" to unlink",
         ),
     }
 }
@@ -2135,9 +2241,16 @@ pub struct Runner {
     makes: Vec<Name>,
     /// Their places, once the world has planned them; taken by the world as it writes the effects.
     places: Option<Vec<replica::host::Made>>,
+    /// The world's refusal the run ended by and its words, when its plan said why (#7192, [`Runner::words`]).
+    words: Option<(Name, String)>,
 }
 
 impl Runner {
+    /// The deadlines its steps are given.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
     pub fn new(steps: Vec<Step>, node: Id, limits: Limits) -> Runner {
         // The last step's contact: a hand step with a step after it (a wait, the next of repeated moves, a rise)
         // would land the effect before the run is done, so a Soul that leaves then would keep it (E7). A seat taken
@@ -2181,6 +2294,7 @@ impl Runner {
             ended: false,
             planning: false,
             hand,
+            words: None,
             effect: false,
             effected: false,
             leaving: false,
@@ -2270,6 +2384,21 @@ impl Runner {
         Next::End(how)
     }
 
+    /// Ends the run `how`, with the words the world refused it with (why, and what would work), for its act's answer.
+    fn end_saying(&mut self, host: &mut dyn Host, how: Name, words: String) -> Next {
+        self.words = Some((how.clone(), words));
+        self.end(host, how)
+    }
+
+    /// The words the run ended with, when it ended `how` because the world's plan refused it with them (#7192:
+    /// `souls:no-way`'s why). An end by any other name has none.
+    pub fn words(&self, how: &Name) -> Option<&str> {
+        self.words
+            .as_ref()
+            .filter(|(n, _)| n == how)
+            .map(|(_, w)| w.as_str())
+    }
+
     /// Starts step `self.at`, or ends the run `done` past the last.
     fn begin(&mut self, host: &mut dyn Host) -> Next {
         if !self.planning
@@ -2294,9 +2423,9 @@ impl Runner {
                             self.planning = true;
                             return Next::Planning;
                         }
-                        replica::host::MakePlan::Refused(why) => {
+                        replica::host::MakePlan::Refused(why, words) => {
                             self.planning = false;
-                            return self.end(host, why);
+                            return self.end_saying(host, why, words);
                         }
                         replica::host::MakePlan::Places(p) => self.places = Some(p),
                     }
@@ -2355,14 +2484,23 @@ impl Runner {
                         self.planning = false;
                         return self.advance(host);
                     }
+                    replica::host::WalkPlan::NoWay(_) if approach => {
+                        self.planning = false;
+                        return self.advance(host);
+                    }
                     replica::host::WalkPlan::Legs(l) if l.is_empty() => {
                         return self.end(host, name("souls:no-way"));
                     }
-                    // The planner's own refusal (the ground changed under the walk, its answer failed), approach or
-                    // not: the form ends with that cause (S13d).
-                    replica::host::WalkPlan::Refused(why) => {
+                    // #7192: no way, with the world's words for why, which the act's refusal carries.
+                    replica::host::WalkPlan::NoWay(words) => {
                         self.planning = false;
-                        return self.end(host, why);
+                        return self.end_saying(host, name("souls:no-way"), words);
+                    }
+                    // The planner's own refusal (the ground changed under the walk, its answer failed), approach or
+                    // not: the form ends with that cause (S13d), and its words.
+                    replica::host::WalkPlan::Refused(why, words) => {
+                        self.planning = false;
+                        return self.end_saying(host, why, words);
                     }
                     replica::host::WalkPlan::Legs(l) => {
                         self.again = approach && !self.again && l.iter().any(|(_, k)| k.is_some());
@@ -2384,6 +2522,14 @@ impl Runner {
                     || approach && matches!(next, Some(Step::Hand))
                 {
                     walk.arrive = crate::route::AT_SPOT;
+                }
+                // #7261: a walk before a step that needs its place within reach ends short in a crowd only where
+                // that step still reaches (a walk's own goal is within the step's reach less AT_GOAL).
+                if matches!(
+                    next,
+                    Some(Step::Sit { .. } | Step::Move { .. } | Step::Hand)
+                ) {
+                    walk.short_within = crate::route::AT_GOAL;
                 }
                 Next::Walk(Box::new(walk))
             }

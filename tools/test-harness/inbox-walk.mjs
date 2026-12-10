@@ -19,7 +19,7 @@ const out = resolve(process.argv[2] ?? scratchDir('inbox/browser'));
 const port = Number(process.argv[3] ?? 5960);
 if (!Number.isInteger(port) || port < 5960 || port > 5968) throw Error('This lane owns ports 5960–5969 only');
 mkdirSync(out, {recursive: true});
-const {chromium} = createRequire(resolve(root, 'mars/viewer/package.json'))('@playwright/test');
+const {chromium} = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 process.env.EDGE_SKILL_FILE = resolve(root, 'tools/world-launcher/soul/skill.md');
 const report = {startedAt: new Date().toISOString(), status: 'running', runs: []};
 const running = new Set();

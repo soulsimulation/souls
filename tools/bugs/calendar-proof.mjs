@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 const root = resolve(new URL('../..', import.meta.url).pathname), out = resolve(process.argv[2] ?? '.lane/calendar/browser');
 mkdirSync(out, { recursive: true });
-const { chromium } = createRequire(new URL('../../mars/viewer/package.json', import.meta.url))('@playwright/test');
+const { chromium } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('@playwright/test');
 const server = spawn(process.execPath, ['tools/bugs/proof-launcher.mjs', `${out}/data`], { cwd: root,
   env: { ...process.env, BRAIN_MODE: 'fake', SEED_NATIVES: '0' }, stdio: ['ignore', 'ignore', 'ignore'] });
 const origin = 'http://127.0.0.1:6110', report = { source: process.env.P1_SOURCE_SHA, realm: 'disposable Modal launcher; public calendar API, no new UI', runs: [] };

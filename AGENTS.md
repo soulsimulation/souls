@@ -63,10 +63,13 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
 - **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
-  leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves the Soul
-  free where it stands, with any load supported. If it is the last physical holder of an unbraced standing part or carried load
-  and nobody can take over, leave safely lowers the part first, then frees the Soul automatically. If lowering
-  cannot proceed, the world publishes why; it never invents a remaining holder.
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted. Joined construction
+  may keep it pending until the next physically safe operation checkpoint through general activity/entry
+  semantics, not until the whole building finishes or merely an animation ends while support still needs the
+  member. A stalled operation needs tested safe recovery or abort. Specify the concrete boundary before code;
+  this contract adds no policy field or API. Ordinary carry and unrelated activities and commands keep their
+  existing leave semantics, including final-holder safe lowering and a visible reason if lowering is blocked.
+  Never invent a remaining holder. See [V1](docs/architecture/group-builds-v1.md).
 - **Joined-build V1:** [the approved scope](docs/architecture/group-builds-v1.md) requires actual-state progress,
   safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
   the specification is acceptance, not evidence that a runner has landed or passed.
@@ -107,7 +110,8 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   engine only. Never add a separate after-the-fact walk fix.
 - **SEATDEF:** seat heights come from the kind's model geometry (`v2/crates/replica/src/moves.rs`). A changed
   definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
-  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`).
+  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`); a place
+  reached by a line of holds (`holds_mm`, `v2/crates/sim/src/slots/holds.rs`) by its lowest hold's height.
 
 ## Scaling
 
@@ -162,8 +166,8 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 ## Release and operations
 
-- A release is main at a green nightly, or its summary says why: a real release run on a nightly that is not green
-  or is over 36 hours old stops unless its input `nightly_red_reason` gives that why. It is built by the release run
+- A release is main at the moment it is cut. A real release run on a nightly that is not green or is over 36 hours
+  old asks for its input `nightly_red_reason`: give the reason in one line and go on. It is built by the release run
   (the engine in `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
   browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch
   back and fix.
@@ -172,12 +176,10 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
 - No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
   [docs/release.md](docs/release.md).
-- **When to release:** only for a significant upgrade, or a critical fix: a core path broken on the live site (a world
-  won't draw, sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else
-  (first-day polish, timing, wording, tests) merges to main and waits for the next real release, about once a day,
-  in the morning EST. Prove a fix works on the real address or a production-like setup before releasing it. A
-  release costs about two hours and restarts every awake world, so never release because a lane finished; at most
-  one a night unless a core path is broken, and say why in the daily update.
+- **When to release:** on demand. Whenever main holds something a person would see or use, and no release is
+  running, release it; the target is main to live in under an hour. There is no daily slot and no nightly gate: the
+  release's own checks and the look on the real address are the gate. With zero users a restarted world costs
+  nothing; a broken release is switched back and fixed the same hour.
   [Release cadence](docs/process/development-coordinator.md#release-cadence)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 

@@ -181,7 +181,7 @@ export const OUTAGE_MS = 3000;
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
- *  whose socket drops signs in again within 5 s (v2/client/src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
+ *  whose socket drops signs in again within 5 s (soul's src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
  *  restarts it does so over and over (signed in, its sync refused `world.restarting`, dropped): on soul.game the card
  *  went Connected, Disconnected and back 12 to 14 times in each 45 s restart. Longer than one such wait and its sign-in,
  *  so a client that is coming back stays Connected; one that stopped is said so this much later. */
@@ -555,6 +555,9 @@ export function useV2AccountSouls(world: string | null = v2WorldName()): readonl
         if (!res) return;
         const body = res.ok ? await res.json().catch(() => null) : null;
         if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
+        // #7074: the portraits this page draws of these Souls are kept by the directory, for the home's My Souls
+        if (live && body) void import('./portrait-keeper.ts').then((k) => k.keepPortraits(k.keptPortraits(body, soulIdOf),
+          async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }))?.ok === true));
       } catch { /* the directory is unreachable now: keep the last list */ }
     })();
     return () => { live = false; };

@@ -376,7 +376,7 @@ fn time_ids(qs: &[[i64; 2]], mut f: impl FnMut([i64; 2]) -> Vec<Id>) -> (f64, us
 /// A1, A2 and A3, timed: two repeats, the arms interleaved in each. Prints a table; the bars are checked by the
 /// reader against it (the machine's load is stated with the run).
 #[test]
-#[ignore]
+#[ignore = "a timing run: release build, quiet machine"]
 fn timing_a1_a2_a3() {
     let node = id(5);
     const Q: usize = 200_000;

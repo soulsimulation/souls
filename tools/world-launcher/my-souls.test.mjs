@@ -23,7 +23,7 @@ let L;
 after(async () => { await L?.close(); });
 
 const png = Buffer.from('fake portrait bytes'), pngHash = createHash('sha256').update(png).digest('hex');
-/** A world store with the tables the read uses (shapes from apps/server/src/migrations.ts and accounts/store.ts). */
+/** A world store with the tables the read uses (shapes of the old world server's migrations and accounts store). */
 function store(file, worldId, souls, members = [], legacy = []) {
   const db = new DatabaseSync(file);
   db.exec(`CREATE TABLE souls (id TEXT PRIMARY KEY, world_id TEXT NOT NULL, owner TEXT NOT NULL, entity_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, created_at INTEGER NOT NULL, retired_at INTEGER, token_hash TEXT, token_created_at INTEGER, native INTEGER NOT NULL DEFAULT 0);

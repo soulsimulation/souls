@@ -53,7 +53,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
    their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
-   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).
+   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
+   front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
@@ -94,6 +95,37 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
+   #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only
+   fail. The move names it, checks the fence again just before each world's deploy, does not upgrade its gateway or ask
+   it here, and `news` does not wait for it.
+   A world that does not serve before the move (#7527: its socket, asked as the canary watch asks it, does not answer
+   within 10 s) is dead on any build: 0.164's move deployed one, and the old build did not serve it either. It is left
+   as it is, never deployed, its gateway not upgraded or asked here, named in the move's output, the step summary (a
+   warning) and `news`' output as `left as it is: not serving before the move`, and `news` announces the release
+   without it. A world that served before the move and fails after it still stops the release. A dead canary refuses
+   the move (`release.canary-not-serving`); name another.
+   **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
+   move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
+   (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
+   `front-door: differs` with the path families of `front-paths.json` the live file lacks and how many world lines
+   differ, and how many folders the live file serves files from that the release's does not (naming a `/mars-assets`
+   rule among them, #7079: the release's file leaves `/mars-assets` to the blobs folder and the launcher, both written
+   by the release), then the one root command that installs it. Another Caddy file that serves `/mars-assets` from a
+   folder no release writes is named on a line of its own: installing the front door does not change it. It never
+   prints a line of either file or a folder: the live one holds the
+   machine's port and proxy ranges, and the run's log is public. Its section leads the move's summary. Last of the
+   move, after the connector, `proxy.tar` goes to `/usr/local/lib/souls/proxy`, then by the input `front_door`:
+   `compare` (the default until the owner says otherwise) compares again and prints that command
+   (`sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh`); when the files differ the plan's section, first in
+   the move's summary, begins with it, and the run carries it as a warning;
+   `install` runs it, which checks first, changes nothing on a failed check and puts the file before back on a failed
+   check after the write (done once per release, `moved/front-door`). Its failure is `warn: release.front-door: <the
+   script's last line>` in the move's output and summary, never the release's stop: the worlds have moved by then, and
+   today's launcher relays a world's agent paths through a stale front door (#6553). When the connector's move ended
+   in its warning, the install (which asks the connector first) is not run, and the warning names the connector's
+   reason. The script's full output, which names the machine's addresses, stays on the machine
+   (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
    is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
    restarted): it keeps its build, is named, and the other worlds move; the move then stops with
@@ -121,9 +153,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
-   state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
-   enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
+   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
+   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
+   staged (`entries.<name>`). An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
@@ -159,11 +193,16 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
-   creates meanwhile: `souls-place.path` is stopped and a placement in flight waited for (`release.placement-busy`
-   after 300 s; a path unit systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
+   creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
+   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
+   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
+   (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
+   agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
    that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does
-   not, or a rename fails, every rename goes back (`release.placement-directory-unhealthy`, `-swap`). Any failure
+   not, or a rename fails, every rename goes back (`release.placement-directory-unhealthy`, `-swap`). The directory reaches this
+   machine's worlds only through that host agent: a machine with no `/etc/souls/host.key`, or whose agent was never
+   started and does not start now, is refused `release.host-agent-missing`. Any failure
    before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
    `worldd` and pin. Done once per release (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the
    pin and the templates stay on the release, the previous ones beside them for a hand put-back.

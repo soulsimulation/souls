@@ -376,7 +376,7 @@ mod served {
     /// ground, asleep, each the world's record. Its agent comes back and walks: the world writes it awake, and the walk
     /// runs. `EDEN_FACTS=<facts> cargo test --release -p worldd --test wind_down -- --ignored --nocapture`.
     #[test]
-    #[ignore = "needs the generated Eden 2026 facts file and a built worldd"]
+    #[ignore = "needs Eden's facts file (EDEN_FACTS) and a built worldd"]
     fn b16_served_eden_winds_down_a_soul_whose_agent_went_and_wakes_it_on_return() {
         let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
         let dir: PathBuf = std::env::temp_dir().join(format!("b16-{}", std::process::id()));
@@ -539,17 +539,46 @@ mod served {
         }
         assert_eq!(last.3, ground, "asleep on the open ground");
         assert!(last.4, "lying");
-        // Every step of the way was a walk's: no row jumps more than a walk could go between ticks (no teleport).
+        // Every step of the way was a walk's: no row jumps more than a walk could go between ticks (no teleport). A row's
+        // x and z are in its frame node's frame, and a walk onto a deck and off it changes frame (#7125: (67.5, -15.3) m
+        // on the ground, then (-0.2, 2.0) m in the deck's frame). So each row is first put in the ground's frame, through
+        // the frame node's pose as the seeded world holds it, and every step is measured there, a change of frame too.
+        let seeded = sim::checkpoint::restore(&dir.join("checkpoints"))
+            .unwrap()
+            .expect("the seeded world's checkpoint");
+        let on_ground = |x: i64, z: i64, frame: Id| -> (i64, i64) {
+            if frame == ground {
+                return (x, z);
+            }
+            let p = replica::select::point_in(
+                &seeded.tree,
+                frame,
+                replica::pose::Vec3::new(x, 0, z),
+                ground,
+            )
+            .unwrap_or_else(|e| panic!("the frame node {frame:?} in the ground's frame: {e:?}"));
+            (p.x, p.z)
+        };
+        let changes = rows.windows(2).filter(|w| w[0].3 != w[1].3).count();
         for w in rows.windows(2) {
+            let (a, b) = (
+                on_ground(w[0].1, w[0].2, w[0].3),
+                on_ground(w[1].1, w[1].2, w[1].3),
+            );
             let (dt, d) = (
                 w[1].0 - w[0].0,
-                ((w[1].1 - w[0].1) as f64).hypot((w[1].2 - w[0].2) as f64),
+                ((b.0 - a.0) as f64).hypot((b.1 - a.1) as f64),
             );
             assert!(
                 d <= 2.0 * 1.4 * dt.max(50_000) as f64 + 50_000.0,
-                "a jump of {d} µm in {dt} µs"
+                "a jump of {d} µm in {dt} µs, frame {:?} to {:?}",
+                w[0].3,
+                w[1].3
             );
         }
+        say(&format!(
+            "changes of frame on the way: {changes}, each measured in the ground's frame"
+        ));
         // A4: asleep, it writes no row and no record for 10 s.
         let before = read_log(&dir).len();
         std::thread::sleep(Duration::from_secs(10));

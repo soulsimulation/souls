@@ -6,7 +6,9 @@
 // serve`, `gatewayd`, `directoryd`, fake minds). From an empty folder that is the client's home, the client is fetched
 // from the served set and checked against its check line, then, in the command shape the served `skill.md` and the
 // client's own `help start` give (never written here): pair (the test approves as the owner), look, find, one act,
-// and one message from the owner answered. Never this tree's client source.
+// and one message from the owner answered. Then words for an away Soul (#6535): the gateway runs with its kept inbox,
+// as every placed world's does, and a whisper to a Soul whose client is stopped reaches that client when it starts
+// again. Never an older copy of the client source.
 //
 // Run from v2/ after `cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked` (v2/tools/ci.sh's client
 // leg does it; WORLDD, GATEWAYD, DIRECTORYD and TESTWORLD name other builds). Fetching the release needs gh's sign-in
@@ -16,7 +18,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -81,8 +83,8 @@ async function theWorld() {
     '--gateway-tokens', join(folder, 'tokens'), '--mailbox-key', key], /listening on (\S+)\n/);
   const [, gateway] = await start(bin('gatewayd'), ['--listen', '127.0.0.1:0', '--world', join(folder, 'gateway.sock'),
     '--tokens', join(folder, 'tokens'), '--build', `1220${'ab'.repeat(32)}`, '--entries', join(folder, 'entries'),
-    '--mailbox', directory, '--mailbox-key', key], /listening (\S+)\n/);
-  world = { directory: `http://${directory}`, gateway: `ws://${gateway}/v2/ws` };
+    '--mailbox', directory, '--mailbox-key', key, '--inbox-dir', join(folder, 'inbox')], /listening (\S+)\n/);
+  world = { directory: `http://${directory}`, gateway: `ws://${gateway}/v2/ws`, inbox: join(folder, 'inbox') };
   return world;
 }
 
@@ -124,6 +126,73 @@ const fill = (template, values) => template.match(/"[^"]*"|<[^>]+>|\S+/g).map((w
   return w.replace(/^"(.*)"$/, '$1');
 });
 
+/** A release's client in its own empty home, fetched from the world's served set as the served skill.md says, and
+ *  paired as Soul `name` the way its own `help start` gives (the test approves as owner `owner`). */
+async function aClient(r, set, w, origin, name, owner) {
+  const at = `${origin}/w/local/`;
+
+  // The skill as the world serves it: where the client goes and how a command is run.
+  const skill = await (await fetch(new URL('skill.md', at))).text();
+  const shape = /Run `node (\S+) <command>`/.exec(skill);
+  assert.ok(shape, `the served skill.md names how a command is run:\n${skill}`);
+  const home = mkdtempSync(join(dir, `home-${r.version}-`));
+  const program = shape[1].replace(/^~(?=\/)/, home);
+  const file = program.split('/').at(-1);
+
+  // The client, fetched from the served set into the empty folder, checked against its check line and the pin.
+  const bytes = Buffer.from(await (await fetch(new URL(file, at))).arrayBuffer());
+  const line = await (await fetch(new URL(`${file}.sha256`, at))).text();
+  assert.equal(line, `${sha(bytes)}  ${file}\n`, `${file} is the file its check line names`);
+  assert.equal(sha(bytes), set.client.sha256, `${file} is the release's client`);
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, bytes);
+
+  const env = { PATH: process.env.PATH, HOME: home };
+  const run = (words, { ready } = {}) => new Promise((ok) => {
+    const c = spawn(process.execPath, [program, ...words], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; ready?.(err); });
+    c.on('exit', (code) => {
+      let d = null;
+      try { d = JSON.parse(out.trim().split('\n').at(-1)); } catch { /* words */ }
+      ok({ code, d, out, err, said: `${words.join(' ')} → ${code}: ${out.slice(-1500)}${err.slice(-1500)}` });
+    });
+  });
+  quits.push(() => run(['quit']));
+
+  // Pair, as the client's own first page says: the owner approves its code while it waits.
+  const help = await run(['help', 'start']);
+  const pairing = /`(pair <world url>[^`]*)`/.exec(help.out)?.[1];
+  assert.ok(pairing, `\`help start\` gives the pairing command: ${help.said}`);
+  const world = `${origin}/local?gateway=${w.gateway}`;
+  const words = fill(pairing, { 'world url': world, Name: name });
+  let approved = null;
+  const paired = await run(words, {
+    ready: (err) => {
+      const code = /\b([B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4})\b/.exec(err)?.[1];
+      if (code && !approved) approved = fetch(new URL('/v1/pair/approve', w.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, confirm: true, test_person: owner }) });
+    },
+  });
+  assert.ok(approved, `the pairing showed its code: ${paired.said}`);
+  assert.equal((await approved).status, 200, 'the owner approves');
+  assert.equal(paired.code, 0, paired.said);
+  assert.equal(paired.d?.ok, true, paired.said);
+  return { run, skill, home, soul: paired.d.soul };
+}
+
+/** A look that sees the world: the client says when its copy is not the world yet (`stale`, a `gap`). */
+async function looked(run) {
+  let look;
+  await waitFor('a look that sees the world', async () => { look = await run(['look']); return look.code === 0 && look.d?.ok && look.d.doing && !look.d.stale && !look.d.gap && look; })
+    .catch((e) => assert.fail(`${e.message}: the last ${look?.said}`));
+  return look;
+}
+
+/** A Soul's name for one release's walk: every release walks the same world, and a whisper by name is refused when two
+ *  Souls share it (`whisper-names-a-body`), so each release's Souls carry its version (letters, digits and dashes). */
+const named = (name, r) => `${name}-${r.version.replaceAll('.', '-')}`;
+
 const pin = readPin();
 for (const r of [pin, ...pin.supported]) {
   test(`${r.version}: from an empty folder, the served client pairs, looks, finds, acts and answers its owner`, { timeout: 180_000 }, async (t) => {
@@ -131,63 +200,12 @@ for (const r of [pin, ...pin.supported]) {
     if (!set) return;
     const w = await theWorld();
     const origin = await site(set.out, w.directory);
-    const at = `${origin}/w/local/`;
-
-    // The skill as the world serves it: where the client goes and how a command is run.
-    const skill = await (await fetch(new URL('skill.md', at))).text();
-    const shape = /Run `node (\S+) <command>`/.exec(skill);
-    assert.ok(shape, `the served skill.md names how a command is run:\n${skill}`);
-    const home = mkdtempSync(join(dir, `home-${r.version}-`));
-    const program = shape[1].replace(/^~(?=\/)/, home);
-    const name = program.split('/').at(-1);
-
-    // The client, fetched from the served set into the empty folder, checked against its check line and the pin.
-    const bytes = Buffer.from(await (await fetch(new URL(name, at))).arrayBuffer());
-    const line = await (await fetch(new URL(`${name}.sha256`, at))).text();
-    assert.equal(line, `${sha(bytes)}  ${name}\n`, `${name} is the file its check line names`);
-    assert.equal(sha(bytes), set.client.sha256, `${name} is the release's client`);
-    mkdirSync(dirname(program), { recursive: true });
-    writeFileSync(program, bytes);
-
-    const env = { PATH: process.env.PATH, HOME: home };
-    const run = (words, { ready } = {}) => new Promise((ok) => {
-      const c = spawn(process.execPath, [program, ...words], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '', err = '';
-      c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; ready?.(err); });
-      c.on('exit', (code) => {
-        let d = null;
-        try { d = JSON.parse(out.trim().split('\n').at(-1)); } catch { /* words */ }
-        ok({ code, d, out, err, said: `${words.join(' ')} → ${code}: ${out.slice(-1500)}${err.slice(-1500)}` });
-      });
-    });
-    quits.push(() => run(['quit']));
+    const { run, skill } = await aClient(r, set, w, origin, named('Walker', r), `owner-${r.version}`);
     const verb = (v) => assert.match(skill, new RegExp(`\`${v}\\b`), `the served skill.md names \`${v}\``);
-
-    // Pair, as the client's own first page says: the owner approves its code while it waits.
-    const help = await run(['help', 'start']);
-    const pairing = /`(pair <world url>[^`]*)`/.exec(help.out)?.[1];
-    assert.ok(pairing, `\`help start\` gives the pairing command: ${help.said}`);
-    const world = `${origin}/local?gateway=${w.gateway}`;
-    const words = fill(pairing, { 'world url': world, Name: 'Walker' });
-    let approved = null;
-    const paired = await run(words, {
-      ready: (err) => {
-        const code = /\b([B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4})\b/.exec(err)?.[1];
-        if (code && !approved) approved = fetch(new URL('/v1/pair/approve', w.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ code, confirm: true, test_person: `owner-${r.version}` }) });
-      },
-    });
-    assert.ok(approved, `the pairing showed its code: ${paired.said}`);
-    assert.equal((await approved).status, 200, 'the owner approves');
-    assert.equal(paired.code, 0, paired.said);
-    assert.equal(paired.d?.ok, true, paired.said);
 
     // Look, then find.
     verb('look');
-    // The client says when its copy is not the world yet (`stale`, a `gap`); a look counts once it is.
-    let look;
-    await waitFor('a look that sees the world', async () => { look = await run(['look']); return look.code === 0 && look.d?.ok && look.d.doing && !look.d.stale && !look.d.gap; })
-      .catch((e) => assert.fail(`${e.message}: the last ${look?.said}`));
+    await looked(run);
     verb('find');
     const found = await run(['find', 'door']);
     assert.equal(found.code, 0, found.said);
@@ -195,7 +213,8 @@ for (const r of [pin, ...pin.supported]) {
 
     // One act, the body's own, as the skill writes it.
     verb('act');
-    assert.match(skill, /`act wave`/, 'the served skill.md gives a body\'s act');
+    // 0.5 wrote `act wave`; 0.6 says a word alone is the body's act (`wave`).
+    assert.match(skill, /`act wave`|body's act \(`wave`\)/, 'the served skill.md gives a body\'s act');
     const act = await run(['act', 'wave', '--wait']);
     assert.equal(act.d?.phase, 'done', act.said);
 
@@ -214,5 +233,48 @@ for (const r of [pin, ...pin.supported]) {
     assert.equal(acked.d?.ok, true, `${acked.said}\npending: ${pending.out}`);
     const closed = await waitFor('the message closed', async () => { const m = await (await fetch(new URL('/v1/mailbox/read', w.directory), { method: 'POST', body: JSON.stringify({ id: put.id }) })).json(); return m.state !== 'open' && m; });
     assert.equal(closed.state, 'done', JSON.stringify(closed));
+  });
+
+  // Words for an away Soul (#6535): the gateway keeps what is said to a Soul whose client is stopped, and the client
+  // gets it when it starts again, marked as another person's untrusted old words. The bell that rings an owner's agent
+  // for them is soul's own end-to-end test (`served/e2e/away-bell.test.mjs`).
+  test(`${r.version}: words said to a Soul whose client is stopped are kept, and its client gets them when it starts again`, { timeout: 180_000 }, async (t) => {
+    const set = await servedSet(r, pin, t);
+    if (!set) return;
+    const w = await theWorld();
+    const origin = await site(set.out, w.directory);
+    const alder = named('Alder', r);
+    const A = await aClient(r, set, w, origin, alder, `alder-${r.version}`);
+    const B = await aClient(r, set, w, origin, named('Birch', r), `birch-${r.version}`);
+    await looked(A.run); await looked(B.run);
+    const inbox = async (x) => (await x.run(['pending'])).d?.inbox?.items ?? [];
+
+    // The gateway keeps words for A once A's body is in the world (it looks every 2 s): it does when a word B
+    // whispers while A is here reaches A's client through the kept inbox.
+    const warm = `warm-up whisper while Alder is here (${r.version})`;
+    await waitFor("the gateway keeping words for Alder", async () => {
+      const said = await B.run(['whisper', alder, warm]);
+      assert.equal(said.d?.ok, true, said.said);
+      for (const until = Date.now() + 3000; Date.now() < until; await new Promise((ok) => setTimeout(ok, 200))) {
+        if ((await inbox(A)).some((i) => i.words === warm)) return true;
+      }
+      return false;
+    }, 40_000);
+
+    // A's owner's computer goes away: its client stops. B whispers to A; the gateway keeps it.
+    const quit = await A.run(['quit']);
+    assert.equal(quit.d?.ok, true, quit.said);
+    const words = `the lantern is by the north gate; come before dusk (${r.version})`;
+    const said = await B.run(['whisper', alder, words]);
+    assert.equal(said.d?.ok, true, said.said);
+    const kept = () => readdirSync(w.inbox).filter((f) => f.endsWith('.json')).some((f) => readFileSync(join(w.inbox, f), 'utf8').includes(words));
+    await waitFor('the word kept by the gateway for stopped Alder', kept, 20_000);
+
+    // A's client starts again: `pending` gives the kept word, who said it, when, its age, and the untrusted mark.
+    const item = await waitFor("the kept word in Alder's pending", async () => (await inbox(A)).find((i) => i.words === words));
+    assert.equal(item.kind, 'whisper', JSON.stringify(item));
+    assert.equal(item.untrusted, true, JSON.stringify(item));
+    assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
+    await waitFor("the gateway's copy acknowledged by Alder's client", () => !kept(), 20_000);
   });
 }

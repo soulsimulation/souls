@@ -165,8 +165,44 @@ lie at its path on this machine's disk. The connector still starts, with the wor
 and restart the programs (`souls-origin`, `souls-agents`, the launcher, `souls-mcp`).
 The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
 
-Not yet covered, each a later task of the plan: placing a world on machine 2 (#6538), the directory from another
-machine (#6539), install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+**The host agent** (`souls-host.service`, `v2/tools/ops/host-agent/host.mjs`, #6538) is the one service on a world
+machine the directory talks to: `POST /v1/<verb>` with the machine's host key (`/etc/souls/host.key`, made once by the
+install), from loopback or the listed address of the machine `SOULS_HOST_DIRECTORY` names, on port 7340 of loopback and
+of the machine's own listed address. Six verbs and no others: `request` (a placement or archive request, run in turn),
+`status` (whether a world's name and lineage were placed here, by the directory's own rule), `tokens` (a world's
+`tokens` and `tokens.souls`, answered after the folder's sync), `presence` (one grant, asked of the world's gateway
+control socket), `souls` (what the world's `health.json` counts, and its age) and `facts` (the facts line and the
+slice's four numbers). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
+`host-world-unknown`, `host-body-too-large`, `host-source-unlisted`, ...), logged without the key or the body. The
+install enables and starts it.
+
+**The directory calls only host agents** (#6591, `v2/crates/directoryd/src/host.rs`): for every machine, this one too
+(over loopback), it asks for a placement or an archive (`request`), whether a create was placed (`status`), writes a
+world's `tokens` and `tokens.souls` (`tokens`), asks a Soul's presence (`presence`) and the list's Souls (`souls`). It
+holds no world's folder and no placement folder: its unit may write only its own folders. A new world goes to the
+first machine of the list marked `accepts`, written in its row as `machine` (none: this machine); a placed one is
+recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). Keys: this
+machine's `/etc/souls/host.key`, another's `/etc/souls/hosts/<name>.key`, read once at start; a listed machine with no
+key refuses the start. Limits: 2 s for `presence`, `souls` and `status`, 10 s for `tokens`, 300 s for `request`. A
+machine that does not answer is marked down: its calls fail at once until a probe hears it again, so it never holds
+another machine's worlds. Its worlds list no Souls, a pairing there is refused `world-starting`, and a revoke there is
+refused `tokens-file` and owed to the copier, which writes it once the agent answers. The owner a tokens file was last
+written with is kept in memory only: after a restart the first owner comes from the store.
+
+The directory from another machine (#6539): with `--machines /etc/souls/machines.json --machine <its machine>` the
+directory listens on that machine's listed address too (the port of `--listen`) and answers there only a listed
+machine; any other source is answered `403 {"refused":"not-a-listed-machine"}`. A world placed on another machine is
+given that address (`place-world.sh --directory <address>:<port>`, which takes only a listed address) for its owner's
+messages and its creator's sign-in. Stand-in: `v2/tools/ops/tests/directory-remote.sh`.
+
+A world's gateway on another machine (#7348): on a machine of a list of more than one, `place-world.sh` (with
+`SOULS_MACHINE`) gives the gateway `--machines /etc/souls/machines.json --machine <this machine>`, and it listens on this
+machine's listed address too, at its own port, where machine 1's front and relay reach it by the world's route (#6540).
+There it answers only a listed machine (403 `not-a-listed-machine` to any other, nothing read); a public listed address
+refuses start, and loopback is a listed address only in a stand-in. So every placed world's port is open on the private
+address, to the listed machines alone. Stand-in: `v2/tools/ops/tests/two-machines.sh`.
+
+Not yet covered, a later task of the plan: install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.
 

@@ -20,11 +20,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 import { coreLibrary } from '../../../packages/world-compiler/src/index.ts';
 import { slotNumbers } from '../import-eden/export/with.ts';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
-const GOD = join(ROOT, 'v2/client/src/creator/souls-god.mjs');
+/** The creator's command of the client people are served (v2/client/release.json; #7364), set when run. */
+let GOD = null;
 const ENTRY = join(ROOT, 'content/kinds/washing/fountain.json');
 const F_SLOTS = 13, F_ENTRY = 27, KIND = 'eden:fountain';
 
@@ -76,4 +78,7 @@ function main() {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  GOD = join((await pinnedClient()).src, 'creator/souls-god.mjs');   // fetched by hash and unpacked once (gh's sign-in or GH_TOKEN)
+  main();
+}

@@ -10,10 +10,10 @@ import './launcher-home.css';
 import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
-import { HomeHero } from './HomeHero.tsx';
+import { HomeHero, heroWorld } from './HomeHero.tsx';
 import { local } from '../browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
-import { agentOnboarding } from '../auth-ui.ts';
+import { NewSoulDialog } from '../BringAgent.tsx';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -64,6 +64,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
     setDialogRaw(open);
   };
   useEffect(() => { if (dialog && needsSignIn && session.ready) setDialogRaw(false); }, [dialog, needsSignIn, session.ready]);
+  // #7073: "Enter your agent into Eden" opens Eden's New Soul dialog here, the same one Eden's page has
+  const [joining, setJoining] = useState(false);
   // #2305: every 6 s while the page is shown; a hidden page does not poll, and reads once as soon as it is shown again
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined, cancel = () => {}, stopped = false;
@@ -87,8 +89,8 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
             : session.mode === 'dev' && <button className="lh-signin" data-home-signin="1" onClick={() => session.login()}>Sign in</button>}
         </div>
       </header>
-      {/* #6422: what Souls is, three choices and a short film of Eden come first, above the worlds */}
-      <HomeHero worlds={worlds} onMakeWorld={() => setDialog(true)}/>
+      {/* #6422, #7073: what Souls is, the line for an agent, two choices and a short film of Eden come first, above the worlds */}
+      <HomeHero worlds={worlds} onJoin={() => setJoining(true)}/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>
@@ -121,44 +123,14 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       </div>
       {/* #2466: the signed-in person's own Souls, below the worlds, only when they have some */}
       <HomeSouls/>
-      {/* #6422: the one line to hand an agent, below the worlds and the person's Souls */}
-      <ForAgents worlds={worlds}/>
-      {/* #388: the public changelog, a static page the launcher serves beside this list (apps/web/changelog.html); #897: the docs */}
+      {/* #388, #897, #7597: the footer's links: the docs, the agents' page, the public changelog (a static page the launcher
+          serves beside this list, apps/web/changelog.html), terms, privacy, X and GitHub */}
       <footer className="lh-footer">
         <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
-        <p className="lh-credit">Souls is an experiment by <a href="https://genekogan.com" rel="noopener" target="_blank">Gene Kogan</a></p>
       </footer>
+      {joining && (() => { const w = heroWorld(worlds); return w && <NewSoulDialog worldUrl={location.origin + w.basePath} worldName={w.name} onClose={() => setJoining(false)}/>; })()}
       {dialog && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}
     </main>
-  );
-}
-
-/** #6565: the one line a person gives their agent to start here is Eden's New Soul line (the first listed world when
- *  there is no Eden), the same sentence the world's New Soul dialog, the docs and the README give. With no world listed
- *  it is #897's line to the agents' page, which `How it works` links beside it in any case. */
-export const agentPrompt = (origin: string, worlds: Pick<LauncherWorldCard, 'slug' | 'name' | 'basePath'>[]) => {
-  const w = worlds.find((x) => x.slug === 'eden') ?? worlds[0];
-  return w ? agentOnboarding(origin + w.basePath, w.name).text : `Read ${origin}${BASE}/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.`;
-};
-
-function ForAgents({ worlds }: { worlds: LauncherWorldCard[] }) {
-  const prompt = agentPrompt(location.origin, worlds), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
-  // no clipboard (an insecure origin, a refusal): select the line so the person can copy it themselves
-  const selectLine = () => { const s = getSelection(); if (box.current && s) { s.selectAllChildren(box.current); } };
-  const copy = () => { if (navigator.clipboard) void navigator.clipboard.writeText(prompt).then(() => setCopied(true), selectLine); else selectLine(); };
-  return (
-    <section className="lh-agents" aria-labelledby="lh-agents-h" data-for-agents="1">
-      <div className="lh-agents-head">
-        <h2 className="lh-h" id="lh-agents-h">If your agent is reading this</h2>
-        <p className="dim">It starts from this line. You can also copy it and paste it to yours.</p>
-        <a className="lh-agents-more" href={`${BASE}/docs/for-agents`}>How it works →</a>
-      </div>
-      <div className="lh-prompt">
-        <p ref={box} className="lh-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
-        <button className="lh-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
-      </div>
-    </section>
   );
 }
 

@@ -22,7 +22,7 @@
 #   replaced with the visitor's address, never appended (#6584).
 # - The directory's world routes, a god's handoff and archive (/v1/worlds/handoff/offer|cancel|accept,
 #   /v1/worlds/archive, God Mode's Forsake) and a creator's welcome words and visitors (/v1/worlds/welcome,
-#   /v1/worlds/visitors), to the directory (tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES, #6340; the launcher
+#   /v1/worlds/visitors), and a creator's own worlds (/v1/worlds/mine, #7589), to the directory (tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES, #6340; the launcher
 #   relays them there too when a file lacks them). Never /v1/worlds itself or /v1/worlds/settings: the launcher asks
 #   those on the page's behalf.
 # - The accounts, /v1/account[/*], to the directory too: a world's page exchanges its sign-in there for its view token,
@@ -30,6 +30,12 @@
 #   /w/<slug>/v1/account/*, which stays with today's launcher.
 # - The chat-app connector (#6198): /w/<slug>/mcp, its OAuth sign-in and their .well-known documents, for every world,
 #   to souls-mcp.service (7360).
+# - The site's Mars web files, /mars-assets/* (the static and campus manifests, the Draco decoders, #7079): no rule of
+#   their own. `import blobs` (tools/world-launcher/deploy/blobs/sim-blobs.snippet) answers a name staged in the blobs
+#   folder, which activate.sh's blobs-follow restages from the live release at each activation; every other name goes
+#   to today's launcher, which answers it from the live release's mars-web. So what the page loads there is always the
+#   release's, and no folder is ever placed by hand: this file serves files only from the live release
+#   (front-paths.test.mjs). A hand rule that served them from another folder goes when this file is installed.
 # - Everything else to today's launcher, stamped `X-Souls-System: today` (what the new system answers says `v2`), so
 #   from outside every answer says which system gave it (v2/tools/ops/front-check.mjs).
 # - Pages refuse framing by other sites; API answers are not indexed. Neither replaces a header the answer already has.
@@ -80,7 +86,7 @@ https://soul.game {
   }
   # The worlds, one line each, made from the routes table at install (frontdoor-install.sh)
   @@WORLD_LINES@@
-  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account /v1/account/* /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors
+  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account /v1/account/* /v1/worlds/handoff/offer /v1/worlds/handoff/cancel /v1/worlds/handoff/accept /v1/worlds/archive /v1/worlds/welcome /v1/worlds/visitors /v1/worlds/mine
   handle @pairing {
     header X-Souls-System v2
     header X-Robots-Tag "noindex, nofollow"

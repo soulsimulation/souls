@@ -1698,11 +1698,11 @@ impl Spots {
             // bodies keep both radii, any other pair or a fine place both radii and 140 mm more; `None` when `free`
             // (one target, one crew, two places of one thing) for a standard pair.
             let room = |other: Size, fine: bool, free: bool| {
-                let standard = *size == Size::Standard && other == Size::Standard && !fine;
-                match standard {
-                    true if free => None,
-                    true => Some((size.radius_mm() + other.radius_mm()) * 1000),
-                    false => Some((size.radius_mm() + other.radius_mm() + 140) * 1000),
+                let standard = *size == Size::Standard && other == Size::Standard;
+                match (standard, fine) {
+                    (true, false) if free => None,
+                    (true, true) => Some((size.room_mm(other) + 140) * 1000),
+                    _ => Some(size.room_mm(other) * 1000),
                 }
             };
             // A crew's member, or one going to a thing's place (spaced by the thing's def), is not held to the ways

@@ -8,7 +8,7 @@ import { explainConference, rehearsalTemplate, performConference, performSlotPoi
 import { drawnLoad, bodyGeometry } from '../../playtest/carry-contact/oracle.mjs';
 const exportedReplies = JSON.parse(readFileSync(new URL('../../playtest/conference/exported-replies.fixture.json', import.meta.url)));
 import { decode, encode } from '../../../apps/web/node_modules/cborg/cborg.js';
-const THREE = createRequire(new URL('../../../mars/viewer/package.json', import.meta.url))('three');
+const THREE = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('three');
 const clearanceTools = options => conferenceClearanceTools({ vector: () => new THREE.Vector3(), drawnLoad, bodyGeometry, ...options });
 function rigidFixture(geometry = new THREE.BoxGeometry(1,1,1)) {
   const scene=new THREE.Scene(),root=new THREE.Group(),mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial());root.add(mesh);scene.add(root);scene.updateMatrixWorld(true);

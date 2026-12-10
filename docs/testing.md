@@ -129,7 +129,8 @@ day it read below it with every day between read, the day is not after the world
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
 events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
-context (`webglcontextlost` on a connected canvas) fails its world with one line, "the GPU runner lost the WebGL
+context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
+`WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
 context (<slug>, during "<step>")", in place of the step timeouts that follow (the rest are
 `skipped-after-webgl-context-lost`): a runner fault, not a code fault; in the release it is also the job's error
 annotation. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
@@ -142,7 +143,7 @@ node tools/test-harness/e2e-controls/controls.mjs --slugs eden --origin https://
 ```
 
 It writes `<out>/<slug>/verdict.json`, one screenshot per step and `<out>/summary.json` (default out
-`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `mars/viewer` (`SHIP_PLAYWRIGHT_FROM`
+`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `apps/web` (`SHIP_PLAYWRIGHT_FROM`
 points elsewhere; `SHIP_GPU=<label>` launches with that hardware GL renderer). In a release it is the `controls` job of
 `release.yml`, on a `souls-timed` runner's GPU as the eyes job (a hardware renderer or nothing: on a hosted runner's
 SwiftShader the page draws at about 2 fps and the walk never finished), after the activation and the engine move,
@@ -203,7 +204,6 @@ node e2e/local-smoke.mjs --build                 # any free port; --port N or E2
 `e2e/scenarios/` drive an isolated client fixture and write a proof bundle under `.e2e/runs/`; the `e2e` repo skill
 runs and authors them. Rendering diagnostics for camera follow and temporal stability are in `tools/render-checks/`; `strobe.mjs` there
 holds the camera still and fails on any region that flips between frames (#1265).
-The engine's own browser tests are in `mars/viewer/e2e/`.
 
 A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
@@ -218,6 +218,13 @@ by the `smoke` job, and `unrun` names, for each script no job runs yet, the issu
 script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
 in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
 apps/web/test/<file>`.
+
+The `browser` scripts other than `boot-failure.browser.mjs` (which runs on every smoke) run nightly, and on a manual
+full run of `ci`, in the smoke job's step "Browser checks (nightly)" (#6560): `node tools/test-harness/web-browser-checks.mjs
+--except boot-failure.browser.mjs` runs each from the repository root with no arguments and a three-minute limit,
+prints one line per script and fails on a non-zero exit, a `skip:` line or a script past its limit. A new browser
+script must run that way: no arguments, no world of its own beyond the built page (`apps/web/dist`), Playwright from
+`apps/web/package.json`.
 
 ### Browser channel
 
@@ -333,7 +340,13 @@ on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-
 and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
 `v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
 failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+`nightly:` (#6397). Nine more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+each every second or seventh chosen test, so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+#6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
+`v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
+`needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
+a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
+to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that

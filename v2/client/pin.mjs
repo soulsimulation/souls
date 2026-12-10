@@ -31,7 +31,7 @@
 // must still be the pin's. Nothing here builds the client from this tree.
 
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,9 +82,23 @@ export function checkProtocol(pin, protocol = worldProtocol()) {
   }
 }
 
-const download = (r, to) => {
-  const g = spawnSync('gh', ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'], { encoding: 'utf8' });
-  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
+/** How long one `gh release download` may take, and how many tries a fetch gets, before it is refused. */
+export const DOWNLOAD_TIMEOUT_MS = 120_000, DOWNLOAD_TRIES = 2;
+
+/**
+ * The release file from the `soul` release, by `gh` (GH_TOKEN, when set, authenticates it; without one the anonymous
+ * rate limit applies). Each try is bounded by `timeout` ms; a failed or timed-out try is tried once more, then refused
+ * `pin.unreachable` with the last try's reason, never left hanging.
+ */
+export const download = (r, to, { run = spawnSync, timeout = DOWNLOAD_TIMEOUT_MS, tries = DOWNLOAD_TRIES } = {}) => {
+  const args = ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'];
+  let why = '';
+  for (let i = 1; i <= tries; i++) {
+    const g = run('gh', args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
+    if (!g.error && g.status === 0) return;
+    why = g.error?.code === 'ETIMEDOUT' ? `no answer in ${timeout / 1000} s` : (g.error?.message ?? g.stderr ?? '').trim();
+  }
+  refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY} (${tries} tries${process.env.GH_TOKEN ? '' : ', no GH_TOKEN'}): ${why}`);
 };
 
 /**
@@ -95,24 +109,27 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
   const file = join(cache, `soul-client-${r.version}-${r.sha256}.tar`);
   if (existsSync(file) && sha(readFileSync(file)) === r.sha256) return file;
   mkdirSync(cache, { recursive: true });
-  const part = `${file}.part`;
-  if (from && /^https?:\/\//.test(from)) {
-    const res = await get(from, { signal: AbortSignal.timeout(120_000) }).catch((e) => refuse('pin.unreachable', `${from}: ${e.message}`));
-    if (!res.ok) refuse('pin.unreachable', `${from} answered ${res.status}`);
-    writeFileSync(part, Buffer.from(await res.arrayBuffer()));
-  } else if (from) {
-    if (!existsSync(from)) refuse('pin.unreachable', `${from}: no such file`);
-    writeFileSync(part, readFileSync(from));
-  } else {
-    fetchFile(r, part);
-  }
-  const b = readFileSync(part), hash = sha(b);
-  if (hash !== r.sha256 || b.length !== r.bytes) {
-    rmSync(part, { force: true });
-    refuse('pin.hash-mismatch', `soul-client-${r.version}.tar is ${b.length} bytes hashing to ${hash}; the pin names ${r.bytes} bytes, ${r.sha256}`);
-  }
-  renameSync(part, file);
-  return file;
+  // each fetch writes its own part file and renames it into place (#7072): two processes fetching into one cache at
+  // once (the first-day walk's two stacks) never write over each other's bytes, and the cached file is always whole
+  const part = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.part`;
+  try {
+    if (from && /^https?:\/\//.test(from)) {
+      const res = await get(from, { signal: AbortSignal.timeout(120_000) }).catch((e) => refuse('pin.unreachable', `${from}: ${e.message}`));
+      if (!res.ok) refuse('pin.unreachable', `${from} answered ${res.status}`);
+      writeFileSync(part, Buffer.from(await res.arrayBuffer()));
+    } else if (from) {
+      if (!existsSync(from)) refuse('pin.unreachable', `${from}: no such file`);
+      writeFileSync(part, readFileSync(from));
+    } else {
+      fetchFile(r, part);
+    }
+    const b = readFileSync(part), hash = sha(b);
+    if (hash !== r.sha256 || b.length !== r.bytes) {
+      refuse('pin.hash-mismatch', `soul-client-${r.version}.tar is ${b.length} bytes hashing to ${hash}; the pin names ${r.bytes} bytes, ${r.sha256}`);
+    }
+    renameSync(part, file);
+    return file;
+  } finally { rmSync(part, { force: true }); }
 }
 
 /** The served set's copy of the pin: the pin, and the world serving it (`release`, the Souls release, or null). */
@@ -155,11 +172,7 @@ export async function check({ pin = readPin(), scratch = join(CACHE, 'check'), .
  * release pinned before becomes supported[0] and minVersion (the recommended client and the one before it). Pinning
  * the pinned version again keeps the window; a first pin's window is that release alone. A hold is not carried over.
  */
-export function pinTo(version, { file = PIN, read = (v) => {
-  const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
-  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
-  return JSON.parse(g.stdout);
-} } = {}) {
+export function pinTo(version, { file = PIN, read = readReleaseJson } = {}) {
   const was = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}, r = read(version);
   const moved = X_Y_Z.test(was.version ?? '') && was.version !== version;
   const window = moved ? { minVersion: was.version, supported: [release(was, 'the pin before')] }
@@ -168,6 +181,29 @@ export function pinTo(version, { file = PIN, read = (v) => {
   if (next.version !== version) refuse('pin.bad', `release v${version}'s release.json names ${next.version}`);
   writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
   return readPin(file);
+}
+
+/** A release's own release.json (version, hash, length, kit), from its `soul` GitHub release. */
+const readReleaseJson = (v) => {
+  const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
+  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
+  return JSON.parse(g.stdout);
+};
+
+/**
+ * The release before the pinned one: soul's newest published release (neither draft nor prerelease) older than
+ * `pin.version`, named by its own release.json (version, sha256, bytes), so `fetchRelease` fetches it and checks it by
+ * hash as it does the pin's. For a test that needs an earlier real release whatever the pin's `supported` holds (K43's
+ * switch). Refused `pin.unreachable` when soul has none.
+ */
+export function previousRelease(pin = readPin(), { ask = ghLines, read = readReleaseJson } = {}) {
+  const older = (ask(`repos/${REPOSITORY}/releases`, '.[] | select((.draft or .prerelease) | not) | .tag_name'))
+    .map((t) => /^v(\d+\.\d+\.\d+)$/.exec(t)?.[1]).filter((v) => v && cmp(v, pin.version) < 0);
+  const v = newest(older);
+  if (!v) refuse('pin.unreachable', `${REPOSITORY} has no release before ${pin.version}`);
+  const r = release(read(v), `release v${v}`);
+  if (r.version !== v) refuse('pin.bad', `release v${v}'s release.json names ${r.version}`);
+  return r;
 }
 
 export const SOULS = 'soulsimulation/souls';

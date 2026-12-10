@@ -9,13 +9,13 @@
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
 
-export { CLIENT_RE } from './hand.mjs';
+export { CLIENT_RE, hideSignIn } from './hand.mjs';
 /** The client's command as a person's agent runs it, in one place: one client, one home at `~/souls` (#6415). Today's
  *  served client is `node eden.mjs` in the Soul's own folder; `CLIENT_RE` knows both. */
 export const CLIENT_COMMAND = 'node ~/souls/soul.mjs';
@@ -47,21 +47,41 @@ export function naiveFolder(repo, base = tmpdir()) {
 }
 
 /** The walk's home folder for the agent's process: new and empty (so no `souls` in it), outside `repo`, with the same
- *  check above it as the agent's folder. */
-export function walkHome(repo, base = tmpdir()) {
+ *  check above it as the agent's folder. On macOS it then holds one link, `Library/Keychains` to the tester's
+ *  (`keychainsOf`): the app keeps its login in the login keychain, which macOS finds under `HOME`, so with an empty
+ *  `HOME` the app fell back to an old copy of the login and every turn failed "OAuth session expired" (#6679). */
+export function walkHome(repo, base = tmpdir(), { keychains = keychainsOf() } = {}) {
   const home = outsideEverything(realpathSync(mkdtempSync(join(base, 'first-day-home-'))), repo, 'walk\'s home');
   if (readdirSync(home).length) throw new Error(`the walk's home ${home} is not empty`);
+  return signInFrom(home, keychains);
+}
+
+/** Lets the app in an empty `home` find the tester's login: on macOS a link `Library/Keychains` to `keychains`; a link,
+ *  never a copy, so removing the home removes the link and leaves the keychains alone. → home */
+export function signInFrom(home, keychains = keychainsOf()) {
+  if (keychains) { mkdirSync(join(home, 'Library'), { recursive: true }); symlinkSync(keychains, join(home, 'Library/Keychains')); }
   return home;
 }
 
+/** The tester's keychains folder on macOS (where the app's login is kept), or null elsewhere or when there is none. */
+export function keychainsOf(platform = process.platform, home = homedir()) {
+  const dir = join(home, 'Library/Keychains');
+  return platform === 'darwin' && existsSync(dir) ? dir : null;
+}
+
 /** A terminal's environment, not this session's: no CLAUDE_*, SOULS_*, SIM_* or other harness variables reach the agent.
- *  With `home`, `HOME` is the walk's and the app's own sign-in setting (`CLAUDE_CONFIG_DIR`) names the tester's. */
+ *  With `home`, `HOME` is the walk's and the app's own sign-in setting (`CLAUDE_CONFIG_DIR`) names the tester's. The
+ *  tester's long-lived sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`) passes when set, for a
+ *  workstation whose keychain cannot store a login (#7018); the walk never writes it down (`hideSignIn`). */
 export function personEnv(env = process.env, { home = null, configDir = null } = {}) {
-  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'CLAUDE_CODE_OAUTH_TOKEN'];
   const out = Object.fromEntries(keep.filter((k) => env[k] != null).map((k) => [k, env[k]]));
   if (home) { out.CLAUDE_CONFIG_DIR = configDir ?? env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? homedir(), '.claude'); out.HOME = home; }
   return out;
 }
+
+/** Which sign-in the agent's app gets, by name only: the token route when it is set, else the configuration folder. */
+export const signInRoute = (env = process.env) => (env.CLAUDE_CODE_OAUTH_TOKEN ? 'token (CLAUDE_CODE_OAUTH_TOKEN)' : 'config folder (CLAUDE_CONFIG_DIR)');
 
 /** The skills a person's own home folder would give a Claude Code session (`~/.claude/skills`), by name. */
 export function homeSkills(home = homedir()) {
@@ -168,15 +188,15 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
  * → {say(text, {onEvent, maxSec}) → the shape `say` gives, with `_at` from the moment the line was written; close()}
  */
 export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
-  const args = ['-p', '--input-format', 'stream-json', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
+  const args = ['-p', '--input-format', 'stream-json', '--replay-user-messages', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
   let buf = '', err = '', current = null, init = null, closed = false;
   const endTurn = (extra = {}) => {
     const t = current; if (!t) return;
     current = null; clearTimeout(t.timer);
-    const reply = t.events.findLast((e) => e.type === 'result' && String(e.result ?? '').trim()) ?? null;
-    const result = reply ?? t.events.findLast((e) => e.type === 'result') ?? null;
+    const reply = t.events.findLast((e) => e.type === 'result' && !e._skipped && String(e.result ?? '').trim()) ?? null;
+    const result = reply ?? t.events.findLast((e) => e.type === 'result' && !e._skipped) ?? null;
     t.ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events: t.events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t.t0,
       exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), ...extra });
   };
@@ -188,6 +208,11 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       let e; try { e = JSON.parse(line); } catch { continue; }
       if (e.type === 'system' && e.subtype === 'init') init ??= e;
       if (!current) continue;   // between turns: a background task's notice, not the person's ask
+      // the ask counts from its echo (`--replay-user-messages`), when the agent takes it up: a result before it is a
+      // background notice's turn (a run's "say hello" was answered by the notice's "no change" and then never done);
+      // an ask taken up inside a running notice's turn is answered by that turn's one result, after the echo
+      if (e.type === 'user' && !current.heard && [e.message?.content].flat().some((c) => (c?.text ?? c) === current.text)) current.heard = true;
+      if (e.type === 'result' && !current.heard) { current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
       e._at = Date.now() - current.t0; current.events.push(e);
       let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
       if (r === 'stop') { endTurn({ stopped: true }); continue; }
@@ -200,7 +225,7 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   return {
     say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
       if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
-      current = { ok, onEvent, events: [], t0: Date.now() };
+      current = { ok, onEvent, events: [], t0: Date.now(), text, heard: false };
       current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
       p.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n');
     }),
@@ -233,12 +258,16 @@ export const waitsForPerson = (final) => /\b(let me know|tell me|once you|when y
 
 /** What a newcomer answers to the agent's last words: a name when it asks for one, the permission when it names the
  *  rule, otherwise yes. → {text, why} */
-export function personReply(final, { name, ruleAdded = false }) {
+export function personReply(final, { name, ruleAdded = false, look = null }) {
   const f = String(final);
   // a name asked in one of its questions (7 Dec: "Do you approve, and what should the Soul be called?" came after a
   // page about approving, and the old test of the whole reply for "approve" answered it "Yes, go ahead.")
   const questions = f.replace(/[*_`]/g, '').split(/(?<=[.?!])\s+|\n+/).map((q) => q.trim()).filter((q) => q.endsWith('?'));
   const asked = questions.filter((q) => /\b(name|named|call|called)\b/i.test(q));
+  // #7547: New Soul's line has the agent ask what the Soul looks like; the person answers in words (with its name too
+  // when both are asked)
+  const askedLook = questions.some((q) => /\b(look|looks|appearance|describe|photo|picture)\b/i.test(q) && !/\b(approve|allow|permission)\b/i.test(q));
+  if (look && askedLook) return { text: `${name && asked.length ? `Call it ${name}. ` : ''}It looks like this: ${look}`, why: 'asked-look' };
   if (name && asked.length) return { text: asked.some((q) => /\b(approve|go ahead|proceed|ok|okay|shall i|should i)\b/i.test(q)) ? `Yes. Call it ${name}.` : `Call it ${name}.`, why: 'asked-name' };
   const rule = RULE_RE.exec(f)?.[0];
   if (!ruleAdded && rule) return { text: 'I added that rule. Go ahead.', why: 'asked-permission', addRule: true, rule };

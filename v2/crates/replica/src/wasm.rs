@@ -5,7 +5,7 @@
 //!
 //! Built with `wasm-bindgen --target web`: Node loads it with `initSync`, a page with the asynchronous `init()`.
 //!
-//! The resident daemon (Engine v2 R6, #2700; `v2/client/src/daemon/`) builds and reads every frame on the gateway's
+//! The resident daemon (Engine v2 R6, #2700; soul's `src/daemon/`) builds and reads every frame on the gateway's
 //! socket through the `wire*` functions, never in JavaScript (`v2/docs/encoding.md` rule 11). The frames are I1's
 //! (`gatewayd/src/lib.rs`).
 //!
@@ -1065,6 +1065,9 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
             .children
             .insert(base.to_owned());
     }
+    // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
+    // admissions above.
+    crate::world_model::take_revisions(text, &mut kinds)?;
     Ok(kinds)
 }
 
@@ -1346,7 +1349,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     .ok_or_else(|| ("edit.node-missing", format!("{} is not here", id_text(id)))),
             }
         };
-        let admits = |parent: &str, child: &str, slot: Option<u64>| -> Result<(), Why> {
+        let admits = |(parent, at): (&str, Ref),
+                      (child, of): (&str, Ref),
+                      slot: Option<u64>|
+         -> Result<(), Why> {
             let Some(kinds) = &kinds else { return Ok(()) };
             let (Some(pk), Some(ck)) = (kinds.get(parent), kinds.get(child)) else {
                 let d = format!("{} or {}", plain(parent), plain(child));
@@ -1360,9 +1366,11 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 return Ok(());
             }
             let d = format!(
-                "{} does not admit {} (slot {slot:?})",
+                "{} ({}) does not admit {} ({}) (slot {slot:?})",
                 plain(parent),
-                plain(child)
+                ref_text(at),
+                plain(child),
+                ref_text(of)
             );
             Err(("edit.child-not-admitted", d))
         };
@@ -1382,11 +1390,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) =
+                        fields.keys().find_map(|&f| crate::fields::world_only(f))
+                    {
+                        return Err((code, words.into()));
                     }
                     if kinds
                         .as_ref()
@@ -1421,14 +1428,14 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         return Err(("", d.full));
                     }
                     let (pk, _) = named(*parent)?;
-                    admits(&pk, kind.as_str(), at.slot)
+                    admits((&pk, *parent), (kind.as_str(), Ref::New(*name)), at.slot)
                 }
                 Op::Move { node, at } => {
                     let (k, parent) = named(*node)?;
                     let parent =
                         parent.ok_or(("edit.root", "the zone's root does not move".to_owned()))?;
                     let (pk, _) = named(parent)?;
-                    admits(&pk, &k, at.slot)
+                    admits((&pk, parent), (&k, *node), at.slot)
                 }
                 Op::Set { node, field, to } => {
                     if *field == crate::edit::DOOR_GEOMETRY {
@@ -1437,11 +1444,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     named(*node)?;
                     written = crate::edit::write_size(None, written, to)
@@ -1452,11 +1456,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ok(())
                 }
                 Op::Rows { node, field, rows } => {
-                    if *field == crate::bodies::F_DEFAULT_FAMILY {
-                        return Err((
-                            crate::bodies::DEFAULT_FAMILY_REFUSED,
-                            "what the default body is made of is written only by the world".into(),
-                        ));
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
                     }
                     if *field == crate::edit::DOOR_GEOMETRY || *field == 7 {
                         return Err((

@@ -144,6 +144,97 @@
           }
         }
       }
+    },
+    {
+      "name": "wall_board_show_then_clear",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:wall_board"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "show",
+            "args": {
+              "words": "w_soup"
+            }
+          },
+          "receipt": "rwall_boards",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "words",
+                "n": 28,
+                "to": {
+                  "text": "w_soup"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:shown",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "clear"
+          },
+          "receipt": "rwall_boardc",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "words",
+                "n": 28
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:cleared",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:wall_board",
+          "fields": {}
+        }
+      }
     }
   ]
 }

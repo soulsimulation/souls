@@ -46,7 +46,7 @@
 // then the same sums over the last seven days posted (KEEP_DAYS).
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
-//     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7]
+//     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
 //   node watch.mjs --instances <file> --daily [--world-list <url>]           the day's table, markdown; sends nothing
 //   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
 //   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
@@ -60,7 +60,10 @@
 // DISCORD_WEBHOOK_FILE names, one line as the operator's `notify` keeps it, or from DISCORD_WEBHOOK_URL; never from
 // the repository and never printed), `dry` (prints each message it would send and counts it delivered),
 // `file:<path>` (a test sink: one JSON line per message), `discord-dm` (a bot's direct message, DISCORD_BOT_TOKEN and
-// DISCORD_USER_ID from the environment).
+// DISCORD_USER_ID from the environment), `github-issue` (a comment on this repository's open issue titled ISSUE_TITLE,
+// the issue opened by the first message; GH_TOKEN and GITHUB_REPOSITORY from the environment). An issue is public, so
+// that sink is `public`: a run names each world as publicNames() does (`--world-list`), and every message it sends
+// loses world ids, addresses and absolute paths (publicText(), scrubAddresses()).
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
@@ -232,13 +235,25 @@ function lateTicks(instName, prev, body) {
   return { seen, late, day };
 }
 
+/** The `full` reasons of one look over every machine (#6540): the directory places a new world on the next machine
+ *  with room, so a full machine is told as such while another that answered has room (or no cap: not known, not
+ *  refused), and every machine full is told as the cause of refused creates, with what to do: add a machine. */
+export const FULL_NEXT = 'full: no room for one more world (new worlds go to the next machine with room)';
+export const FULL_EVERY = 'full: no room for one more world on any machine (new worlds are refused): add a machine';
+export function nextMachine(instances, results) {
+  const full = (k) => `full on ${instances[k].name}`;
+  const room = results.some((r, k) => r.body && typeof r.checks[full(k)] !== 'string');
+  for (const [k, r] of results.entries()) if (typeof r.checks[full(k)] === 'string') r.checks[full(k)] = room ? FULL_NEXT : FULL_EVERY;
+  return results;
+}
+
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
 export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...opts } = {}) {
   const seen = {}, bodies = {};
   for (let i = 0; i < LOOKS; i++) {
     if (i) await sleep(GAP_MS);
-    const results = await Promise.all(instances.map((inst) => lookAt(inst, opts)));
+    const results = nextMachine(instances, await Promise.all(instances.map((inst) => lookAt(inst, opts))));
     results.forEach((r, k) => {
       if (r.body) bodies[instances[k].name] = r.body;
       for (const [c, v] of Object.entries(r.checks)) (seen[c] ??= Array(LOOKS).fill(undefined))[i] = v;
@@ -274,8 +289,10 @@ export function transitions(prev, seen, instances, now) {
 
 /** One run: three looks, then the messages, then the daily message when it is due (`dailyHour`, UTC; null: none,
  *  the command line gives DAILY_HOUR). `send(text)` is true when delivered. Returns the new state. */
-export async function run(instances, state, send, { now = Date.now, dailyHour = null, ...io } = {}) {
+export async function run(instances, state, send, { now = Date.now, dailyHour = null, slugs = null, ...io } = {}) {
   const { seen, bodies } = await looks(instances, io);
+  // A public sink (`github-issue`) is sent each message by public names only (#5640).
+  const shown = send.public ? (m) => publicText(m, bodies, slugs) : (m) => m;
   const t = now(), ticked = {};
   for (const [name, body] of Object.entries(bodies)) Object.assign(seen, (ticked[name] = lateTicks(name, state.kills?.[name], body)).seen);
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
@@ -291,19 +308,20 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
       ticks: Object.fromEntries(body.worlds.map((w) => [w.world, w.ticks ?? null])), late: ticked[name].late, day_ticks: ticked[name].day,
       day_down: [...new Set([...(prev?.day_down ?? []), ...downNow])] };
   }
-  const msgs = [];
+  let msgs = [];
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
   if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
   if (restarting.length) msgs.push(`Souls alert: a service is restarting\n${restarting.join('\n')}`);
   if (down.length) msgs.push(`Souls alert: a world or machine is in trouble\n${down.join('\n')}`);
   if (up.length) msgs.push(`Souls recovered:\n${up.join('\n')}`);
+  msgs = msgs.map(shown);
   let delivered = true;
   for (const m of msgs) delivered = (await send(m)) && delivered;
   const kept = delivered ? counted : (state.kills ?? counted), day = new Date(t).toISOString().slice(0, 10);
   let daily = state.daily ?? null, posted = false;
   if (dailyHour != null && new Date(t).getUTCHours() >= dailyHour && daily?.posted_day !== day) {
     const d = dailyMessage(instances, bodies, kept, daily, t, io);
-    if (await send(d.text)) {
+    if (await send(shown(d.text))) {
       posted = true;
       daily = { posted_day: day, posted_at: t, days: [...(daily?.days ?? []), d.record].slice(-KEEP_DAYS), free_bytes: d.free_bytes };
       for (const name of Object.keys(bodies)) if (kept[name]) kept[name] = { ...kept[name], day_ticks: {}, day_down: [] };
@@ -404,7 +422,38 @@ export function dailyMarkdown(inst, body, names, opts = {}) {
         w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), dollarsOf(w), w.complete ? 'complete' : 'cut: at least'])), ''].join('\n');
 }
 
-/** `discord-webhook`, `dry`, `file:<path>` or `discord-dm`. */
+export const ISSUE_TITLE = 'Souls watcher';
+const ISSUE_INTRO = 'The watcher (.github/workflows/watch.yml, v2/docs/runbook/alerts.md) comments here: one comment per change of '
+  + 'state, and the daily line. A world is named by its slug only when the public world list has it, else `unlisted-<n>`. '
+  + 'Close this issue to start a new one on the next message.';
+
+/** What no public message may hold: a world id after `world ` or `@` (a check of a world no longer on the machine), an
+ *  IP address, a URL, an absolute path. */
+export function scrubAddresses(text) {
+  return text.replace(/\bworld [0-9a-f]+-[0-9a-f]+-\d+\b/g, 'a world').replace(/@[0-9a-f]+-[0-9a-f]+-\d+\b/g, '@world')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<ip>').replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s)>\]]+/gi, '<address>')
+    .replace(/(^|[\s=:(])\/[A-Za-z_.~][^\s)]*/g, '$1<path>');
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A message for a public sink: each world of the looks (`bodies`, by instance) by its public name (publicNames with
+ *  `slugs`, the public world list's, or null), never its id or an unlisted name; then scrubAddresses. */
+export function publicText(text, bodies, slugs) {
+  let out = text;
+  for (const body of Object.values(bodies ?? {})) {
+    const names = publicNames(body, slugs);
+    for (const w of body.worlds) {
+      const pub = names.get(w.world);
+      if (w.name) out = out.replaceAll(`${w.name} (world ${w.world})`, pub);
+      out = out.replaceAll(`world ${w.world}`, pub).replaceAll(w.world, pub);
+      if (w.name && w.name !== pub) out = out.replace(new RegExp(`(?<![\\w-])${escapeRe(w.name)}(?![\\w-])`, 'g'), pub);
+    }
+  }
+  return scrubAddresses(out);
+}
+
+/** `discord-webhook`, `dry`, `file:<path>`, `discord-dm` or `github-issue`. A sink with `public` true is read by anyone. */
 export function sink(spec, { env = process.env, fetchImpl = fetch, now = Date.now, log = console.log } = {}) {
   if (spec === 'dry') return async (text) => { log(`dry run, would send:\n${text}`); return true; };
   if (spec === 'discord-webhook') {
@@ -422,6 +471,31 @@ export function sink(spec, { env = process.env, fetchImpl = fetch, now = Date.no
   if (spec.startsWith('file:')) {
     const path = spec.slice(5);
     return async (text) => { appendFileSync(path, JSON.stringify({ at_unix_ms: now(), text }) + '\n'); return true; };
+  }
+  if (spec === 'github-issue') {
+    const api = env.GITHUB_API_URL || 'https://api.github.com', repo = env.GITHUB_REPOSITORY;
+    let number = null;   // the issue, once found or opened
+    const call = async (path, payload) => {
+      const r = await fetchImpl(`${api}${path}`, { method: payload ? 'POST' : 'GET', signal: AbortSignal.timeout(20_000),
+        headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json' },
+        ...(payload ? { body: JSON.stringify(payload) } : {}) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    };
+    const send = async (text) => {
+      try {
+        if (!env.GH_TOKEN || !repo) throw new Error('no GH_TOKEN or GITHUB_REPOSITORY');
+        const body = scrubAddresses(text).slice(0, 60_000);
+        if (number == null) {
+          const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${ISSUE_TITLE}"`);
+          number = (await call(`/search/issues?q=${q}&per_page=20`)).items?.find((i) => i.title === ISSUE_TITLE)?.number ?? null;
+        }
+        if (number != null) await call(`/repos/${repo}/issues/${number}/comments`, { body });
+        else number = (await call(`/repos/${repo}/issues`, { title: ISSUE_TITLE, body: `${ISSUE_INTRO}\n\n${body}` })).number;
+        return true;
+      } catch (e) { console.error(`message not delivered: ${e.message}`); return false; }
+    };
+    return Object.assign(send, { public: true });
   }
   if (spec === 'discord-dm') {
     const headers = { authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'content-type': 'application/json' };
@@ -581,7 +655,8 @@ if (isMain(import.meta.url)) {
   const statePath = opt('state'), send = sink(opt('sink')), every = Number(opt('every', 0)) * 1000;
   for (;;) {
     const started = Date.now();
-    const state = await run(instances, read(statePath), send, judge);
+    const slugs = send.public ? await worldList(opt('world-list')) : null;
+    const state = await run(instances, read(statePath), send, { ...judge, slugs });
     writeFileSync(`${statePath}.tmp`, JSON.stringify(state));
     renameSync(`${statePath}.tmp`, statePath);
     // Counts only: the log may be public (#6582).

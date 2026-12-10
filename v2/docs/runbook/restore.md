@@ -29,19 +29,20 @@ Two commands, one for each kind of world:
 enough) and claims nothing:
 
 1. **Fetch** as below (the directory record, the pointer, one checkpoint, the pieces after it), under the world's store
-   generation (`--generation`, else the support folder's `generation` file).
+   generation (`--generation`, else the support folder's `generation` file, else the label the world's own stores
+   last shipped: #6752).
 2. **Check** the checkpoint as a served world's start reads it (its hashes and its seed), and that it names its place in
-   the log.
+   the log at or before its record (the log's durable place when it was sealed, which may trail it: #7041).
 3. **Write** `checkpoints/ckpt-<record>` and `log` in the shape the compactor leaves: the header, a hole to the place
    the log is kept from, then the records from there to the last shipped, at the offsets the lost log had, with
    `log.cut` naming the place and the archive's part number there. It is kept from where the compactor would have
-   kept it: a fork's from the checkpoint; any other world's from the part its archive's closed objects reach in the
-   store, or the checkpoint if that is earlier, so the archive resumes with no gap (`archive-gap` would stop it, and
-   the compactor with it); at the start the world brings its public history to that part from the archive's closed
-   objects (#6761). That reads the pieces from record 0, the one read beyond step 1, and it grows with the
-   world's age; every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
-   The log is read back by its own reader. With no checkpoint shipped, the whole log from record 0. A refused restore
-   takes away what it wrote.
+   kept it: a fork's from the checkpoint's place (its archive numbers by record); any other world's from the part its
+   archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
+   with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
+   history to that part from the archive's closed objects (#6761). That reads the pieces from record 0, the one read
+   beyond step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
+   checkpoint's must come out exactly. The log is read back by its own reader. With no checkpoint shipped, the whole
+   log from record 0. A refused restore takes away what it wrote.
 4. **`header`** from the pieces, and the world's own stores (`log.text/`, `tokens`, `tokens.souls`) by O20's restore
    from `$SOULS_BACKUP_URL`'s bucket (else the world's store), with the key `$SOULS_BACKUP_KEY_FILE` names.
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,

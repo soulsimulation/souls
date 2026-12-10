@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
 import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
-import { TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicNames, reportSince, room, run, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
+import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicNames, publicText, reportSince, room, run, scrubAddresses, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -112,11 +112,13 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   m.set(W(6), { state: 'stopped', frozen: true, ageMs: 600_000 });         // a planned stop
   m.set(W(7), { state: 'running', frozen: true, ageMs: 600_000 });         // gone to sleep: the directory says so
   m.sleep(W(7));
+  m.set(W(8), { state: 'asleep', frozen: true, ageMs: 600_000 });          // gone to sleep: its health record says so (#6377)
   const t = Date.now();
   const r = await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() });
   const trouble = Object.fromEntries(r.worlds.map((w) => [w.world, w.trouble]));
-  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null });
+  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null });
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
+  assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
 });
 
@@ -304,7 +306,8 @@ test('M10.2 restarting: one message when a world started three times in 15 minut
 const MIN = 60_000;
 /** How a run ends and what follows, as the supervisor writes each (health.rs `exit_name`, systemd's exit variables). */
 const PLANNED = {
-  'a planned stop, a deploy or a wake (exit 75 is a stop)': ['start', 'ready', 'stop', 'start', 'ready'],
+  'a planned stop, a deploy or a wake': ['start', 'ready', 'stop', 'start', 'ready'],
+  'a sleep (exit 75) and its wake (#6377)': ['start', 'ready', 'asleep', 'start', 'ready'],
   'a deploy while the world is starting': ['start', 'stop', 'start', 'ready'],
   'a planned stop that took too long and was killed': ['start', 'ready', 'exit timeout (killed KILL)', 'start', 'ready'],
   'a first start': ['start', 'ready'],
@@ -686,11 +689,25 @@ test('#6378 A5 full, by the directory\'s own rule (#5491, directoryd worlds/list
   assert.deepEqual(sent, [], 'six worlds: room for one more');
   m.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
-  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds are refused) (3 looks over 20 s)']);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world on any machine (new worlds are refused): add a machine (3 looks over 20 s)']);
   m.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
   assert.match(sent[1], /^Souls recovered:\n- full on a \(down since/);
   A.server.close();
+});
+
+test('#6540 a full machine while another has room is told so; every machine full says to add a machine', async () => {
+  const [a, b] = [machine(), machine()];
+  for (const m of [a, b]) { m.set(W(1), { state: 'running' }); m.pids(6 * 45, 4096); }
+  a.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  b.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
+  const A = await instance('a', a), B = await instance('b', b), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env, memoryPct: 101 };
+  let state = await run([A.inst, B.inst], {}, send, io);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds go to the next machine with room) (3 looks over 20 s)']);
+  b.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  state = await run([A.inst, B.inst], state, send, io);
+  assert.match(sent[1], /full on b: full: no room for one more world on any machine \(new worlds are refused\): add a machine/);
+  A.server.close(); B.server.close();
 });
 
 test('#6378 a look with services null tells no service; facts print the services, disk, tasks and room, a gateway by its public name', async () => {
@@ -940,4 +957,78 @@ test('#6588 A2 a world with yesterday\'s day file has its dollars, one without h
   const billed = await look(m.root, { ...fresh(m), now: () => t, prices: invoice });
   assert.deepEqual(billed.cost, { day, example_price: false });
   assert.doesNotMatch(dailyMarkdown('m1', billed, names), /example price/);
+});
+
+// ── #5640: alerts to one GitHub issue, by public names only.
+
+/** A stand-in for GitHub's REST API: the issues it holds, and every call made. */
+function github(issues = []) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const u = new URL(url), body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ method: init.method, path: u.pathname, q: u.searchParams.get('q'), body, auth: init.headers.authorization });
+    if (u.pathname === '/search/issues') return { ok: true, json: async () => ({ items: issues.map((i) => ({ ...i })) }) };
+    if (init.method === 'POST' && u.pathname === '/repos/o/r/issues') { const i = { number: 41 + issues.length, title: body.title }; issues.push(i); return { ok: true, json: async () => i }; }
+    if (init.method === 'POST' && /^\/repos\/o\/r\/issues\/\d+\/comments$/.test(u.pathname)) return { ok: true, json: async () => ({ id: 1 }) };
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  return { calls, fetchImpl, issues };
+}
+
+test('#5640 the github-issue sink opens the issue on its first message, then comments on it; it is public and scrubs addresses', async () => {
+  const gh = github([{ number: 7, title: 'Souls watcher (old notes)' }]), env = { GH_TOKEN: 'gh-token', GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: 'https://api.test' };
+  const send = sink('github-issue', { env, fetchImpl: gh.fetchImpl });
+  assert.equal(send.public, true);
+  assert.equal(sink('discord-webhook', { env: {} }).public, undefined, 'Discord is not public');
+  assert.equal(await send('Souls alert: first\n- world 00aa9-01-0 on m1: down; at 10.0.0.5 from https://host.example/ops/watch in /var/lib/souls/worlds'), true);
+  assert.equal(await send('Souls recovered:\n- second'), true);
+  assert.deepEqual(gh.calls.map((c) => `${c.method} ${c.path}`), ['GET /search/issues', 'POST /repos/o/r/issues', 'POST /repos/o/r/issues/42/comments'],
+    'one search, the issue opened (the one with a longer title is not it), then a comment on it');
+  assert.match(gh.calls[0].q, /^repo:o\/r is:issue is:open in:title "Souls watcher"$/);
+  assert.equal(gh.calls[1].body.title, ISSUE_TITLE);
+  assert.match(gh.calls[1].body.body, /- a world on m1: down; at <ip> from <address> in <path>$/);
+  for (const secret of ['00aa9', '10.0.0.5', 'host.example', '/var/lib']) assert.ok(!gh.calls[1].body.body.includes(secret), secret);
+  assert.deepEqual(gh.calls[2].body, { body: 'Souls recovered:\n- second' });
+  assert.ok(gh.calls.every((c) => c.auth === 'Bearer gh-token'));
+  // A later run finds the issue by its title and comments on it.
+  const again = github([{ number: 9, title: ISSUE_TITLE }]);
+  assert.equal(await sink('github-issue', { env, fetchImpl: again.fetchImpl })('Souls alert: x'), true);
+  assert.deepEqual(again.calls.map((c) => `${c.method} ${c.path}`), ['GET /search/issues', 'POST /repos/o/r/issues/9/comments']);
+  const errors = [], realError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    assert.equal(await sink('github-issue', { env: { ...env, GH_TOKEN: '' }, fetchImpl: gh.fetchImpl })('x'), false, 'no token: not delivered');
+    assert.equal(await sink('github-issue', { env, fetchImpl: async () => ({ ok: false, status: 403 }) })('x'), false, 'refused: not delivered');
+  } finally { console.error = realError; }
+  assert.deepEqual(errors, ['message not delivered: no GH_TOKEN or GITHUB_REPOSITORY', 'message not delivered: HTTP 403']);
+  assert.equal(scrubAddresses('Souls daily, 2026-12-08: the 24 h to 07:04 UTC; ticks 3/4, 1 / 2'), 'Souls daily, 2026-12-08: the 24 h to 07:04 UTC; ticks 3/4, 1 / 2', 'dates and ratios kept');
+});
+
+test('#5640 a public sink is sent each world by its public name: no id, no unlisted name, also in the daily message', async (t) => {
+  const m = machine(), listed = W(1), hidden = W(2);
+  m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' });
+  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  const A = await instance('m1', m);
+  t.after(() => A.server.close());
+  const sent = [], send = Object.assign(async (text) => (sent.push(text), true), { public: true });
+  const io = { sleep: async () => {}, env, slugs: new Set(['eden']) };
+  let state = await run([A.inst], {}, send, io);
+  m.set(listed, { stalled: true }); m.set(hidden, { stalled: true });
+  write(m, hidden, Date.now() - 1000, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2, `${sent}`);
+  assert.match(sent.join('\n'), /- unplanned restart: unlisted-1 on m1, tick-stalled \(exited 86\)/);
+  assert.match(sent.join('\n'), /- eden on m1: stalled/);
+  assert.match(sent.join('\n'), /- unlisted-1 on m1: stalled/);
+  assert.ok(state.checks[`world ${hidden} on m1`], 'the state keeps the check by its id');
+  state = await run([A.inst], state, send, { ...io, dailyHour: 0, now: () => Date.parse('2026-12-08T07:04:00Z') });
+  assert.match(sent.at(-1), /^Souls daily, 2026-12-08/);
+  assert.match(sent.at(-1), /\n- unlisted-1: up /);
+  // A world's gateway is named by the world's public name; a check of a world no longer on any look by none.
+  m.unit(`souls-gateway@${hidden}`, { active: 'failed', sub: 'failed' });
+  await run([A.inst], state, send, io);
+  assert.match(sent.at(-1), /- service souls-gateway@unlisted-1 on m1: service down: failed/);
+  for (const text of sent) for (const secret of [listed, hidden, 'quiet-garden', '00aa']) assert.ok(!text.includes(secret), `${secret} in ${text}`);
+  assert.equal(publicText('- world 00aa7-01-0 on m1 (no longer on the machine)\n- service souls-gateway@00aa7-01-0 on m1', {}, null),
+    '- a world on m1 (no longer on the machine)\n- service souls-gateway@world on m1');
 });

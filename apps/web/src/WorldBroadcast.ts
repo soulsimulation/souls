@@ -68,7 +68,7 @@ export const ROUND_WAIT = 1;
 const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
 export type StageLoader = { views?: () => Promise<ViewsModule>; load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
-  /** #6509: `?shots=sequences` only. */
+  /** #6509: the sequences only (not `?shots=timetable`). */
   sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number };
 
 /** VF1: Broadcast's opening and "nothing is happening" views: authored establishing views of Eden's town
@@ -235,12 +235,17 @@ export class WorldBroadcast {
    *  showed. */
   private cutClock = -Infinity;
   private wasPlanned: boolean | null = null;
+  /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
+  private epoch: number | null = null;
   private shownKey: string | null = null;
   /** The pose last put on screen, before the horizon lift (the planner starts from it) and as shown (a hold keeps it). */
   private shown: CameraPose | null = null;
   private onScreen: CameraPose | null = null;
   /** #5366: since when nothing has filmed this choice (the planner not loaded, or answering null), wall seconds. */
   private blank: { key: string; since: number } | null = null;
+  /** #7069: the choice the stage (or STAGE_WAIT) refused: held on screen, not filmed again, until the director leaves it
+   *  (at once when nothing was cut on screen for it, else MIN_CUT after that cut). */
+  private refused: string | null = null;
   /** P7f: the view the arrival camera already shows (arrival-shot.ts: the phone's poster, LiveWorld's first frames), or null.
    *  The first tour shot is then that view's opening push from k = 0 (WorldTour.openingMove), even when the arrival is
    *  already over (the phone holds the broadcast until its world is filled in), so it starts exactly where the camera is.
@@ -317,7 +322,7 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
-    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null;
+    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.tracker.reset(); this.round = null; this.trackPrepared = -Infinity;
   }
 
@@ -334,19 +339,22 @@ export class WorldBroadcast {
     // (#6577: a move round a story is the stage's beat, filmed by the tracker)
     if (!shot || !('planned' in shot) && !held && !('round' in shot)) this.stage?.leave();
     if (this.stage && shot?.pose && !held) {
-      // C21 fix round: one cut clock for every path (a hold is no cut)
+      // C21 fix round: one cut clock for every path (a hold is no cut; #7069: a view's own cut to its next move is one)
       const planned = 'planned' in shot, key = this.choice?.key ?? null;
-      const cut = planned ? !!shot.planned?.cut : key !== this.shownKey;
+      const cut = planned ? !!shot.planned?.cut : key !== this.shownKey || !!framing?.cut;
       if (this.wasPlanned !== null && (cut || planned !== this.wasPlanned)) { this.cutClock = wallSeconds; this.picker.noteCut(wallSeconds); }
       this.wasPlanned = planned; this.shownKey = key;
     }
     if (!held) this.shown = shot?.pose ?? null;
-    const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, Date.now() / 1000, (pose, id) => {
+    // (#6506 A5: a record is stamped with its frame's time, the clock its cuts are decided on, on the epoch's scale: stamped
+    // when the frame's work was done, two cuts MIN_CUT apart read 5.99 s apart on the reel)
+    this.epoch ??= Date.now() / 1000 - wallSeconds;
+    const closed = shot?.pose && this.framing ? this.rundown.note(this.framing, shot.pose, wallSeconds + this.epoch, (pose, id) => {
       const e = id ? frame[id] : null;
       return shotScale(pose, aspect, e ? { p: e.p, height: e.activity === 'sit' ? 1.35 : 1.75 } : null);
     }) : null;
     // #6507: the director remembers each shot as the rundown closes it (on its own clock: wall seconds)
-    if (closed) { const k = wallSeconds - Date.now() / 1000, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
+    if (closed) { const k = -this.epoch, p = closed.souls[0] ? frame[closed.souls[0]]?.p : undefined;
       this.picker.remember({ key: closed.key, souls: closed.souls, t0: closed.t0 + k, t1: closed.t1 + k, scale: closed.scale, move: closed.move,
         view: closed.key.startsWith('view:') ? closed.key.slice(5) : null, place: p ? placeOf(p) : null, tier: closed.tier, ...(closed.mine ? { mine: true } : {}) }); }
     // #2202: the camera's own cost per frame (ms), last 600 frames (#6505: 20,000 with ?camera-log=1, for the reel).
@@ -384,6 +392,7 @@ export class WorldBroadcast {
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
       this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
+      if (this.choice?.key !== this.refused) this.refused = null;
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
     }
     const choice = this.choice;
@@ -410,6 +419,8 @@ export class WorldBroadcast {
         return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, t); }
       return this.tourShot(wallSeconds, hints?.daylight ?? null, prefer, renderRoots, v.tour);
     }
+    // (#7069: a refused choice the director still holds, the cut on screen too recent to leave: the view on screen holds)
+    if (this.refused === choice.key && this.onScreen) { this.lastTick = tick; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:refused`, held: true as const }; }
     const { focus } = choice, members = choice.members.filter(id => frame[id]);
     const ridden = frame[focus] && records[focus]?.body?.family !== 'floater' ? ridingCarrier(frame[focus].p, this.hints?.().carriers ?? []) : null;
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the ride shot, a cut: it waits
@@ -432,7 +443,7 @@ export class WorldBroadcast {
         this.stage.refuse(); this.round = null; this.tracker.reset();
         out = film();
       }
-      if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; }
+      if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
       else if (out && !('round' in out)) {
         if (this.round) { this.round = null; this.tracker.reset(); }
         this.lastTick = tick; this.opening = null; this.blank = null; this.staged = out.lead;
@@ -454,7 +465,7 @@ export class WorldBroadcast {
     // screen holds; with none, the opening town view. A choice nothing has filmed for STAGE_WAIT s is rejected, as a
     // planner rejection is, and the next is drawn.
     if (this.blank?.key !== choice.key) this.blank = { key: choice.key, since: wallSeconds };
-    else if (wallSeconds - this.blank.since >= STAGE_WAIT) { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.blank = null; }
+    else if (wallSeconds - this.blank.since >= STAGE_WAIT) { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.blank = null; this.refused = choice.key; }
     if (this.onScreen) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:hold`, held: true as const }; }
     const hints = this.hints?.(), v = this.viewsOf(hints);
     return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
@@ -470,6 +481,13 @@ export class WorldBroadcast {
     if (now - this.trackPrepared >= .1 || now < this.trackPrepared) { this.rendered.prepare(roots); this.trackPrepared = now; }
     const moving = this.rendered.evaluate(() => this.tracker.pose(choice.key, centre, spread, now, { clear: p => this.rendered.clear(p, .8), reach: (a, b) => this.rendered.reach(a, b) }));
     if (moving === 'pending') {
+      // (a move round that has begun and plans its next one, after the tracker's retry, holds its last frame until a cut
+      // is allowed on Broadcast's one clock, as a move that stops mid-beat does: handed to the planner at once, it cut
+      // 3.8 s after the round's own cut on the reel)
+      if (this.round.begun) {
+        if (this.onScreen && now - this.cutClock < MIN_CUT) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:round-held`, held: true as const }; }
+        return null;
+      }
       if (now - this.round.since >= ROUND_WAIT || !this.onScreen) return null;
       this.framing = this.rundownHeld();
       return { pose: this.onScreen, shot: `${choice.label}:round-planning`, held: true as const };

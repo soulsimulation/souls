@@ -44,8 +44,7 @@ The viewer step (`pnpm build:viewer`, `tools/assets/mars-web.mjs`) is skipped wh
 when the site is current. `pnpm dev` runs it too. The server mounts the site only if it exists when it starts and
 warns at startup when the character set is missing: without it every world shows "The world could not be prepared:
 Person … could not be prepared" and draws no people. If you build it while the server runs, restart the server.
-`pnpm --filter mars-campus-viewer build` is the same static build; the standalone Mars site's Cloudflare worker is
-`build:cloudflare`, which needs a release staged by `mars/viewer/deploy/prepare.py`.
+`pnpm --filter mars-campus-viewer build` is the same static build.
 
 For front-end work, `pnpm dev` runs the server with `--watch` and Vite on :5173; open
 <http://localhost:5173/w/toy/?dev=1>. Vite proxies the server's routes to it: everything under a world's path except
@@ -127,6 +126,27 @@ take ports from `--range` (default `5101-5149`), which must not include `--port`
 -d '{"name":"My world","template":"hello-hamlet"}' localhost:4980/__sim/worlds` is claimed by `<name>` as its god;
 `GET /__sim/worlds.json` lists the worlds and templates. See [worlds](architecture/worlds.md). For the local edge
 worlds behind a loopback proxy, see `tools/core/multiworld/README.md`.
+
+## A local world on the new engine
+
+`v2/tools/dev/run.sh --port <p> --dir .local/<run>` starts one new-engine world on loopback (worldd, gatewayd, the
+directory with the dev sign-in, the stream's origin and the production front door's routes), with fake minds. It
+serves the world's agents, pairing and stream at `/w/dev/`, **not the world page**: `/w/dev/` in a browser answers
+"No page here", because on soul.game the launcher serves the page (`apps/web`) and run.sh starts no launcher.
+
+To see a local world in the page, as soul.game draws it, start it with the launcher in front:
+
+```sh
+pnpm --filter web build && pnpm assets:pull && pnpm build:viewer   # the page, its media and the people's character set
+node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/eden-2026.json --dir .local/<run>
+# prints `ready http://127.0.0.1:<port>/w/<slug>/`: open it (add `?as=Ada` to sign in as the creator)
+```
+
+It runs `run.sh` (the engine build is `v2/tools/dev/engine-build.mjs`'s shared one, or `V2_BIN`), the launcher with
+the dev sign-in and the production front door, and binds the page to the new engine with
+`tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
+is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
+screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
 
 ## Layout
 

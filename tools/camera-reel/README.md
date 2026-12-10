@@ -28,7 +28,7 @@ floor and back out; they may run to 60 s.
 
 **How a scene runs.** `setup` steps run to their end before recording (Souls run to their marks, sit, board, form a
 crew). `steps` run on the recording's clock: at `t` seconds, or when the same Soul's previous step is done. Every
-command is one the Soul client has today (`v2/client/src/cli/souls.mjs`):
+command is one the Soul client has today (soul's `src/cli/souls.mjs`):
 
 - `act walk:<x>,<z>` with `gait=jog|run`, and `stop`;
 - `act sit:@thing`, `act rise`, `act yoga for=20s`, `act wave for=6s`, `act dance for=20s`;

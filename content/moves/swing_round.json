@@ -1,0 +1,11 @@
+{
+  "format": "souls-move/1",
+  "move": "swing_round",
+  "claims": ["locomotion", "manipulator"],
+  "blocks": ["locomotion", "manipulator"],
+  "cancels_on": ["claim_taken", "out_of_reach"],
+  "effector": "hand",
+  "reach_mm": 650,
+  "round": { "side": "left", "turn_us": 4000000 },
+  "phases": { "start_up_us": 400000, "hold_us": 4000000 }
+}

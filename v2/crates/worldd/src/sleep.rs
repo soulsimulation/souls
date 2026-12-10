@@ -21,7 +21,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use sim::log::Durable;
-use supervisor::sleep::{EXIT_ASLEEP, QUIET_US, awake_after, may_sleep, sleep};
+use supervisor::sleep::{EXIT_ASLEEP, QUIET_US, awake, awake_after, may_sleep, sleep};
 use worldd::answers::{Quiet, Real};
 
 /// How often the watch reads the clock's [`Quiet`].
@@ -88,6 +88,7 @@ pub fn watch(
                     ),
                     Err(e) => {
                         worldd::said::err(format!("worldd: staying awake: {e}"));
+                        awake(&socket, &name);
                         since = None;
                     }
                 }

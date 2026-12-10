@@ -1,0 +1,34 @@
+# The host agent (#6538, worlds on more than one machine): the one service on a world machine the directory talks to,
+# six verbs over the placement's own code (v2/tools/ops/host-agent/host.mjs). It runs with the placement's rights
+# (souls-place.service's: root in the group souls, the same writable paths) and adds none. It listens on loopback and
+# on this machine's listed private address (SOULS_MACHINE in /etc/souls/machines.json), port 7340, and takes a call
+# only with /etc/souls/host.key from loopback or the address of the machine SOULS_HOST_DIRECTORY names. The install
+# lays it and makes the key once; it starts nothing: enabling it, setting SOULS_MACHINE and SOULS_HOST_DIRECTORY (a
+# drop-in) and copying the key to the directory's machine are the install on every machine's (#6541).
+[Unit]
+Description=Souls host agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=root
+Group=souls
+Slice=souls.slice
+Environment=SOULS_HOST_PORT=7340
+ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/host-agent/host.mjs
+Restart=always
+RestartSec=1s
+# A stop waits for a placement in flight (the agent drains on SIGTERM; its children are not signalled until it exits).
+KillMode=mixed
+TimeoutStopSec=300
+CPUWeight=100
+MemoryMax=2G
+MemorySwapMax=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/souls /etc/souls /etc/systemd/system
+
+[Install]
+WantedBy=multi-user.target

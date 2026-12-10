@@ -15,7 +15,10 @@
 # full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
 # not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
 # runs share one concurrency group, `ci-main`, where a newer push cancels an older one still running; the daily run has
-# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window).
+# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
+# late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
+# as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
+# on main started in the 20 hours before it, so the battery still runs about once a day.
 name: ci
 on:
   pull_request:
@@ -25,6 +28,8 @@ on:
     branches: [main]
   schedule:
     - cron: '23 6 * * *'
+    - cron: '23 12 * * *'
+    - cron: '23 18 * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -48,7 +53,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
+      # write: a scheduled run cancels itself when the day's full run has already started (below)
+      actions: write
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
       any: ${{ steps.scope.outputs.any }}
@@ -63,6 +69,23 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
+      # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
+      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      - name: One full run a day
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
+            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
+          if [ -n "$earlier" ]; then
+            echo "run $earlier on main is today's full run; this scheduled run stands down"
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 120
+            echo "::error::the cancel did not take"; exit 1
+          fi
       # A requested run queues behind any run already in its concurrency group; if that one passed at this head, the
       # heavy work is done (never re-run a passing check on the same tree). A requested run reads only requested runs:
       # a pull_request run's pass covers no heavy leg (ci-scope.mjs lightOnly).
@@ -104,6 +127,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
       - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
+        # The conference seat tests read the pinned client (v2/client/pin.mjs, `gh release download`): without a token
+        # gh meets the anonymous per-address rate limit and the tests fail. Read only, as the matrix legs' token.
+        env:
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: >-
           node --test --test-concurrency=1
           tools/assets/manifest.test.mjs
@@ -116,6 +143,7 @@ jobs:
           .github/scripts/server-test-files.test.mjs
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
+          .github/scripts/client-copy-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
           tools/test-harness/web-checks.test.mjs
           .github/scripts/merge-train.test.mjs
@@ -132,11 +160,18 @@ jobs:
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
+          tools/speed/intent.test.mjs
+          tools/speed/texture-storage.test.mjs
+          tools/speed/profile-arrival.test.mjs
+          tools/first-day/first-day.test.mjs
+          tools/first-day/break.test.mjs
+          tools/worlds/purpose.test.mjs
+          tools/test-harness/e2e-controls/controls.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
   # anything else there fails here, with one line that names soul. By path, with no label. It reads the PR's files
-  # from the API, no checkout.
+  # from the API, no checkout. A file deleted here is not client work (#7317 removes the old copy), so it passes.
   client-moved:
     if: github.event_name == 'pull_request' || inputs.pr != ''
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
@@ -151,7 +186,7 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
           WORLD_SIDE: '^v2/client/(release\.json|README\.md|pin\.mjs|pin\.test\.mjs|served/(serve|switch)\.mjs|served/(served|switch|calendar|climb|ground-walk|safety|speech)\.test\.mjs|test/compat/.+)$'
         run: |
-          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | select(.status != "removed") | .filename, (.previous_filename // empty)')
           moved=$(printf '%s\n' "$files" | grep '^v2/client/' | grep -Ev "$WORLD_SIDE" || true)
           if [ -n "$moved" ]; then
             echo "::error title=The client moved::Change the Soul client in soulsimulation/soul, then pin its release here (node v2/client/pin.mjs pin <x.y.z>); under v2/client/ this repository keeps only the pin, pin.mjs, serve.mjs, switch.mjs, their tests and test/compat/. Changed here: $(printf '%s' "$moved" | tr '\n' ' ')"
@@ -185,9 +220,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install.
+      # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.kind != 'v2'
+        if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       # The v2 job too: its web steps run TypeScript, which needs Node 22.18 or later.
@@ -199,7 +235,7 @@ jobs:
       # registry; a PR or merge-queue ref restores main's entry.
       - name: Locate the pnpm store
         id: pnpm-store
-        if: matrix.kind != 'v2' && runner.environment == 'github-hosted'
+        if: (matrix.kind != 'v2' || matrix.pnpm) && runner.environment == 'github-hosted'
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - name: Restore pnpm store
         id: pnpm-cache
@@ -208,7 +244,7 @@ jobs:
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - if: matrix.kind != 'v2'
+      - if: matrix.kind != 'v2' || matrix.pnpm
         run: pnpm install --frozen-lockfile
       - name: Save pnpm store
         if: steps.pnpm-store.outputs.path && github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
@@ -285,7 +321,12 @@ jobs:
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
           # (contents: read on it) is what reads it.
-          GH_TOKEN: ${{ (matrix.kind == 'pickup' || (matrix.kind == 'v2' && matrix.leg == 'client')) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          # #7363: the playtest, client-cli and launcher legs' tests read the pinned client too (pinnedClient); #7360: so
+          # does worldd-nightly's step-out, which runs the pinned release's carry code.
+          # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
+          # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
+          # `history`) read the pinned client too.
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -302,7 +343,7 @@ jobs:
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
-              pnpm -r --no-bail --filter '!mars-campus-viewer' --filter '!@souls/server' test
+              pnpm -r --no-bail --filter '!./mars/viewer' --filter '!@souls/server' test
               ;;
             native)
               pnpm test:mars
@@ -348,7 +389,7 @@ jobs:
             ops-tools)
               # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
               shopt -s globstar nullglob
-              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
               ;;
             client-cli)
               # V3-client-cli
@@ -466,17 +507,21 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then echo "No body-authoring tests in this tree."; exit 0; fi
           node --experimental-transform-types --test --test-concurrency=1 "${files[@]}"
 
-  # The local smoke (e2e/local-smoke.mjs, docs/testing/e2e.md#local-smoke): an isolated fake-mind instance, the world
-  # list and one world in headless Chromium (SwiftShader, no GPU), a person drawn, no console errors or failed requests.
+  # The local smoke (e2e/local-smoke.mjs, docs/testing/e2e.md#local-smoke): the new engine's local world (run.sh) with
+  # the page in front of it, a world made on New world, one Soul joined and drawn in headless Chromium (SwiftShader, no
+  # GPU), no console errors or failed requests. Nothing runs on the old server (#6564).
   smoke:
     needs: scope
     if: needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
+    # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
+    # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
@@ -512,19 +557,68 @@ jobs:
       # once: same packages, same browser, only the download host changes.
       - name: Install Chromium and its system libraries
         run: |
-          pw_install() { pnpm --filter mars-campus-viewer exec playwright install --with-deps --only-shell chromium; }
+          pw_install() { pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium; }
           pw_install && exit 0
           echo "::warning::apt install failed; retrying against archive.ubuntu.com"
           sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' \
             /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
           pw_install
+      # The engine's programs as the v2 legs build them: the pinned toolchain and the one v2 cargo cache, restored only
+      # (the v2 rust leg saves it). run.sh's programs (debug, as run.sh builds them in CI), register-world, which the
+      # start registers the world's creator with, and replica's WASM package, as v2/tools/ci.sh makes it.
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo --version
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-${{ runner.os }}-
+      - name: Build the engine's programs
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --locked -p assets --bin assets-check
+          cargo build --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # caddy for run.sh and the front door: the pinned release, checked against its published checksums (as timed-run.yml).
+      - name: Install caddy
+        env: { CADDY_VERSION: 2.10.0 }
+        run: |
+          case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "::error::no caddy build for $(uname -m)"; exit 1;; esac
+          base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION" tgz="caddy_${CADDY_VERSION}_linux_$arch.tar.gz"
+          dir="$RUNNER_TEMP/caddy" && mkdir -p "$dir/bin"
+          curl -sSfL "$base/$tgz" -o "$dir/$tgz" && curl -sSfL "$base/caddy_${CADDY_VERSION}_checksums.txt" -o "$dir/checksums.txt"
+          (cd "$dir" && grep " $tgz\$" checksums.txt | sha512sum -c -) && tar -xzf "$dir/$tgz" -C "$dir/bin" caddy
+          echo "$dir/bin" >> "$GITHUB_PATH"
+          "$dir/bin/caddy" version
       - name: Local smoke
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
       # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
       - name: Start failures
         timeout-minutes: 8
         run: node apps/web/test/boot-failure.browser.mjs --dist apps/web/dist --out .local/e2e/ci/boot-failure
+      # #6560: the other browser checks in apps/web/test (web-checks.json `browser`), nightly and on a manual full run
+      # only: together they take minutes. One line per script; a failure, a `skip:` or a script past three minutes fails.
+      - name: Browser checks (nightly)
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == '')
+        timeout-minutes: 30
+        run: node tools/test-harness/web-browser-checks.mjs --except boot-failure.browser.mjs --out .local/e2e/ci/browser-checks
       - name: Upload the summary and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -533,8 +627,11 @@ jobs:
           path: |
             .local/e2e/ci/summary.json
             .local/e2e/ci/shots/
-            .local/e2e/ci/launcher.log
+            .local/e2e/ci/start.log
+            .local/e2e/ci/data/logs/
+            .local/e2e/ci/data/world/logs/
             .local/e2e/ci/boot-failure/results.json
+            .local/e2e/ci/browser-checks/
           if-no-files-found: warn
           retention-days: 14
 

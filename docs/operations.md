@@ -83,16 +83,18 @@ memory of 250 and 575 MB, #2240):
 
 `--max-worlds` is at least twice `--max-running` (an existing higher value is kept): unloaded worlds cost only disk.
 
-Caddy terminates TLS and sends the canonical root site to production; `souls.game` redirects to `soul.game`.
-`sim.eden.art`, the former origin and still the Clerk primary origin, moves to the production host. There it
-redirects to `soul.game` with the same path and query (301 for GET and HEAD, 308 otherwise), except `/sign-in`, which
-is the launcher's own primary sign-in bridge. Its site file is
-[`deploy/caddy/sim-eden-art.caddy`](../tools/world-launcher/deploy/caddy/sim-eden-art.caddy), installed once at cutover;
-the release never writes Caddy's configuration. `node tools/world-launcher/deploy/caddy/check-sim-redirect.mjs` checks
-it from anywhere ([Clerk satellite](operations/clerk-satellite.md#simedenart-on-the-production-host)).
+Caddy terminates TLS and sends the canonical root site to production; `souls.game` redirects to `soul.game`
+([`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy)). soul.game is the sign-in home: the Clerk primary is
+`clerk.soul.game`, and the home page's list names `https://soul.game` as `authenticationOrigin`. `sim.eden.art`, the
+former origin, is an old domain: since 6 Dec 2026 the CDN redirects the whole host to `soul.game` with the same path
+and query (301 for GET and HEAD, 308 otherwise), sign-in included, before the machine sees it (#4972).
+[`deploy/caddy/sim-eden-art.caddy`](../tools/world-launcher/deploy/caddy/sim-eden-art.caddy) stays in the tree as
+history. The release writes only the front door's own site files, by `frontdoor-install.sh` (`soul.game`'s and
+`souls.game`'s, with `front_door=install`), never the Caddyfile. `node v2/tools/ops/front-check.mjs --v2 eden --points
+sign-in,domains` checks both from anywhere.
 The canonical worlds are `/w/eden/`, `/w/mars-college-2026/` and `/w/mars-college-2027/`.
-Keep the configured asset-serving rules and old world URL aliases intact. The Clerk primary remains on the
-eden.art instance: old identity-provider URLs are intentional, not blanket rename targets. After a host reboot,
+Keep the configured asset-serving rules and old world URL aliases intact. Old identity-provider URLs in history and
+fixtures are intentional, not blanket rename targets. After a host reboot,
 check that Caddy is active (`systemctl is-active caddy`).
 
 The former `/worlds` production plus `/` legacy topology remains supported by some tools, but is not the current
@@ -235,9 +237,9 @@ gh workflow run offsite-backup.yml --ref main -f configure=false -f copy=false -
 
 The copy step copies without a new local snapshot and deletes nothing, then runs `restic check` on the off-site
 repository. The drill restores the latest off-site snapshot into an empty temporary directory on the host (after a
-free-disk check, never a production path), quick-checks every database, boots the smallest world from it with fake
-minds on a free loopback port, prints its state hash and deletes the directory. The workflow prints counts and sizes
-only.
+free-disk check, never a production path), quick-checks every database and deletes the directory: it proves the
+copy restores and its databases are whole, and starts no world (#6380; the new engine's restore drill is #6533). The
+workflow prints counts and sizes only.
 
 **The recovery key.** The restic password (`/etc/sim-worlds/restic.pass`) lives only on the host, and without a
 password the off-site copy cannot be opened. The maintainer keeps his own: a password saved in his password manager
@@ -277,6 +279,20 @@ Reviewed immutable assets (models, textures, the Mars campus, the humanoid kit) 
 `cdn.soul.game`. The web build carries a manifest that maps origin URLs to CDN keys; the client checks length and
 SHA-256 and falls back to the origin on any failure. God uploads go through a pull-through Cloudflare Worker on
 `cdn.soul.game/w/*`. See [CDN](operations/cdn.md).
+
+### The Mars web files (`/mars-assets`)
+
+What the page loads under `/mars-assets/` (the static and campus manifests, the Draco decoders) is always the live
+release's, and nothing there is placed by hand (#7079). The front door
+([`soul-game-moved.caddy`](../v2/tools/ops/proxy/soul-game-moved.caddy)) has no rule of its own for it: its
+`import blobs` ([`sim-blobs.snippet`](../tools/world-launcher/deploy/blobs/sim-blobs.snippet)) answers a name staged in
+the blobs folder, which `activate.sh` restages from the live release at each activation
+(`deploy/blobs-follow.mjs`), and today's launcher answers every other name from the live release's `mars-web`.
+`front-paths.test.mjs` fails if the front door serves files from any folder but the live release. Until 0.158 the live
+front door also served `/mars-assets` from a folder put there by hand, which no release wrote (#6555); it goes when a
+release installs the front door (`front_door=install`), and a release's front-door plan, dry run or not, says while
+it is there (`the live file serves 1 folder the release's does not, with a /mars-assets rule`), or names another Caddy
+file that still serves it. The release's `controls` check reads both manifests on the real address.
 
 ## Auth
 

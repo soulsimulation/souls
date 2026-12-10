@@ -8,11 +8,9 @@ import { createServer } from 'node:net';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { cgroupHeadroomMb, memAvailableMb, PREWARM_MB, prewarmBlocked, pssMb, rotateLog } from './production.mjs';
-import { SLUG_RE, isTimeZone, shardable, worldIdOf } from './registry.mjs';
-import { SHARD_SCRIPT, ShardSet } from './shard.mjs';
-import { shardSize } from './production.mjs';
+import { SLUG_RE, isTimeZone, worldIdOf } from './registry.mjs';
 import { GUARD, bootMark, jitterMs, liveWedge, readLive } from './guard.mjs';
-const STRIP_HOOK = 'apps/server/src/strip-cache.mjs'; // lane BOOT2 (defaultCommand)
+const STRIP_HOOK = 'apps/server/src/strip-cache.mjs'; // lane BOOT2 (defaultCommand, kept for the boot rehearsal until #6561)
 
 /** Printed by a world process started with SIM_STANDBY=1 once its code is loaded (apps/server/src/standby.ts). */
 export const STANDBY_MARK = '[standby] ready';
@@ -84,11 +82,12 @@ export class ChildPool {
    *           maxRunning?: number, minFreeMb?: number, busy?: (slug: string) => boolean,
    *           decorate?: (c: { cmd: string, args: string[], env?: object }, world: object) => { cmd: string, args: string[], env?: object },
    *           soulControllerCliFile?: string | null, soulSkillFile?: string | null, soulInstructionsFile?: string | null }} o
+   * command: the world's program (tests: a stand-in world, fake-world.mjs). Absent: every world is refused (code
+   * 'old-engine', #6380, #6563) and no process starts. A fork of an old world (a registry entry marked `fork`) is always
+   * refused the same way (#6403: forks are removed).
    * maxRunning / minFreeMb: before a world boots, idle worlds are put to sleep until it fits; when none can sleep the
    * boot is refused (error.code 'capacity'). busy(slug): a world with live viewers is never put to sleep.
    * stopGraceMs: how long stop() waits after SIGTERM before SIGKILL (10 s; tests shorten it).
-   * shards (#2444): worlds per shard program (else SIM_SHARDS; off by default). A world dropped while it loads never ends
-   * its program (#2469): it stops once its boot ends.
    * sleepMs (lane P3): freezeIdle() freezes a world nobody asked anything for that long (see there); 0/absent: never.
    * exitMs (lane SLEEP): releaseIdle() lets a world frozen that long more exit, giving its memory back (see there).
    * guard (lane L1): overrides of guard.mjs GUARD (tests); random: the backoff's jitter source (tests).
@@ -120,9 +119,6 @@ export class ChildPool {
     this.g = { ...GUARD, ...SLOW_BOOT, ...(o.guard ?? {}) }; this.random = o.random ?? Math.random; this.guardTimer = null;
     this.log = o.log ?? (() => {});
     mkdirSync(o.logDir, { recursive: true });
-    /** #2444: worlds share programs (tools/world-launcher/shard.mjs) only when SIM_SHARDS (or o.shards) sets a shard's size. */
-    const shards = shardSize(o.shards ?? process.env.SIM_SHARDS);
-    this.shards = shards ? new ShardSet({ root: o.root, size: shards, logDir: o.logDir, log: this.log }) : null;
   }
 
   // ---------- handover between launcher generations (keeper.mjs; lane C4 downtime)
@@ -153,9 +149,7 @@ export class ChildPool {
       k.pauseStart = Date.now();   // from here the world does not answer until the new process does
       // the previous process must be gone, not only released: while its pid lives it holds the data dir (edge-server.lock)
       // and the next one refuses to open it (3.53: a release SIGKILLed after 10 s and answered before the exit)
-      // #2444: a world in a shard shares its pid with worlds that run on; its release answers only once that world's own
-      // exit came (stopChild), which is what this waits for instead
-      try { await release(slug); if (k.adopted.script !== SHARD_SCRIPT) await this.gone(slug, prev, goneMs); k.releaseMs = Date.now() - k.pauseStart; }
+      try { await release(slug); await this.gone(slug, prev, goneMs); k.releaseMs = Date.now() - k.pauseStart; }
       catch (e) { warm?.child.kill('SIGTERM'); k.status = 'failed'; k.lastError = `handover: ${e.message}`; this.o.onChange?.(slug); throw e; }
       k.adopted = null; this.savePids();
       if (this.closing || this.fenced) { warm?.child.kill('SIGTERM'); k.status = 'stopped'; throw new Error(`world ${slug}: this launcher is closing`); }
@@ -297,7 +291,7 @@ export class ChildPool {
       if (k.slug === except) continue;
       const pid = k.child?.pid ?? k.adopted?.pid;
       if (k.status === 'running' && pid) {
-        if (k.pssPid !== pid || now - (k.pssAt ?? 0) >= PSS_EVERY_MS) { k.pssMb = (this.o.pss ?? pssMb)(pid); k.pssAt = now; k.pssPid = pid; if (k.pssMb != null && k.child?.share) k.pssMb = Math.round(k.pssMb / k.child.share()); }   // #2444: a shard's Pss, split between its worlds
+        if (k.pssPid !== pid || now - (k.pssAt ?? 0) >= PSS_EVERY_MS) { k.pssMb = (this.o.pss ?? pssMb)(pid); k.pssAt = now; k.pssPid = pid; }
         running += k.pssMb ?? this.loadMb(k);
       } else if (k.status === 'waiting') waiting += this.loadMb(k);
       else if (['starting', 'restarting', 'handover'].includes(k.status)) loading += this.loadMb(k);
@@ -327,13 +321,12 @@ export class ChildPool {
    *  asked anything for sleepMs + exitMs), still with no viewer and nothing in flight, is stopped: it saves its snapshot
    *  and its process exits, so its memory and its slot under maxRunning are free. Its next request cold-boots it from that
    *  snapshot (the same state), as for a world evicted under memory pressure. A world booted only for a passive read
-   *  (a health check) falls asleep and exits again at once, its last use unchanged. Old-engine forks never exit here
-   *  (their boot is far slower and monitors read them every 5 min) unless exitForks is set. */
+   *  (a health check) falls asleep and exits again at once, its last use unchanged. */
   async releaseIdle(now = Date.now()) {
     const ms = this.o.exitMs ?? 0, sleepMs = this.o.sleepMs ?? 0;
     if (!(ms > 0) || !(sleepMs > 0) || this.closing || this.fenced || this.gate) return [];
     const due = [...this.kids.values()].filter((k) => k.frozen && k.status === 'running' && k.child && !k.adopted && !k.ready && !k.stopped && !k.stopping
-      && (this.o.exitForks || !k.world?.fork) && now - (k.lastUsed ?? 0) >= sleepMs + ms && !this.o.busy?.(k.slug));
+      && now - (k.lastUsed ?? 0) >= sleepMs + ms && !this.o.busy?.(k.slug));
     const released = [];
     for (const k of due) {
       if (this.closing || this.fenced || this.gate || !k.frozen || this.o.busy?.(k.slug)) continue;
@@ -454,10 +447,14 @@ export class ChildPool {
     this.settlePending(k, k.ready);
     return this.waitFor(k.ready, timeoutMs, world.slug);
   }
-  /** D2b (0.134): the refusal (code `new-engine`) for a world `o.refuse(world)` names, a world the new engine runs; else null. */
+  /** D2b (0.134): the refusal (code `new-engine`) for a world `o.refuse(world)` names, a world the new engine runs;
+   *  #6380, #6563: code `old-engine` for every world when the pool has no `command` (there is no default program), and
+   *  #6403: for every fork of an old world (nothing starts one any more); else null. */
   refused(world) {
     const why = world && this.o.refuse?.(world);
-    return why ? Object.assign(new Error(`world ${world.slug} runs on the new engine: ${why}; its old process is not started`), { code: 'new-engine' }) : null;
+    if (why) return Object.assign(new Error(`world ${world.slug} runs on the new engine: ${why}; its old process is not started`), { code: 'new-engine' });
+    if (world && (world.fork || !this.o.command)) return Object.assign(new Error(`world ${world.slug} would run on the old engine, which this launcher does not start`), { code: 'old-engine' });
+    return null;
   }
   /** The caller's own wait for a boot (ensure's timeoutMs): past it the caller is refused (code 'starting'), and the boot
    *  itself goes on, judged by its progress (healthy()). */
@@ -576,16 +573,15 @@ export class ChildPool {
   }
   /** Spawn one world process on `port` (its log appended to the world's log file); not yet the world's child. */
   launch(k, port, extraEnv = {}, { rotate = true } = {}) {
-    const base = (this.o.command ?? defaultCommand)(k.world, port, this.o);
+    const base = this.o.command(k.world, port, this.o);   // refused() holds a world with no command
     const { cmd, args, env } = this.o.decorate ? this.o.decorate(base, k.world) : base;
     const logFile = join(this.o.logDir, `${k.slug}.log`);
     if (rotate) rotateLog(logFile);
     const log = createWriteStream(logFile, { flags: 'a' });
     log.write(`\n--- ${new Date().toISOString()} start ${k.slug} on :${port} (restart ${k.restarts})${extraEnv.SIM_STANDBY ? ' standby' : ''}\n`);
     const childEnv = { ...env, ...(k.healthPort ? { SIM_HEALTH_PORT: String(k.healthPort) } : {}), ...this.readEnv(k), ...extraEnv };
-    // #2444: with shards on, a world the shard can hold loads into one (null: its own process, as before)
-    const child = (this.shards && shardable(k.world) && this.shards.spawn(k.slug, { cmd, args, env: childEnv })) || spawn(cmd, args, { cwd: this.o.root, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-    const run = { child, port, script: child.script ?? args.find((a) => !a.startsWith('-')) ?? args[0], exited: false };
+    const child = spawn(cmd, args, { cwd: this.o.root, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = { child, port, script: args.find((a) => !a.startsWith('-')) ?? args[0], exited: false };
     child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false });
     // a boot's progress, when the world writes no live.json: its output (healthy())
     const out = () => { run.lastOutputAt = Date.now(); }; child.stdout.on('data', out); child.stderr.on('data', out);
@@ -844,8 +840,6 @@ export class ChildPool {
     await within(exit, this.o.stopGraceMs ?? 10_000);
     // ...and the stop is over only once the process is gone (a handover's next process waits for it: the data-dir lock)
     if (!exited()) { c.kill('SIGKILL'); await within(exit, 5_000); }
-    // #2444: a world in a shard has no pid of its own for a handover to watch: its stop is over only with its exit
-    if (!exited() && c.script === SHARD_SCRIPT) { k.status = 'failed'; throw new Error(`world ${k.slug} has not exited from its shard ${Math.round(((this.o.stopGraceMs ?? 10_000) + 5_000) / 1000)} s after its stop`); }
     k.status = 'stopped';
   }
   async closeAll() { this.closing = true; this.stopGuard(); await Promise.all([...this.kids.keys()].map((s) => this.stop(s))); }
@@ -868,7 +862,9 @@ function eyesEnv(slug) {
   return { ...env, EDGE_EYES: env.EDGE_EYES === 'world' && worlds.has(slug) ? 'world' : 'off' };
 }
 
-/** The Sim server for one entity world (same env as tools/god-skill/dev-world.mjs).
+/** #6563: no pool runs this any more; it stays only because the release's boot rehearsal
+ *  (deploy/ship/host-rehearse.sh) imports it, and goes with that rehearsal (#6561).
+ *  The Sim server for one entity world (same env as tools/god-skill/dev-world.mjs).
  *  With `o.auth.envFile` (Clerk, production sign-in) the child reads its Clerk settings from that file by path
  *  (`node --env-file`); dev auth is off and every world shares one account registry, so a person is the same
  *  account in every world. Settings set here win over the file. */
@@ -924,27 +920,6 @@ export function defaultCommand(world, port, o) {
   // The hook is imported only when the release the world runs from (its cwd, o.root) ships it, so a release without it still boots.
   const strip = o.compileCache && existsSync(join(o.root ?? '.', STRIP_HOOK));
   return { cmd: process.execPath, args: [...(clerk ? [`--env-file=${resolve(clerk.envFile)}`] : []), ...(strip ? ['--import', `./${STRIP_HOOK}`] : []), 'apps/server/src/main.ts'], env };
-}
-
-/** A fork of an old world (launcher op register-fork; tools/world-launcher/fork-world.mjs): main's old-world entry points
- *  under the launcher's base, Clerk with the forks' own account registry (the old worlds' accounts, so their Souls keep
- *  their owners), no world-engine flag (config.worldEngine stays off for the old keys), fake brain, no model keys. */
-export function forkCommand(world, port, o) {
-  const marsWeb = o.marsWebDir ? resolve(o.marsWebDir) : null;
-  const clerk = o.auth?.envFile ? o.auth : null;
-  if (!clerk) throw new Error(`fork ${world.slug}: forks sign in with Clerk; start the launcher with --auth-env`);
-  if (!world.fork?.descriptor || !world.fork?.accounts) throw new Error(`fork ${world.slug}: descriptor and account registry required`);
-  const env = {
-    PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG,
-    ANTHROPIC_API_KEY: '', TYPESAFE_API_KEY: '', OPENAI_API_KEY: '', BRAIN_MODE: 'fake', MIND_DRIVER: 'edge',
-    WORLD_KEY: world.slug, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: world.dataDir, PUBLIC_URL: o.publicOrigin,
-    ...publicAuthEnvironment(clerk), WORLD_PATH: `/w/${world.slug}`, DEV_AUTH: '0', AUTH_PROVIDER: 'clerk', ACCOUNT_AUTH_REQUIRED: '1', BODY_COLLECTION_PATH: 'local', ACCOUNT_REGISTRY_PATH: world.fork.accounts, CLERK_SATELLITE_DOMAIN: clerk.satellite?.domain ?? '', CLERK_SIGN_IN_URL: clerk.satellite?.signInUrl ?? '',
-    SIM_FORK: world.slug,
-    ...(o.compileCache ? { NODE_COMPILE_CACHE: o.compileCache } : {}),
-    ...(o.soulControllerCliFile && existsSync(o.soulControllerCliFile) ? { EDGE_CONTROLLER_CLI_FILE: resolve(o.soulControllerCliFile) } : {}),
-    ...(marsWeb && existsSync(marsWeb) ? { MARS_WEB_DIR: marsWeb } : {}),
-  };
-  return { cmd: process.execPath, args: [`--env-file=${resolve(clerk.envFile)}`, '--experimental-transform-types', 'tools/world-launcher/fork-world.mjs', world.fork.descriptor], env };
 }
 
 /** Lane P5: the directory for world processes' V8 compile cache (NODE_COMPILE_CACHE), one per build under

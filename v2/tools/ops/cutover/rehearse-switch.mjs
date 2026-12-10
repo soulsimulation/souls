@@ -9,7 +9,7 @@
 //   --bin     worldd, gatewayd and directoryd (release builds)
 //   --pkg     replica's wasm-bindgen package (target/wasm-load/pkg)
 //   --facts   Eden's facts (v2/tools/import-eden/export/export.ts; exported here when not given)
-//   The old page is this checkout's apps/web/dist; caddy and node on PATH; Playwright from mars/viewer.
+//   The old page is this checkout's apps/web/dist; caddy and node on PATH; Playwright from apps/web.
 //
 // The stack is check-0132's (tools/release/check-0132.mjs): Eden on the new engine (`worldd seed`, `serve`), its
 // directory (test sign-in) with two fake accounts and a paired Soul, its gateway, the origin, the agents' relay,
@@ -37,7 +37,7 @@ need(existsSync(join(PKG, 'replica.js')), '--pkg has no replica.js');
 need(existsSync(join(repo, 'apps/web/dist/index.html')), 'apps/web/dist is not built');
 need(existsSync(join(MARS_WEB, 'modular/humanoid/kit.json')), `--mars-web ${MARS_WEB} has no people's character set`);
 const FRONT = readFileSync(join(repo, 'v2/tools/ops/proxy/soul-game.caddy'), 'utf8');
-const { chromium } = createRequire(join(repo, 'mars/viewer/package.json'))('@playwright/test');
+const { chromium } = createRequire(join(repo, 'apps/web/package.json'))('@playwright/test');
 
 mkdirSync(join(OUT, 'logs'), { recursive: true });
 const procs = new Map();

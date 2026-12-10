@@ -28,7 +28,7 @@ import { clerkStandIn } from './clerk-stand-in.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
 const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/chrome-lease.mjs');
-const { chromium } = createRequire(`${root}/mars/viewer/package.json`)('@playwright/test');
+const { chromium } = createRequire(`${root}/apps/web/package.json`)('@playwright/test');
 const port = Number(args.port ?? 6650), range = typeof args.range === 'string' ? args.range : '6651-6655';
 const origin = `http://127.0.0.1:${port}`, BASE = '/worlds';
 const out = resolve(typeof args.out === 'string' ? args.out : `${root}/.lane/e2e-approve/${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -44,7 +44,7 @@ const dir = mkdtempSync(join(tmpdir(), 'approve-clerk-'));
 writeFileSync(join(dir, 'jwks.json'), JSON.stringify({ keys: [keys.jwk] }));
 writeFileSync(join(dir, 'clerk.env'), [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${origin}`,
   `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${resolve(root, 'tools/lib/clerk-jwks-preload.mjs')}`, ''].join('\n'));
-const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', BASE,
+const launcher = spawn(process.execPath, ['tools/world-launcher/launcher.mjs', '--old-engine', '--port', String(port), '--range', range, '--data', join(out, 'data'), '--base', BASE,
   '--web', resolve(args.web), ...(typeof args['mars-web'] === 'string' ? ['--mars-web', resolve(args['mars-web'])] : []), '--auth-env', join(dir, 'clerk.env'), '--public-origin', origin],
 { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let launcherLog = ''; launcher.stdout.on('data', (d) => { launcherLog += d; }); launcher.stderr.on('data', (d) => { launcherLog += d; });

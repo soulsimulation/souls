@@ -5,12 +5,16 @@
 type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
 export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') !== 'old';
+/** #5389: `?steer=1` (off by default): a drag or a zoom in Follow steers the planner instead of handing the camera to
+ *  the old Follow (camera/follow-page.ts `handTakes`). The default once the owner prefers it (#6516). */
+export const steerFollow = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('steer') === '1';
 /** #6506: `?director=stories` (off by default): Broadcast's director offers what Souls do together first and keeps
- *  their shots at 75 to 85% of the air time. Off until the planner films a story with its moving and close shots (#6507). */
+ *  their shots at 60 to 70% of the air time (the reel reads 60 to 85%, #7069). Off until the planner films a story with its moving and close shots (#6507). */
 export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';
-/** #6509: `?shots=sequences` (off by default): Broadcast covers a choice by sequences of scales and moves
- *  (camera/broadcast-sequences.ts). Its closes measure C since #6939; off until its repeats are back at 15% or less. */
-export const sequencesOn = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('shots') === 'sequences';
+/** #6509: Broadcast covers a choice by sequences of scales and moves (camera/broadcast-sequences.ts), the default since
+ *  #7010: on the reel it had fewer wides while Souls act, closes and fewer repeats than the timetable, with the stories
+ *  and without. `?shots=timetable` films with broadcast-programme.ts's timetable instead. */
+export const sequencesOn = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('shots') !== 'timetable';
 /** `?camera-log=1` with `?camera=old` (C12): the camera log takes the stream itself, to read riding and rooms
  *  from the world's tree on the old camera too (log.ts). With the new camera the log reads the new Follow's tree. */
 export const logTakesStream = (): boolean => typeof location !== 'undefined' && !newCamera() && new URLSearchParams(location.search).get('camera-log') === '1';

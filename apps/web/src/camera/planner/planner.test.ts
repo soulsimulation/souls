@@ -9,6 +9,7 @@ import { OwnSpace } from '../rides.ts';
 import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
 import { SubjectModel, type MemberIn, type SubjectIn, type Vec3 } from './subject.ts';
 import { GroupFinder, type Group, type GroupActivity } from './subject-group.ts';
+import { trajectory, Trajectories } from '../broadcast-programme.ts';
 
 const Q = 2 ** 30;
 const node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
@@ -730,4 +731,225 @@ test('Broadcast: within one scene a beat to one of its members, and back, is a m
   assert.ok(Math.hypot(one.mid[0] - one.at10[0], one.mid[1] - one.at10[1], one.mid[2] - one.at10[2]) > 0.3, 'the member beat did move the camera');
   // a member of another scene (another group's id) is a change of scene: cut to, as before
   assert.equal(film(() => member('group:2')).cuts.filter((t) => t < 22).length, 1, 'another scene: one cut');
+});
+
+// #6512: planned trajectories. Broadcast's stage's part is `Trajectories` (broadcast-programme.ts), driven here as the
+// stage drives it (broadcast-page.ts): its ask goes to the planner as `prefer` with `direct`, the planner's answer back.
+type Ask = Partial<SubjectIn>;
+function staged(space: Space, frameOf: (t: number) => SubjectIn, seconds: number, start: View, beat: object & { until?: number; wide?: boolean }, prior: { move: string }[] = [], seed = 1, walking = false) {
+  const planner = new FollowPlanner(space), traj = new Trajectories(seed), dt = 1 / 60, frames: (Frame & { ask: Ask['prefer'] | null; kind: string })[] = [];
+  let view = start;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt, inp: SubjectIn = { ...frameOf(t), direct: true };
+    const ask = traj.ask(beat, null, inp, planner.last, walking, view.eye, t, prior, space);
+    if (ask) inp.prefer = ask;
+    const pose = planner.update(t, dt, inp, view);
+    traj.answer(planner.preferred);
+    frames.push({ ...pose, t, p: inp.members[0].p, ask, kind: planner.shot!.kind });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { frames, planner, traj };
+}
+
+test('#6512 A1: a walker on a clear street gets a travelling shot, held for the stretch', () => {
+  const space = rosed(mapOf(box('row-n', 40, -14, 40, 2, 6), box('row-s', 40, 14, 40, 2, 6))), walk = along([[0, 0], [80, 0]]);
+  for (const seed of [1, 2, 3, 4]) {
+    const { frames, planner } = staged(space, (t) => input(walk, t), 30, { eye: [-3, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, { until: Infinity }, [], seed, true);
+    const asked = frames.find((f) => f.ask?.kind)?.ask;
+    assert.ok(asked?.kind && ['track', 'lead', 'trail'].includes(asked.kind), `a travelling shot is asked: ${JSON.stringify(asked)}`);
+    // once taken it is held: from 6 s on the committed shot is the one asked, on the side asked
+    const later = frames.filter((f) => f.t >= 6);
+    assert.ok(later.every((f) => f.kind === asked!.kind), `seed ${seed}: held, ${[...new Set(later.map((f) => f.kind))]}`);
+    if (asked!.side && asked!.kind === 'track') assert.ok(later.every((f) => Math.sign(f.eye[2] - f.p[2]) === (asked!.side === 'right' ? 1 : -1)), `on the ${asked!.side}`);
+    assert.ok(later.filter((f) => f.cut).length === 0, 'no cut while it is held');
+    assert.ok((planner.stats.changes.better ?? 0) <= 1, `one move to it at most: ${JSON.stringify(planner.stats.changes)}`);
+  }
+});
+
+test('#6512 A2: in an alley with no room, a lead or a hold', () => {
+  // walls 3 m apart and 4 m tall from x = -10 to x = 70; the walker walks inside from the start
+  const space = rosed(mapOf(box('north', 30, -1.6, 40, 0.1, 4), box('south', 30, 1.6, 40, 0.1, 4))), walk = along([[0, 0], [60, 0]]);
+  const { frames } = staged(space, (t) => input(walk, t), 30, { eye: [-5, 2, 0], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, { until: Infinity }, [], 1, true);
+  assert.deepEqual(frames.find((f) => f.ask)?.ask, { kind: 'lead' }, 'no room beside it: a lead is asked');
+  for (const f of frames.filter((x) => x.t >= 6)) {
+    assert.ok(['lead', 'hold'].includes(f.kind), `${f.kind} at ${f.t.toFixed(2)}`);
+    assert.notEqual(space.sight(f.eye[0], f.eye[1], f.eye[2], f.p[0], f.p[1] + 1.55, f.p[2]), BLOCKED, `hidden at ${f.t}`);
+  }
+});
+
+/** Four Souls in a circle round (0, 0), 1.3 m out, facing its middle: a group filmed as a scene with no line. */
+const ring = (line: number | null = null, ids = ['r0', 'r1', 'r2', 'r3']): SubjectIn => ({ kind: 'group', direct: true, scene: { id: 'g', line, at: [0, 0] },
+  members: ids.map((id, k) => { const a = (k * 2 * Math.PI) / ids.length + Math.PI / 4; return { id, p: [1.3 * Math.cos(a), 0, 1.3 * Math.sin(a)] as Vec3, future: [], facing: a + Math.PI }; }) });
+
+test('#6512 A2: a still circle of four on a medium beat gets an arc of 20 to 40 degrees, to the open side, clear all along', () => {
+  // a wall stands 4 m east of the circle: the open side is the other way round
+  const space = rosed(mapOf(box('east', 6, 0, 0.3, 6, 4))), start: View = { eye: [0.5, 2.2, 6.5], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const { frames } = staged(space, () => ring(), 16, start, { until: 12 });
+  const k = frames.findIndex((f) => f.shot === 'arc');
+  assert.ok(k >= 0 && frames[k].t < 3, `an arc, early in the beat: ${frames[k]?.t}`);
+  const end = frames.length - 1 - [...frames].reverse().findIndex((f) => f.shot === 'arc'), turn = wrap(bearingOf(frames[end + 30]) - bearingOf(frames[k - 1]));
+  assert.ok(Math.abs(turn) >= 18 * DEG && Math.abs(turn) <= 42 * DEG, `${(turn / DEG).toFixed(0)} degrees round`);
+  assert.ok(turn > 0, `away from the wall (east, bearing 0): ${(turn / DEG).toFixed(0)}`);
+  for (const f of frames.slice(k)) {
+    assert.ok(!f.cut, 'no cut');
+    assert.ok(space.clearance(f.eye[0], f.eye[1], f.eye[2], 1) >= 0.45 && space.sight(f.eye[0], f.eye[1], f.eye[2], 0, 1.5, 0) !== BLOCKED, `clear at ${f.t}`);
+  }
+});
+
+test('#6512: an arc never crosses the line between two speakers; where no arc is clear, a push in; where none, still', () => {
+  const pair: SubjectIn = { kind: 'group', direct: true, scene: { id: 'p', line: 0, at: [0, 0] }, members: [{ id: 'a', p: [-0.8, 0, 0], future: [], facing: 0 }, { id: 'b', p: [0.8, 0, 0], future: [], facing: Math.PI }] };
+  // the camera 25 degrees off the line (south of it, toward +x): an arc toward the line would cross it
+  const d = 6, b0 = 25 * DEG, start: View = { eye: [d * Math.cos(b0), 2, d * Math.sin(b0)], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const open = staged(rosed(mapOf()), () => pair, 14, start, { until: 12 }).frames;
+  const k = open.findIndex((f) => f.shot === 'arc');
+  assert.ok(k >= 0, 'an arc');
+  for (const f of open.slice(k)) assert.ok(Math.sin(bearingOf(f)) > 0, `on its side of the line at ${f.t.toFixed(2)}: ${(bearingOf(f) / DEG).toFixed(0)}`);
+  // posts close on both sides of the camera's way round: no arc is clear; the push in is
+  const posts = [-40, -30, -20, 20, 30, 40].map((a, i) => box('post' + i, 6 * Math.cos(Math.PI / 2 + a * DEG), 6 * Math.sin(Math.PI / 2 + a * DEG), 0.4, 0.4, 4));
+  const ringed = rosed(mapOf(...posts)), south: View = { eye: [0, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
+  const pushed = staged(ringed, () => ring(), 12, south, { until: 12 });
+  assert.ok(!pushed.frames.some((f) => f.shot === 'arc'), 'no arc through the posts');
+  assert.ok(pushed.frames.some((f) => f.shot === 'push'), 'a push in instead');
+  assert.equal(pushed.traj.took, 'push');
+});
+
+test('#6512 A3: without `direct` a preference changes nothing: Follow films exactly as main', () => {
+  const space = rosed(mapOf(box('hall', 40, 7, 12, 5, 8))), walk = along([[0, 0], [12, 0], [12, 14], [-6, 14]]);
+  const plain = run(space, walk, 30, VIEW).frames;
+  const asked = run(space, walk, 30, VIEW, new FollowPlanner(space), () => ({ prefer: { kind: 'trail', side: 'left', move: 'arc' } })).frames;
+  assert.deepEqual(asked, plain);
+  const stillPlain = run(space, still, 20, VIEW).frames, stillAsked = run(space, still, 20, VIEW, new FollowPlanner(space), () => ({ prefer: { move: 'arc' } })).frames;
+  assert.deepEqual(stillAsked, stillPlain);
+});
+
+test('#6512: the rhythm: no move type twice running, never three still shots, an arc then a push', () => {
+  const base = { on: 'left' as const, medium: true, length: 12, draw: 0, still: false };
+  const room = { left: true, right: true };
+  for (const last of ['track', 'lead', 'trail']) for (const draw of [0, 0.3, 0.6, 0.99]) {
+    const t = trajectory({ ...base, room, prior: [{ move: 'still' }, { move: last }], draw });
+    assert.ok(t?.kind && t.kind !== last, `${last} then ${t?.kind}`);
+  }
+  assert.deepEqual(trajectory({ ...base, room: { left: false, right: true }, prior: [], draw: 0 }), { kind: 'track', side: 'right' }, 'on the side with room');
+  assert.equal(trajectory({ ...base, room: null, still: true, length: 6, prior: [] }), null, 'a short beat stays still');
+  assert.deepEqual(trajectory({ ...base, room: null, still: true, length: 6, prior: [{ move: 'still' }, { move: 'still' }] }), { move: 'arc' }, 'after two still shots, a move');
+  assert.deepEqual(trajectory({ ...base, room: null, still: true, prior: [{ move: 'arc' }] }), { move: 'push' }, 'never an arc after an arc');
+});
+
+/** #5389: the planner run as `run` does, with the viewer's drag or zoom `steer(daz, ddist)` at `at` seconds. */
+function steered(space: Space, walk: Walk, seconds: number, start: View, at: number, daz: number, ddist: number, planner = new FollowPlanner(space)) {
+  const frames: (Frame & { az: number; dist: number; holds: boolean | null })[] = [], dt = 1 / 60;
+  let view = start, took = false;
+  for (let i = 0; i < seconds * 60; i++) {
+    const t = i * dt;
+    if (!took && t >= at) { took = planner.steer(daz, ddist); assert.ok(took, 'the planner takes the hand'); }
+    const pose = planner.update(t, dt, input(walk, t), view);
+    frames.push({ ...pose, t, p: walk(t), az: planner.shot!.az, dist: planner.shot!.dist, holds: planner.handHolds });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { frames, planner };
+}
+
+test('#5389 A1: a drag and a zoom on a still Soul set the shot at once, and nothing changes it for the next 30 s', () => {
+  const at = 8, daz = 70 * DEG, ddist = 2;
+  const { frames, planner } = steered(mapOf(), () => [3, 0, 3], at + 31, VIEW, at, daz, ddist);
+  const before = frames.filter((f) => f.t < at).at(-1)!, after = frames.find((f) => f.t >= at)!;
+  // the frame after the gesture shows the hand's view: turned by the drag, drawn back by the zoom, no blend
+  assert.ok(Math.abs(wrap(bearingOf(after) - bearingOf(before) - daz)) < 3 * DEG, `turned ${(wrap(bearingOf(after) - bearingOf(before)) / DEG).toFixed(1)}°`);
+  const flat = (f: Frame) => Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2]);
+  assert.ok(Math.abs(flat(after) - flat(before) - ddist) < 0.2, `drawn back ${(flat(after) - flat(before)).toFixed(2)} m`);
+  assert.equal(after.cut, false, 'a steer is no cut');
+  assert.equal(after.reason, 'hand');
+  // and for the next 30 s the hand's direction and distance are kept as they are
+  const held = frames.filter((f) => f.t >= at && f.t <= at + 30);
+  for (const f of held) {
+    assert.ok(Math.abs(wrap(f.az - after.az)) < 1e-9 && Math.abs(f.dist - after.dist) < 1e-9, `the shot changed at ${f.t.toFixed(2)}`);
+    assert.ok(Math.hypot(f.eye[0] - after.eye[0], f.eye[1] - after.eye[1], f.eye[2] - after.eye[2]) < 0.05, `the camera moved at ${f.t.toFixed(2)}`);
+    assert.equal(f.holds, true);
+  }
+  assert.equal(planner.stats.changes.hand, 1);
+  // Follow pressed again lets go of the hand
+  planner.reset();
+  assert.equal(planner.hand, null);
+});
+
+test('#5389 A2: a walker steered to one side is held there through a clear stretch and let go at a wall: no climb, no extra cut', () => {
+  // east along z = 0; from x = 40 a wall stands 1.6 m to the south, on the side the hand put the camera
+  const space = mapOf(box('south', 60, 1.6, 20, 0.1, 4)), walk = along([[0, 0], [80, 0]]), at = 8;
+  const plain = run(space, walk, at, VIEW).frames.at(-1)!;
+  // the drag puts the camera south of the walker, beside it (+z is a bearing of 90°)
+  const daz = wrap(90 * DEG - bearingOf(plain));
+  const { frames, planner } = steered(space, walk, 50, VIEW, at, daz, 0);
+  const clear = frames.filter((f) => f.t >= at && f.p[0] < 33), wall = frames.filter((f) => f.p[0] > 45 && f.p[0] < 70);
+  // held through the clear stretch: the camera stays on the hand's side, beside the walker
+  const kept = clear.filter((f) => f.holds).length / clear.length;
+  assert.ok(kept > 0.95, `held ${(100 * kept).toFixed(0)}% of the clear stretch`);
+  for (const f of clear) assert.ok(f.eye[2] - f.p[2] > 1.5, `south of the walker at ${f.t.toFixed(1)}`);
+  // let go at the wall: the camera never stands behind it (south of it, along it), and the walker is not hidden there
+  for (const f of wall) {
+    assert.ok(f.eye[0] < 40 || f.eye[2] < 1.5, `behind the wall at ${f.t.toFixed(1)}: ${f.eye.map((x) => x.toFixed(2))}`);
+    assert.equal(f.holds, false, `the hand's side is let go at ${f.t.toFixed(1)}`);
+    assert.notEqual(space.sight(f.eye[0], f.eye[1], f.eye[2], f.p[0], f.p[1] + 1.55, f.p[2]), BLOCKED, `hidden at ${f.t.toFixed(1)}`);
+  }
+  // with no forced climb (2 m in 2 s), and no cut within 8 s of another
+  const after = frames.filter((f) => f.t >= at);
+  assert.ok(climb(after) < 2, `climb ${climb(after).toFixed(2)}`);
+  const cuts = after.filter((f) => f.cut).map((f) => f.t);
+  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i] - cuts[i - 1] >= 8, `cuts at ${cuts.map((c) => c.toFixed(1))}`);
+  assert.ok(planner.hand, 'the hand is kept until Follow starts afresh');
+});
+
+test('#5389 A5: without a hand the planner is as before (the hand term says nothing)', () => {
+  const space = mapOf(), s = subjectOf(still, 3), shots = candidates(s, 45, 16 / 9);
+  for (const shot of shots.slice(0, 40)) assert.deepEqual(judge(space, s, shot, null), judge(space, s, shot, null, 0, [], true, { hand: null }));
+});
+
+test('#5389: the hand turns the camera round the Soul, never through a wall: it comes in along the bearing instead', () => {
+  // a wall 3 m west of a still Soul; the drag turns the camera to the west, the zoom draws it back to 6 m
+  const space = mapOf(box('west', -3, 0, 0.2, 8, 4)), at = 8;
+  const plain = run(space, () => [0, 0, 0], at, VIEW).frames.at(-1)!;
+  const { frames } = steered(space, () => [0, 0, 0], at + 3, VIEW, at, wrap(Math.PI - bearingOf(plain)), 6);
+  for (const f of frames.filter((x) => x.t >= at)) {
+    assert.ok(f.eye[0] > -2.8, `through the wall at ${f.t.toFixed(2)}: x ${f.eye[0].toFixed(2)}`);
+    assert.notEqual(space.sight(f.eye[0], f.eye[1], f.eye[2], 0, 1.55, 0), BLOCKED);
+  }
+  assert.ok(Math.abs(wrap(bearingOf(frames.find((x) => x.t >= at)!) - Math.PI)) < 5 * DEG, 'at the hand\'s bearing');
+});
+
+test('#5389: a hand in a room keeps the camera in that room', () => {
+  // a 6 m room round a still Soul (walls at ±3 m); the drag asks 10 m: the camera stays inside, in sight
+  const walls = mapOf(box('n', 0, 3, 3, 0.1, 3), box('s', 0, -3, 3, 0.1, 3), box('e', 3, 0, 0.1, 3, 3), box('w', -3, 0, 0.1, 3, 3));
+  const space: Space = Object.assign(Object.create(walls), { roomAt: (x: number, _y: number, z: number) => (Math.abs(x) < 2.9 && Math.abs(z) < 2.9 ? 1 : 0) });
+  const { frames } = steered(space, () => [0, 0, 0], 12, VIEW, 8, 60 * DEG, 8);
+  for (const f of frames.filter((x) => x.t >= 8)) assert.ok(Math.abs(f.eye[0]) < 3 && Math.abs(f.eye[2]) < 3, `left the room at ${f.t.toFixed(2)}: ${f.eye.map((v) => v.toFixed(2))}`);
+});
+
+test('#5389: a drag toward a wall nearer than the camera may come keeps the last clear bearing; the Soul is never hidden', () => {
+  // a wall 0.6 m west of a still Soul, nearer than STEER.near: a half-second drag turns the camera to the west
+  const space = mapOf(box('west', -0.65, 0, 0.05, 8, 4)), at = 8, steps = 30;
+  const planner = new FollowPlanner(space), dt = 1 / 60, walk = () => [0, 0, 0] as Vec3;
+  let view = VIEW, turn = 0, refused = 0;
+  for (let i = 0; i < (at + 3) * 60; i++) {
+    const t = i * dt;
+    if (t >= at && i < at * 60 + steps) {
+      if (!turn) turn = wrap(Math.PI - Math.atan2(planner.shot!.anchor ? planner.shot!.anchor[2] : view.eye[2], planner.shot!.anchor ? planner.shot!.anchor[0] : view.eye[0])) / steps;
+      if (!planner.steer(turn, 0)) refused++;
+    }
+    const pose = planner.update(t, dt, input(walk, t), view);
+    view = { ...view, eye: pose.eye, look: pose.look };
+    if (t >= at) {
+      assert.ok(pose.eye[0] > -0.6, `behind the wall at ${t.toFixed(2)}: x ${pose.eye[0].toFixed(2)}`);
+      assert.notEqual(space.sight(pose.eye[0], pose.eye[1], pose.eye[2], 0, 1.55, 0), BLOCKED, `hidden at ${t.toFixed(2)}`);
+    }
+  }
+  assert.ok(refused > 0, 'the bearings behind the wall are refused');
+});
+
+test('#5389: two drags in one frame both count', () => {
+  const planner = new FollowPlanner(mapOf()), dt = 1 / 60, walk = () => [3, 0, 3] as Vec3;
+  let view = VIEW;
+  for (let i = 0; i < 8 * 60; i++) { const pose = planner.update(i * dt, dt, input(walk, i * dt), view); view = { ...view, eye: pose.eye, look: pose.look }; }
+  const b0 = bearingOf({ eye: view.eye, p: [3, 0, 3] } as never);
+  assert.ok(planner.steer(20 * DEG, 0) && planner.steer(20 * DEG, 0));
+  const pose = planner.update(8, dt, input(walk, 8), view);
+  assert.ok(Math.abs(wrap(bearingOf({ ...pose, p: [3, 0, 3] } as never) - b0 - 40 * DEG)) < 3 * DEG, 'both turns');
 });

@@ -118,9 +118,17 @@ on:
         description: Run the walks, poster and stall on the GPU runner against the live build and stop. No probe, no environment, no secret, nothing staged; any branch
         type: boolean
         default: false
+      look_origin:
+        description: 'With eyes_only: the address the look (job look) reads instead of SIM_ORIGIN, signed out only; a wrong one must fail it by step (#7383). Empty = SIM_ORIGIN'
+        required: false
       nightly_red_reason:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
+      front_door:
+        description: 'Engine v2 only, the front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        type: choice
+        options: [compare, install]
+        default: compare
 permissions:
   contents: read
 concurrency:
@@ -349,7 +357,7 @@ jobs:
           python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet --user pillow
           # ship.sh's preflight needs PLAYWRIGHT_BROWSERS_PATH to hold a Chromium executable
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/pw-browsers" >> "$GITHUB_ENV"
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" pnpm --filter mars-campus-viewer exec playwright install --with-deps chromium
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" pnpm --filter @souls/web exec playwright install --with-deps chromium
       - name: Mars web overlay
         timeout-minutes: 20
         run: |
@@ -626,7 +634,7 @@ jobs:
         run: |
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as timed-run.yml's clips)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           # ship/poster-count.py classifies the poster frames with Pillow
           # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
           pip_cmd="python3 -m pip"
@@ -723,6 +731,7 @@ jobs:
       called: true
       part: stage
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   v2-move:
     needs: [preflight, v2]
@@ -744,6 +753,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      front_door: ${{ inputs.front_door }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it
   # should. A real ship: today's system's we-<sha12>; a dry run: the live build, unchanged.
@@ -831,10 +841,10 @@ jobs:
         with: { node-version: 22 }
       - name: Playwright's Chromium and a hardware GL renderer
         run: |
-          pnpm install --frozen-lockfile --filter mars-campus-viewer --store-dir "$npm_config_store_dir"
+          pnpm install --frozen-lockfile --filter @souls/web --store-dir "$npm_config_store_dir"
           # this Playwright no longer names Ubuntu 20.04; its Ubuntu 22.04 build runs there (as the eyes job's)
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
-          pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
           node --input-type=module -e '
             import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
@@ -872,6 +882,57 @@ jobs:
       - name: Remove the per-run directory
         if: always()
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
+
+  # #7383: the look a release owner made by hand after every deploy, made by the release (tools/release/look.mjs).
+  # Signed out: the home page draws, a world draws, a Soul moves, Sign in's first step answers. Signed in as the marked
+  # test person (CLERK_SECRET_KEY and SIM_FIRST_DAY_USER in the production environment): the scripted first day, a fake
+  # agent on the served client (no model) pairs a Soul, the page's own Approve approves it, the Soul is seen and walks
+  # on the page, and it is retired at the end. Without those two it says `not set up` and does not fail. Each step and
+  # its seconds go to the summary; a failed step fails the job by name and publish waits for it, as for controls.
+  # look_origin (with eyes_only) looks at another address, signed out only: a ticket is never sent anywhere but
+  # SIM_ORIGIN. A hosted runner: the look reads the page's state, not its frame rate, so it needs no GPU.
+  look:
+    needs: [preflight, ship, v2-move]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (needs.ship.result == 'success' && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: pnpm }
+      - name: Playwright's Chromium
+        run: |
+          pnpm install --frozen-lockfile --filter @souls/web
+          pnpm --filter @souls/web exec playwright install --with-deps chromium > "$RUNNER_TEMP/pw-install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/pw-install.log"; exit 1; }
+      - name: The look at the real address
+        env:
+          LOOK_ORIGIN: ${{ inputs.look_origin }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+        run: |
+          origin="${LOOK_ORIGIN:-$SIM_ORIGIN}"
+          first=(--first-day ticket); [ "$origin" = "$SIM_ORIGIN" ] || first=()
+          set +e
+          node tools/release/look.mjs --origin "$origin" --out "$RUNNER_TEMP/look" --md "$RUNNER_TEMP/look.md" "${first[@]}"
+          rc=$?
+          set -e
+          { echo '### The look'; cat "$RUNNER_TEMP/look.md" 2> /dev/null || echo 'look.mjs wrote no table'; } >> "$GITHUB_STEP_SUMMARY"
+          node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1])).rows) if (r.result === "fail") console.log(`::error title=look::${r.part}: ${r.step}: ${r.note}`)' "$RUNNER_TEMP/look/look.json" 2> /dev/null || true
+          exit $rc
+      # the signed-out screenshots (the public page) and the table; the signed-in ones name the test person and stay here
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: look-${{ needs.preflight.outputs.label }}
+          path: |
+            ${{ runner.temp }}/look/look.json
+            ${{ runner.temp }}/look/look-*.png
+          if-no-files-found: ignore
 
   # The release's feed item (#1969), once publish has tagged it (#6353: an item posted at ship outlived the releases
   # abandoned after it), and by itself for feed_only, a release already live and tagged (A3 of the 0.127 follow-up). The
@@ -924,10 +985,10 @@ jobs:
         run: rm -rf ~/.ssh/deploy_key
 
   publish:
-    needs: [preflight, ship, v2-move, eden-check, controls]
+    needs: [preflight, ship, v2-move, eden-check, controls, look]
     # !cancelled(): with gate=report the receipts job (ship's need) is skipped, and a bare condition would skip publish with it.
     # Engine v2 must have moved too (unless v2=false skipped it) and Eden's page must answer (eden-check).
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.ship.result == 'success' && needs.eden-check.result == 'success' && needs.controls.result == 'success' && !inputs.dry_run && !inputs.feed_only && !inputs.eyes_only && !inputs.receipts_only }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.ship.result == 'success' && needs.eden-check.result == 'success' && needs.controls.result == 'success' && needs.look.result == 'success' && !inputs.dry_run && !inputs.feed_only && !inputs.eyes_only && !inputs.receipts_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

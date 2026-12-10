@@ -599,10 +599,11 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     c.send(4, "eden:rise", None);
     let rise = c.answer().expect("the rise is done");
     c.send(5, "eden:lie", None);
+    // A bare lie (#7290) goes to the nearest thing in the world that offers a lie; this bed is the bodies' fixture alone.
     assert_eq!(
         c.answer(),
-        Err("move.no-target".into()),
-        "a lie names its bed"
+        Err("form-not-offered".into()),
+        "a bare lie with nothing in the world offering it"
     );
     world.stop();
     let _ = std::fs::remove_file(&path);
@@ -1689,9 +1690,11 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
     }
     let mut started = b.start(Vec::new());
     // P4e: the far request's way crosses the first body gliding onto the near slot, so it is held in place until
-    // that body is in its seat, then answered.
+    // that body is in its seat, then committed with the far slot's own reach. #7253: out of that reach, it walks to the
+    // far slot's stand point first, under its own intent: started, its sit asked again where it ends.
     let mut t = 50_000;
-    while first_is_near && started.len() < 2 && t < 1_000_000 {
+    let walks = |b: &Bodies| b.moving(people[1]) == Some(soul(41_001));
+    while first_is_near && started.len() < 2 && !walks(&b) && t < 1_000_000 {
         t += 50_000;
         assert!(b.step(t).iter().all(|(_, r)| r.is_ok()));
         started.extend(b.start(Vec::new()));
@@ -1703,11 +1706,10 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
         started[0]
     );
     if first_is_near {
-        assert_eq!(started[1].0, soul(41_001));
-        assert_eq!(
-            started[1].1.as_ref().unwrap_err().name,
-            "out-of-reach",
-            "the next request cannot reuse the occupied near slot's distance for the far free slot"
+        assert_eq!(started[1], (soul(41_001), Ok(())), "its walk started");
+        assert!(
+            walks(&b),
+            "the next request cannot reuse the occupied near slot's distance for the far free slot: it walks to it"
         );
     }
     assert!(b.step(1_100_000).iter().all(|(_, r)| r.is_ok()));

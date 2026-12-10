@@ -12,6 +12,7 @@ import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-vi
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
+import { climbingAt, holdLineAt, type HoldClimb } from './take-holds.ts';
 
 /** Seconds a tick, as the old engine's takes. */
 export const DT = 0.05;
@@ -60,6 +61,8 @@ export type Body = {
   gestures?: Gesture[];
   /** P5d: its sits, lies and rises as the world records them (take-gestures.ts `SeatMove`), in start order. */
   seatMoves?: readonly SeatMove[];
+  /** #7453: its climbs along lines of holds, as the world records them (take-holds.ts), in start order. */
+  holdClimbs?: readonly HoldClimb[];
   /** What it said, as talk lines in time order (take-speech.ts). */
   said?: Talk[];
   /** Its look as the old page records a body (BODY-v1, take-bodies.ts legacyBodyOf); absent: the default person. */
@@ -449,13 +452,6 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
-  // 0.134 T3: the bodies looping one activity's moves (a dance on one beat), by that activity.
-  const loops = new Map<string, Body[]>();
-  for (const b of bodies) for (const g of b.gestures ?? []) {
-    if (!g.run || !g.activity || !LOOPS.has(g.activity)) continue;
-    const l = loops.get(g.run) ?? [];
-    if (!l.includes(b)) loops.set(g.run, [...l, b]);
-  }
   for (const b of bodies) {
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
@@ -469,7 +465,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     const climbs = climbsOf(b.samples, ladders);
-    let on: string | null | undefined, way = 1;
+    let on: string | null | undefined, way = 1, holdKey: string | undefined;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
       // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
@@ -493,12 +489,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
       const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
-      // Dancers on one beat move in step: each names the first of them (by entity) its partner, whose phase the old
-      // renderer shares between partners; that first one names none.
-      const lead = g?.run && g.activity && LOOPS.has(g.activity)
-        ? (loops.get(g.run) ?? []).filter((o) => o.entity < b.entity && gestureNow(o.gestures, t)?.run === g.run).map((o) => o.entity).sort()[0] ?? null
-        : null;
-      const nextPartner = lead ?? (g && !g.hold && other ? other.entity : null);
+      // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
+      // never a guess from ids. Dancers on one beat start together, so they stay in step without one.
+      const nextPartner = g && !g.hold && other ? other.entity : null;
       if (k < ticks && nextPartner !== (partner ?? null)) { changes.push([k, b.entity, 'partner', nextPartner]); partner = nextPartner; }
       const press = pressAt(b.gestures, t), nextPress = JSON.stringify(press);
       const point = pointAimAt(b.gestures, t), nextPoint = JSON.stringify(point);
@@ -507,8 +500,13 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
+      // #7453: on a line of holds the page draws each hand and foot where the world's record says (hold-line-pose.ts), and
+      // no seat clip plays over the climb
+      const holdLine = holdLineAt(b.holdClimbs, t), nextLine = holdLine ? JSON.stringify(holdLine) : null;
+      if (k < ticks && nextLine !== (holdKey ?? null) && (holdLine !== null || holdKey !== undefined)) { changes.push([k, b.entity, 'holdLine', holdLine]); holdKey = nextLine ?? undefined; }
+      const onHolds = climbingAt(b.holdClimbs, t);
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
-      const move = seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
+      const move = holdLine ? null : seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
       const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
@@ -549,7 +547,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
       if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
-      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
+      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       const q = walking ? Math.round(m.speed * SPEED_Q) : null;
       if (k < ticks && (q === null ? speedQ !== null : speedQ === null || Math.abs(q - speedQ) > 2)) { changes.push([k, b.entity, 'speed', q]); speedQ = q; }

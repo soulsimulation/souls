@@ -10,7 +10,10 @@
 // front-check.mjs: before the install (must fail), `frontdoor-install.sh` as the owner runs it (production's paths and
 // ports swapped for the scratch host's), every point; with the launcher stopped, the poster point (back in a moment for
 // a page, JSON naming `retry` for an API path, #6848) and the new system's parts (stream, gateway, pairing);
-// `frontdoor-install.sh undo`, and again (must fail).
+// `frontdoor-install.sh undo`, and again (must fail). #6339: installed, the check also runs as the release runs it (no
+// --today, the stream read from the bootstrap); eden is bound as production's (the launcher serves its client and relays
+// agent paths, #6553), so a world the routes table gains after the install passes as relayed, and fails by world and
+// path with the launcher's relay off.
 //   BRAIN_MODE=fake node v2/tools/ops/proxy/standin.mjs --web <the install's page folder> --today-web <apps/web build> [--keep]
 // (the page folder: the body files, v2/tools/ops/release/bodies.ts; the pairing card is the --today-web build's pair.html)
 // Needs caddy, curl and openssl on the path. Exit 0 when every step comes out as it should.
@@ -22,10 +25,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openLauncher } from '../../../../tools/world-launcher/launcher.mjs';
 import { migrateRegistry } from '../../../../tools/world-launcher/reslug.mjs';
+import { v2Switch } from '../../../../tools/world-launcher/v2-switch.mjs';
 import { clerkKeys, ISSUER, PUBLISHABLE_KEY } from '../../../../tools/lib/clerk-fixture.ts';
 import { testPort } from '../../../../tools/lib/test-port.ts';
 import { createOrigin } from '../../origin/origin.mjs';
-import { build } from '../../../client/served/build.mjs';
+import { standInSet } from '../../../client/test/compat/stand-in-set.mjs';
 import { frontCheck, POINTS } from '../front-check.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '../../../..');
@@ -49,7 +53,7 @@ mkdirSync(templatesDir);
 writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${PUBLIC}`,
   `SIM_TEST_JWKS_FILE=${join(dir, 'jwks.json')}`, `NODE_OPTIONS=--import=${join(repo, 'tools/lib/clerk-jwks-preload.mjs')}`, 'BRAIN_MODE=fake', ''].join('\n'));
 const launcherCfg = { port: port.launcher, range: [P0, P0 + 8], dataDir, templatesDir, webDir: todayWeb, authEnvFile: envFile, publicOrigin: PUBLIC,
-  eager: 0, log: () => {} };
+  eager: 0, oldEngine: true, log: () => {} };
 let L = await openLauncher(launcherCfg);
 const slugs = [];
 for (const name of ['Eden 2026', 'Mars College 2027', 'Rehearsal (scratch)']) {
@@ -73,11 +77,18 @@ const refused = (res, status = 404, why = 'not-found') => res.writeHead(status, 
 const directory = createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=5' }).end(JSON.stringify(listed));
   if (req.method === 'GET' && req.url === '/pair') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>pairing card</title>');
+  if (/^\/v1\/agent\/(feedback|reports)$/.test(req.url) && req.method !== 'POST') return refused(res, 405, 'method');   // as directoryd's
   refused(res);
 }).listen(port.directory, '127.0.0.1');
 const gateway = createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/v2/kinds') return res.writeHead(200, { 'content-type': 'text/plain' }).end('kinds\n');
-  refused(res, req.url === '/v2/ws' ? 426 : 404, req.url === '/v2/ws' ? 'websocket-required' : 'not-found');
+  // gatewayd's answers to an anonymous GET (#6339's agents point): a socket without its upgrade 400, a creator's posts
+  // 405, the entries 401, an upload nobody made 404 with no body
+  if (req.url === '/v2/ws') return res.writeHead(400).end("Connection header did not include 'upgrade'");
+  if (/^\/v2\/creator-[a-z]+$/.test(req.url)) return res.writeHead(405).end();
+  if (req.url === '/v2/entries') return refused(res, 401, 'token.refused');
+  if (/^\/v2\/uploads\/1220[0-9a-f]{64}$/.test(req.url)) return res.writeHead(404).end();
+  refused(res);
 }).listen(port.gateway, '127.0.0.1');
 gateway.on('upgrade', (req, socket) => {   // /v2/ws opens (101); the stand-in sends nothing on it
   const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
@@ -100,10 +111,19 @@ const news = join(dir, 'news');
 mkdirSync(news);
 writeFileSync(join(news, 'news.jsonl'), `${JSON.stringify({ kind: 'release', version: '0.0-standin', commit: '0'.repeat(40), date: '2026-11-19', link: `${PUBLIC}/changelog#v0.0-standin` })}\n`);
 const client = join(dir, 'client');
-build({ out: client, version: '0.0.0' });
+standInSet({ out: client, version: '0.0.0' });
 // the routes table (production's /var/lib/souls/routes/worlds.json): both worlds canonical, at the one gatewayd
 const worldRoutes = join(dir, 'world-routes.json');
 writeFileSync(worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: Object.fromEntries(listed.worlds.map(w => [w.name, { gateway: at(port.gateway), stream: '/s/standin/', canonical: true }])) }));
+// #6339: eden bound to the new engine as production's is (v2-switch.mjs): the launcher serves its client and /v1/config,
+// and relays the agent paths of a world the routes table routes (#6553) when the front door has no line for it
+for (const f of ['replica.js', 'replica_bg.wasm']) writeFileSync(join(client, f), 'standin');
+const binding = join(dir, 'binding.json');
+const edenId = JSON.parse(readFileSync(join(dataDir, 'worlds.json'), 'utf8')).worlds.find((w) => w.slug === 'eden')?.worldId ?? 'eden-1';
+v2Switch({ binding, slug: 'eden', oldWorld: edenId, stream: '/s/standin/', routes: worldRoutes, client, unit: false });
+launcherCfg.cutoverBindingFile = binding;
+await L.close();
+L = await openLauncher(launcherCfg);
 const origin = createOrigin(streams, { web, data: news, client, worldRoutes }).server.listen(port.origin, '127.0.0.1');
 stops.push(() => directory.close(), () => gateway.close(), () => mcp.close(), () => origin.close());
 
@@ -155,30 +175,49 @@ async function install(...args) {
 }
 
 const map = { [PUBLIC]: at(port.public), [OLD]: at(port.old) };
+// #6339: the worlds the agents point asks are the new system's (the launcher's list here still holds old-engine worlds)
 const run = async (title, extra, quiet = false) => {
-  const r = await frontCheck({ public: PUBLIC, old: [OLD], v2: 'eden', today: slugs[1], aliases: [[slugs[0], 'eden']], unlisted: slugs[2], stream: '/s/standin/', map, ...extra });
+  const r = await frontCheck({ public: PUBLIC, old: [OLD], v2: 'eden', today: slugs[1], aliases: [[slugs[0], 'eden']], unlisted: slugs[2], stream: '/s/standin/', map,
+    worlds: listed.worlds.map((w) => w.name), ...extra });
   console.log(`== ${title}`);
   if (!quiet) for (const s of r.seen) console.log(`  ${s}`);
+  for (const w of r.warnings) console.log(`  WARNING ${w}`);
   for (const p of r.problems) console.log(`  PROBLEM ${p}`);
   console.log(r.pass ? 'PASS' : 'FAIL');
-  return r.pass;
+  return r;
 };
 let pass = false;
 try {
-  const before = await run('before the install (must fail: today serves the gateway and pairing too)', { points: ['gateway', 'pairing'] }, true);
+  const before = (await run('before the install (must fail: today serves the gateway and pairing too)', { points: ['gateway', 'pairing'] }, true)).pass;
   const installed = await install();
-  const up = installed && await run('installed, everything up', { points: POINTS });
+  const up = installed && (await run('installed, everything up', { points: POINTS })).pass;
+  // #6339: production's run, no --today (no listed world is on the old engine) and the stream read from the bootstrap
+  const whole = installed && (await run('installed, no --today and no --stream (as the release runs it)', { points: POINTS, today: undefined, stream: undefined }, true)).pass;
+  // a world the routes table gained after the install has no front-door line: the launcher relays its agent paths (#6553),
+  // and the check passes it as relayed; with the launcher's relay off (no cutover binding) it names the world and each path
+  const table = JSON.parse(readFileSync(worldRoutes, 'utf8'));
+  writeFileSync(worldRoutes, JSON.stringify({ ...table, worlds: { ...table.worlds, later: { ...table.worlds.eden } } }));
+  const relayed = await run('a world with no front-door line, relayed by the launcher', { points: ['agents'], worlds: ['eden', 'later'] }, true);
+  const lineless = relayed.pass && relayed.seen.some((s) => s.startsWith('agents: relayed, the front door has no line for later'));
+  console.log(relayed.seen.filter((s) => s.startsWith('agents: relayed')).map((s) => `  ${s}`).join('\n'));
+  await L.close();
+  L = await openLauncher({ ...launcherCfg, cutoverBindingFile: undefined });
+  const noRelay = await run("the same with the launcher's relay off (must fail by name)", { points: ['agents'], worlds: ['eden', 'later'] }, true);
+  const named = lineless && !noRelay.pass && noRelay.problems.length === 8 && noRelay.problems.every((p) => p.startsWith('agents: /w/later/v2/'));
+  await L.close();
+  L = await openLauncher(launcherCfg);
+  writeFileSync(worldRoutes, JSON.stringify(table));
   await L.close();
   L = null;
-  const down = await run("installed, today's launcher stopped: back in a moment, and the new system's parts", { points: ['poster', 'stream', 'gateway', 'pairing'], today: undefined, stopped: `/w/${slugs[1]}/` });
+  const down = (await run("installed, today's launcher stopped: back in a moment, and the new system's parts", { points: ['poster', 'stream', 'gateway', 'pairing'], today: undefined, stopped: `/w/${slugs[1]}/` })).pass;
   L = await openLauncher(launcherCfg);
   const undone = await install('undo');
-  const back = await run('undone (must fail as before the install)', { points: ['gateway', 'pairing'] }, true);
-  pass = !before && installed && up && down && undone && !back;
+  const back = (await run('undone (must fail as before the install)', { points: ['gateway', 'pairing'] }, true)).pass;
+  pass = !before && installed && up && whole && named && down && undone && !back;
 } finally {
   for (const s of stops.reverse()) { try { await s(); } catch { /* stopping */ } }
   if (!pass) console.log(caddyLog.split('\n').filter((l) => /"level":"error"/.test(l)).slice(-5).join('\n'));
   if (!a.includes('--keep')) rmSync(dir, { recursive: true, force: true });
 }
-console.log(pass ? 'standin: PASS (fails before, passes installed, back in a moment and the new system up with the launcher stopped, fails again undone)' : 'standin: FAIL');
+console.log(pass ? 'standin: PASS (fails before, passes installed and as the release runs it, a world with no line relayed and named with the relay off, back in a moment and the new system up with the launcher stopped, fails again undone)' : 'standin: FAIL');
 process.exitCode = pass ? 0 : 1;

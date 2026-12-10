@@ -14,7 +14,7 @@
     "other": {
       "n": 2,
       "from": "body",
-      "most": 7,
+      "most": 30,
       "audience": {
         "rule": "everyone"
       }
@@ -33,10 +33,7 @@
       "need": "required",
       "places": {
         "in": "here",
-        "within_mm": 3000,
-        "slots": [
-          "lead"
-        ]
+        "within_mm": 5000
       },
       "move": "cheer",
       "on_beat": true
@@ -45,16 +42,10 @@
       "need": "required",
       "places": {
         "in": "here",
-        "within_mm": 3000,
-        "slots": [
-          "d1",
-          "d2",
-          "d3",
-          "d4",
-          "d5",
-          "d6",
-          "d7"
-        ]
+        "within_mm": 5000,
+        "shape": "ring",
+        "apart_mm": 900,
+        "facing": "centre"
       },
       "move": "cheer",
       "on_beat": true
@@ -79,161 +70,5 @@
       "cheer_together",
       "group_cheer"
     ]
-  },
-  "points": {
-    "by_lead": {
-      "role": "stand",
-      "at_mm": [
-        -1350,
-        0,
-        450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d1": {
-      "role": "stand",
-      "at_mm": [
-        -450,
-        0,
-        450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d2": {
-      "role": "stand",
-      "at_mm": [
-        450,
-        0,
-        450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d3": {
-      "role": "stand",
-      "at_mm": [
-        1350,
-        0,
-        450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d4": {
-      "role": "stand",
-      "at_mm": [
-        -1350,
-        0,
-        -450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d5": {
-      "role": "stand",
-      "at_mm": [
-        -450,
-        0,
-        -450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d6": {
-      "role": "stand",
-      "at_mm": [
-        450,
-        0,
-        -450
-      ],
-      "yaw_mdeg": 0
-    },
-    "by_d7": {
-      "role": "stand",
-      "at_mm": [
-        1350,
-        0,
-        -450
-      ],
-      "yaw_mdeg": 0
-    }
-  },
-  "slots": {
-    "lead": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -1350,
-        0,
-        450
-      ],
-      "stand": "by_lead"
-    },
-    "d1": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -450,
-        0,
-        450
-      ],
-      "stand": "by_d1"
-    },
-    "d2": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        450,
-        0,
-        450
-      ],
-      "stand": "by_d2"
-    },
-    "d3": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        1350,
-        0,
-        450
-      ],
-      "stand": "by_d3"
-    },
-    "d4": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -1350,
-        0,
-        -450
-      ],
-      "stand": "by_d4"
-    },
-    "d5": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        -450,
-        0,
-        -450
-      ],
-      "stand": "by_d5"
-    },
-    "d6": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        450,
-        0,
-        -450
-      ],
-      "stand": "by_d6"
-    },
-    "d7": {
-      "admits": "body",
-      "most": 1,
-      "at_mm": [
-        1350,
-        0,
-        -450
-      ],
-      "stand": "by_d7"
-    }
   }
 }

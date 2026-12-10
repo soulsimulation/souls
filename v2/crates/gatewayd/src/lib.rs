@@ -78,6 +78,7 @@ pub mod entries;
 pub mod floor;
 pub mod gate;
 pub mod inbox;
+pub mod listed;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;
@@ -145,6 +146,8 @@ pub struct Gateway {
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
     /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
     pub mailbox_calls: mailbox::Calls,
+    /// Woken when a page's message was put (#7156): the open messages are read at once, not at the next [`mailbox::POLL`].
+    pub mailbox_put: tokio::sync::Notify,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -201,7 +204,7 @@ pub const FREE: &str = "free=1";
 
 /// How long a grant with no socket signed in is kept for a resume, µs: 10 min, twice the longest a client waits
 /// before it signs in again by itself (a dropped socket within 5 s; a replaced one asks every 5 min whether the Soul
-/// is free, `REPLACED_RETRY_MS` in `v2/client/src/daemon`). Counted from its last socket or frame, and only once the
+/// is free, `REPLACED_RETRY_MS` in soul's `src/daemon`). Counted from its last socket or frame, and only once the
 /// link holds none of its intents: an act still going keeps its grant. A client back later is told
 /// `stream.cannot-resume` and compares by hash, as after a gateway restart.
 pub const RESUME_WINDOW: u64 = 600_000_000;
@@ -408,6 +411,7 @@ impl Gateway {
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
             mailbox_calls: mailbox::Calls::default(),
+            mailbox_put: tokio::sync::Notify::new(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
@@ -957,7 +961,11 @@ impl Gateway {
             bytes >> 10,
             hub.let_go,
             hub.gone.len(),
-        )
+        ) + &self
+            .inbox
+            .get()
+            .map(|inbox| format!("; {}", inbox.gauge()))
+            .unwrap_or_default()
     }
 
     /// Queues `frame` to the sockets `to` of `held`; one whose queue is full (or closed) is let go.

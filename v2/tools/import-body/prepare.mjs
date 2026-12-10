@@ -26,6 +26,7 @@ export function prepareDependencies() {
   }
   for (const [path, target] of [
     ['mars/viewer/node_modules/three', '../../../v2/web/node_modules/three'],
+    ['apps/web/node_modules/three', '../../../v2/web/node_modules/three'],   // tools/body-authoring resolves three from apps/web (#6401)
     ['mars/viewer/node_modules/@types/three', '../../../../v2/web/node_modules/@types/three'],
     ['mars/viewer/node_modules/zod', '../../../v2/web/node_modules/zod'],
     ['packages/engine-contract/node_modules/zod', '../../../v2/web/node_modules/zod'],

@@ -49,10 +49,40 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
             arg.to_owned(),
             skills::form_runner::Arg::Name(place.to_owned()),
         )]);
-        let t = tie_of(&entry(path), form, &all, node).expect("a tie");
+        let t = tie_of(&entry(path), form, &all, node, node).expect("a tie");
         assert!(t.stand, "{path}: a standing place");
         assert_eq!(t.links, want, "{path}");
     }
+}
+
+/// #7417: a seat of the form's own thing that the form's `sit` takes by a named argument (a card table's `sit_in`, its
+/// seat picked from its own free slots) is a tie too, with the links its own leave takes down, those from the Soul
+/// among them; before, only a standing place named so was, and a Soul that rose stayed a player.
+#[test]
+fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/games/card_table.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let soul = Id::new(replica::ids::Scope([8; 16]), 1).unwrap();
+    // The form's one slot argument, by the name the entry gives it.
+    let arg = entry
+        .get("forms")
+        .and_then(|f| f.get("sit_in"))
+        .and_then(|f| f.get("takes"))
+        .and_then(Json::obj)
+        .and_then(|t| t.first())
+        .map(|(k, _)| k.clone())
+        .expect("its slot argument");
+    let all = skills::form_runner::Args::from([(
+        arg,
+        skills::form_runner::Arg::Name("south".to_owned()),
+    )]);
+    let t = tie_of(&entry, "sit_in", &all, node, soul).expect("a tie");
+    assert!(!t.stand, "a sitting place, not a standing one");
+    assert_eq!((t.on, t.slot), (node, 3), "its own third slot");
+    assert_eq!(t.links, vec!["eden:player", "eden:turn"]);
+    assert_eq!(t.soul, soul);
 }
 
 #[test]
@@ -281,6 +311,8 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
@@ -340,7 +372,10 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     )]));
     assert_eq!(
         sight.plan_walk(id, 0, ground, goal, 0),
-        WalkPlan::Refused(Name::new(sim::planner::GROUND_CHANGED).unwrap())
+        WalkPlan::Refused(
+            Name::new(sim::planner::GROUND_CHANGED).unwrap(),
+            String::new()
+        )
     );
     planning.borrow_mut().keep(&BTreeMap::new());
     assert!(
@@ -717,6 +752,8 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // A point 1 m along the building's own x, 0.1 m up, in the ground's frame.
@@ -829,6 +866,8 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let reach = skills::form_runner::REACH;
@@ -894,6 +933,8 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         sit_walks: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let up = Vec3::new(1_000_000, room_y + 1_000_000, 0);
@@ -1090,6 +1131,8 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let on = sight(square, "east")
@@ -1362,6 +1405,8 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let at_point = |body: Id, thing: Id, p: &str| {
@@ -1459,6 +1504,8 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
+            near: BTreeMap::new(),
+            marks: BTreeMap::new(),
             map: Arc::new(Versions::default()),
         }
         .aimed(body, &Name::new(point).unwrap())
@@ -1582,6 +1629,8 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
@@ -1731,6 +1780,8 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
         map: Arc::new(Versions::default()),
     };
     let d = |from: u64, to: u64| {
@@ -2159,4 +2210,408 @@ fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
         "no plan is kept, the late answer's nor the earlier one"
     );
     assert!(m.back.is_empty(), "the answer is taken off the queue");
+}
+
+/// #6485: the away rule takes a member out of a thing only where the thing's own leave passes a link on (a turn): the
+/// card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing on
+/// (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no link the leave is for is not
+/// taken out.
+#[test]
+fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
+    use skills::form_runner::Effect as E;
+    let table = content_entry("games/card_table");
+    let held = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let leave = passing_leave(&table, "eden:card_table", &held(&["eden:player"]))
+        .expect("the table's leave");
+    assert!(
+        matches!(&leave[0], E::Unlink { ty, to: Some(r), all: false, .. }
+        if ty.as_str() == "eden:turn" && r.as_str() == "eden:player")
+    );
+    assert!(passing_leave(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
+    assert!(passing_leave(&table, "eden:card_table", &held(&[])).is_none());
+    for (path, plain_links) in [
+        ("games/chess_table", vec!["white", "black"]),
+        ("rest/piano", vec!["player"]),
+        ("floors/stage", vec!["on_stage"]),
+    ] {
+        let entry = content_entry(path);
+        let kind = entry.get("kind").and_then(Json::str).expect("a kind");
+        let links: Vec<String> = plain_links
+            .iter()
+            .map(|l| replica::audience::link_type(kind, l))
+            .collect();
+        // It has a form for those links (its leave), and that leave passes nothing on.
+        let forms = entry.get("forms").and_then(Json::obj).expect("forms");
+        assert!(
+            forms.iter().any(|(_, g)| g
+                .get("who")
+                .and_then(|w| w.get("link"))
+                .and_then(Json::str)
+                .is_some_and(|w| links.contains(&replica::audience::link_type(kind, w)))),
+            "{path}: a form for its links"
+        );
+        assert!(passing_leave(&entry, kind, &links).is_none(), "{path}");
+    }
+}
+
+/// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
+/// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
+fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    use replica::encode::Value;
+    use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
+    use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/story_circle.json"),
+    )
+    .expect("the cases' story circle");
+    let entry = replica::rules::json::parse(&text).expect("JSON");
+    let kind = entry
+        .get("kind")
+        .and_then(Json::str)
+        .expect("a kind")
+        .to_owned();
+    let kinds = parse_kinds(&format!(
+        "{{1: \"t28:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}}\n\
+         {{1: \"t28:walker\", 2: \"family\", 6: {{1: [\"thing\"], 2: [\"thing\"]}}}}\n\
+         {{1: \"{kind}\", 2: \"thing\"}}"
+    ))
+    .expect("kinds");
+    let link = |id: u64, ty: &str, soul: u64| {
+        format!(
+            "{{1: {id}, 2: \"{kind_ns}:{ty}\", 3: [{soul}, 100], 4: 1, 5: \"everyone\"}}",
+            kind_ns = kind.split(':').next().unwrap()
+        )
+    };
+    let world = format!(
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
+        link(300, "member", 51),
+        link(301, "member", 52),
+        link(302, "teller", 51),
+    );
+    let (tree, rules) = Tree::load(&parse_world(&kinds, &world).expect("a world")).expect("loads");
+    let zone = Id::new(FIXTURE_SCOPE_A, 1).unwrap();
+    let pinned: Vec<Value> = rules
+        .kinds
+        .keys()
+        .map(|k| Value::Text(Name::new(k).expect("a name")))
+        .collect();
+    let bytes = replica::encode::encode(&Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/7028-away/1").to_bytes()),
+        ),
+        (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+        (3, Value::Bytes(zone.scope().0.to_vec())),
+        (4, zone.to_value()),
+        (5, Value::Uint(0)),
+        (6, Value::Array(pinned)),
+        (7, Value::Array(Vec::new())),
+    ])))
+    .expect("bytes");
+    let header = Header::read(&bytes).expect("a header");
+    let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
+    let acts = Acts::new(
+        Json::object([(kind.as_str(), entry)]),
+        Vec::new(),
+        header,
+        Scope([0x28; 16]),
+    );
+    let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
+    (
+        tree,
+        acts,
+        [soul(51), soul(52)],
+        a(2),
+        [a(300), a(301), a(302)],
+    )
+}
+
+/// The `souls:member-gone` fields of the first entry of `out`, and every change it writes.
+fn member_gone(
+    out: &[Effect],
+) -> (
+    BTreeMap<u64, replica::encode::Value>,
+    Vec<replica::effects::Change>,
+) {
+    let said = out
+        .first()
+        .and_then(|e| e.events.as_ref())
+        .and_then(|es| es.first())
+        .expect("an event on the first entry");
+    assert_eq!(said.name.as_str(), replica::activity::MEMBER_GONE);
+    let changes = out
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(c) => c.iter().map(|r| r.change.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (said.fields.clone(), changes)
+}
+
+/// #7028: an away holder whose pass the world cannot write (no id left to mint the next holder's link) has the turn
+/// taken down, never left with it: `souls:member-gone` says the round is over (field 5 `1`) and why (field 6,
+/// `id-counter-exhausted`), and no link is written.
+#[test]
+fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    acts.mint = Minter::at(Scope([0x28; 16]), u64::MAX);
+    let out = acts.away_leaves(&tree, s51, body, 0, 1_000);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)), "the round is over");
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("id-counter-exhausted").unwrap()))
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: teller }),
+        "the turn is down: {changes:?}"
+    );
+    assert!(
+        changes.contains(&Change::Unlink { link: member }),
+        "and it is out"
+    );
+    assert!(
+        !changes.iter().any(|c| matches!(c, Change::Link { .. })),
+        "nobody is linked: {changes:?}"
+    );
+}
+
+/// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
+/// [`AWAY_TRIES`] refusals the next ask passes nothing on and only takes the turn down (`away-leave-unwritten`), so a
+/// turn never stays held while the world is awake. A write that lands forgets the count.
+#[test]
+fn i7028_a_refused_away_write_is_asked_again_and_after_six_takes_the_turn_down() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let (tree, mut acts, [s51, _], body, [_, _, teller]) = story_circle_held();
+    let mut away = crate::away::Away::default();
+    away.apply(
+        &sim::recorder::Input::Presence {
+            here: Vec::new(),
+            away: vec![s51],
+            whole: true,
+        },
+        0,
+    );
+    let since = away.since(s51).expect("away");
+    let passes = |acts: &mut Acts| {
+        let (fields, changes) = member_gone(&acts.away_leaves(&tree, s51, body, since, 1_000));
+        changes.iter().any(|c| matches!(c, Change::Link { .. })) && !fields.contains_key(&6)
+    };
+    let refused = || {
+        Err(Refusal {
+            name: "test-refused",
+            detail: String::new(),
+        })
+    };
+    let mut now = crate::away::GONE_AFTER;
+    assert_eq!(away.gone(now), vec![(s51, since)], "gone after the delay");
+    for k in 1..=AWAY_TRIES {
+        assert!(passes(&mut acts), "try {k} still passes the turn on");
+        acts.away_leave_answered(&mut away, s51, since, now, refused());
+        let due = away.gone(now + crate::away::AGAIN);
+        assert_eq!(due, vec![(s51, since)], "refusal {k}: asked again shortly");
+        now += crate::away::AGAIN;
+    }
+    // Refused six times: nothing is passed on, the turn is only taken down, and the world says why.
+    let out = acts.away_leaves(&tree, s51, body, since, now);
+    let (fields, changes) = member_gone(&out);
+    assert_eq!(fields.get(&5), Some(&Value::Uint(1)));
+    assert_eq!(
+        fields.get(&6),
+        Some(&Value::Text(Name::new("away-leave-unwritten").unwrap()))
+    );
+    assert!(changes.contains(&Change::Unlink { link: teller }));
+    assert!(!changes.iter().any(|c| matches!(c, Change::Link { .. })));
+    // Written at last: the count is forgotten, and a later away passes the turn on again.
+    acts.away_leave_answered(&mut away, s51, since, now, Ok(()));
+    assert!(passes(&mut acts));
+}
+
+/// A slot argument that lists its choices (a role's own places, #7036) leaves the world only those to pick, by the
+/// entry's slot order; one that lists none leaves every slot.
+#[test]
+fn a_slot_argument_with_choices_picks_only_among_them() {
+    let entry = replica::rules::json::parse(
+        r#"{"slots": {"a_1": {}, "a_2": {}, "b_1": {}},
+            "forms": {"join": {"takes": {"place": {"type": "slot", "of": ["a_1", "a_2"]}}},
+                      "join_any": {"takes": {"place": {"type": "slot"}}}}}"#,
+    )
+    .unwrap();
+    let names = entry.get("slots").and_then(Json::obj).unwrap();
+    let take = |f: &str| {
+        entry
+            .get("forms")
+            .and_then(|x| x.get(f))
+            .and_then(|x| x.get("takes"))
+            .and_then(|x| x.get("place"))
+            .unwrap()
+    };
+    let picks = |f: &str| {
+        (1..=4)
+            .filter(|s| a_choice(take(f), names, *s))
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(
+        picks("join"),
+        vec![1, 2],
+        "its own two, never the other's, never a slot past the entry's"
+    );
+    assert_eq!(
+        picks("join_any"),
+        vec![1, 2, 3, 4],
+        "no choices listed: the world's pick is as before"
+    );
+}
+
+/// #7196: a thing's place a form selects from its own free slots (the bike rack's `park` stand), left out by the act,
+/// is the free one nearest the anchor, by the slot's own point (the stands share one stand point); a stand already
+/// holding a bicycle is never given, and with none free there is none. A slot of a body is never a thing's place.
+#[test]
+fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
+    let entry = content_entry("vehicles/bike_rack");
+    let take = entry
+        .get("forms")
+        .and_then(|f| f.get("park"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("stand"))
+        .unwrap();
+    assert!(selects_thing_slot(take), "park's stand is a thing's place");
+    let form = |f: &str| entry.get("forms").and_then(|x| x.get(f)).unwrap();
+    assert!(
+        puts_in_place(form("park"), "bike"),
+        "park puts the bicycle in a stand with no take first: it must be held or within reach"
+    );
+    assert!(
+        !puts_in_place(form("take_out"), "bike"),
+        "take_out takes it into a hand, walking to it first"
+    );
+    // Measured across x from 1 m right of the rack: stand_3 (x 800 mm) is nearest, then stand_2, then stand_1.
+    let far = |p: [i64; 3]| Some(i128::from(p[0] - 1000).pow(2));
+    let none_full = |_: u64| false;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &far).as_deref(),
+        Some("stand_3")
+    );
+    let third_full = |s: u64| s == 3;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &third_full, &far).as_deref(),
+        Some("stand_2"),
+        "a stand holding a bicycle is not given"
+    );
+    let all_full = |_: u64| true;
+    assert_eq!(thing_slot_pick(&entry, take, &all_full, &far), None);
+    let unmeasured = |_: [i64; 3]| None;
+    assert_eq!(
+        thing_slot_pick(&entry, take, &none_full, &unmeasured).as_deref(),
+        Some("stand_1"),
+        "unmeasured: the first in the entry's order"
+    );
+    let bed = content_entry("rest/bed");
+    let side = bed
+        .get("forms")
+        .and_then(|f| f.get("lie"))
+        .and_then(|f| f.get("takes"))
+        .and_then(|t| t.get("side"))
+        .unwrap();
+    assert_eq!(
+        thing_slot_pick(&bed, side, &none_full, &far),
+        None,
+        "a bed's sides are bodies' places"
+    );
+}
+
+/// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
+/// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
+/// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
+/// off. One beside the rack's stand point is within reach. With no place bound there is no put point.
+#[test]
+fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
+    let rack = content_entry("vehicles/bike_rack");
+    let bike = content_entry("vehicles/bicycle");
+    let park = rack.get("forms").and_then(|f| f.get("park")).unwrap();
+    let all = skills::form_runner::Args::from([(
+        "stand".to_owned(),
+        skills::form_runner::Arg::Name("stand_3".to_owned()),
+    )]);
+    assert_eq!(
+        put_point(&rack, park, "bike", &all),
+        Some([0, 0, 1200]),
+        "the stand's own stand point, where the body puts it from"
+    );
+    assert_eq!(
+        put_point(&rack, park, "bike", &skills::form_runner::Args::new()),
+        None
+    );
+    // The rack at the zone's origin, unturned: its put point at 1.2 m south.
+    let put_at = Vec3::new(0, 0, 1_200_000);
+    let far_bike = Vec3::new(0, 0, 15_000_000);
+    let beside_it = Vec3::new(500_000, 0, 15_000_000);
+    assert!(
+        reach_between(&bike, beside_it, far_bike, 0),
+        "the old rule, from the body before its walk, accepted it"
+    );
+    assert!(
+        !reach_between(&bike, put_at, far_bike, 0),
+        "from where it is put it is 13.8 m off: refused, never moved into the stand from afar"
+    );
+    assert!(reach_between(
+        &bike,
+        put_at,
+        Vec3::new(500_000, 0, 2_500_000),
+        0
+    ));
+}
+
+/// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
+/// and teller, gets up by another act: the tie's links are the ones from its body or from its Soul, so both are taken
+/// down in the tick it leaves, and its sit there again is a fresh Soul's. Before, only links at the body were read,
+/// and a joined Soul (its own id, not its body's) kept them: its next sit was refused `already_linked`.
+#[test]
+fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
+    let (tree, mut acts, [s51, _], body, [member, _, teller]) = story_circle_held();
+    // The world's bodies, nobody in any seat (the synthetic test world's: `untie` reads only who holds the tie's seat).
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(
+        imported.tree,
+        imported.nodes["ground"],
+        Doors::new(header, imported.rules, 0),
+    )
+    .expect("the town");
+    let bodies = Bodies::new(town, 50_000).expect("the bodies");
+    let node = tree
+        .link(member)
+        .map(|(_, ends, ..)| ends[1])
+        .expect("the member link");
+    let ty = |l: Id| tree.link(l).expect("a link").0.as_str().to_owned();
+    acts.tied = true;
+    acts.ties.insert(
+        body,
+        Tie {
+            node,
+            on: node,
+            slot: 1,
+            links: vec![ty(member), ty(teller)],
+            soul: s51,
+            seated: true,
+            stand: false,
+            own: false,
+            sets: Vec::new(),
+        },
+    );
+    let out = acts.untie(&tree, Some(&bodies));
+    assert_eq!(
+        out.links,
+        vec![(node, member), (node, teller)],
+        "both links from the Soul end as the body leaves its place"
+    );
+    assert!(acts.ties.is_empty(), "the tie is over");
 }

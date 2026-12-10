@@ -535,12 +535,14 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
             Effect::Link {
                 ty: name("t:user"),
                 soul: true,
-                most: Some(2)
+                most: Some(2),
+                next: None
             },
             Effect::Unlink {
                 ty: name("souls:owns"),
                 soul: true,
-                all: true
+                all: true,
+                to: None
             },
             Effect::Timer {
                 form: name("t:b"),
@@ -1019,7 +1021,7 @@ mod places {
             }
             assert!(!runner.take_effect(), "no effect before the places");
             assert_eq!(runner.placing(), Some(1));
-            host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap());
+            host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap(), String::new());
             assert_eq!(
                 ended(&runner.wake(&mut host, Woke::Planning)),
                 Some("setdown.no-room")
@@ -1066,7 +1068,7 @@ mod places {
     #[test]
     fn a_refusal_ends_the_run_by_its_name_with_no_effect() {
         let (mut runner, mut host) = waiting();
-        host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap());
+        host.plan = MakePlan::Refused(Name::new("setdown.no-room").unwrap(), String::new());
         assert_eq!(
             ended(&runner.wake(&mut host, Woke::Planning)),
             Some("setdown.no-room")

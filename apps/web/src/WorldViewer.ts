@@ -50,8 +50,6 @@ export interface WorldViewerState {
   shownTick: number | null;
   presentation: 'live' | 'history';
   cameraMode: WorldCameraMode;
-  /** QA2 F10: the camera left Broadcast by itself (a Soul-less world's arrival framing), not by the visitor's hand. */
-  cameraAuto?: boolean;
   /** Canonical selection only. Decorative kin inspection stays inside the viewer. */
   selection: { soulId: string | null; entityId: string | null; soulIds?:readonly string[] };
   /** #892: the Soul Broadcast is showing now (its shot's subject), in Broadcast only. */
@@ -146,7 +144,7 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
 }
 export function viewerPresentation(input: {
   drawnTick: number | null; history: boolean; playing: boolean;
-  cameraMode: WorldCameraMode; cameraAuto?: boolean; soulId: string | null; entityId: string | null;
+  cameraMode: WorldCameraMode; soulId: string | null; entityId: string | null;
   loading: boolean; unavailableReason: string | null;
   assetDownloads?:AssetDownloadProgress;
   room?:{id:string;name:string;soulIds:readonly string[]}|null;
@@ -158,7 +156,7 @@ export function viewerPresentation(input: {
 }): WorldViewerState {
   return {
     shownTick: input.drawnTick !== null && Number.isFinite(input.drawnTick) ? input.drawnTick : null,
-    presentation: input.history ? 'history' : 'live', cameraMode: input.cameraMode, ...(input.cameraAuto ? { cameraAuto: true } : {}),
+    presentation: input.history ? 'history' : 'live', cameraMode: input.cameraMode,
     selection: { ...(input.soulIds?.length?{soulIds:[...input.soulIds]}:{}),soulId: input.soulId, entityId: !input.soulId && input.entityId?.startsWith('kin:') ? null : input.entityId },
     ...(input.broadcastSoulId&&input.cameraMode==='broadcast'?{broadcastSoulId:input.broadcastSoulId}:{}),
     ...(input.flyingTo?{flyingTo:input.flyingTo}:{}),

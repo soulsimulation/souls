@@ -4,6 +4,7 @@ import { WorldBroadcast, followWeight, STAGE_WAIT } from '../src/WorldBroadcast.
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+import { MIN_CUT } from '../src/WorldDirector.ts';
 
 const scene = { bounds: [-22,-22,22,22] as [number,number,number,number], levels: [], surfaces: [], obstacles: [], links: [] };
 const frame: Record<string, SampledEntity> = {
@@ -52,6 +53,49 @@ test('A2: a choice nothing films for STAGE_WAIT s is rejected, and the next is d
   assert.ok(rejected[0][1] >= STAGE_WAIT && rejected[0][1] < STAGE_WAIT + .1, `after ${STAGE_WAIT} s (${rejected[0][1]})`);
 });
 
+test('#7069: a town view\'s own cut to its next move is on the one cut clock: the director cuts no sooner than MIN_CUT after it', async () => {
+  // (nobody doing anything: the director shows town views, and the tour cuts to a new move every 14 s or so)
+  const idle = { a: { ...frame.a, activity: 'idle' } }, camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
+  await loaded();
+  const inner = camera as unknown as { picker: { noteCut(now: number): void }; framing: { path: string; cut: boolean } | null; choice: { key: string } | null };
+  const notes: number[] = [], noteCut = inner.picker.noteCut.bind(inner.picker); inner.picker.noteCut = now => { notes.push(now); noteCut(now); };
+  const own: number[] = [], changes: number[] = [];
+  let key: string | null = null;
+  for (let i = 0; i < 1800; i++) {
+    const t = i / 10; camera.sample(idle,{ a: records.a },scene,100+t*3,.05,16/9,t,1/10);
+    const k = inner.choice?.key ?? null;
+    if (inner.framing?.path === 'view' && inner.framing.cut && k === key) own.push(t);
+    if (key !== null && k !== key) changes.push(t);
+    key = k;
+  }
+  assert.ok(own.length >= 3, 'the tour cut on its own: ' + own.join());
+  for (const t of own) assert.ok(notes.includes(t), `the view's cut at ${t} s is on the clock: ${notes.join()}`);
+  for (const t of changes) { const before = Math.max(...own.filter(x => x < t)); assert.ok(!(t - before < MIN_CUT - 1e-9), `a change of view at ${t} s, ${(t - before).toFixed(1)} s after the view's own cut`); }
+});
+
+test('#7069: a choice the planner refuses just after cutting to it is held, not left, until MIN_CUT after that cut', async () => {
+  // (the reel: a beat cut, then the planner answered `spent` and the director cut away 0.2 to 1.2 s later)
+  const loader = fakeStage(), camera = new WorldBroadcast(loader); camera.hints = eden;
+  await loaded();
+  const inner = camera as unknown as { picker: { noteCut(now: number): void }; choice: { key: string; kind: string } | null };
+  let cutAt = NaN, refusedAt = NaN, leftAt = NaN, key: string | null = null;
+  const noteCut = inner.picker.noteCut.bind(inner.picker);
+  inner.picker.noteCut = now => { if (Number.isNaN(cutAt) && inner.choice?.kind === 'subjects') { cutAt = now; key = inner.choice.key; } noteCut(now); };
+  let last: unknown = null;
+  for (let i = 0; i < 600 && Number.isNaN(leftAt); i++) {
+    const t = i / 10;
+    if (!Number.isNaN(cutAt) && Number.isNaN(refusedAt) && t >= cutAt + .5) { loader.stage.answer = 'reject'; refusedAt = t; }
+    const s = camera.sample(frame,records,scene,100+t*3,.05,16/9,t,1/10);
+    assert.ok(s?.pose, `${t} s: a view`);
+    if (!Number.isNaN(refusedAt) && inner.choice?.key !== key) leftAt = t;
+    else if (!Number.isNaN(refusedAt) && t > refusedAt) assert.deepEqual(s.pose, last, `${t} s: the refused choice holds the view on screen`);
+    last = s.pose;
+  }
+  assert.ok(Number.isFinite(cutAt), 'the planner cut to a Soul');
+  assert.ok(Number.isFinite(leftAt), 'the refused choice was left');
+  assert.ok(leftAt - cutAt >= MIN_CUT - 1e-9, `left ${(leftAt - cutAt).toFixed(2)} s after the cut on screen`);
+});
+
 test('A3: the planner failing to load twice is reported once, and Broadcast goes on with views', async () => {
   const g = globalThis as unknown as { __soulsBroadcastLog?: { ev: string; key: string }[] };
   g.__soulsBroadcastLog = [];
@@ -75,4 +119,22 @@ test('Broadcast waits for real scene and actors; follow response is frame-rate i
   const response = (fps: number) => { let x=0; for(let i=0;i<fps;i++)x+=(1-x)*followWeight(1/fps); return x; };
   assert.ok(Math.abs(response(30)-response(120))<1e-12);
   assert.equal(followWeight(0),0);
+});
+
+test('#6506 A5: a rundown record is stamped with its frame\'s time, the clock cuts are decided on, whatever the frame\'s work took', async () => {
+  const g = globalThis as unknown as { __soulsRundown?: { t0: number; t1: number }[] };
+  g.__soulsRundown = [];
+  const camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
+  await loaded();
+  const real = Date.now; let wall = 1_000_000_000_000;
+  Date.now = () => wall;
+  try {
+    for (let i = 0; i < 400; i++) { wall += 50 + (i % 7) * 9; camera.sample(frame,records,scene,100+i/3,.05,16/9,i/20,1/20); }
+  } finally { Date.now = real; }
+  const list = g.__soulsRundown!;
+  assert.ok(list.length >= 1);
+  // (frames 1/20 s apart on Broadcast's clock, the epoch's clock running unevenly faster: each record opens and closes
+  // on a frame; stamped by the epoch's clock, the last frame was 3.6 s later than 19.95 s on)
+  for (const r of list) for (const t of [r.t0, r.t1]) { const f = (t - list[0].t0) * 20; assert.ok(Math.abs(f - Math.round(f)) < 1e-6, `${t - list[0].t0} s is a whole number of frames`); }
+  assert.ok(Math.abs(list.at(-1)!.t1 - list[0].t0 - 399 / 20) < 1e-6, `the last frame ${list.at(-1)!.t1 - list[0].t0} s on`);
 });

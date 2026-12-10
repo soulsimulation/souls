@@ -15,6 +15,10 @@
 //   place (the spot is Engine v2's set-down, E4, and is not chosen here). Its id comes from the receipt.
 // - Effects are worked out in order on a copy, so a later effect sees an earlier one, and a form whose
 //   changes would not all apply is refused with the effect that failed.
+// - A link is the actor's, or with `from: {next: <role>}` the next holder's of that role on the thing after the actor,
+//   in joining order and wrapping (#6485): a turn of `most` 1, unlinked from the actor and linked to the next, goes
+//   round a table of any size. An unlink of the actor's own end with none to take down changes nothing; with
+//   `to: {next: <role>}` the link it held passes on to that role's next holder (a turn handed on as its holder leaves).
 // - A stock's take (an entry's `stock` section names the form) is one event: the `create` into the actor's hand,
 //   marked with the stock's name, and a `set` of the count with `by: -1`. The make is the other side of that `by`,
 //   so `apply` counts it, and nothing is made from nothing. An empty stock is refused `empty`, a closed container
@@ -30,7 +34,7 @@
 // - An event's name is `namespace:name`, the declaring kind's namespace before the name its entry writes.
 // No float decides anything; nothing here imports more than the rules.
 
-import { chosenSlots, decide, measure, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
+import { chosenSlots, decide, heldAsAsked, measure, valueAt, type Entry, type DrawRow, type Input, type Node, type Verdict } from './rules.ts';
 
 export type Place = { node: string; slot: string } | { node: string; hand: string } | { node: string };
 export type Change =
@@ -175,6 +179,18 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
   };
 
   const effectList = entry.forms![act.form].effects ?? [];
+  const whoLink = (entry.forms![act.form].who as { link?: unknown } | undefined)?.link;
+  // The slot the actor already sits or lies in, when it is the one this form puts it in (a sleep asked by a Soul lying
+  // in the bed, #7193): the form is done where it is, so that reparent and a link of the actor's own it already holds
+  // here change nothing, as the engine's (its sit is not made again), and their events carry no change.
+  const inOwn = (e: (typeof effectList)[number]): boolean => {
+    if (!e || e.change !== 'reparent' || e.what !== 'actor') return false;
+    const p = slotPlace(e.into, actor);
+    if (typeof p === 'string' || !('slot' in p) || p.node !== self) return false;
+    const def = kinds[work[p.node]?.kind ?? '']?.slots?.[p.slot];
+    return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
+  };
+  const there = effectList.some(inOwn);
   for (let i = 0; i < effectList.length; i++) {
     const e = effectList[i];
     const out: Change[] = [];
@@ -222,23 +238,61 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }
     } else if (e.change === 'transfer') {
-      const m = measure(kinds, work, self, args, e);
+      const m = measure(kinds, work, self, args, e, state.now_us);
       if ('bad' in m) return refuse(i, 'bad_input', { what: m.bad, ...m.detail });
       if (m.room !== null && m.moved > m.room) return refuse(i, 'no_room', { node: m.into, field: m.intoField, room: m.room, amount: m.moved });
-      out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved, by: 0 - m.moved });
-      out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: m.has + m.moved, by: m.moved });
+      const lands = m.has + m.moved * m.scale;
+      // A timed target, or one in a finer unit, is written as two plain sets: the balance sums `by`s of one field in
+      // one unit, and the one number worked out here keeps the total. A timed one keeps its rate from now (#7264).
+      if (m.rate !== null || m.scale !== 1) {
+        out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved });
+        out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: m.rate === null ? lands : { value: lands, per_s: m.rate, set_us: state.now_us! } });
+      } else {
+        out.push({ change: 'set', node: m.from, field: m.field, n: m.fromDef.n, to: m.there - m.moved, by: 0 - m.moved });
+        out.push({ change: 'set', node: m.into, field: m.intoField, n: m.intoDef.n, to: lands, by: m.moved });
+      }
     } else if (e.change === 'link' || e.change === 'unlink') {
       const def = has(entry.links, e.link ?? '') ? entry.links![e.link!] : undefined;
       if (!def) return refuse(i, 'bad_input', { what: 'no_such_link', link: e.link ?? null });
       const ends = work[self].links?.[e.link!] ?? [];
-      if (e.change === 'link' && ends.includes(actor)) return refuse(i, 'already_linked', { link: e.link });
-      if (e.change === 'link' && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
+      // `from: {next: <role>}` links the holder of that role who joined next after the actor, wrapping to the first
+      // (a turn passed round a table): the role's ends on this thing are in joining order. A role of one gives the
+      // actor again; an actor who does not hold the role has no next.
+      const next = e.change === 'link' && has(e.from, 'next') ? (e.from as { next: unknown }).next : undefined;
+      let end = actor;
+      if (next !== undefined) {
+        const role = typeof next === 'string' && has(entry.links, next) ? ((work[self].links?.[next] ?? []) as string[]) : null;
+        if (!role) return refuse(i, 'bad_input', { what: 'no_such_link', link: (next ?? null) as unknown });
+        const at = role.indexOf(actor);
+        if (at < 0) return refuse(i, 'not_linked', { link: next });
+        end = role[(at + 1) % role.length];
+      }
+      // done where it is (`there`, above): a link of the actor's own it already holds is kept, never made twice
+      const kept = e.change === 'link' && ends.includes(end) && there && next === undefined;
+      if (e.change === 'link' && ends.includes(end) && !kept) return refuse(i, 'already_linked', { link: e.link });
+      if (e.change === 'link' && !kept && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
       // `from: "all"` frees every end of the link on this thing, each its own unlink, all of them this thing's own links
       // (Engine v2 T6: a link's node is its owning end). An empty link frees nothing.
-      if (e.change === 'unlink' && e.from === 'all') for (const end of [...ends].sort() as string[]) out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end });
+      // `to: {next: <role>}` on an unlink of the actor's passes the link it held on to that role's next holder after it,
+      // wrapping, as the engine's `links::pass`: with no other holder (the actor the last) it is only taken down, the
+      // round over. One it does not hold changes nothing, so a leave that passes its turn is always taken.
+      const to = e.change === 'unlink' && has(e.to, 'next') ? (e.to as { next: unknown }).next : undefined;
+      if (to !== undefined) {
+        const role = typeof to === 'string' && has(entry.links, to) ? ((work[self].links?.[to] ?? []) as string[]) : null;
+        if (!role) return refuse(i, 'bad_input', { what: 'no_such_link', link: (to ?? null) as unknown });
+        if (ends.includes(actor)) {
+          out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end: actor });
+          const at = role.indexOf(actor);
+          const after = at < 0 ? undefined : role[(at + 1) % role.length];
+          if (after !== undefined && after !== actor && !ends.includes(after)) out.push({ change: 'link', node: self, link: e.link!, n: def.n, end: after });
+        }
+      } else if (e.change === 'unlink' && e.from === 'all') for (const end of [...ends].sort() as string[]) out.push({ change: 'unlink', node: self, link: e.link!, n: def.n, end });
       else {
-        if (e.change === 'unlink' && !ends.includes(actor)) return refuse(i, 'not_linked', { link: e.link });
-        out.push({ change: e.change, node: self, link: e.link!, n: def.n, end: actor });
+        // An unlink of the actor's own end with none to take down changes nothing, as the engine's (a leave frees the
+        // turn if the leaver holds it): its event carries no change. The form's own `who` link is the exception: the
+        // world refuses anyone who does not hold it before the form starts, and the rules here do not ask who may.
+        if (e.change === 'unlink' && !ends.includes(actor) && e.link === whoLink) return refuse(i, 'not_linked', { link: e.link });
+        if ((e.change === 'link' && !kept) || (e.change === 'unlink' && ends.includes(actor))) out.push({ change: e.change, node: self, link: e.link!, n: def.n, end });
       }
     } else if (e.change === 'reparent' || e.change === 'create') {
       const to = place(e.into, e.change === 'reparent' ? subject(e.what) : null);
@@ -265,7 +319,8 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       } else {
         const node = subject(e.what);
         if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
-        out.push({ change: 'reparent', node, to });
+        // the actor put where it already sits or lies (`inOwn`, above) is not moved
+        if (!inOwn(e)) out.push({ change: 'reparent', node, to });
       }
     } else if (e.change === 'remove') {
       const node = subject(e.what);

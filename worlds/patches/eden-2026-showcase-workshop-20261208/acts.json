@@ -1,0 +1,18 @@
+[
+  {"body": 1, "do": ["act", "walk:?indexing head"]},
+  {"do": ["sleep",150]},
+  {"body": 1, "do": ["act", "withdraw_pin:?indexing head", "--wait"]},
+  {"body": 1, "do": ["act", "release_fence:?locking fence", "--wait"]},
+  {"body": 1, "do": ["act", "unlock_collar:?telescopic trestle", "--wait"]},
+  {"body": 1, "do": ["act", "set_dial:?combination latch", "dial=left", "position=1", "--wait"]},
+  {"body": 1, "do": ["act", "unlock:?street cabinet", "--wait"]},
+  {"body": 1, "do": ["act", "open:?recycling bins", "--wait"]},
+  {"body": 1, "do": ["act", "bore_cell_1:?drilling panel", "--wait"]},
+  {"body": 1, "do": ["act", "carve_band_1:?radial sculpture", "--wait"]},
+  {"body": 1, "do": ["act", "sieve:?gravel sieve", "--wait"]},
+  {"body": 1, "do": ["act", "hone_knife:?honing stone", "--wait"]},
+  {"body": 1, "do": ["act", "take:?lacquer brush", "--wait"]},
+  {"body": 1, "do": ["act", "restore:?gold seam station", "--wait"]},
+  {"body": 1, "do": ["act", "take:?repair hammer", "--wait"]},
+  {"body": 1, "do": ["act", "sit:?cracked bench", "--wait"]}
+]

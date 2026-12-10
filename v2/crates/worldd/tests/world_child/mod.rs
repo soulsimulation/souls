@@ -80,3 +80,20 @@ mod starter {
         child
     }
 }
+
+/// A folder for a test world's Unix sockets, `souls-<tag>` in the system's temporary folder (#7515): never under the
+/// checkout or the build folder, whose paths run as long as the folder they sit in and can pass the socket-path limit
+/// (104 bytes on macOS, 108 on Linux; `views-socket` then refuses the world's start). `tag` names one run, so it is
+/// unique to the test process. A served world binds `s` here and its views `s.views` beside it.
+#[allow(dead_code)]
+pub fn socket_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("souls-{tag}"));
+    std::fs::create_dir_all(&d).expect("a folder for the test's sockets");
+    let views = d.join("s.views");
+    assert!(
+        views.as_os_str().len() < 104,
+        "socket-path-too-long: {} passes the socket-path limit; set TMPDIR to a shorter folder",
+        views.display()
+    );
+    d
+}

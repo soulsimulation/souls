@@ -302,28 +302,38 @@ pub(super) fn would_begin<S: Store>(store: &S, world: &str) -> bool {
         && read(store, row).is_ok_and(|p| p.state == "active")
 }
 
-/// Whether this directory has an archive initializer to finish an archive (#5006).
-pub(super) fn configured() -> bool {
-    std::env::var_os("DIRECTORYD_PLACEMENT").is_some()
-}
-
-pub(super) fn enqueue(request: &str) -> R<()> {
-    let root = std::env::var_os("DIRECTORYD_PLACEMENT")
-        .map(PathBuf::from)
-        .ok_or_else(|| Refusal {
-            name: "archive-unavailable",
-            detail: "archive initializer is not configured".into(),
-        })?;
-    let path = root.join("requests").join(request);
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        Ok(file) => file
-            .sync_all()
-            .or_else(|_| refuse("archive-unavailable", "request sync")),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(_) => refuse("archive-unavailable", "archive initializer is unavailable"),
-    }
+/// Asks the placement of the machine `row` names (its host agent's `request`, #6591) to run archive request
+/// `request`; `archive-unavailable` when there is no host agent or it does not take it. → the name of the refusal
+/// that stopped the request's last run, when the host agent has one (#7507): the asker sees which step failed, not a
+/// bare pending. A name not of a refusal's form is given as `archive-refused`.
+pub(super) fn enqueue(
+    hosts: Option<&crate::host::Hosts>,
+    row: Option<&Json>,
+    request: &str,
+) -> R<Option<String>> {
+    let hosts = hosts.ok_or_else(|| Refusal {
+        name: "archive-unavailable",
+        detail: "archive initializer is not configured".into(),
+    })?;
+    let machine = row.and_then(|r| r.get("machine")).and_then(Json::as_str);
+    hosts
+        .call(machine, "request", &serde_json::json!({"request": request}))
+        .map(|answer| {
+            answer.get("last_refused").map(|name| {
+                name.as_str()
+                    .filter(|n| {
+                        (2..=64).contains(&n.len())
+                            && n.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    })
+                    .unwrap_or("archive-refused")
+                    .to_owned()
+            })
+        })
+        .or_else(|e| {
+            refuse(
+                "archive-unavailable",
+                format!("archive initializer is unavailable: {e}"),
+            )
+        })
 }

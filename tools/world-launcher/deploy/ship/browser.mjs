@@ -1,5 +1,5 @@
 // Real Chrome for the post-release walks (ship.sh): the shared Chrome lease and Playwright, as the release owner's scratch
-// scripts used them (team/ops/chrome-lease.mjs, 3 slots, waits up to 45 min; Playwright from mars/viewer).
+// scripts used them (team/ops/chrome-lease.mjs, 3 slots, waits up to 45 min; Playwright from apps/web).
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -15,11 +15,11 @@ export async function lease(label) {
   return (await import('../../../god-skill/lib/chrome-lease.mjs')).chromeLease(label, { waitMs: 45 * 60_000 });
 }
 
-/** Playwright's chromium: this checkout's mars/viewer, else the canonical checkout's, else SHIP_PLAYWRIGHT_FROM. */
+/** Playwright's chromium: this checkout's apps/web, else the canonical checkout's, else SHIP_PLAYWRIGHT_FROM. */
 export function chromium() {
-  const bases = [process.env.SHIP_PLAYWRIGHT_FROM, resolve(ROOT, 'mars/viewer')].filter(Boolean);
+  const bases = [process.env.SHIP_PLAYWRIGHT_FROM, resolve(ROOT, 'apps/web')].filter(Boolean);
   for (const b of bases) { try { return createRequire(resolve(b, 'package.json'))('@playwright/test').chromium; } catch { /* next */ } }
-  throw Error(`no @playwright/test under ${bases.join(', ')} (pnpm install in mars/viewer, or set SHIP_PLAYWRIGHT_FROM)`);
+  throw Error(`no @playwright/test under ${bases.join(', ')} (pnpm install --frozen-lockfile, or set SHIP_PLAYWRIGHT_FROM)`);
 }
 
 // The GPU runner (release.yml eyes=gpu-runner): Playwright's own Chromium with a hardware GL renderer instead of real

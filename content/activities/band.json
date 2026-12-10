@@ -33,7 +33,7 @@
     "shape": { "round": 4, "palette": { "metal": "#2f3338", "paper": "#f3efe2" }, "tags": ["music", "band", "stand"], "shapes": [
       { "kind": "cyl", "at": [0, 15, 0], "r": 200, "h": 30, "segments": 12, "tint": "metal" }, { "kind": "cyl", "at": [0, 560, 0], "r": 14, "h": 1060, "segments": 8, "tint": "metal" },
       { "kind": "box", "at": [0, 1120, -20], "size": [480, 300, 16], "tint": "metal" }, { "kind": "box", "at": [0, 1125, -32], "size": [420, 270, 4], "tint": "paper" } ] },
-    "table": [{ "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune": "tune:sunday_stroll", "link": "player", "reach_mm": 24000 }]
+    "table": [{ "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune_from": "tune", "link": "player", "reach_mm": 24000 }]
   },
   "text": { "end_the_tune_first": "end the tune first", "already_playing": "the band is playing already", "not_playing": "the band is not playing", "call_a_tune_first": "call a tune first" }
 }

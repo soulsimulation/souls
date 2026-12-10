@@ -11,7 +11,7 @@ const args=process.argv.slice(2),flag=(k,d)=>{const i=args.indexOf('--'+k);retur
 const base=flag('base','http://127.0.0.1:5860/w/mars-fidelity'),phase=flag('phase','before'),mode=flag('mode','assets'),out=flag('out',scratchDir('mars'));
 const u=new URL(base);if(!['127.0.0.1','localhost'].includes(u.hostname)||+u.port<5860||+u.port>5869)throw Error('Proof accepts only mars local ports5860–5869');
 mkdirSync(out,{recursive:true});
-const {chromium}=createRequire(join(root,'mars/viewer/package.json'))('@playwright/test');
+const {chromium}=createRequire(join(root,'apps/web/package.json'))('@playwright/test');
 export const VIEWS={
  lounge:{eye:[.6,2.1,-34.2],at:[.4,.7,-27.2]},
  group:{eye:[1.3,7,-32],at:[1.3,0,-31.8],roofs:true},

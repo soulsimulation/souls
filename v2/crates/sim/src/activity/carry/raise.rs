@@ -21,9 +21,10 @@ use super::{R, blend, pose_refusal, refuse};
 
 /// A unit direction's length, and µm in a metre.
 pub const M: i64 = 1_000_000;
-/// How high above the ground the lifter's hands are at most, µm (the scripted build's `LIFT_HAND`: under a standing
-/// body's overhead reach).
-pub const LIFT_HAND: i64 = 1_900_000;
+/// Height of the lifter's contact midpoint, µm. With hands 0.1 m either side along the post, this keeps both
+/// reachable by the production body at the admitted side stance, throughout the tilt. The former 1.9 m midpoint
+/// put the upper hand beyond the arm even though it passed the coarse overhead reach check.
+pub const LIFT_HAND: i64 = 1_650_000;
 /// How far beyond a post's outer face the footer and the lifter stand, µm (the scripted build's hold stations): 80 mm
 /// clear of the ground the standing part takes about it, so a carrier a few centimetres off its place still stands
 /// on ground when it stands.
@@ -62,30 +63,62 @@ impl Spec {
     /// The raise an entry (`souls-entry/1`) states: a point named `foot` at its origin, `geometry.bounds_mm` with its
     /// height its longest side, and `state.raise_crew`'s default (two when it says none). None for any other entry.
     pub fn of(entry: &Json) -> Option<Spec> {
-        let foot = entry.get("points")?.get("foot")?.get("at_mm")?.arr()?;
+        Spec::read(entry).ok()
+    }
+
+    /// The raise an entry states, read once at a world's start (#7136): `None` for an entry that states none, its
+    /// raise, or why the raise of an entry that says how many raise it (`state.raise_crew`) does not read.
+    pub fn stated(entry: &Json) -> Result<Option<Spec>, String> {
+        match Spec::read(entry) {
+            Ok(spec) => Ok(Some(spec)),
+            Err(why)
+                if entry
+                    .get("state")
+                    .and_then(|s| s.get("raise_crew"))
+                    .is_some() =>
+            {
+                Err(why)
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// [`Spec::of`], with why an entry's raise does not read.
+    fn read(entry: &Json) -> Result<Spec, String> {
+        let foot = entry
+            .get("points")
+            .and_then(|p| p.get("foot"))
+            .and_then(|f| f.get("at_mm"))
+            .and_then(Json::arr)
+            .ok_or("a raise names a point foot with its at_mm")?;
         if !foot.iter().all(|v| matches!(v, Json::Int(0))) || foot.len() != 3 {
-            return None;
+            return Err("a raise's foot point is at its origin, [0, 0, 0]".into());
         }
         let b: Vec<i64> = entry
-            .get("geometry")?
-            .get("bounds_mm")?
-            .arr()?
+            .get("geometry")
+            .and_then(|g| g.get("bounds_mm"))
+            .and_then(Json::arr)
+            .ok_or("a raise states geometry.bounds_mm")?
             .iter()
             .filter_map(|v| match v {
                 Json::Int(n) => i64::try_from(*n).ok(),
                 _ => None,
             })
             .collect();
-        let [w, h, d] = b[..] else { return None };
+        let [w, h, d] = b[..] else {
+            return Err("geometry.bounds_mm are three sides in mm".into());
+        };
         if h < w || h < d || h <= 0 {
-            return None;
+            return Err(
+                "a raise's height (the second of geometry.bounds_mm) is its longest side".into(),
+            );
         }
         let crew = match entry
             .get("state")
             .and_then(|s| s.get("raise_crew"))
             .and_then(|c| c.get("default"))
         {
-            Some(Json::Int(n)) => u64::try_from(*n).ok()?,
+            Some(Json::Int(n)) => u64::try_from(*n).map_err(|_| "state.raise_crew is a count")?,
             _ => 2,
         };
         let symmetric = entry
@@ -94,7 +127,7 @@ impl Spec {
             .and_then(|c| c.get("default"))
             .and_then(Json::str)
             == Some("front_back");
-        Some(Spec {
+        Ok(Spec {
             height: h * 1000,
             half_width: w * 500,
             half_thick: d * 500,
@@ -413,7 +446,7 @@ mod tests {
         );
     }
 
-    /// The lifter's place says the tilt: lying at the top end, standing at the base, its hands never above 1.9 m and
+    /// The lifter's place says the tilt: lying at the top end, standing at the base, its hands never above 1.65 m and
     /// never off the post, the tilt a unit direction that only rises as the lifter comes in.
     #[test]
     fn the_tilt_follows_the_lifter_and_its_hands_stay_under_reach() {
@@ -595,5 +628,35 @@ mod tests {
         let lie = Quat::new(half, half, 0, 0).unwrap();
         let r = Raise::down(s, Vec3::ZERO, lie, None, Vec3::ZERO).unwrap_err();
         assert_eq!(r.name, "raise.not-standing");
+    }
+}
+
+#[cfg(test)]
+mod contact_reach_regression {
+    use super::*;
+
+    /// The production rig's shoulder/arm bound at an admitted raise stance. This is a fixed observed pose,
+    /// not a new engine body model: the raise must not prescribe a hand above the arm's physical reach.
+    #[test]
+    fn upper_raise_contact_is_reachable_at_the_admitted_standing_stance() {
+        let spec = Spec {
+            height: 3_657_600,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let tilt = spec.tilt(0);
+        let upper = spec.hold_up(tilt) + super::super::grips::HAND_HALF;
+        // Fixed production pose from the public raise probe: shoulder 1.3511 m above its supported feet,
+        // 0.4103 m sideways and 0.1064 m along from the contact; the two arm bones total 0.62 m.
+        let distance_sq = i128::from(410_300_i64).pow(2)
+            + i128::from(106_400_i64).pow(2)
+            + i128::from(upper - 1_351_100).pow(2);
+        assert!(
+            distance_sq <= i128::from(620_000_i64).pow(2),
+            "upper contact is {} mm above the ground and outside the production arm's reach",
+            upper / 1000
+        );
     }
 }

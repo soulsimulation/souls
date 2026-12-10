@@ -187,7 +187,7 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PER_RUN/pw-browsers"
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
           { echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH"; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-}"; } >> "$GITHUB_ENV"
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       # clip (0.135 P6): the new engine under the old page, as the check-0132 job builds it: release builds and replica's
       # WASM in the per-run directory's toolchain, the new page (its pairing card) and caddy; run.sh reads them from V2_*.
       - name: New engine for a clip
@@ -276,6 +276,8 @@ jobs:
       INPUT_ARGS: ${{ inputs.args }}
       INPUT_RUNNER: ${{ inputs.runner }}
       CADDY_VERSION: 2.10.0
+      # #7364: line 2's agent runs the pinned client release (v2/client/release.json), fetched by gh
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
       # as timed-run.yml: the runner service's own pipes and other jobs' Node compile cache are not this job's
       STRAY_EXCLUDE: /tmp/clr-debug-pipe-*,/tmp/dotnet-diagnostic-*,/tmp/cerr-*,/tmp/node-compile-cache
     steps:
@@ -356,7 +358,7 @@ jobs:
         working-directory: src
         run: |
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=$PLAYWRIGHT_HOST_PLATFORM_OVERRIDE" >> "$GITHUB_ENV"; fi
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       - name: Release builds and replica's WASM
         working-directory: src/v2
         run: |
@@ -441,6 +443,8 @@ jobs:
     runs-on: ${{ inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 240
     env:
+      # #7364: the bench runs the pinned client release (v2/client/release.json), fetched by gh
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
       # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
       # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
       VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json

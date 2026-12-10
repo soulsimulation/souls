@@ -36,7 +36,7 @@ test('keySeen: a margin widens the view; unknown keys always count', () => {
 
 test('viewFirst: seen near things first, then the seen ones just beyond, then the unseen near ones, then the rest', () => {
   const list = ['a', 'B', 'c', 'D', 'E', 'f', 'G', 'h'], seen = (s: string) => s === s.toUpperCase();
-  assert.deepEqual(viewFirst(list, 4, seen), { list: ['B', 'D', 'a', 'c', 'E', 'f', 'G', 'h'], first: 2 });
-  assert.deepEqual(viewFirst(list, 4, seen, 3), { list: ['B', 'D', 'E', 'G', 'a', 'c', 'f', 'h'], first: 2 });
+  assert.deepEqual(viewFirst(list, 4, seen), { list: ['B', 'D', 'a', 'c', 'E', 'f', 'G', 'h'], first: 2, inView: 2 });
+  assert.deepEqual(viewFirst(list, 4, seen, 3), { list: ['B', 'D', 'E', 'G', 'a', 'c', 'f', 'h'], first: 2, inView: 4 });
   assert.deepEqual(viewFirst(list, 4, seen, 100).list.length, list.length);
 });

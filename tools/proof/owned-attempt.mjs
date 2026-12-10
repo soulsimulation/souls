@@ -152,7 +152,7 @@ async function openBrowser(o, paths, base) {
   // Resolve only the explicitly selected checkout dependency; never inspect default package/browser stores.
   process.env.PLAYWRIGHT_BROWSERS_PATH = resolve(o.browserCache);
   const launch = launchArgs({ gpu: o.gpu ?? 'metal' });
-  const pw = createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'mars/viewer/package.json'))('@playwright/test');
+  const pw = createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'apps/web/package.json'))('@playwright/test');
   const context = await pw.chromium.launchPersistentContext(paths.profile, { executablePath: o.browserExecutable,
     // The owner controller must finish evidence/ledger/world cleanup; Playwright's default SIGINT handler exits early.
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
@@ -176,7 +176,7 @@ async function openBrowser(o, paths, base) {
   });
   const capture = await prepareCaptureViewport(owned.page, { size: o.viewport ?? { width: 1920, height: 1080 }, directory: join(paths.dir, 'capture'), signal: o.signal });
   await owned.page.screencast.start({ path: join(paths.video, 'native-page.webm'), size: o.viewport ?? { width: 1920, height: 1080 } }); recording = true;
-  owned.provenance = { executableHash: digest(readFileSync(o.browserExecutable)), browser: context.browser()?.version() ?? null, playwright: createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'mars/viewer/package.json'))('@playwright/test/package.json').version, viewport: o.viewport, capture, gl: { backend: launch.gpu, ...gl } };
+  owned.provenance = { executableHash: digest(readFileSync(o.browserExecutable)), browser: context.browser()?.version() ?? null, playwright: createRequire(join(o.playwrightRoot ?? o.sourceRoot, 'apps/web/package.json'))('@playwright/test/package.json').version, viewport: o.viewport, capture, gl: { backend: launch.gpu, ...gl } };
   return owned;
 }
 

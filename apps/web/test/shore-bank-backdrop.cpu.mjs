@@ -1,7 +1,7 @@
 // swimwall: the Eden expansion replaces the flat backdrop, and with it the captured pond's north/south bank closure
 // (a brown wall up to 3.5 m above the expansion's own banks). Bundles the actual modules like the regional test.
 import {createRequire} from 'node:module';import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,dirname} from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';
-const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-shore-bank-backdrop-'));
+const here=dirname(fileURLToPath(import.meta.url)),require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),temp=await mkdtemp(join(tmpdir(),'eden-shore-bank-backdrop-'));
 try{
  const result=await build({stdin:{contents:`import assert from 'node:assert/strict';import {WorldGeometry} from '../src/WorldGeometry.ts';import {createWorldEdenExpansion} from '../src/WorldEdenExpansion.ts';import {SHORE_BANK_EDGE_NAME,isFlatBackdrop} from '../src/WorldShoreBankEdges.ts';
 // the exact connected commons shore ground (fixture of graphics-water-leaves-twilight.test.ts): bed -3.5 m west, 0 east

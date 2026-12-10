@@ -8,8 +8,9 @@
 //!   fields, `{1: name, 2: type, 5: values}`);
 //! - **4** links, numbered by each type's `n`: `{1: name, 2: from, 3: most, 4: most_per}`;
 //! - **5** points, numbered 1, 2, ... in the file's order: `{1: name, 2: at_mm, 3: role, 4: yaw_mdeg}`, and for a
-//!   `joint` (a connector) `5: connector kind, 6: the kind it mates with`;
-//! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name}`;
+//!   `joint` (a connector) `5: connector kind, 6: the kind it mates with`; a grip may declare
+//!   `7: hand_offsets_mm`, two centered local vectors for its lying hand contacts;
+//! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name, 4?: approach_mdeg}` (0 omitted, 180000 the reverse lay approach);
 //! - **7** geometry `{1: bounds_mm, 2: front, 3: solids_mm, 4: floors, 5: stairs, 6: ladders, 7: under}` (E4: `"none"`
 //!   for a thing with no front; 3, its own walk boxes, [`super::defined::solids_of`]; 4 to 6, what it is walked on and
 //!   up, [`super::ways`]; 7, `"open"` for a thing given no box under its slots, [`super::defined::under_open`], left
@@ -105,7 +106,7 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
 /// generated `souls:body`) gets, under its name, the world's family entry (owner `family`, such as
 /// `content/kinds/body/humanoid.json`), so a wave or a bow on a Soul's own body runs the family's form. A world whose
 /// entries hold more than one family entry gives the body none: the body kind must then name its family. The thin
-/// client applies the same rule to the entries it holds (`v2/client/src/check/state.mjs` `kindsIn`). Returns whether
+/// client applies the same rule to the entries it holds (soul's `src/check/state.mjs` `kindsIn`). Returns whether
 /// the body got the family's entry.
 pub fn family_forms(entries: &mut Vec<(String, Value)>, body: &str) -> bool {
     if entries.iter().any(|(k, _)| k == body) {
@@ -257,7 +258,42 @@ fn point(n: &str, p: &Value) -> Result<String, String> {
         (4, p.get("yaw_mdeg").map(diag).transpose()?),
         (5, p.get("connector").map(quoted).transpose()?),
         (6, p.get("mates").map(quoted).transpose()?),
+        (7, hand_offsets(p)?),
     ]))
+}
+
+/// Preserve absent point bytes, and reject malformed pairs before diagnostic conversion.
+fn hand_offsets(point: &Value) -> Result<Option<String>, String> {
+    let Some(value) = point.get("hand_offsets_mm") else {
+        return Ok(None);
+    };
+    let bad = || {
+        "entry-value: a grip's hand_offsets_mm is two centered three-integer vectors convertible to micrometres".to_owned()
+    };
+    if point.get("role").and_then(Value::str) != Some("grip") {
+        return Err(bad());
+    }
+    let pair = value.arr().filter(|a| a.len() == 2).ok_or_else(bad)?;
+    let vector = |v: &Value| -> Result<[i64; 3], String> {
+        let a = v.arr().filter(|a| a.len() == 3).ok_or_else(bad)?;
+        let coordinate = |v: &Value| match v {
+            Value::Int(n) => i64::try_from(*n)
+                .ok()
+                .filter(|n| n.checked_mul(1000).is_some())
+                .ok_or_else(bad),
+            _ => Err(bad()),
+        };
+        Ok([coordinate(&a[0])?, coordinate(&a[1])?, coordinate(&a[2])?])
+    };
+    let a = vector(&pair[0])?;
+    let b = vector(&pair[1])?;
+    if a.iter()
+        .zip(b)
+        .any(|(a, b)| i128::from(*a) + i128::from(b) != 0)
+    {
+        return Err(bad());
+    }
+    Ok(Some(diag(value)?))
 }
 
 fn children(v: &Value) -> Result<String, String> {
@@ -281,6 +317,16 @@ fn children(v: &Value) -> Result<String, String> {
 }
 
 fn slot(n: &str, s: &Value) -> Result<String, String> {
+    // Approach is separate from final seated orientation. Omitted and explicit zero share the old meaning.
+    let approach = match s.get("approach_mdeg") {
+        None | Some(Value::Int(0)) => None,
+        Some(Value::Int(180_000)) => Some("180000".to_owned()),
+        _ => {
+            return Err(format!(
+                "entry-value: slot {n} approach_mdeg must be 0 or 180000"
+            ));
+        }
+    };
     let admits = match s.get("kinds") {
         Some(k) => diag(k)?,
         None => format!(
@@ -292,6 +338,7 @@ fn slot(n: &str, s: &Value) -> Result<String, String> {
         (1, Some(admits)),
         (2, s.get("at_mm").map(diag).transpose()?),
         (3, Some(name(n)?)),
+        (4, approach),
     ]))
 }
 
@@ -304,6 +351,26 @@ mod tests {
             r#"{{"format": "souls-entry/1", "kind": "x:stand", "owner": "thing",
                 "geometry": {{"bounds_mm": [600, 300, 600]{under}}}}}"#
         ))
+    }
+
+    #[test]
+    fn slot_approach_is_hashed_separately_and_only_accepts_the_two_authored_directions() {
+        let read = |extra: &str| {
+            entry_to_kind(&format!(
+                r#"{{"format":"souls-entry/1","kind":"x:plan","owner":"thing","slots":{{"part":{{"admits":"x:frame","at_mm":[0,0,0]{extra}}}}}}}"#
+            ))
+        };
+        let default = read("").unwrap();
+        assert_eq!(default, read(",\"approach_mdeg\":0").unwrap());
+        let reverse = read(",\"approach_mdeg\":180000").unwrap();
+        assert_ne!(default, reverse);
+        assert!(reverse.contains("4: 180000"));
+        for value in ["90000", "-180000", "360000", "\"180000\"", "null"] {
+            assert!(
+                read(&format!(",\"approach_mdeg\":{value}")).is_err(),
+                "{value}"
+            );
+        }
     }
 
     /// E107: `geometry.under` is meaning only when it is `"open"`; `"boxed"` reads as no word, and any other is refused.

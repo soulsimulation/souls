@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { archiveWorld, seenWorlds } from './made-worlds.mjs';
+import { archiveWorld, ownWorlds } from './made-worlds.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const [phase, outArg, name] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
@@ -54,7 +54,7 @@ const archive = async (world) => {
   await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(5000);
   log.archive = { world, answer: await archiveWorld(page, world) };
-  log.archive.listed = (await seenWorlds(page)).includes(world);
+  log.archive.listed = (await ownWorlds(page)).includes(world);
   console.log('archive', JSON.stringify(log.archive));
   // `world-missing`: the directory has no such world (creation never got that far), so none is running
   if (!['archived', 'world-missing'].includes(log.archive.answer) || log.archive.listed) log.errors.push(`world left running: ${world} (archive answered ${log.archive.answer}${log.archive.listed ? ', still listed' : ''})`);
@@ -68,6 +68,11 @@ try {
     await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(8000);
     await shot('01-home');
+    // #6360: an unknown address is the site's "No page here" page for a browser, never a line of JSON
+    const miss = await page.goto(`${SITE}/no-page-check`, { waitUntil: 'domcontentloaded' });
+    const missType = miss?.headers()['content-type'] ?? '', missText = await page.locator('body').innerText().catch(() => '');
+    if (miss?.status() !== 404 || !missType.startsWith('text/html') || !missText.includes('No page here')) log.errors.push(`unknown address: ${miss?.status()} ${missType}, not the "No page here" page`);
+    await shot('missing');
     await page.goto(`${SITE}/w/eden/`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(45000);
     await shot('02-eden-a');

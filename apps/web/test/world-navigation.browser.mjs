@@ -1,12 +1,12 @@
 // Bounded DOM/Three input-adapter proof; no WebGL, world server, or provider calls.
-import { build } from '../../../tools/floaters/node_modules/esbuild/lib/main.js';
-import { chromium } from '../../../tools/floaters/node_modules/playwright-core/index.mjs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const run=`${root}.e2e/runs/world-navigation-${new Date().toISOString().replaceAll(':','-')}`;
 await mkdir(run,{recursive:true});
 await writeFile(`${run}/source.txt`,execFileSync('git',['rev-parse','HEAD'],{cwd:root})+'\n'+execFileSync('git',['status','--short'],{cwd:root}));
@@ -35,7 +35,7 @@ const check=(name,fn)=>{fn();checks.push({name,pass:true});};
 const samePosition=(actual,expected)=>assert.ok(actual.every((v,i)=>Math.abs(v-expected[i])<1e-8),'camera displacement exceeds 1e-8 metres');
 try{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(4944,'127.0.0.1',resolve);});
- browser=await chromium.launch({channel:'chromium',headless:true});
+ browser=await chromium.launch({headless:true});
  page=await browser.newPage({viewport:{width:1000,height:850}});page.on('pageerror',e=>errors.push(String(e)));
  await page.goto('http://127.0.0.1:4944');await page.waitForFunction(()=>!!window.fixture);
  const state=()=>page.evaluate(()=>window.fixture.state());
@@ -46,7 +46,7 @@ try{
  const text=await page.getByRole('textbox',{name:'Intention'}).inputValue();
  check('editing Escape preserves text',()=>assert.equal(text,'walk and talk'));
  const scene=page.locator('canvas[aria-label="World camera"]');await scene.focus();await page.keyboard.down('w');await step();actual=await state();
- check('focused W moves exactly 0.6 metres',()=>{assert.ok(Math.abs(actual.position[2]-9.4)<1e-8);assert.equal(actual.owned,true);});
+ check('focused W moves exactly 0.3 metres (3 m/s, manualCameraStep)',()=>{assert.ok(Math.abs(actual.position[2]-9.7)<1e-8,JSON.stringify(actual));assert.equal(actual.owned,true);});
  await page.keyboard.press('Escape');await step();let released=await state();await page.keyboard.up('w');
  check('Escape stops and releases without drift',()=>{samePosition(released.position,actual.position);assert.equal(released.owned,false);});
  await scene.focus();await step();released=await state();check('focus never resumes a released held key',()=>samePosition(released.position,actual.position));

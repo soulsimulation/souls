@@ -203,10 +203,17 @@ fn header(zone: Id, kinds: &[&str]) -> Header {
     Header::read(&encode(&v).expect("bytes")).expect("a header")
 }
 
-/// Every distance is in reach; every node stands at the origin.
-struct Near;
+/// Every distance is in reach; every node stands at the origin. With `beyond` set (#7235), the body's hand reach is
+/// measured: that thing is out of it, every other within it.
+#[derive(Default)]
+struct Near {
+    beyond: Option<Id>,
+}
 
 impl Geometry for Near {
+    fn within_reach(&self, _: Id, node: Id) -> Option<bool> {
+        self.beyond.map(|far| far != node)
+    }
     fn ask(&self, _: Id, q: &Ask) -> Option<Answer> {
         match q {
             Ask::Toward { to, .. } => Some(Answer::Point(*to)),
@@ -261,6 +268,8 @@ struct Bench {
     p: Process,
     bodies: Vec<Id>,
     ground: BTreeMap<Id, Surface>,
+    /// The world's geometry: what is within the body's reach.
+    near: Near,
     now: Micros,
     /// Each committed part's length, in order (C24's replay).
     parts: Vec<usize>,
@@ -335,6 +344,7 @@ impl Bench {
             },
             bodies: (0..bodies).map(|b| id(2 + b)).collect(),
             ground: BTreeMap::from([(id(1), surface())]),
+            near: Near::default(),
             now: 0,
             parts: Vec::new(),
         };
@@ -380,8 +390,8 @@ impl Bench {
         (
             World {
                 tree: &self.tree,
-                geometry: &Near,
-                reach: &Near,
+                geometry: &self.near,
+                reach: &self.near,
                 controller: &mut self.p.c,
                 due: &mut self.p.due,
                 mint: &mut self.mint,
@@ -1024,23 +1034,25 @@ fn start(
     let steps = bind(entry, form).map_err(|r| r.name.to_owned())?;
     let now = b.now;
     let (mut w, forms) = b.world();
-    let started = forms.start(
-        &mut w,
-        body,
-        node,
-        intent(body, n),
-        steps,
-        effects,
-        Limits::default(),
-        now,
-    );
-    assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
+    let started = forms
+        .start(
+            &mut w,
+            body,
+            node,
+            intent(body, n),
+            steps,
+            effects,
+            Limits::default(),
+            now,
+        )
+        .map_err(|r| r.name.to_owned())?;
+    assert!(matches!(started, Asked::Started(_)), "{started:?}");
     Ok(())
 }
 
 /// C24 (#3495) A1, A2, A3: link (to its kind's most), unlink (the actor's and every end), a timer that replaces the
 /// one pending, a set to an enum value and to text (and cleared), a reparent of a thing into the hand and
-/// of the actor `here`, each applied through the forms' commit path onto a real tree whose every part is read back as
+/// of the actor `here` (refused `not-in-place` by a body in no place of the thing, #7485), each applied through the forms' commit path onto a real tree whose every part is read back as
 /// the log holds it; each refused by name where it cannot be (`link-full`, `not-allowed`, `out-of-range`,
 /// `arg-missing`, `body-moves-by-step`, BUILDSAFE's `thing-reserved`); then the log, replayed part by part onto a fresh
 /// tree, gives the same tree.
@@ -1145,7 +1157,8 @@ fn c24_every_effect_content_uses_applies_and_a_replay_gives_the_same_tree() {
     );
     assert_eq!(run(&mut b, b0, "wipe", &[]), Ok("done".into()));
     assert_eq!(field(&b, 3), Some(Value::Map(BTreeMap::new())));
-    assert_eq!(run(&mut b, b0, "stay", &[]), Ok("done".into()));
+    // The actor `here` by a body in no place of the thing has nothing to leave (#7485).
+    assert_eq!(run(&mut b, b0, "stay", &[]), Err("not-in-place".into()));
 
     // BUILDSAFE: a thing another run holds is refused, not moved from under it; once free it moves into the hand.
     start(&mut b, &entry, b1, other, "hold_long", other, &[], 900).expect("started");
@@ -1807,6 +1820,8 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         reserved: &reserved,
         now: 0,
         stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
+        within_reach: &|_| None,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1881,6 +1896,8 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         reserved: &reserved,
         now: 0,
         stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
+        within_reach: &|_| None,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2046,6 +2063,8 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             reserved: &reserved,
             now: 0,
             stocks: &stocks,
+            timed: &Default::default(),
+            within_reach: &|_| None,
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2081,4 +2100,309 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
     );
     assert!(made(id(101), "t:book").is_empty(), "no stock there");
     assert!(made(id(100), "t:mug").is_empty(), "not the stock's kind");
+}
+
+/// #6371 (A2, A4): a thing a form's `create` makes at world day 30 has each timed field of its kind written at that
+/// tick, the default's value and rate set at the make, so it reads its default at once and counts from the make, not
+/// from world time zero. A field the make writes itself (here a stock's carried row, on the same number) keeps the
+/// make's value. A kind with no timed field is made with none.
+#[test]
+fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
+    use replica::timed::{Bounds, Timed};
+    use std::sync::Arc;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let world = "{1: [], 2: {}, 3: [{1: 1, 2: \"e5:ground\"}, {1: 100, 2: \"e5:linen\", 3: 1}, \
+                 {1: 101, 2: \"e5:linen\", 3: 1}], 4: []}";
+    let linen_k = {
+        let mut v = parse(E5_KINDS[0]).expect("JSON");
+        if let json::Value::Obj(o) = &mut v {
+            o.retain(|(k, _)| k != "forms");
+        }
+        entry_to_kind(&v.to_json()).expect("numbered")
+    };
+    let kinds_diag = format!(
+        "{{1: \"e5:ground\", 2: \"place\", 11: [\"thing\"]}}\n{}",
+        linen_k.trim()
+    );
+    let (tree, _) = Tree::load(
+        &parse_world(&parse_kinds(&kinds_diag).expect("kinds"), world).expect("a world"),
+    )
+    .expect("loads");
+    let entries = parse(
+        r#"{ "t:pot": { "state": {
+              "water": { "n": 28, "type": "timed", "default": { "value": 4000000, "per_s": -15, "set_us": 0 }, "min": 0, "max": 4000000 },
+              "ripening": { "n": 30, "type": "timed", "default": { "value": 0, "per_s": 1, "set_us": 0 }, "min": 0 },
+              "stage": { "n": 29, "type": "int", "default": 0 } } },
+             "t:mug": { "state": { "full": { "n": 1, "type": "int", "default": 0 } } } }"#,
+    )
+    .expect("JSON");
+    let timed = crate::timed::defaults_of(&entries);
+    // A stock of pots at thing 100 whose carried row writes field 30 itself.
+    let stocks = crate::forms::Stocks::from([(
+        id(100),
+        crate::forms::Stocked {
+            kind: "t:pot".into(),
+            count: 1,
+            start: 1,
+            offset: 0,
+            pool: Arc::new(vec![BTreeMap::from([(30, Value::Uint(7))])]),
+        },
+    )]);
+    let limits = super::amounts::Limits::default();
+    let now = 30 * DAY;
+    let made = |node: Id, kind: &str| {
+        let reserved: Vec<Id> = Vec::new();
+        let out = super::amounts::Cx {
+            view: View {
+                tree: &tree,
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: None,
+            body: id(2),
+            soul: id(2),
+            hands: &[1],
+            controller: &crate::controller::Controller::new(),
+            node,
+            reserved: &reserved,
+            now,
+            stocks: &stocks,
+            timed: &timed,
+            within_reach: &|_| None,
+        }
+        .entries(
+            &mut Minter::new(Scope([0x63; 16])),
+            &skills::form_runner::Effect::Make {
+                kind: replica::encode::Name::new(kind).expect("a name"),
+                into: skills::form_runner::Place::Hand,
+                set: Vec::new(),
+            },
+        )
+        .expect("made");
+        out.into_iter()
+            .flat_map(|(_, _, body)| match body {
+                Body::Changes(cs) => cs,
+                _ => Vec::new(),
+            })
+            .find_map(|c| match c.change {
+                Change::Create { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .expect("a create")
+    };
+    let water = Bounds {
+        min: Some(0),
+        max: Some(4_000_000),
+    };
+    // Made where no stock is, under its pinned name: both timed fields, set at day 30.
+    let fields = made(id(101), "t:pot@1220ab");
+    let three = |n: u64| Timed::from_value(&fields[&n]).expect("three numbers");
+    assert_eq!(
+        three(28),
+        Timed {
+            value: 4_000_000,
+            per_s: -15,
+            set_us: now
+        }
+    );
+    assert_eq!(
+        three(30),
+        Timed {
+            value: 0,
+            per_s: 1,
+            set_us: now
+        }
+    );
+    assert_eq!(three(28).at(water, now), Ok(4_000_000), "full at the make");
+    assert_eq!(
+        three(28).at(water, now + 6_000_000_000),
+        Ok(3_910_000),
+        "a hundred minutes later"
+    );
+    assert!(
+        !fields.contains_key(&29),
+        "a field not timed is not written"
+    );
+    // Made at the stock: the row's own field 30 keeps the make's value; field 28 is still set at the make.
+    let stocked = made(id(100), "t:pot");
+    assert_eq!(
+        stocked.get(&30),
+        Some(&Value::Uint(7)),
+        "the make's value wins"
+    );
+    assert_eq!(stocked.get(&28), fields.get(&28));
+    assert!(
+        made(id(101), "t:mug").is_empty(),
+        "no timed field, none written"
+    );
+}
+
+/// #7264: a transfer lands in a timed field, settled to the effect's instant, and in a finer unit of the same
+/// quantity. A can's 2,500 g poured on a pot whose 400,000 mg dry at 15 mg a second: 20 s on, the pot has room for
+/// 3,600 g (3,600,300 mg, rounded down), so all 2,500 g land as 2,500,000 mg; the pot keeps its rate from now, and
+/// neither set carries a `by`. A unit that is not finer (count into mg) is refused `units-differ`.
+#[test]
+fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
+    use replica::timed::Timed;
+    use skills::form_runner::{Amount, Effect as Bound, Of};
+    let entry = |kind: &str, state: &str| {
+        let v = parse(&format!(
+            r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", "state": {{ {state} }} }}"#
+        ))
+        .expect("JSON");
+        entry_to_kind(&v.to_json()).expect("numbered")
+    };
+    let can = entry(
+        "t:can",
+        r#""water": { "n": 28, "type": "int", "unit": "g", "default": 2500, "min": 0, "max": 5000, "audience": { "rule": "everyone" } }"#,
+    );
+    let jar = entry(
+        "t:jar",
+        r#""water": { "n": 28, "type": "int", "unit": "count", "default": 3, "min": 0, "max": 9, "audience": { "rule": "everyone" } }"#,
+    );
+    let mut kinds = Kinds::default();
+    kinds.load(&[("can", can.as_str()), ("jar", jar.as_str())]);
+    assert!(kinds.refused().is_empty(), "{:?}", kinds.refused());
+    let limits = super::amounts::limits(&kinds);
+    let kinds_diag = "{1: \"e5:ground\", 2: \"place\", 11: [\"thing\"]}\n\
+                      {1: \"t:can\", 2: \"thing\"}\n{1: \"t:jar\", 2: \"thing\"}\n{1: \"t:pot\", 2: \"thing\"}";
+    let world = "{1: [], 2: {}, 3: [{1: 1, 2: \"e5:ground\"}, {1: 100, 2: \"t:can\", 3: 1}, \
+                 {1: 101, 2: \"t:pot\", 3: 1}, {1: 102, 2: \"t:jar\", 3: 1}], 4: []}";
+    let (tree, _) =
+        Tree::load(&parse_world(&parse_kinds(kinds_diag).expect("kinds"), world).expect("a world"))
+            .expect("loads");
+    let timed = crate::timed::defaults_of(
+        &parse(
+            r#"{ "t:pot": { "state": { "water": { "n": 28, "type": "timed", "unit": "mg",
+                 "default": { "value": 400000, "per_s": -15, "set_us": 0 }, "min": 0, "max": 4000000 } } } }"#,
+        )
+        .expect("JSON"),
+    );
+    let now: Micros = 20_000_000;
+    let pour = |from: u64, into: u64| {
+        let reserved: Vec<Id> = Vec::new();
+        super::amounts::Cx {
+            view: View {
+                tree: &tree,
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: None,
+            body: id(2),
+            soul: id(2),
+            hands: &[1],
+            controller: &crate::controller::Controller::new(),
+            node: id(from),
+            reserved: &reserved,
+            now,
+            stocks: &Default::default(),
+            timed: &timed,
+            within_reach: &|_| None,
+        }
+        .entries(
+            &mut Minter::new(Scope([0x63; 16])),
+            &Bound::Transfer {
+                field: replica::encode::Name::new("water").expect("a name"),
+                from: Of::This,
+                into: Of::Node(id(into)),
+                into_field: None,
+                amount: Amount::Room,
+            },
+        )
+        .map(|out| {
+            out.into_iter()
+                .flat_map(|(_, _, body)| match body {
+                    Body::Changes(cs) => cs,
+                    _ => Vec::new(),
+                })
+                .filter_map(|c| match c.change {
+                    Change::Set { node, to, by, .. } => Some((node, to, by)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .map_err(|r| r.name)
+    };
+    let sets = pour(100, 101).expect("poured");
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets[0], (id(100), Value::Uint(0), None), "the can, emptied");
+    assert_eq!(sets[1].0, id(101));
+    assert_eq!(
+        Timed::from_value(&sets[1].1),
+        Some(Timed {
+            value: 2_899_700,
+            per_s: -15,
+            set_us: now
+        }),
+        "the pot: 399,700 mg now, plus 2,500 g, drying on from now"
+    );
+    assert_eq!(sets[1].2, None, "no by");
+    assert_eq!(pour(102, 101), Err("units-differ"), "a count is no mass");
+    assert_eq!(
+        replica::rules::unit_scale(Some("g"), Some("mg")),
+        Some(1000)
+    );
+    assert_eq!(
+        replica::rules::unit_scale(Some("mg"), Some("g")),
+        None,
+        "never coarser"
+    );
+}
+
+/// #7235: a put of a thing the body does not hold takes one standing loose on the body's ground only within the form's
+/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `not-held` by
+/// name and stays where it stands, never put in from afar; one within reach is put.
+#[test]
+fn i7235_a_loose_thing_is_put_only_from_within_reach() {
+    let mut b = Bench::new(1, 3, &[0]);
+    let entry = b.entry.clone();
+    let (body, vessel, far, near) = (id(2), id(100), id(101), id(102));
+    let at = |b: &Bench, t: Id| {
+        let n = b
+            .tree
+            .node(b.tree.handle(t).expect("in the tree"))
+            .expect("a node");
+        (n.parent(), n.slot())
+    };
+    let put = |b: &mut Bench, other: Id, n: u64| {
+        assert!(matches!(
+            b.ask(&entry, body, vessel, "put", Some(other), intent(body, n)),
+            Ok(Asked::Started(_))
+        ));
+        while !b.p.forms.is_empty() {
+            b.tick();
+            b.flush();
+        }
+        b.p.forms
+            .ended
+            .pop()
+            .expect("ended")
+            .how
+            .as_str()
+            .to_owned()
+    };
+    assert_eq!(
+        at(&b, far),
+        (Some(id(1)), None),
+        "loose on the body's ground"
+    );
+    b.near.beyond = Some(far);
+    let how = put(&mut b, far, 1);
+    println!(
+        "#7235 put of a loose thing out of reach: {how}; it stands at {:?}",
+        at(&b, far)
+    );
+    assert_eq!(how, "not-held");
+    assert_eq!(at(&b, far), (Some(id(1)), None), "not moved from afar");
+    let how = put(&mut b, near, 2);
+    println!(
+        "#7235 put of a loose thing within reach: {how}; it is at {:?}",
+        at(&b, near)
+    );
+    assert_eq!(
+        (how.as_str(), at(&b, near)),
+        ("done", (Some(vessel), Some(1)))
+    );
 }

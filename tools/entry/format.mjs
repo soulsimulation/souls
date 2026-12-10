@@ -208,7 +208,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -223,6 +223,15 @@ export function validateEntry(entry) {
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
+    // #7373: a body's place reached by a line of holds, foot to top, each rising at most 600 mm from the floor, from the
+    // hold before, and to the place (replica::kinds::defined, `kind.holds-not-a-line`)
+    if (s.holds_mm !== undefined) {
+      const ok = s.admits === 'body' && Array.isArray(s.holds_mm) && s.holds_mm.length > 0
+        && s.holds_mm.every(h => Array.isArray(h) && h.length === 3 && h.every(isInt));
+      const ys = ok ? [0, ...s.holds_mm.map(h => h[1]), Array.isArray(s.at_mm) ? s.at_mm[1] : NaN] : [];
+      const rises = ys.every((y, i) => i === 0 || (y - ys[i - 1] <= 600 && (i === ys.length - 1 ? y >= ys[i - 1] : y > ys[i - 1])));
+      if (!ok || !rises) err(`${p}.holds_mm`, "a body's slot only: its line of holds, foot to top, each [x, y, z] in whole millimetres, rising from the floor to the slot's point at most 600 mm a step");
+    }
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -728,6 +737,28 @@ function listField(f, path, err) {
   if (f.key !== undefined && !(typeof f.key === 'string' && f.key in of)) err(`${path}.key`, 'names a field of the record; items are added, removed and set by it');
 }
 
+/** A list's whole value in a form's `set` (#7333): at most its `most` records, each with every field of its `of` and no
+ *  other, each a value of that field's type, and no two with the same `key`. */
+function listValue(f, v, path, err) {
+  const of = isObj(f.of) ? f.of : {};
+  if (isInt(f.most) && v.length > f.most) err(path, `${v.length} records; the list holds at most ${f.most}`);
+  const keys = new Set();
+  v.forEach((r, i) => {
+    const p = `${path}.${i}`;
+    if (!isObj(r)) { err(p, 'a record: an object of the list\'s fields'); return; }
+    for (const k of Object.keys(r)) if (!(k in of)) err(`${p}.${k}`, 'not a field of the list\'s records');
+    for (const [k, d] of Object.entries(of)) {
+      const x = r[k];
+      const ok = d?.type === 'bool' ? typeof x === 'boolean' : d?.type === 'enum' ? d.values?.includes(x) : isInt(x) && (d?.type !== 'duration' || x >= 0);
+      if (!ok) err(`${p}.${k}`, `a value of the record's field "${k}" (${d?.type})`);
+    }
+    if (typeof f.key === 'string' && f.key in r) {
+      if (keys.has(r[f.key])) err(`${p}.${f.key}`, `the key "${f.key}" again; each record's is its own`);
+      keys.add(r[f.key]);
+    }
+  });
+}
+
 /** A schedule field: a declared bound and a default list of entries (the hours a copy starts with). Set whole by its owner. */
 function scheduleField(f, path, err) {
   only(f, ['n', 'type', 'default', 'audience', 'most'], path, err);
@@ -823,20 +854,21 @@ function roles(entry, err) {
 }
 
 /** #6481: a role standing on open ground in a shape sized by its members' count, in place of a list of slots: `shape`
- *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are) and `facing` (front, centre, or partner for
+ *  (ring, rows, line or pairs), `apart_mm` (how far apart its places are), `row_mm` (rows, and the two of a pair: #6491) and `facing` (front, centre, or partner for
  *  pairs; left out, a ring faces its middle and pairs each other). The engine works the places out
  *  (`replica::arrange::around`). A role with no slots and no shape in such an activity stands in it too. */
 export const ROLE_SHAPES = Object.freeze(['ring', 'rows', 'line', 'pairs']);
-const SHAPE_KEYS = ['shape', 'apart_mm', 'facing'];
+const SHAPE_KEYS = ['shape', 'apart_mm', 'row_mm', 'facing'];
 function roleShape(pl, pp, err) {
   if (pl.shape === undefined) {
-    for (const k of ['apart_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
+    for (const k of ['apart_mm', 'row_mm', 'facing']) if (pl[k] !== undefined) err(`${pp}.${k}`, 'a shape\'s, with "shape"');
     return;
   }
   if (!ROLE_SHAPES.includes(pl.shape)) err(`${pp}.shape`, `one of ${ROLE_SHAPES.join(', ')}`);
   if (pl.slots !== undefined) err(`${pp}.slots`, 'a shape or a list of slots, not both');
   if (pl.posture !== undefined) err(`${pp}.posture`, 'a shape stands its members: no posture');
   if (pl.apart_mm !== undefined && !(isInt(pl.apart_mm) && pl.apart_mm > 0)) err(`${pp}.apart_mm`, 'how far apart its places are, whole millimetres above zero');
+  if (pl.row_mm !== undefined && !(isInt(pl.row_mm) && pl.row_mm > 0)) err(`${pp}.row_mm`, 'how far apart its rows, or the two of a pair, are, whole millimetres above zero');
   if (pl.facing !== undefined && !(['front', 'centre'].includes(pl.facing) || (pl.facing === 'partner' && pl.shape === 'pairs'))) err(`${pp}.facing`, 'front, centre, or partner for pairs');
 }
 
@@ -929,9 +961,15 @@ function form(f, path, ctx, err) {
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : a.type === 'slot' ? ['type', 'select', 'of'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
+    // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused
+    // (`not_a_choice`), and one left out is chosen among them.
+    if (a.type === 'slot' && a.of !== undefined) {
+      if (!(Array.isArray(a.of) && a.of.length >= 1 && a.of.every(x => typeof x === 'string' && x in ctx.slots) && new Set(a.of).size === a.of.length)) err(`${p}.of`, 'the choices, one or more different slots of this kind');
+      if (isObj(a.select) && a.select.in !== undefined && a.select.in !== 'this') err(`${p}.of`, 'choices are slots of this thing; a seat of another thing is the world\'s to choose');
+    }
     if (CHOICE_TYPES.includes(a.type)) {
       // A choice is from a closed list the form declares: two or more different names, each a field of this kind (or a value).
       if (!(Array.isArray(a.of) && a.of.length >= 2 && a.of.every(x => typeof x === 'string' && IDENT.test(x)) && new Set(a.of).size === a.of.length)) err(`${p}.of`, `the choices, two or more different lower_snake_case ${a.type === 'field' ? 'state field names of this kind' : 'values'}`);
@@ -964,8 +1002,8 @@ function form(f, path, ctx, err) {
     else if (!(typeof v === 'string' && v in ctx.state)) err(p, choice ? 'names a state field of this kind, or a field argument' : 'names a state field of this kind');
   };
   const linkName = (v, p) => { if (!(typeof v === 'string' && v in ctx.links)) err(p, 'names a link type of this kind'); };
-  const value = (fname, v, p) => {
-    if (isArg(fname)) { for (const x of fieldsOf(fname)) value(x, v, p); return; }
+  const value = (fname, v, p, whole = false) => {
+    if (isArg(fname)) { for (const x of fieldsOf(fname)) value(x, v, p, whole); return; }
     const fd = ctx.state[fname];
     if (fd?.type === 'schedule') { err(p, 'a schedule is set whole by its owner and read by clients; a form does not write one'); return; }
     if (isArg(v) && takes[v.arg]?.type === 'value') {
@@ -982,6 +1020,8 @@ function form(f, path, ctx, err) {
       return;
     }
     if (!fd) return;
+    // #7333: a set writes a list whole, from a literal list of its records (a board set out, a rack's shelves cleared).
+    if (fd.type === 'list' && whole && Array.isArray(v)) { listValue(fd, v, p, err); return; }
     if (fd.type === 'text' && v !== null) { err(p, 'inline words in state; a text field holds a reference, so set it from a text argument (or null to clear it)'); return; }
     const ok = fd.type === 'bool' ? typeof v === 'boolean' : fd.type === 'enum' ? fd.values?.includes(v) : fd.type === 'int' || fd.type === 'duration' ? isInt(v) : v === null;
     if (!ok) err(p, `not a value of field "${fname}" (${fd.type})`);
@@ -1117,17 +1157,39 @@ function form(f, path, ctx, err) {
     if (e.change === 'set' && ctx.state[e.field]?.type === 'timed') { only(e, ['change', 'field', 'to', 'rate', 'event'], p, err); if (!isInt(e.rate)) err(`${p}.rate`, 'a whole number: the new rate, in the field\'s unit per second; its value is settled at the act\'s time'); if (e.to !== undefined && !isInt(e.to)) err(`${p}.to`, 'a whole number: the value from the act\'s time on (leave it out to settle the value where it is)'); }
     // `by` (signed, not zero) instead of `to` adds to an int field: a count, or an amount used up (a sip)
     else if (e.change === 'set' && 'by' in e) { only(e, ['change', 'field', 'by', 'event'], p, err); if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; by adds to it'); if (!(isInt(e.by) && e.by !== 0)) err(`${p}.by`, 'a whole number, not zero'); }
-    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'event'], p, err); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`); }
+    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'event'], p, err); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`, true); }
     else if (e.change === 'reparent') {
       only(e, ['change', 'what', 'into', 'event'], p, err);
       subject(e.what, `${p}.what`);
       if (e.into !== 'actor_hand' && e.into !== 'here') slot(e.into, `${p}.into`);
     } else if (e.change === 'link' || e.change === 'unlink') {
-      only(e, ['change', 'link', 'from', 'event'], p, err);
+      only(e, ['change', 'link', 'from', ...(e.change === 'unlink' ? ['to'] : []), 'event'], p, err);
       linkName(e.link, `${p}.link`);
+      // An unlink of the actor's may pass the link it held on (`to: {next: <role>}`, #6485): to that role's next holder,
+      // or to nobody when it was the last (a turn handed on as its holder leaves).
+      const nextRole = (r, at) => {
+        if (!(typeof r === 'string' && r !== 'now' && r in ctx.roles && isObj(ctx.links[r]))) err(at, 'names a role of this kind (one of its links)');
+        else if (isObj(ctx.links[e.link]) && ctx.links[r].from !== ctx.links[e.link].from) err(at, `a role from the same end as the link (${ctx.links[e.link].from}): the link goes to that holder's ${ctx.links[r].from}`);
+      };
+      if ('to' in e) {
+        if (!isObj(e.to)) err(`${p}.to`, '{"next": <a role of this kind>}');
+        else {
+          only(e.to, ['next'], `${p}.to`, err); nextRole(e.to.next, `${p}.to.next`);
+          // The pass reads the actor's place in the role (#7028): after the actor's own unlink of that role it holds
+          // none, so the pass finds no next holder and only takes the link down, ending the round.
+          const at = f.effects.indexOf(e);
+          const first = f.effects.findIndex((o, j) => j < at && isObj(o) && o.change === 'unlink' && o.link === e.to.next && (o.from === 'actor' || o.from === 'all'));
+          if (first >= 0) err(`${p}.to.next`, `pass-after-role-unlink: passed on after effects.${first} unlinks the actor's ${e.to.next}, so it finds no next holder and the round ends; put it first`);
+        }
+        if (e.from !== 'actor') err(`${p}.from`, 'actor: only the actor\'s own link is passed on');
+      }
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
-      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is always the actor's.
-      if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor');
+      // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is the actor's, or
+      // (`{next: <role>}`, #6485) the role's holder who joined next after the actor, wrapping: a turn passed round.
+      if (e.change === 'link' && isObj(e.from)) {
+        only(e.from, ['next'], `${p}.from`, err);
+        nextRole(e.from.next, `${p}.from.next`);
+      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, or {"next": <a role of this kind>}');
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');
@@ -1177,8 +1239,9 @@ function form(f, path, ctx, err) {
 }
 
 /** A hatch: one pure function, named by the hash of its module, with the fields and arguments it reads and a step limit.
- *  `answers` is "verdict" (the form can be done only if the function says yes) or {"field": <a field of this kind>} (the
- *  function's whole-number answer is that field's new value). `why` names a text entry saying what no declared form could do. */
+ *  `answers` is "verdict" (the form can be done only if the function says yes), {"field": <a field of this kind>} (the
+ *  function's whole-number answer is that field's new value) or {"fields": [<fields of this kind>]} (a verdict, and with a
+ *  yes the fields' new values, which the function writes; they take the place of the form's own sets of them). `why` names a text entry saying what no declared form could do. */
 function hatch(f, path, ctx, err) {
   const p = `${path}.hatch`, h = f.hatch;
   if (!isObj(h)) { err(p, 'an object: {"module", "reads", "steps_most", "answers", "why"}'); return; }
@@ -1210,7 +1273,15 @@ function hatch(f, path, ctx, err) {
   else if (isObj(h.answers) && Object.keys(h.answers).length === 1 && 'field' in h.answers) {
     const t = ctx.state[h.answers.field]?.type;
     if (!t || !['bool', 'enum', 'int', 'duration'].includes(t)) err(`${p}.answers.field`, 'names a bool, enum, int or duration state field of this kind that takes the answer');
-  } else err(`${p}.answers`, '"verdict", or {"field": <a state field of this kind>}');
+  } else if (isObj(h.answers) && Object.keys(h.answers).length === 1 && 'fields' in h.answers) {
+    // A yes or a no, and with a yes the new values of these fields, which the function writes (Engine v2 #3713).
+    const fs = h.answers.fields;
+    if (!(Array.isArray(fs) && fs.length && new Set(fs).size === fs.length)) err(`${p}.answers.fields`, 'one or more different state fields of this kind');
+    else fs.forEach((x, i) => {
+      const t = ctx.state[x]?.type;
+      if (!t || !['bool', 'enum', 'int', 'duration', 'list'].includes(t)) err(`${p}.answers.fields.${i}`, 'names a bool, enum, int, duration or list state field of this kind');
+    });
+  } else err(`${p}.answers`, '"verdict", {"field": <a state field of this kind>} or {"fields": [<state fields>]}');
   if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table saying what no declared form could do');
 }
 

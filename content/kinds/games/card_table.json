@@ -5,7 +5,10 @@
   "state": {
     "cards": {"n": 28, "type": "int", "unit": "count", "default": 52, "min": 0, "max": 52, "audience": {"rule": "everyone"}}
   },
-  "links": {"player": {"n": 1, "from": "soul", "most": 4, "audience": {"rule": "everyone"}}},
+  "links": {
+    "player": {"n": 1, "from": "soul", "most": 4, "audience": {"rule": "everyone"}},
+    "turn": {"n": 2, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}
+  },
   "points": {
     "north_stand": {"role": "stand", "at_mm": [520, 0, -620]},
     "east_stand": {"role": "stand", "at_mm": [620, 0, 520]},
@@ -34,19 +37,39 @@
         {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}
       ]
     },
+    "deal": {
+      "who": {"link": "player"},
+      "starts": "act",
+      "needs": [{"need": "unlinked", "link": "turn"}],
+      "steps": [],
+      "effects": [{"change": "link", "link": "turn", "from": "actor", "event": "dealt"}]
+    },
+    "play_card": {
+      "who": {"link": "turn"},
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {"change": "set", "field": "cards", "by": -1, "event": "played_a_card"},
+        {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},
+        {"change": "link", "link": "turn", "from": {"next": "player"}, "event": "turn_passed"}
+      ]
+    },
     "leave": {
       "who": {"link": "player"},
       "starts": "act",
       "needs": [],
       "steps": [{"step": "rise"}],
       "effects": [
+        {"change": "unlink", "link": "turn", "from": "actor", "to": {"next": "player"}, "event": "passed_the_turn"},
         {"change": "unlink", "link": "player", "from": "actor", "event": "left_the_game"},
         {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"}
       ]
     }
   },
   "roles": {
-    "player": {"need": "required", "open": true, "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}}
+    "player": {"need": "required", "open": true, "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}},
+    "now": {"floor": "turn"}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},
@@ -93,12 +116,16 @@
     }
   },
   "text": {
-    "card": "A green card table for four: sit in, draw and play cards from the pack.",
+    "card": "A green card table for four: sit in, deal, and play a card each in turn.",
     "game": "game",
     "cards": "cards",
     "card_game": "card game",
-    "howto_sit": "Sit in at a free place, then take up a hand of cards."
+    "howto_sit": "Sit in at a free place, then take up a hand of cards.",
+    "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: the turn passes to the next player round the table."
   },
   "card": {"text": "card", "category": "game", "synonyms": ["cards", "card_game"]},
-  "howtos": {"sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}]}}
+  "howtos": {
+    "sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}]},
+    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "deal"}, {"form": "play_card"}]}
+  }
 }

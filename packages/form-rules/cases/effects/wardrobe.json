@@ -1,0 +1,306 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:wardrobe hang_coat (#7234): a Soul holding a garment hangs it on the rail of an open wardrobe, where it stays itself; shut doors, an empty hand or a full rail refuses. A held thing put in a slot, as a wheelbarrow is loaded (garden). Hide inside (#7375): open, hide inside (the doors shut behind), step out (the doors open).",
+ "cases": [
+  {
+   "name": "hang_a_coat",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "w1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      }
+     },
+     "x1": {
+      "kind": "eden:garment"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "hang_coat",
+      "args": {
+       "garment": "x1"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "x1",
+        "to": {
+         "node": "w1",
+         "slot": "rail"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:hung_up",
+        "node": "w1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:wardrobe",
+     "fields": {
+      "open": true
+     },
+     "slots": {
+      "rail": [
+       "x1"
+      ]
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    }
+   }
+  },
+  {
+   "name": "hide_inside_and_step_out",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "w1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "slots": {
+       "inside": []
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "hide_in"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 0
+     }
+    },
+    {
+     "act": {
+      "this": "w1",
+      "form": "open"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "w1",
+      "form": "hide_in"
+     },
+     "receipt": "r3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "w1",
+         "slot": "inside"
+        }
+       },
+       {
+        "change": "set",
+        "node": "w1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "w1",
+        "link": "opener",
+        "n": 1,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "w1",
+      "form": "step_out"
+     },
+     "receipt": "r4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       },
+       {
+        "change": "set",
+        "node": "w1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:wardrobe",
+     "slots": {
+      "inside": []
+     },
+     "fields": {
+      "open": 1
+     },
+     "links": {
+      "opener": []
+     }
+    }
+   }
+  },
+  {
+   "name": "another_opener_no_longer_sees_in_once_the_doors_shut",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "w1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      },
+      "slots": {
+       "inside": []
+      },
+      "links": {
+       "opener": [
+        "b2"
+       ]
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "hide_in"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "w1",
+         "slot": "inside"
+        }
+       },
+       {
+        "change": "set",
+        "node": "w1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "w1",
+        "link": "opener",
+        "n": 1,
+        "end": "b2"
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:wardrobe",
+     "slots": {
+      "inside": [
+       "b1"
+      ]
+     },
+     "fields": {
+      "open": 0
+     },
+     "links": {
+      "opener": []
+     }
+    }
+   }
+  }
+ ]
+}

@@ -17,16 +17,17 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param o.cardOnPage  () → Promise of the pending card on the page ({code, name}) or null
  * @param o.approve     (card) → Promise of who approved ("the card on the page") or null
  * @param o.name        the Soul's name the person gives (null on the World path)
+ * @param o.look        what the person says the Soul looks like, when the agent asks (#7547)
  * @param o.onReply     (reply) a typed reply, before it is sent (e.g. a permission rule to add)
  * @param o.told        (text) → Promise of a turn: the person's "I approved it." (default `turn`)
  * → {pairing, approvedBy, card, cardAt, approvedAt, duringTurn, typed: [{text, why}], running, turns}
  *   `running` is the turn still going at the click (pair --wait), or the person's "I approved it." (today's page).
  */
-export async function pairToApproval({ prompt, turn, cardOnPage, approve, told = turn, name = null, onReply = () => {}, maxTurns = 6, cardWaitSec = 10, unnamedSec = 10, pollMs = 500, sleep = pause, now = Date.now }) {
+export async function pairToApproval({ prompt, turn, cardOnPage, approve, told = turn, name = null, look = null, onReply = () => {}, maxTurns = 6, cardWaitSec = 10, unnamedSec = 10, pollMs = 500, sleep = pause, now = Date.now }) {
   const out = { pairing: null, approvedBy: null, card: null, cardAt: null, approvedAt: null, duringTurn: false, typed: [], running: null, turns: 0 };
   let ruleAdded = false, said = prompt, unnamedSince = null;
   // one look at the page: a card that names the Soul is approved at once; one that names none, after `unnamedSec`
-  const look = async () => {
+  const lookAtPage = async () => {
     const c = await cardOnPage();
     if (!c) return false;
     out.cardAt ??= now(); out.card = c;
@@ -42,7 +43,7 @@ export async function pairToApproval({ prompt, turn, cardOnPage, approve, told =
     const running = turn(said).then((r) => { done = true; result = r; return r; });
     out.turns++;
     while (!done) {
-      if (await look()) break;
+      if (await lookAtPage()) break;
       if (!done) await sleep(pollMs);
     }
     if (out.approvedBy && !done) {
@@ -61,10 +62,10 @@ export async function pairToApproval({ prompt, turn, cardOnPage, approve, told =
     if (out.approvedBy) break;
     if (out.pairing) {
       // the agent ended its turn on the code: the person looks at the open page for the card
-      for (const t0 = now(); now() - t0 < (cardWaitSec + unnamedSec) * 1000; await sleep(pollMs)) if (await look()) break;
+      for (const t0 = now(); now() - t0 < (cardWaitSec + unnamedSec) * 1000; await sleep(pollMs)) if (await lookAtPage()) break;
       break;
     }
-    const reply = personReply(r.final, { name, ruleAdded });
+    const reply = personReply(r.final, { name, ruleAdded, look });
     if (reply.addRule) ruleAdded = true;
     onReply(reply);
     out.typed.push({ text: reply.text, why: reply.why });

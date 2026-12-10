@@ -15,11 +15,12 @@ import {entityId} from './entity-id.ts';
 // imported): `geometry.parts` (kit shapes in mm, millidegrees and permille, as `souls-god define-kit` writes them) and
 // `geometry.palette`. A model (K3, #3725's design: an allowed upload named by its hash, `1220` and the SHA-256 in hex)
 // is `looks.model: "upload:<hash>"`; the old page fetches it from where the world serves uploads (`/v2/uploads/<hash>`,
-// gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible.
+// gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
+// of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { drawnState, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
-import { layerDraws } from './layer-draws.ts';
+import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
@@ -30,10 +31,12 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null> };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; solids?: number[][] };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
+/** The definition id of a kind the world's canonical appearance binds (`appearances`). */
+const APPEARANCE = 'entry:appearance:';
 /** The engine's generic kind a creator's definition is a node of. */
 export const DEFINITION = 'souls:kind';
 const obj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null);
@@ -205,6 +208,8 @@ export class CreatorKinds {
   private gone = new Set<string>();
   /** W2: content kinds' own shapes (take-parts.ts), by full and plain name: after the old and library defs. */
   private shapes = new Map<string, Drawn>();
+  /** #7242: the box each kind the page has no entry for is drawn as (`solidsBox`), by full name. */
+  private boxes = new Map<string, Drawn | null>();
   /** Parsed public source authority, rebuilt only when source declarations change, never on a draw lookup. */
   private sourceHashes = new Map<string, string | null>();
   /** Each definition node's entry bytes as last read (a later look for the same kind is read again). */
@@ -247,6 +252,9 @@ export class CreatorKinds {
       sourcesChanged ||= this.nodes.get(n.id)?.defBodies !== n.defBodies;
       this.nodes.set(n.id, n);
       if (n.kind.split('@')[0] !== DEFINITION || !n.defines || !n.entry || (this.definers.get(n.id) === n.defines && same(this.read.get(n.id), n.entry))) continue;
+      // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
+      // (take-parts.ts: its bounds, or its looks file without points) never replaces it
+      if (n.id.startsWith('entry:') && !n.id.startsWith(APPEARANCE) && this.definers.get(APPEARANCE + n.defines) === n.defines) { this.definers.set(n.id, n.defines); this.read.set(n.id, n.entry); continue; }
       const d = kindDef(n.defines, n.entry);
       if (!d) continue;
       this.definers.set(n.id, n.defines);
@@ -272,10 +280,11 @@ export class CreatorKinds {
   /** Definition-only registration from the verified active world's appearance asset; scenery ownership is unchanged. */
   appearances(rows: import('./canonical-appearance.ts').AppearanceRow[]): void {
     for (const row of rows) {
-      const id = `entry:appearance:${row.kind}`, bytes = new TextEncoder().encode(JSON.stringify(row.entry));
+      const id = APPEARANCE + row.kind, bytes = new TextEncoder().encode(JSON.stringify(row.entry));
       this.apply([{id,kind:'souls:kind',parent:null,defines:row.kind,entry:bytes}], []);
       const drawn = this.shapes.get(row.kind);
-      if (drawn) drawn.appearance = {ref:row.sourceDef.ref,hash:row.sourceDef.sha256,origins:row.origins};
+      // a row without a def is a kind the world pins for its entry alone (#7092): a held thing of it needs only its revision
+      if (drawn && row.sourceDef && row.origins) drawn.appearance = {ref:row.sourceDef.ref,hash:row.sourceDef.sha256,origins:row.origins};
     }
   }
 
@@ -297,6 +306,21 @@ export class CreatorKinds {
     const tint = tintState(entry.tint?.map(([name, colour]) => [name, colour]));
     const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(entry.fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
     return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
+  }
+
+  /** #7242: a thing of a kind the page holds no entry for (a content kind newer than the page's build): the box the world
+   *  gives it to walk round (its solids, from its entry's `bounds_mm`), as its bounds box, so it is never invisible. Its
+   *  own shape replaces it once the page has that entry (`shapes`, a new def). Null with no solids (a flat thing). */
+  private solidsBox(n: NodeLike): Drawn | null {
+    if (n.kind.startsWith('souls:') || isFrame(n.kind) || !n.solids?.length) return null;
+    let d = this.boxes.get(n.kind);
+    if (d === undefined) {
+      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite));
+      const bounds = [Math.max(0, ...s.map((r) => 2 * (Math.abs(r[0]) + r[2]))), Math.max(0, ...s.map((r) => r[6])), Math.max(0, ...s.map((r) => 2 * (Math.abs(r[1]) + r[3])))];
+      d = s.length && bounds.every((x) => x > 0) ? kindDef(n.kind, new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: plain(n.kind), geometry: { bounds_mm: bounds } }))) : null;
+      this.boxes.set(n.kind, d);
+    }
+    return d;
   }
 
   /** Whether a node the stream still holds has this origin (a thing removed and placed again under it: the layer's still). */
@@ -346,7 +370,7 @@ export class CreatorKinds {
         continue;
       }
       const lib = own || old || isBody(n) ? undefined : placedDef(n.kind);
-      const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind));
+      const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind) ?? this.solidsBox(n));
       if (!d && !old) continue;
       if (d && 'plan' in d && !this.showPlans) continue; // never sent, or removed below; its parts are placed by its node, not its drawing
       const to = placedOf(this.nodes, id);

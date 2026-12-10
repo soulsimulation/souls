@@ -113,6 +113,29 @@ test('W2: a content kind\'s own shape draws only what no old or library def draw
   assert.match(ups.find((u) => u.id === entityId('cc.3'))?.def ?? '', /^v2-mars-crate-x-/, 'a kind nothing else draws: its entry\'s box');
 });
 
+test('#7242: a thing of a kind the page has no entry for is drawn as the box its solids give; its shape replaces it', () => {
+  const k = new CreatorKinds();
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  // the walk box worldd gives a placed thing (`[cx, cz, hx, hz, yaw, y0, y1]` mm): a tray 360 x 340 x 360
+  const solids = [[0, 0, 180, 180, 0, 0, 340]];
+  k.apply([root, node('t.1', 'eden:tray_set@1220ab', [1_000_000, 0, 0], { solids }), node('m.2', 'eden:chalk_mark@1220cd', [2_000_000, 0, 0]),
+    node('f.3', 'eden:floor@1220ef', [0, 0, 0], { solids: [[0, 0, 4000, 3000, 0, 0, 200]] })], []);
+  const first = k.next(layer, 1)!;
+  const ups = first.diff.upserts as { id: string; def: string }[];
+  assert.deepEqual(ups.map((u) => u.id), [entityId('t.1')], 'the thing with solids only: not a flat one, not a frame');
+  assert.match(ups[0].def, /^v2-eden-tray-set-.*-box@1$/, 'its bounds as one box');
+  const box = (first.diff.defs as { ref: string; size?: { box?: number[] } }[]).find((d) => d.ref === ups[0].def)!;
+  assert.deepEqual(box.size?.box, [0.36, 0.34, 0.36], 'the size its solids give, in metres');
+  for (const e of ups) layer.model.entities.set(e.id, e as never);
+  layer.model.defs.set(ups[0].def, box);
+  // the page's looks file arrives later (take-parts.ts addLooks): the thing is drawn again from its own shape
+  const look = { format: 'souls-entry/1', kind: 'eden:tray_set', geometry: { bounds_mm: [360, 340, 360] },
+    looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 8, 0], r: 170, h: 16, segments: 24, tint: 'tray' }], palette: { tray: '#b8bcc0' } } } };
+  k.apply([node('entry:eden:tray_set@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:tray_set@1220ab', entry: bytes(look) })], []);
+  const then = (k.next(layer, 2)!.diff.upserts as { def: string }[])[0];
+  assert.doesNotMatch(then.def, /-box@/, 'drawn from its shape once the page has it');
+});
+
 test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {
   const { readFileSync } = await import('node:fs');
   const zoe = JSON.parse(readFileSync(new URL('../../../../content/kinds/optical_toys/zoetrope.json', import.meta.url), 'utf8'));
@@ -290,4 +313,45 @@ test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a 
   k.apply([], ['w.1']);
   assert.equal(disposed, 1, 'a removed board lets go of its slide\'s picture');
   assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'and of its words');
+});
+
+test('#7092: a live-placed apple and carry weight in the hand are drawn from the entries the world\'s appearance binds to their revisions', async () => {
+  const { readFileSync } = await import('node:fs'), { createHash } = await import('node:crypto');
+  const { loadCanonicalAppearance } = await import('./canonical-appearance.ts'), { CarriedParts } = await import('./take-parts.ts');
+  const { entryLooks } = await import('./source/stream-scene.ts'), { heldKindOf } = await import('./held-kind.ts'), { setHeldKinds } = await import('./creator-kinds.ts');
+  const sha = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex');
+  const entry = (f: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${f}.json`, import.meta.url), 'utf8'));
+  const apple = entry('food/apple'), weight = entry('exercise/carry_weight');
+  // the revisions worldd pins for kinds no template thing uses (its made kinds), as a local Eden names them
+  const APPLE = 'eden:apple@1220719d3cb2cac5d634863941cd4a248f3e3d448a33ca336c3cd4aad399467dad6a';
+  const WEIGHT = 'eden:carry_weight@1220bc4d04e1c706fb94bf9ae83b3c9c81caaf232e4206ba35a490ed965722f6a829';
+  // each row as the launcher projects it (tools/world-launcher/canonical-appearance.mjs): no def, no origins
+  const row = (kind: string, e: Record<string, any>) => {
+    const projected = { format: 'souls-entry/1', kind: e.kind, owner: 'thing', state: e.state ?? {}, points: e.points, geometry: e.geometry ?? {}, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+    return { kind, sourceEntry: { kind: e.kind, sha256: 'a'.repeat(64) }, entry: projected, entrySHA256: sha(JSON.stringify(projected)) };
+  };
+  const file = JSON.stringify({ format: 'souls-canonical-appearance/1', world: 'eden', stream: '/s/eden/', sources: { facts: 'b'.repeat(64), kinds: 'c'.repeat(64) }, rows: [row(APPLE, apple), row(WEIGHT, weight)] }), digest = sha(file);
+  const get = (async () => new Response(file)) as typeof fetch;
+  const appearance = await loadCanonicalAppearance({ url: `/w/eden/v2/appearance/${digest}.json`, sha256: digest, world: 'eden', stream: '/s/eden/' }, { world: 'eden', stream: '/s/eden/', origin: 'http://page.test', get });
+  const kinds = new CreatorKinds(), release = setHeldKinds(kinds);
+  try {
+    kinds.appearances(appearance!.rows);
+    // the page's own build looks of those names come after: the bounds, then the looks file (no points)
+    const parts = new CarriedParts(kinds, entryLooks({ 'eden:apple': apple.geometry.bounds_mm, 'eden:carry_weight': weight.geometry.bounds_mm }));
+    const held = (id: string, kind: string) => ({ id, kind, parent: 'b.1', slot: 7, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number] });
+    parts.receive({ t: 'snapshot', s: { nodes: [{ id: 'b.1', kind: 'souls:humanoid@1', parent: null, soul: 's' }, held('a.1', APPLE), held('w.1', WEIGHT)], removed: [] } });
+    const look = (e: Record<string, any>) => bytes({ format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape } });
+    parts.addLooks(new Map([['eden:apple', look(apple)], ['eden:carry_weight', look(weight)]]));
+    const a = heldKindOf({ ...held('a.1', APPLE), fields: { 28: 0 } }), w = heldKindOf(held('w.1', WEIGHT));
+    assert.ok(a && w, 'both resolve, with no template thing of either kind');
+    assert.deepEqual(a.grip, [0, 0.04, 0]); assert.deepEqual(w.grip, [0, 0.13, 0]);
+    for (const [d, e] of [[a, apple], [w, weight]] as const) {
+      assert.equal(d.def.make.kind, 'gen'); assert.doesNotMatch(d.def.ref, /-box@/);
+      assert.equal((d.def.make.kind === 'gen' ? (d.def.make.args?.shapes as unknown[]) : []).length, e.looks.shape.shapes.length, `${e.kind}: its own entry's shape`);
+    }
+    assert.equal(a.state.bites, 0);
+    // a revision the world's appearance does not bind keeps the stand-in: no alias to another revision of the name
+    assert.equal(heldKindOf(held('a.2', APPLE.replace(/.$/, '0'))), null);
+    assert.equal(heldKindOf(held('a.3', 'eden:apple')), null);
+  } finally { release(); }
 });

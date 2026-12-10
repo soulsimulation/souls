@@ -15,9 +15,16 @@
 //!   rule 3.4, E5b). Between two fields of one thing (`into_field`, #4103: a stock into a well) the same one number
 //!   is worked out from the two fields, and written as the two plain sets of one part: the tree balances `by`s by the
 //!   field's name, and these are two names, so what keeps the total here is this one number.
+//! - **Into a timed field, or a finer unit** (#7264: a can poured on a planter whose water dries). The target may be a
+//!   timed field ([`crate::timed::Declared`]), settled to the effect's instant: its room is its capacity less that
+//!   value, and it is written as F5's three numbers, the value plus what landed, its rate kept, set now. The two units
+//!   are one, or the target's is a finer unit of the same quantity ([`replica::rules::FINER`]: grams into milligrams), and the target
+//!   gains the amount times their scale; the room is counted in the source's unit, rounded down. Either way the two
+//!   sets are plain, as between two fields of one thing: the balance sums `by`s of one field in one unit.
 //! - **Take and put** are B4's transfer ([`crate::slots::transfer`], called, not edited): T1's leave and arrive under
 //!   one transfer id, into a free hand of the body or a slot of the node. A put moves a thing the body holds, or one
-//!   standing loose on what the body stands on (wheeled or pushed in, C12).
+//!   standing loose on what the body stands on (wheeled or pushed in, C12) within the form's reach of where the body
+//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `not-held` beyond it).
 //! - **Make** creates a thing of a kind into a free hand of the body or a slot of the node, written by its parent's
 //!   entry; a place that is not free is refused (`hands-full`, `slot-occupied`). It writes nothing about how long the
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
@@ -35,7 +42,7 @@
 //!
 //! - **Make here** (#6520) writes the place the world planned off the clock for each piece ([`Cx::made_here`]).
 //!
-//! Not here: a source whose amount changes with time (F5's timed fields are not transferred), a thing set down
+//! Not here: a source whose amount changes with time (a timed field is only ever a transfer's target), a thing set down
 //! where there is no slot (E4), the second hand a two-handed thing fills (B4's `free_hands` reads the zone's rules).
 
 use std::collections::BTreeMap;
@@ -48,6 +55,7 @@ use replica::host::Made;
 use replica::ids::{Id, Minter};
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::unit_scale;
 use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
@@ -76,6 +84,16 @@ pub struct Limit {
     pub unit: Option<Name>,
     /// Whether it is an `int` (a flag or a duration also has a whole-number default; a transfer moves neither).
     pub int: bool,
+}
+
+/// Where a transfer lands: the field's number, its unit, its value now and its capacity, and, for a timed field, the
+/// rate it keeps.
+struct Lands<'a> {
+    n: u64,
+    unit: Option<&'a str>,
+    has: i64,
+    max: Option<i64>,
+    per_s: Option<i64>,
 }
 
 /// The amount fields of every kind loaded, by the kind's full name and the field's number.
@@ -361,6 +379,11 @@ pub(crate) struct Cx<'a> {
     pub now: Micros,
     /// The world's stocked containers (#4837): a make of a stock's kind at one carries its pile's top row.
     pub stocks: &'a super::Stocks,
+    /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
+    pub timed: &'a crate::timed::Defaults,
+    /// Whether the body, where it stands now, is within a form's reach of a thing (the world's geometry,
+    /// [`crate::host::Geometry::within_reach`]); `None` where it is not measured.
+    pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -477,6 +500,53 @@ impl Cx<'_> {
                 name: "field-unknown",
                 detail: format!("field {} of {}", name.as_str(), show(node)),
             })
+    }
+
+    /// The field named `name` on `node` a transfer lands in: an amount field ([`Cx::named`]), else a timed field of its
+    /// entry, settled to now (#7264); refused `field-unknown` when it has neither.
+    fn lands(&self, node: Id, name: &Name) -> R<Lands<'_>> {
+        if let Ok((n, l)) = self.named(node, name) {
+            return Ok(Lands {
+                n,
+                unit: l.unit.as_ref().map(Name::as_str),
+                has: self.view.amount(node, n).unwrap_or(l.default),
+                max: l.max,
+                per_s: None,
+            });
+        }
+        let entry = match self.view.field(node, F_ENTRY) {
+            Some(Value::Text(e)) => Some(e.as_str().to_owned()),
+            _ => self.view.kind(node).map(|k| k.as_str().to_owned()),
+        };
+        let Some((n, d)) = entry.and_then(|e| self.timed.named(&e, name.as_str())) else {
+            return refuse(
+                "field-unknown",
+                format!("field {} of {}", name.as_str(), show(node)),
+            );
+        };
+        let held = self
+            .view
+            .field(node, n)
+            .and_then(|v| Timed::from_value(&v))
+            .unwrap_or(d.default);
+        let has = held.at(d.bounds, self.now).map_err(|e| Refusal {
+            name: e.name(),
+            detail: format!("field {n} of {}", show(node)),
+        })?;
+        // A value below zero (a timed field with no least) holds no amount, as the reference refuses it.
+        if has < 0 {
+            return refuse(
+                "out-of-range",
+                format!("field {n} of {}: {has}", show(node)),
+            );
+        }
+        Ok(Lands {
+            n,
+            unit: d.unit.as_deref(),
+            has,
+            max: d.bounds.max,
+            per_s: Some(held.per_s),
+        })
     }
 
     /// The first of the body's hands whose slot is free: `take-needs-hands` with none, `hands-full` with none free.
@@ -645,17 +715,20 @@ impl Cx<'_> {
                 if from == into && lands == field {
                     return refuse("transfer-to-itself", show(from));
                 }
-                let ((nf, src), (ni, dst)) = (self.named(from, field)?, self.named(into, lands)?);
-                if src.unit != dst.unit {
+                let ((nf, src), dst) = (self.named(from, field)?, self.lands(into, lands)?);
+                let Some(scale) = unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit) else {
                     return refuse(
                         "units-differ",
                         format!("{} into {}", field.as_str(), lands.as_str()),
                     );
-                }
+                };
                 let there = self.view.amount(from, nf).unwrap_or(src.default);
-                let has = self.view.amount(into, ni).unwrap_or(dst.default);
                 let above = there.saturating_sub(src.min.unwrap_or(0)).max(0);
-                let room = dst.max.map_or(i64::MAX, |m| m.saturating_sub(has).max(0));
+                // The target's room in the source's unit, rounded down (#7264).
+                let room = dst
+                    .max
+                    .map_or(i64::MAX, |m| m.saturating_sub(dst.has).max(0))
+                    / scale;
                 // The reference's one number (`measure`, form-rules): what is asked, down to what the source has above
                 // its least. A count beyond the target's room is refused, never moved in part; `"room"` asks just that.
                 let moved = match amount {
@@ -674,11 +747,37 @@ impl Cx<'_> {
                 // effects stand.
                 // Between two fields of one thing the two sets are plain: the tree balances `by`s by the field's
                 // name, and these are two names. Both come from the one number worked out here.
-                let by = |b: i64| (from != into).then_some(b);
-                Ok(vec![
-                    set(from, nf, there - moved, by(-moved)),
-                    set(into, ni, has + moved, by(moved)),
-                ])
+                // So are the two sets into a timed field or a finer unit (#7264): `by`s balance one field in one unit.
+                let by = |b: i64| (from != into && scale == 1 && dst.per_s.is_none()).then_some(b);
+                let landed = moved
+                    .checked_mul(scale)
+                    .and_then(|m| dst.has.checked_add(m))
+                    .ok_or_else(|| Refusal {
+                        name: "out-of-range",
+                        detail: format!("field {} of {}", dst.n, show(into)),
+                    })?;
+                let lands_at = match dst.per_s {
+                    None => set(into, dst.n, landed, by(moved)),
+                    Some(per_s) => (
+                        into,
+                        Audience::Everyone,
+                        Body::Changes(vec![ChangeRec {
+                            change: Change::Set {
+                                node: into,
+                                field: dst.n,
+                                to: Timed {
+                                    value: landed,
+                                    per_s,
+                                    set_us: self.now,
+                                }
+                                .to_value(),
+                                by: None,
+                            },
+                            rest: Rest::new(),
+                        }]),
+                    ),
+                };
+                Ok(vec![set(from, nf, there - moved, by(-moved)), lands_at])
             }
             Bound::Make {
                 kind,
@@ -708,6 +807,8 @@ impl Cx<'_> {
                     fields.extend(s.carried(self.view.amount(self.node, s.count)));
                 }
                 fields.extend(inits);
+                // Its kind's timed fields, set now (#6371), where the make writes none itself.
+                self.timed.fill(kind.as_str(), &mut fields, self.now);
                 Ok(vec![(
                     frame.node,
                     Audience::Everyone,
@@ -787,19 +888,31 @@ impl Cx<'_> {
                 let thing = self.of(*what);
                 let into = on.unwrap_or(self.node);
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
-                // pushed into the slot, C12).
-                let beside = |f: Frame| {
+                // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
+                // the body stands now, never anywhere on the same ground, so nothing is put in from afar.
+                let loose = |f: Frame| {
                     f.slot.is_none() && self.view.at(self.body).is_some_and(|b| b.node == f.node)
                 };
-                if self
-                    .view
-                    .at(thing)
-                    .is_none_or(|f| f.node != self.body && !beside(f))
-                {
-                    return refuse(
-                        "not-held",
-                        format!("{} holds no {}", show(self.body), show(thing)),
-                    );
+                match self.view.at(thing) {
+                    Some(f) if f.node == self.body => {}
+                    Some(f) if loose(f) => {
+                        if (self.within_reach)(thing) == Some(false) {
+                            return refuse(
+                                "not-held",
+                                format!(
+                                    "{} is not within reach of {}",
+                                    show(thing),
+                                    show(self.body)
+                                ),
+                            );
+                        }
+                    }
+                    _ => {
+                        return refuse(
+                            "not-held",
+                            format!("{} holds no {}", show(self.body), show(thing)),
+                        );
+                    }
                 }
                 if self.view.within(into, thing) {
                     return refuse(
@@ -812,8 +925,13 @@ impl Cx<'_> {
                 let to = self.free_slot(into, *slot)?;
                 self.transfer(m, thing, to)
             }
-            Bound::Link { ty, soul, most } => super::links::link(self, m, ty, *soul, *most),
-            Bound::Unlink { ty, soul, all } => {
+            Bound::Link {
+                ty,
+                soul,
+                most,
+                next,
+            } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
                     return refuse(
@@ -821,7 +939,7 @@ impl Cx<'_> {
                         format!("{} is held by another run", show(self.node)),
                     );
                 }
-                super::links::unlink(self, ty, *soul, *all)
+                super::links::unlink(self, m, ty, *soul, *all, to.as_ref())
             }
             Bound::Timer { form, after, keep } => {
                 let pending = self.view.timers(self.node, form);

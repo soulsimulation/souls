@@ -6,7 +6,7 @@
 //     `serve` and its own `gatewayd` (with its own receipts folder), one `directoryd` with test sign-in, and the
 //     viewers' origin (v2/tools/origin) on a routes file naming both gateways, as production's worlds.json does;
 //   - today's launcher, a stand-in: it answers every request with its own name, and serves a moved world's client
-//     files and /v1/config from a served-client build (v2/client/served/build.mjs) as the real launcher does.
+//     files and /v1/config from the pinned release's served set (v2/client/pin.mjs `served`) as the real launcher does.
 // Then: (0) a fresh `node eden.mjs pair <front>/w/eden/` fails `pair-world-routing` (production's fault at 07:15),
 // and the file #4520 installed answers /w/eden/v2/ws 404 from Eden's gatewayd (production's fault at 08:34);
 // (1) moved-install.sh refuses a line that names another world's gateway port; (2) moved-install.sh install, run as
@@ -14,7 +14,7 @@
 // through the front door, its /w/<slug>/v2/ws opens (101) and `act life:join` gets its receipt from THAT world's
 // gatewayd, never the other's; (4) an old world's page, its pairing, its bootstrap and its v2 paths, and Eden's own
 // page and client config, still reach today's launcher; (5) moved-install.sh undo puts the live file back.
-// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
+// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, the pinned client's mcp/server.mjs); the
 // install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
 // paired Soul answers eden_find through it from its own world's gatewayd.
 // (6) frontdoor-install.sh, the one command, on the live-shaped file again, the repository's file as it is (no world
@@ -23,11 +23,15 @@
 // after which each world's /v2/kinds is gatewayd's, /, a world's page and /pair refuse framing by another site and /ops
 // keeps its own DENY; a second run `unchanged`, with no reload; a third world added to the routes table, reached through
 // the front door after the next install with no file edited; and `undo`, which puts back the file the last install replaced.
+// (7) #6558: a release's front door (release.sh front-door plan, and its move's last step, front-door move) on the
+// live-shaped file, from a proxy.tar staged by hash: the plan names the families the live file lacks and prints no line
+// of either file; a move with front_door=compare changes nothing and gives the one root command; with install the new
+// routes are live; a second move reloads nothing; a release whose file fails its check is put back with the warning.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect as netConnect, createServer as netServer } from 'node:net';
@@ -35,12 +39,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOrigin } from '../../origin/origin.mjs';
-import { build } from '../../../client/served/build.mjs';
+import { served as fetchServed } from '../../../client/pin.mjs';
 import { answer } from '../../../client/served/serve.mjs';
-import { request } from '../../../client/src/daemon/client.mjs';
-import { runtimeOf } from '../../../client/src/home/home.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), v2 = resolve(here, '../../..'), repo = resolve(v2, '..');
+// #7361: the connector, its pairing and the daemon's requests are the pinned client release's (v2/client/release.json),
+// as souls-mcp.service runs it, never the old copy of the client
+const pinned = await pinnedClient();
+const { request } = await pinned.module('daemon/client.mjs');
+const { runtimeOf } = await pinned.module('home/home.mjs');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 for (const f of [bin('directoryd'), bin('gatewayd'), bin('worldd'), bin('testworld'), join(PKG, 'replica.js')]) if (!existsSync(f)) throw Error(`missing ${f}`);
@@ -105,17 +113,17 @@ writeFileSync(join(streams, 'eden', 'marker.txt'), 'the viewers origin\n');
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const originPort = await listen(createOrigin(streams, { worldRoutes: routes }).server);
 // The chat-app connector (#6198) as souls-mcp.service runs it: its worlds from the placement's record (mcp-worlds.mjs),
-// the release's v2/client/src/mcp/server.mjs, the site's origin
+// the pinned client release's mcp/server.mjs (#7361), the site's origin
 const mcpWorlds = join(dir, 'mcp-worlds.json'), mcpPort = await freePort();
 execFileSync(process.execPath, [join(here, 'mcp-worlds.mjs'), routes, mcpWorlds]);
 check(JSON.stringify(JSON.parse(readFileSync(mcpWorlds, 'utf8'))) === JSON.stringify({ eden: `ws://127.0.0.1:${W.eden.port}/v2/ws`, hamlet: `ws://127.0.0.1:${W.hamlet.port}/v2/ws` }),
   'mcp-worlds.mjs gives the connector each world\'s own gatewayd from the placement\'s record');
-await run(process.execPath, [join(v2, 'client/src/mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
+await run(process.execPath, [join(pinned.src, 'mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
   '--pkg', PKG, '--origin', FRONT, '--version', '0.0.0'], /listening /);
 
 // ---- today's launcher, a stand-in --------------------------------------------------------------------------------
 const client = join(dir, 'client');
-build({ out: client, version: '0.0.0', pkg: PKG });
+await fetchServed({ out: client });
 const launcherPort = await listen(createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const a = req.method === 'GET' && /^\/w\/(eden|hamlet)\//.test(path) ? answer(client, path) : null;   // as cutover.mjs answers a moved world's client
@@ -221,7 +229,9 @@ writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', at('eden')],
 const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.caddy.before-moved'), // The script checks the front door over HTTPS, where curl negotiates HTTP/2 as it does against soul.game: the installed
   // site also answers on https://localhost:<tls> (Caddy's own local CA, trusted only by this run's curl)
   SITE: FRONT, SITE_LINE: `${FRONT}, https://localhost:${tls}`, FRONT: `https://localhost:${tls}`, CURL_CA: join(etc, 'data', 'pki', 'authorities', 'local', 'root.crt'), DIRECTORY: directory,
-  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload };
+  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload,
+  // the older names (souls-game.caddy) are not served by this scratch Caddy: frontdoor-install.test.mjs proves them
+  OLD_NAMES: '' };
 // asynchronous: the origin and the launcher stand-in answer from this process while the script runs
 const sh = (a, extra = {}) => new Promise((ok) => execFile('bash', [join(here, 'moved-install.sh'), a], { env: { ...env, ...extra } }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
 const crossed = await sh('install', { SRC: join(dir, 'crossed.caddy') });
@@ -285,7 +295,7 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
     // pair.mjs, with the directory and the gateway named, pairs through the front door all the same
     const r = await eden(home, 'pair', `${FRONT}/w/${slug}/`);
     check(r.code === 'pair-world-routing', `${slug}: not canonical, so \`eden.mjs pair ${FRONT}/w/${slug}/\` gets pair-world-routing (${r.code})`);
-    const asking = run(process.execPath, [join(v2, 'client/src/pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
+    const asking = run(process.execPath, [join(pinned.src, 'pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
       '--device', 'stand-in', '--label', 'stand-in'], null, { cwd: dirname(home), env: { SOULS_HOME: home } });
     asked = await waitFor('the pairing code', () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.code));
     check(typeof asked.code === 'string', `${slug}: pair.mjs through the front door asks the directory (code ${asked.code})`);
@@ -469,6 +479,64 @@ const badUndo = await fd('undo to a file that fails validate', {}, ['undo']);
 check(badUndo.code !== 0 && badUndo.out.includes('caddy validate failed') && badUndo.out.includes('nothing changed') && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === installedText,
   'undo to a file that fails `caddy validate`: the live file is back as it was, nothing changed, no reload');
 writeFileSync(undoPoint, goodPoint);
+
+// (7) the release's step: its proxy.tar staged as `release.sh stage` puts an artifact (builds/<hash>/proxy.tar, named
+// by a release's manifest), the release's own frontdoor-install.sh run on this Caddy
+const rdata = join(dir, 'release-data'), rlib = join(dir, 'release-lib');
+mkdirSync(rlib);
+const staged = (name, text) => {
+  const folder = join(dir, `proxy-${name}`), tarFile = `${folder}.tar`;
+  mkdirSync(folder);
+  for (const f of ['moved-install.sh', 'frontdoor-install.sh', 'front-paths.json']) copyFileSync(join(here, f), join(folder, f));
+  writeFileSync(join(folder, 'soul-game-moved.caddy'), text);
+  execFileSync('tar', ['-C', folder, '-cf', tarFile, '.'], { env: { PATH: process.env.PATH, COPYFILE_DISABLE: '1' } });
+  const bytes = readFileSync(tarFile), h = `1220${createHash('sha256').update(bytes).digest('hex')}`, sha = createHash('sha1').update(name).digest('hex');
+  mkdirSync(join(rdata, 'worlds/builds', h), { recursive: true });
+  writeFileSync(join(rdata, 'worlds/builds', h, 'proxy.tar'), bytes);
+  mkdirSync(join(rdata, 'releases', sha, 'moved'), { recursive: true });
+  writeFileSync(join(rdata, 'releases', sha, 'manifest.json'), `{"commit":"${sha}","version":"0.0.0","artifacts":[\n{"name":"proxy.tar","hash":"${h}","bytes":${bytes.length}}\n],"served":[\n]}\n`);
+  return sha;
+};
+const good = staged('good', template), bad = staged('stale', template.replace('|entries|kinds|', '|entries|'));
+const release = async (what, args, mode) => {
+  const r = await new Promise((ok) => execFile('bash', ['-c', 'exec bash "$0" "$@" 2>&1', join(v2, 'tools/ops/release/release.sh'), ...args],
+    { env: { ...env, RELOAD: `bash ${join(dir, 'reload.sh')}`, ROOT_UID: String(process.getuid()), RELEASE_DATA: rdata, WORLDS_ROOT: join(rdata, 'worlds'),
+      RELEASE_LIB: rlib, RELEASE_ETC: join(dir, 'souls-etc'), RELEASE_CADDY_ETC: etc, RELEASE_ROUTES: routes, ...(mode ? { RELEASE_FRONT_DOOR: mode } : {}) } },
+    (e, out) => ok({ code: e ? e.code : 0, out: out.trim() })));
+  console.log(`--- release.sh ${args.join(' ')}${mode ? ` (front_door=${mode})` : ''}, ${what} (exit ${r.code}):\n${r.out}`);
+  return r;
+};
+/** Nothing of this machine in what a release prints: no port, no proxy range, no line of the live file. */
+const quiet = (out) => [launcherPort, originPort, mcpPort, W.eden.port, W.hamlet.port, W.village.port].every((p) => !out.includes(String(p)))
+  && !out.includes('private_ranges') && live.split('\n').map((l) => l.trim()).filter((l) => l.length >= 8).every((l) => !out.includes(l));
+writeFileSync(join(etc, 'sites/soul-game.caddy'), live);
+await reloaded();
+const plan = await release('the live-shaped file', ['front-door', 'plan', good]);
+check(plan.code === 0 && /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds [^)]*\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \([^)]*\); 3 world lines differ$/m.test(plan.out) && quiet(plan.out),
+  'front-door plan: differs, naming the families the live file lacks (the creator\'s paths, feedback, reports, the connector) and 3 world lines; no line of either file, no port or range');
+const reloadsAtPlan = reloadCount();
+const compared = await release('front_door=compare', ['front-door', 'move', good], 'compare');
+check(compared.code === 0 && compared.out.includes(`front-door: to install it, as root, once this release's move is done: sudo bash ${rlib}/proxy/frontdoor-install.sh`)
+  && asLive() && reloadCount() === reloadsAtPlan && quiet(compared.out), 'a move with front_door=compare changes nothing, reloads nothing, and gives the one root command');
+await kinds('after a move with front_door=compare', 'village', true);
+const installed6558 = await release('front_door=install', ['front-door', 'move', good], 'install');
+const afterInstall = readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8');
+check(installed6558.code === 0 && /^move: the front door: OK: 3 worlds/m.test(installed6558.out) && !installed6558.out.includes('warn:') && reloadCount() > reloadsAtPlan && quiet(installed6558.out),
+  'a move with front_door=install installs the release\'s file: OK, and only its last line printed');
+for (const slug of ['eden', 'hamlet', 'village']) await kinds('after the move installed it', slug, false);
+const card6558 = await get('/.well-known/mcp/server.json');
+check(card6558.status === 200 && card6558.sys === 'v2', `after the move installed it: the connector's card through the front door (${card6558.status} ${card6558.sys})`);
+const reloadsAtInstall = reloadCount();
+const second = await release('a second move', ['front-door', 'move', good], 'install');
+check(second.code === 0 && second.out.includes('move: the front door already installed by this release') && reloadCount() === reloadsAtInstall
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === afterInstall, `a second move reloads nothing (${reloadsAtInstall} -> ${reloadCount()})`);
+const same = await release('after the install', ['front-door', 'plan', good]);
+check(same.code === 0 && same.out === 'front-door: same', 'front-door plan after the install: same');
+const failed = await release('a release whose file fails its check', ['front-door', 'move', bad], 'install');
+check(failed.code === 0 && /^warn: release\.front-door: FAILED: .*\/w\/eden\/v2\/kinds is not the new system's.*it was undone/m.test(failed.out)
+  && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === afterInstall && !existsSync(join(rdata, 'releases', bad, 'moved/front-door')) && quiet(failed.out),
+  'a release whose file fails its check after the write: put back, and its move ends `warn: release.front-door`, not its stop');
+await kinds('after the failed release', 'village', false);
 
 console.log(failures.length ? `standin: ${failures.length} failed` : 'standin: all passed');
 stopAll();

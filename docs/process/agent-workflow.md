@@ -50,8 +50,12 @@ can't dispatch, and GitHub runs no `pull_request` workflow for a PR with a merge
 the next train run; `gh workflow run merge-train.yml --ref main` starts one.
 
 **GitHub's merge queue is on.** The `main` ruleset requires it, so the train runs in queue mode (read on every pick;
-see the header of `merge-train.yml`): `merge:ready` enqueues the PR through auto-merge once its required checks are
-green at its head, and the queue compiles the combination with what is ahead of it (`merge_group` runs `group-check`) and lands it.
+see the header of `merge-train.yml`): each train run puts every ready PR into the queue at once, through auto-merge at
+its head, with no rebase and no re-test, behind `main` or not (#7400). A PR enters once its required checks are green
+at its head, and the queue compiles the combination with what is ahead of it (`merge_group` runs `group-check`) and lands it.
+Only a real conflict with `main` stays out: the train names the conflicted files (a trial merge, nothing pushed), labels
+the PR `needs:rebase` and comments once. `needs:rebase` means a conflict and nothing else: once GitHub reports a
+labelled PR free of conflict, the train takes the label off and enqueues it.
 `proof-ok` and `fragment` always pass since 0.132 (F1); the train itself still holds T3–T4 for approval, a direct
 `gh pr merge` does not. Removing `merge:ready` takes a PR out; a PR the
 queue drops loses the label, gets `queue:dropped` (removed when it is enqueued again) and one comment giving the
@@ -136,9 +140,10 @@ The strict steps:
    identity. This policy does not implement separate coordinator identity support or steward-bar validation.
    A coordinator label from a separate identity will not satisfy that check until the gate and identity setup
    support it; do not bypass a failing required check. Policy PRs remain for Gene to merge.
-4. **On a conflict**, a Claude step tries to resolve it on the branch and re-runs the checks. If it can't produce a
-   clean, green rebase, it labels the PR `needs:rebase` and comments with what conflicted; the author rebases by hand
-   and relabels `merge:ready`.
+4. **On a conflict** (without the queue rule), a Claude step tries to resolve it on the branch and re-runs the checks.
+   If it can't produce a clean, green rebase, it labels the PR `needs:rebase` and comments with what conflicted; the
+   author rebases by hand and relabels `merge:ready`. With the queue on, a conflict goes straight back to its author
+   with the files.
 
 A PR that fails a check leaves the train with its result in the PR; fix it and relabel.
 

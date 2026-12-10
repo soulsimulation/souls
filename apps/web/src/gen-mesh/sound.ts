@@ -28,8 +28,9 @@ import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-st
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { looks as lookTable, pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, danceAudible, danceHits, tableOf, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, endsGain, givesWay, pieceOf, tableOf, tuneEnds, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
+import { linkEnds } from './link-ends.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
@@ -113,24 +114,37 @@ function playPianos(host: Host, x: number, y: number, z: number) {
 // point of the tune; scheduled a short way ahead, each note once, and a note not yet begun is cancelled when the sound stops.
 const TUNES = (tunesDoc as unknown as { tunes: Tune[] }).tunes, TUNE_AHEAD = 0.35, tuneDone = new Map<string, number>(), tuneQueued = new QueuedNotes<OscillatorNode>();
 let tuneNear = false;
+/** #6484: the tune rows heard this tick (thing, row, piece, how many link ends: null when it plays at the thing) and the notes scheduled, newest last. */
+let tuneRows: { id: string; row: number; piece: string; ends: number | null; gain: number }[] = [];
+const tuneLog: { key: string; onset_us: number; midi: number }[] = [];
 const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined);
 function playTunes(host: Host, x: number, y: number, z: number) {
-  tuneNear = false;
+  tuneNear = false; tuneRows = [];
   const nowS = host.worldSeconds, model = host.layer.model; if (typeof nowS !== 'number' || !ctx || !master || !model) return;
   const now = Math.round(nowS * 1e6), playing = new Set<string>(), seen = new Set<string>();
+  // #6484: a row that names a link is heard at that link's ends; a thing held by a body at such an end gives way to it
+  const E = linkEnds(), things = [...new Set(objects.filter(tuneEmitter).map((e) => e.id.split('#')[0]))];
+  const defOf = (id: string) => { const ent = model.entities.get(id); return ent ? model.resolvedDef(ent.def) : undefined; };
+  const ends = E ? tuneEnds(things, (id) => tableOf(defOf(id)), E) : new Set<string>();
   for (const e of objects) {
     const id = e.id.split('#')[0]; if (!tuneEmitter(e) || seen.has(id)) continue; seen.add(id);
     const ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def); if (!ent || !def) continue;
-    const state = { ...e.state, ...ent.state } as Record<string, boolean | number | string>;
+    const state = { ...e.state, ...ent.state } as Record<string, boolean | number | string>, yields = !!E && givesWay(id, ends, E);
+    const values = (f: string) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values;
     for (const [i, h] of (Object.values(lookTable({ table: tableOf(def), state })).flatMap((p) => p.sounds ?? [])).entries()) {
-      if (h.sound !== 'tune') continue;
-      const tune = h.tune !== undefined ? TUNES.find((t) => t.id === h.tune) : pickTune(TUNES, h.mood ?? '', id); if (!tune) continue;
-      const key = `${id}:${i}`, g = falloff(distanceTo(e, x, y, z), h.reach_mm / 1000, h.volume_permille / 1000); playing.add(key);
+      if (h.sound !== 'tune' || (yields && h.link === undefined)) continue;
+      const piece = pieceOf(h, state, values, TUNES, (mood) => pickTune(TUNES, mood, id)); if (!piece) continue;
+      const at = h.link !== undefined && E ? E.ends(id, h.link) : null, radius = h.reach_mm / 1000, volume = h.volume_permille / 1000;
+      const key = `${id}:${i}`, g = endsGain(at, E!, x, y, z, radius, volume) ?? falloff(distanceTo(e, x, y, z), radius, volume); playing.add(key);
+      tuneRows.push({ id, row: i, piece: 'tune' in piece ? piece.tune.id : piece.record, ends: at?.length ?? null, gain: +g.toFixed(3) });
       if (g <= 0.001) continue;
       tuneNear = true;
-      for (const n of tuneNotes(tune, now - 50000, now + TUNE_AHEAD * 1e6)) {
+      const notes = 'tune' in piece ? tuneNotes(piece.tune, now - 50000, now + TUNE_AHEAD * 1e6)
+        : recordNotes(piece.list, piece.record, nowS - 0.05, nowS + TUNE_AHEAD).map((n) => ({ onset_us: Math.round(n.t * 1e6), midi: n.midi }));
+      for (const n of notes) {
         const k = `${key}:${n.onset_us}:${n.midi}`; if (tuneDone.has(k)) continue; tuneDone.set(k, n.onset_us);
         const at = audioNow + Math.max(0, (n.onset_us - now) / 1e6); tuneQueued.add(key, at, pianoKey(ctx, master, at, n.midi, g * 0.4));
+        tuneLog.push({ key, onset_us: n.onset_us, midi: n.midi }); if (tuneLog.length > 400) tuneLog.splice(0, tuneLog.length - 400);
       }
     }
   }
@@ -700,7 +714,7 @@ export function startSoundLayer() {
   subscribeAudioSettings(()=>{settings=audioSettings();applyMaster();lastAmb=0;musicSync();});
   const w = window as unknown as { __soulsEntity?: Host; __edenSound?: unknown };
   w.__edenSound = {
-    state: () => ({ ctx: ctx?.state ?? 'none', muted: settings.muted, music: settings.music, volume: settings.volume, covered, flute: fluteAudio.state(), piano: { near: pianoNear, scheduled: pianoDone.size }, tunes: { near: tuneNear, scheduled: tuneDone.size }, jukebox: { near: jukeboxNear, ids: jukeboxIds.size, scheduled: jukeboxDone.size }, dance: { near: danceNear, ids: danceIds.size, scheduled: danceDone.size, floors: danceFloors }, drums: { near: drumsNear, scheduled: drumDone.size },
+    state: () => ({ ctx: ctx?.state ?? 'none', muted: settings.muted, music: settings.music, volume: settings.volume, covered, flute: fluteAudio.state(), piano: { near: pianoNear, scheduled: pianoDone.size }, tunes: { near: tuneNear, scheduled: tuneDone.size, rows: tuneRows }, jukebox: { near: jukeboxNear, ids: jukeboxIds.size, scheduled: jukeboxDone.size }, dance: { near: danceNear, ids: danceIds.size, scheduled: danceDone.size, floors: danceFloors }, drums: { near: drumsNear, scheduled: drumDone.size },
       radio: { near: radioNear, ids: radioIds.size, scheduled: radioDone.size, radios: [...radios].map(([id, r]) => ({ id, on: r.on, station: r.station, gain: +r.gain.toFixed(3), tunes: r.tunes, tuning: typeof w.__soulsEntity?.worldSeconds === 'number' && w.__soulsEntity.worldSeconds - r.tunedAt < TUNE.toLocked, hiss: +r.hiss.gain.value.toFixed(3) })) }, voice: { near: voiceNear, singers: [...singers].map(([id, s]) => ({ id, with: s.with })), scheduled: voiceLog.length },
       world: { trees: trees.count, exposure: +exposure.toFixed(2), night: +night.toFixed(2), typicalGround: +typicalGround.toFixed(1) },
       emitters: [...objects, ...ambient, ...people].map((e) => ({ id: e.id, kind: e.spec.kind, variant: e.spec.variant ?? 0, source: e.source, when: e.spec.when ?? null, on: condition(e.spec.when, e.state, night) })),
@@ -716,6 +730,8 @@ export function startSoundLayer() {
     voiceLog: () => voiceLog.slice(),
     /** S04: the dance floors' hits as scheduled (world second, ctx time, kind, gain), the last 400. */
     danceLog: () => danceLog.slice(),
+    /** #6484: the tune rows' notes as scheduled (row key `<thing>:<row>`, world µs onset, pitch), the last 400. */
+    tuneLog: () => tuneLog.slice(),
     /** Entry 36: the voice alone, rendered offline with the live code: `seconds` of the sung part from world second t0
      *  along with `seed` (a pianist's body id). Returns the samples (mono) for listening and pitch tracking. */
     renderVoice: async (seed: string, t0: number, seconds: number, kind: 'piano' | 'drums' = 'piano', room = true) => {

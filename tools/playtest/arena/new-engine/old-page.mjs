@@ -5,8 +5,8 @@
 //
 //   1. `v2/tools/dev/run.sh --facts`: the new engine's world from the template (world.mjs), its gateway, directory and
 //      origin; its Souls are paired and act there (seat.mjs).
-//   2. the launcher (dev sign-in, fake minds, its data under this run's folder) makes the template's old world, the
-//      page's shell: its scenery, its sky and its web app.
+//   2. the launcher (dev sign-in, fake minds, its data under this run's folder) makes the page's shell world: its row
+//      and slug, with the stand-in world as its program (shell-launcher.mjs), served by the new engine once switched.
 //   3. a second front door, the production one (`v2/tools/ops/proxy/soul-game.caddy`) with this run's addresses, routes
 //      that world's page to the launcher and its stream, agents and pairing to run.sh's programs.
 //   4. `v2-switch.mjs` binds the world to the new engine's stream (run.sh's routes file gains its entry).
@@ -55,9 +55,17 @@ const SWITCH = join(REPO_ROOT, 'tools/world-launcher/v2-switch.mjs');
 
 /** The client this run's world serves its agents: the pinned release's served set (`v2/client/pin.mjs served`, as a
  *  Souls release bundles it), fetched by hash, never a build of the carried tree under v2/client (#6932).
- *  SOUL_RELEASE_FROM takes the pinned file from a local build, as pin.mjs does; `opts` are pin.mjs `served`'s. */
-export async function pinnedClient(out, { checkout = REPO_ROOT, from = process.env.SOUL_RELEASE_FROM || undefined, ...opts } = {}) {
-  const { served } = await import(pathToFileURL(join(checkout, 'v2/client/pin.mjs')).href);
+ *  SOUL_RELEASE_FROM takes the pinned file from a local build, as pin.mjs does; `opts` are pin.mjs `served`'s.
+ *  SOUL_CLIENT_RELEASE=<dist>/release.json (a candidate built from soulsimulation/soul, `node tools/release.mjs build`)
+ *  serves that release in the pin's place, pinned as a cut pins it: the only release served, and the floor (#7189). */
+export async function pinnedClient(out, { checkout = REPO_ROOT, from = process.env.SOUL_RELEASE_FROM || undefined,
+  candidate = process.env.SOUL_CLIENT_RELEASE || undefined, ...opts } = {}) {
+  const { served, readPin } = await import(pathToFileURL(join(checkout, 'v2/client/pin.mjs')).href);
+  if (candidate && !opts.pin) {
+    const rel = JSON.parse(readFileSync(candidate, 'utf8'));
+    const pin = { ...readPin(), version: rel.version, sha256: rel.sha256, bytes: rel.bytes, minVersion: rel.version, supported: [] };
+    return served({ out, pin, from: join(resolve(candidate), '..', `soul-client-${rel.version}.tar`), ...opts });
+  }
   return served({ out, from, ...opts });
 }
 
@@ -283,8 +291,10 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     if (history && create) await registerCreator(world);
     const binding = join(dir, 'binding.json');
     if (create) return await withCreate({ world, genesis, maker: maker ?? 'Ada', dir, marsWeb, launcher, frontPort, binding, front, procs, stop, setMade: (m) => { creating = m; }, log });
-    procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/world-launcher/launcher.mjs'), '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth',
-      '--range', childRange ?? `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory, ...(shellWaitMs ? { SIM_ENSURE_WAIT_MS: String(shellWaitMs) } : {}) } }));   // MS: My Souls reads a moved world's Souls there
+    // the shell world's row: the launcher's create with the stand-in world as its program (shell-launcher.mjs, #7198)
+    const range = (childRange ?? `${launcher + 100}-${launcher + 120}`).split('-').map(Number);
+    procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/playtest/arena/new-engine/shell-launcher.mjs'), JSON.stringify({ port: launcher, dataDir: join(dir, 'launcher'), devAuth: true,
+      range, marsWebDir: marsWeb, ...(genesis.templatesDir ? { templatesDir: genesis.templatesDir } : {}) })], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory, ...(shellWaitMs ? { SIM_ENSURE_WAIT_MS: String(shellWaitMs) } : {}) } }));   // MS: My Souls reads a moved world's Souls there
     const made = await fetch(`http://127.0.0.1:${launcher}/__sim/worlds`, { signal: AbortSignal.any([signal, AbortSignal.timeout(remaining())].filter(Boolean)), method: 'POST', headers: { authorization: 'Bearer dev:Ada', 'content-type': 'application/json' },
       body: JSON.stringify({ name: displayName(genesis.template), template: genesis.name }) }).then((r) => r.json());
     if (!made?.slug) throw new Error(`the launcher made no world from ${genesis.name}: ${JSON.stringify(made).slice(0, 300)}`);

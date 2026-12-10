@@ -83,7 +83,9 @@ test('episode worlds survive a loaded host, and a live seat runs clean with only
   assert.equal(episodeEnv(env, false).SIM_HANG_KILL_MS, '120000');
   assert.equal(episodeEnv(env, false).SECRET_TOKEN, 'x');
   const live = episodeEnv({ ...env, SIM_HANG_KILL_MS: '60000' }, true);
-  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, '/seat'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');
+  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, '/seat'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');  // souls#7212: the client being measured and the build the worlds run pass through
+  const measured = episodeEnv({ ...env, SOUL_CLIENT_SRC: '/soul/src', SOUL_CLIENT_FILE: '/b/soul.mjs', V2_BIN: '/v2' }, true);
+  assert.deepEqual([measured.SOUL_CLIENT_SRC, measured.SOUL_CLIENT_FILE, measured.V2_BIN, measured.SECRET_TOKEN], ['/soul/src', '/b/soul.mjs', '/v2', undefined]);
 });
 
 test('a retry replaces only an errored episode of the same item', (t) => {

@@ -16,6 +16,9 @@
 //! `--uploads-hold` holds every upload for review; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` set the
 //! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
+//! With `--machines <list> --machine <name>` (#7348), it listens on that machine's listed private address too, at
+//! `--listen`'s port, and answers there only a source the list names (`gatewayd::listed`); a public listed address
+//! refuses start.
 //!
 //! On SIGTERM or SIGINT it stops accepting, closes every signed-in socket with 1012 and exits within [`DRAIN`]
 //! (O16, #2809; `v2/docs/runbook/gateway-upgrade.md`).
@@ -64,9 +67,36 @@ async fn main() {
         arg("--build"),
     ) else {
         eprintln!(
-            "usage: gatewayd --listen <addr:port> --world <local socket> --tokens <file> --build <hex> [--receipts <dir>] [--views <path>] [--view-key <file>] [--mailbox <addr:port> --mailbox-key <file>] [--creator <32 hex>-<n> --directory <addr:port>] [--entries <dir>] [--wake <socket> --world-name <world>]"
+            "usage: gatewayd --listen <addr:port> --world <local socket> --tokens <file> --build <hex> [--receipts <dir>] [--views <path>] [--view-key <file>] [--mailbox <addr:port> --mailbox-key <file>] [--creator <32 hex>-<n> --directory <addr:port>] [--entries <dir>] [--wake <socket> --world-name <world>] [--machines <list> --machine <name>]"
         );
         std::process::exit(2);
+    };
+    // #7348: with `--machines <list> --machine <name>`, this machine's listed private address too, at the port of
+    // `--listen`, for the listed machines alone (gatewayd::listed); refused at start when that address is public, not
+    // listed, or the `--listen` address itself.
+    let private = match (arg("--machines"), arg("--machine")) {
+        (None, None) => None,
+        (Some(list), Some(name)) => {
+            fn refuse(why: &str) -> ! {
+                eprintln!("gatewayd: refusing to start: {why}");
+                std::process::exit(2);
+            }
+            let Ok(at) = listen.parse::<std::net::SocketAddr>() else {
+                refuse("--listen is not an address and port, which --machines needs");
+            };
+            let list = std::path::PathBuf::from(list);
+            match machines::private_listen(&list, &name, at.port()) {
+                Ok(p) if p.ip() == at.ip() => {
+                    refuse("--machine's listed address is the --listen address")
+                }
+                Ok(p) => Some((p, list)),
+                Err(why) => refuse(&why),
+            }
+        }
+        _ => {
+            eprintln!("gatewayd: refusing to start: --machines and --machine go together");
+            std::process::exit(2);
+        }
     };
     let tokens_file = tokens.clone();
     // The tokens file is read again when it changes, so a Soul paired while the gateway runs signs in at once (C3).
@@ -205,7 +235,11 @@ async fn main() {
             "{}.souls",
             token_path.file_name().unwrap_or_default().to_string_lossy()
         ));
-        match gatewayd::inbox::Runtime::open(PathBuf::from(path), profiles) {
+        // #7147: the folder is this gateway's alone; while another holds it (a restart that overlaps), it waits,
+        // before it listens, so no word said to an away Soul goes uncaptured or is discarded meanwhile.
+        match gatewayd::inbox::Runtime::open_when_free(PathBuf::from(path), profiles, &*gw.log)
+            .await
+        {
             Ok(runtime) => {
                 // The away bell (#5864) rings only endpoints an owner registers. `--bell-loopback` is for local
                 // tests: plain http to this machine's loopback. `--bell-grace-ms` is how long a word waits first.
@@ -219,8 +253,8 @@ async fn main() {
                 let _ = gw.inbox.set(runtime.clone());
                 runtime.restore(&gw);
             }
-            Err(_) => {
-                eprintln!("gatewayd: inbox-store-unreadable");
+            Err(e) => {
+                eprintln!("gatewayd: inbox-store-unreadable ({})", e.kind());
                 std::process::exit(2);
             }
         }
@@ -271,6 +305,27 @@ async fn main() {
     if let Ok(addr) = listener.local_addr() {
         println!("listening {addr}");
     }
+    // The machines' listener, awaited in the same drain as the sockets: on another machine every request comes through it.
+    let mut machines_served = None;
+    if let Some((at, list)) = private {
+        // #7520: an address not up yet at start is bound once it is; loopback serves meanwhile.
+        let first = match listen::first(at) {
+            Ok(first) => first,
+            Err(e) => {
+                eprintln!("gatewayd: listen for the machines on {at}: {e}");
+                std::process::exit(1);
+            }
+        };
+        machines_served = Some(gatewayd::listed::serve_when_up(
+            first,
+            list,
+            machines::owner(),
+            socket::router(gw.clone()),
+            gw.closing.subscribe(),
+            gw.log.clone(),
+            std::net::TcpListener::bind,
+        ));
+    }
     // Stop accepting first, then close every signed-in socket with 1012; exit once they are closed, or after DRAIN.
     let stopping = {
         let gw = gw.clone();
@@ -287,8 +342,14 @@ async fn main() {
         eprintln!("gatewayd: {e}");
         std::process::exit(1);
     }
+    // #7045: within the same drain, the words handed to the kept-words writer are written before the process ends.
     let _ = tokio::time::timeout(DRAIN, async {
-        while gw.closing.receiver_count() > 0 {
+        if let Some(served) = machines_served {
+            let _ = served.await;
+        }
+        while gw.closing.receiver_count() > 0
+            || gw.inbox.get().is_some_and(|inbox| inbox.waiting() > 0)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

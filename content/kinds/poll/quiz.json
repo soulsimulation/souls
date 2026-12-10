@@ -1,0 +1,736 @@
+{
+  "from": "content/activities/quiz.json",
+  "format": "souls-entry/1",
+  "kind": "eden:quiz",
+  "owner": "thing",
+  "state": {
+    "phase": {
+      "n": 28,
+      "type": "enum",
+      "values": [
+        "playing",
+        "over"
+      ],
+      "default": "playing",
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "winner": {
+      "n": 29,
+      "type": "enum",
+      "values": [
+        "none",
+        "side_a",
+        "side_b"
+      ],
+      "default": "none",
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "side_a_score": {
+      "n": 30,
+      "type": "int",
+      "unit": "count",
+      "default": 0,
+      "min": 0,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "side_b_score": {
+      "n": 31,
+      "type": "int",
+      "unit": "count",
+      "default": 0,
+      "min": 0,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "side_a": {
+      "n": 1,
+      "from": "body",
+      "most": 4,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "side_b": {
+      "n": 2,
+      "from": "body",
+      "most": 4,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "points": {
+    "by_side_a_1": {
+      "role": "stand",
+      "at_mm": [
+        -400,
+        0,
+        0
+      ]
+    },
+    "by_side_a_2": {
+      "role": "stand",
+      "at_mm": [
+        -1000,
+        0,
+        0
+      ]
+    },
+    "by_side_a_3": {
+      "role": "stand",
+      "at_mm": [
+        -400,
+        0,
+        700
+      ]
+    },
+    "by_side_a_4": {
+      "role": "stand",
+      "at_mm": [
+        -1000,
+        0,
+        700
+      ]
+    },
+    "by_side_b_1": {
+      "role": "stand",
+      "at_mm": [
+        400,
+        0,
+        0
+      ]
+    },
+    "by_side_b_2": {
+      "role": "stand",
+      "at_mm": [
+        1000,
+        0,
+        0
+      ]
+    },
+    "by_side_b_3": {
+      "role": "stand",
+      "at_mm": [
+        400,
+        0,
+        700
+      ]
+    },
+    "by_side_b_4": {
+      "role": "stand",
+      "at_mm": [
+        1000,
+        0,
+        700
+      ]
+    },
+    "tally": {
+      "role": "contact",
+      "at_mm": [
+        0,
+        1220,
+        -1360
+      ]
+    }
+  },
+  "slots": {
+    "side_a_1": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -400,
+        0,
+        0
+      ],
+      "stand": "by_side_a_1"
+    },
+    "side_a_2": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -1000,
+        0,
+        0
+      ],
+      "stand": "by_side_a_2"
+    },
+    "side_a_3": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -400,
+        0,
+        700
+      ],
+      "stand": "by_side_a_3"
+    },
+    "side_a_4": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -1000,
+        0,
+        700
+      ],
+      "stand": "by_side_a_4"
+    },
+    "side_b_1": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        400,
+        0,
+        0
+      ],
+      "stand": "by_side_b_1"
+    },
+    "side_b_2": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        1000,
+        0,
+        0
+      ],
+      "stand": "by_side_b_2"
+    },
+    "side_b_3": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        400,
+        0,
+        700
+      ],
+      "stand": "by_side_b_3"
+    },
+    "side_b_4": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        1000,
+        0,
+        700
+      ],
+      "stand": "by_side_b_4"
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      2800,
+      1700,
+      3200
+    ]
+  },
+  "roles": {
+    "side_a": {
+      "need": "required",
+      "open": true,
+      "places": {
+        "in": "this",
+        "slots": [
+          "side_a_1",
+          "side_a_2",
+          "side_a_3",
+          "side_a_4"
+        ]
+      }
+    },
+    "side_b": {
+      "need": "required",
+      "open": true,
+      "places": {
+        "in": "this",
+        "slots": [
+          "side_b_1",
+          "side_b_2",
+          "side_b_3",
+          "side_b_4"
+        ]
+      }
+    },
+    "now": {
+      "stage": "phase"
+    }
+  },
+  "forms": {
+    "join_side_a": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": [
+            "side_a_1",
+            "side_a_2",
+            "side_a_3",
+            "side_a_4"
+          ],
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "side_a",
+          "from": "actor",
+          "event": "joined_as_side_a"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "took_place"
+        }
+      ]
+    },
+    "leave_side_a": {
+      "who": {
+        "link": "side_a"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "side_a",
+          "from": "actor",
+          "event": "left_as_side_a"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "left_place"
+        }
+      ]
+    },
+    "join_side_b": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": [
+            "side_b_1",
+            "side_b_2",
+            "side_b_3",
+            "side_b_4"
+          ],
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "side_b",
+          "from": "actor",
+          "event": "joined_as_side_b"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "took_place"
+        }
+      ]
+    },
+    "leave_side_b": {
+      "who": {
+        "link": "side_b"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "side_b",
+          "from": "actor",
+          "event": "left_as_side_b"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "left_place"
+        }
+      ]
+    },
+    "vote_side_a": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "side_a_score",
+          "at_most": 4
+        },
+        {
+          "need": "state",
+          "field": "side_b_score",
+          "at_most": 4
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "tally"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "side_a_score",
+          "by": 1,
+          "event": "voted_side_a"
+        }
+      ]
+    },
+    "vote_side_b": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "side_b_score",
+          "at_most": 4
+        },
+        {
+          "need": "state",
+          "field": "side_a_score",
+          "at_most": 4
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "tally"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "side_b_score",
+          "by": 1,
+          "event": "voted_side_b"
+        }
+      ]
+    },
+    "side_a_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "side_a_score",
+          "at_least": 5
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "winner",
+          "to": "side_a",
+          "event": "side_a_won"
+        },
+        {
+          "change": "set",
+          "field": "phase",
+          "to": "over",
+          "event": "game_over"
+        }
+      ]
+    },
+    "side_b_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "side_b_score",
+          "at_least": 5
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "winner",
+          "to": "side_b",
+          "event": "side_b_won"
+        },
+        {
+          "change": "set",
+          "field": "phase",
+          "to": "over",
+          "event": "game_over"
+        }
+      ]
+    },
+    "new_game": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "side_a_score",
+          "to": 0,
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "side_b_score",
+          "to": 0,
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "winner",
+          "to": "none",
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "phase",
+          "to": "playing",
+          "event": "new_game"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "shape": {
+      "round": 10,
+      "shapes": [
+        {
+          "kind": "box",
+          "at": [
+            -520,
+            830,
+            -1400
+          ],
+          "size": [
+            50,
+            1660,
+            50
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            520,
+            830,
+            -1400
+          ],
+          "size": [
+            50,
+            1660,
+            50
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -520,
+            20,
+            -1400
+          ],
+          "size": [
+            60,
+            40,
+            300
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            520,
+            20,
+            -1400
+          ],
+          "size": [
+            60,
+            40,
+            300
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            1220,
+            -1400
+          ],
+          "size": [
+            1000,
+            700,
+            40
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -237,
+            1220,
+            -1379
+          ],
+          "size": [
+            466,
+            640,
+            6
+          ],
+          "tint": "side_a"
+        },
+        {
+          "kind": "box",
+          "at": [
+            237,
+            1220,
+            -1379
+          ],
+          "size": [
+            466,
+            640,
+            6
+          ],
+          "tint": "side_b"
+        }
+      ],
+      "palette": {
+        "frame": "#b9bec4",
+        "side_a": "#e8d9a8",
+        "side_b": "#b8d3e8"
+      },
+      "tags": [
+        "board",
+        "quiz",
+        "game",
+        "object"
+      ]
+    }
+  },
+  "text": {
+    "card": "A quiz board for two sides of four: vote a point to a side, first to 5 wins.",
+    "quiz": "quiz",
+    "trivia": "trivia",
+    "quiz_board": "quiz board",
+    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, and the first side to 5 wins; a new game clears the count."
+  },
+  "card": {
+    "text": "card",
+    "category": "quiz",
+    "synonyms": [
+      "quiz",
+      "trivia",
+      "quiz_board"
+    ]
+  },
+  "howtos": {
+    "quiz": {
+      "text": "howto_quiz",
+      "steps": [
+        {
+          "form": "join_side_a"
+        },
+        {
+          "form": "leave_side_a"
+        }
+      ]
+    }
+  }
+}

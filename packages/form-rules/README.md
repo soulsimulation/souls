@@ -45,7 +45,9 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 ## The needs
 
 `NEEDS` is one closed list, shared with R2: `state` (a field `is` or is `not` a value, or lies within `at_least` and
-`at_most`, whole numbers), `slot_free`, `within_reach` (of a point, by the reach of the move the form's step makes
+`at_most`, whole numbers), `slot_free` (the place the actor itself sits or lies in counts as free to a form whose one posture step is a sit or
+a lie, when that is the posture the body holds it in, its `fields.posture` or else the slot's: it is where it is,
+#7193, #7272), `within_reach` (of a point, by the reach of the move the form's step makes
 there, compared as squares in big integers; reach to another thing is read in this order: of a `thing` argument the
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no
@@ -74,7 +76,8 @@ says the field's number and audience, an asker outside it gets `unknown` naming 
 `detail.node` with no fix, and a missing argument is `bad_input` (`argument_missing`).
 A `state` need's `field` may be a `field` argument and its `is` or `not` a `value` argument: a choice from the form's
 own list (`takes.<name>.of`). Any act whose choice is outside that list is `bad_input` (`not_a_choice`, need -1)
-before a need is read, so a form never reads or writes a field it does not name. A refusal of a need compared with a
+before a need is read, so a form never reads or writes a field it does not name. A `slot` argument that lists its
+choices (`of`, a role's own places, #7036) is checked the same way, and one left out is chosen among them. A refusal of a need compared with a
 value argument names as its fix the same form with the first other choice that meets it (brush the cell the other
 way). `any` (at least one of two or more fields of this kind is `not` a value; a refusal is `field_differs` with
 `detail: {fields, found: [each value], wanted: {not}}`, and its fix is a form that sets one of them to another value). The range, hand and room needs and the `transfer` effect are not in the entry format yet; their cases use
@@ -150,7 +153,10 @@ zero the same way; `reparent` moves the actor, the thing or a `thing` argument i
 on the ground or a surface is Engine v2's set-down, E4), with the id `<receipt>.<n>` and the fields its `set` names (a value, or the
 choice a value argument made; refused as `bad_input` if the made kind has no such field or value); `link` / `unlink` join the
 actor to the thing, and `unlink` with `from: "all"` frees every end of the link on this thing, one `unlink` change
-each, sorted (none when it has none). Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
+each, sorted (none when it has none). An `unlink` of the actor's own end with none to take down changes nothing, as the
+engine's, except of the form's own `who` link (`not_linked`: the world refuses such an actor before the form). A `link`
+`from: {"next": <role>}` (#6485) links the holder of that role who joined next after the actor, wrapping to the first:
+the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
 done refuses the whole form with `{verdict: "no", reason, effect, detail}`.
 
 A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/souls/issues/2851))

@@ -372,6 +372,11 @@ impl Measures {
         AUDIT.json(&mut o);
         o.push_str(",\"sunk\":");
         SUNK.json(&mut o);
+        let _ = write!(
+            o,
+            ",\"frozen\":{{\"kept\":{}}}",
+            FROZEN_KEPT.load(Ordering::Relaxed)
+        );
         STREAM.json("stream", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
@@ -813,6 +818,11 @@ pub struct Sunk {
     now: AtomicU64,
     total: AtomicU64,
 }
+
+/// The parts the frozen copy's publisher keeps to catch its spare copies up (`frozen.kept` in `health.json`, #7531):
+/// those since the oldest copy it keeps, a few ticks' worth unless a reader holds an old copy. Written by the clock
+/// thread after each tick it publishes.
+pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 
 /// This process's sunk bodies.
 pub static SUNK: Sunk = Sunk {

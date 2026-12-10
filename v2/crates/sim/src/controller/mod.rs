@@ -362,6 +362,41 @@ pub struct Glide {
 }
 
 impl Glide {
+    /// Where the glide has the body after the step that ends at `t`, from `from` through each of `via`'s points to `to`
+    /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
+    /// straight line of that length; [`Glide::at`] itself when `via` is empty.
+    pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        if via.is_empty() {
+            return self.at(from, t);
+        }
+        let mut pts = Vec::with_capacity(via.len() + 2);
+        pts.push(from);
+        pts.extend_from_slice(via);
+        pts.push(self.to);
+        let lens: Vec<i64> = pts
+            .windows(2)
+            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
+            .collect();
+        let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
+        // How far along: a straight glide of the line's length from 0, read on its x.
+        let straight = Glide {
+            to: Vec3::new(total, 0, 0),
+            ..*self
+        };
+        let mut left = straight.at(Vec3::ZERO, t).x;
+        for (w, &len) in pts.windows(2).zip(&lens) {
+            if left <= len {
+                let f = |a: i64, b: i64| {
+                    a + i64::try_from(i128::from(b - a) * i128::from(left) / i128::from(len.max(1)))
+                        .unwrap_or(0)
+                };
+                return Vec3::new(f(w[0].x, w[1].x), f(w[0].y, w[1].y), f(w[0].z, w[1].z));
+            }
+            left -= len;
+        }
+        self.to
+    }
+
     /// Where the glide has the body after the step that ends at `t`, from `from`: `from + (to - from) * (3k²n - 2k³) /
     /// n³` on each axis, `k` the time since `from_at` and `n` the glide's length, in whole µs, rounded toward zero;
     /// exactly `to` once `k >= n` (and for a glide of no length).
@@ -410,18 +445,15 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 }
 
 impl Track {
-    /// One tick along the line, at most speed times `dt`: `true` once the body stands on `to`'s surface.
-    fn advance(
-        &mut self,
-        body: &mut Moved,
-        surfaces: &BTreeMap<Id, Surface>,
-        dt: Micros,
-    ) -> R<bool> {
+    /// One tick's position along the remaining line, using the controller's exact integer
+    /// steps. Consumes reached points, without changing a body or admitting its landing.
+    /// Admission may step a cloned track to check the positions the controller will execute.
+    pub fn step_position(&mut self, from: Vec3, dt: Micros) -> R<Vec3> {
         if dt <= 0 {
             return refuse("tick-not-positive", format!("{dt} µs"));
         }
         let mut reach = i128::from(self.speed) * i128::from(dt) / 1_000_000;
-        let mut p = body.pose.position;
+        let mut p = from;
         while let Some(&next) = self.line.first() {
             let d = dist2(p, next).isqrt();
             if d <= reach {
@@ -434,6 +466,17 @@ impl Track {
             p = Vec3::new(part(p.x, next.x), part(p.y, next.y), part(p.z, next.z));
             break;
         }
+        Ok(p)
+    }
+
+    /// One tick along the line, at most speed times `dt`: `true` once the body stands on `to`'s surface.
+    fn advance(
+        &mut self,
+        body: &mut Moved,
+        surfaces: &BTreeMap<Id, Surface>,
+        dt: Micros,
+    ) -> R<bool> {
+        let p = self.step_position(body.pose.position, dt)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         body.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -477,6 +520,10 @@ struct Slot {
     /// Whether the input may differ from the one logged: set by every change, so an unchanged body costs no compare.
     touched: bool,
     track: Option<Track>,
+    /// The activity that installed the current stance track; ordinary replacements are unowned.
+    track_activity: Option<Id>,
+    /// Identity of this activity-owned installation, including identical replacements.
+    track_generation: u64,
     /// How long its track's line was, µm, from where the body stood when it began (FOR-FABLE 8): how far along a link
     /// it is ([`Controller::crossing`]).
     track_len: i64,
@@ -496,6 +543,9 @@ struct Slot {
     lands: Option<Ground>,
     /// The glide under way, and where the body was when it began ([`Controller::glide`]).
     glide: Option<(Glide, Vec3)>,
+    /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
+    /// [`Controller::glide_along`]); empty for a straight glide.
+    glide_via: Vec<Vec3>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -523,9 +573,18 @@ pub enum Certified {
     WalkedOn,
 }
 
+/// A checked same-surface cancellation, consumed only after the activity accepts departure.
+pub struct TrackCancel {
+    activity: Id,
+    generation: u64,
+    placed: Moved,
+}
+
 /// Every body's claims, input and mover state; the only way any of them is moved or posed.
 #[derive(Default)]
 pub struct Controller {
+    /// Monotonic activity-track installation identity; never reused after body removal.
+    track_generation: u64,
     bodies: BTreeMap<Id, Slot>,
     /// Bodies in a slot (a seat, B3): no mover, so a tick never visits them, unless their input changed (`woken`).
     rested: BTreeMap<Id, Slot>,
@@ -538,6 +597,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
+    /// through their frames, [`Controller::crossers`]).
+    crossing: BTreeSet<Id>,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
@@ -745,6 +807,8 @@ impl Controller {
                 logged: None,
                 touched: true,
                 track: None,
+                track_activity: None,
+                track_generation: 0,
                 track_len: 0,
                 landing: 0,
                 along: None,
@@ -754,6 +818,7 @@ impl Controller {
                 ground: Ground::Dry,
                 lands: None,
                 glide: None,
+                glide_via: Vec::new(),
             },
         );
         Ok(())
@@ -763,6 +828,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.crossing.remove(&body);
         let was = self
             .bodies
             .remove(&body)
@@ -790,9 +856,50 @@ impl Controller {
         self.get(body).map(|s| &s.moved)
     }
 
+    /// The names of `body`'s family's resources of `class`, in its order (#7373: its legs and its hands, each a limb a
+    /// line of holds' contacts name).
+    pub fn limbs(&self, body: Id, class: Class) -> Vec<Name> {
+        self.get(body).map_or_else(Vec::new, |s| {
+            s.claims
+                .family()
+                .resources
+                .iter()
+                .filter(|r| r.class == class)
+                .map(|r| r.name.clone())
+                .collect()
+        })
+    }
+
     /// The admitted build, retained separately from the mover's position.
     pub fn build(&self, body: Id) -> Option<Build> {
         self.get(body).map(|s| s.build)
+    }
+
+    /// Whether `body` may take `build` where only its height differs from the admitted one (#7427, a look's height):
+    /// its class and hover, so its surfaces and its place, stay, and nothing moves. Refused `body-unknown` for a body
+    /// not here and `body-change-class` for any other change, which goes through [`Controller::commit_build`].
+    pub fn check_height(&self, body: Id, build: Build) -> R<()> {
+        let Some(s) = self.get(body) else {
+            return refuse("body-unknown", "no such body");
+        };
+        if (s.build.size, s.build.hover_mm) != (build.size, build.hover_mm) {
+            return refuse(
+                "body-change-class",
+                "a height change keeps the class and hover",
+            );
+        }
+        Ok(())
+    }
+
+    /// Admits `build` checked by [`Controller::check_height`].
+    pub fn admit_height(&mut self, body: Id, build: Build) -> R<()> {
+        self.check_height(body, build)?;
+        let s = match self.bodies.get_mut(&body) {
+            Some(s) => s,
+            None => self.rested.get_mut(&body).expect("checked body"),
+        };
+        s.build = build;
+        Ok(())
     }
 
     /// A bounded snapshot for an off-clock supported-size check.
@@ -1011,6 +1118,50 @@ impl Controller {
         true
     }
 
+    /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
+    /// the driver holding all its locomotion (#7265: a passenger moving to the helm of the boat it sits in). It never
+    /// touches a surface on the way: its motion's owner stays a slot. The caller first glides it, in the frame of the
+    /// slot it is in ([`Controller::glide`]: a body in a slot with a glide is stepped along it each tick until it
+    /// arrives), to where it is handed over. `support-not-slot` when it is in no slot.
+    pub fn slot_over(
+        &mut self,
+        body: Id,
+        driver: Driver,
+        frame: Frame,
+        position: Vec3,
+        turn: Quat,
+        at: Micros,
+    ) -> R<HandOff> {
+        let Some(s) = self
+            .rested
+            .get_mut(&body)
+            .filter(|s| s.moved.pose.support == Support::Slot)
+        else {
+            return refuse("support-not-slot", replica::world_model::show(body));
+        };
+        s.steers(driver)?;
+        let pose = Pose {
+            frame,
+            position,
+            orientation: turn,
+            support: Support::Slot,
+        };
+        s.moved.pose = pose;
+        s.moved.linear = Vec3::ZERO;
+        s.touched = true;
+        s.glide = None;
+        self.woken.insert(body);
+        Ok(HandOff {
+            node: body,
+            at,
+            from: Owner::Slot,
+            to: Owner::Slot,
+            pose,
+            linear: Vec3::ZERO,
+            angular: Vec3::ZERO,
+        })
+    }
+
     /// The reverse of [`Controller::slot_in`]: hands `body` from its slot to `placed`, a surface's placement of it (its
     /// seat's stand point), at rest. `support-not-slot` when it is in no slot.
     pub fn stand(&mut self, body: Id, driver: Driver, placed: Moved, at: Micros) -> R<HandOff> {
@@ -1027,6 +1178,10 @@ impl Controller {
             s.moved = placed;
             s.ground = Ground::Dry;
         }
+        // Among the near where it now stands, at once (#6718), not where it was held in the slot (#6995's mark):
+        // another handed out of its seat this tick sees it there, a body stood still takes no step that would enter
+        // it, and who is near (a walk's guard, a rise's landing) must see it here.
+        self.near.put_moved(&placed);
         Ok(h)
     }
 
@@ -1104,9 +1259,42 @@ impl Controller {
         let across = track.link.is_some();
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_activity = None;
         if across {
             self.near.remove_body(body);
+            self.crossing.insert(body);
         }
+        Ok(())
+    }
+
+    /// Carries `body` along `track` in place of the world's own carry under way (a restart's, no link) or a glide that
+    /// lands nowhere (a body held on a hold, #7478), or as [`Controller::carry`] does when neither is (#7373: a restart
+    /// that finds the body on a line of holds carries it down the holds, not straight down). `crossing-under-way` while
+    /// it crosses a link or glides to land.
+    pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
+        self.unheld(body)?;
+        self.carry(body, track)
+    }
+
+    /// Glides `body` through `via` to `g` ([`Controller::glide_along`]) in place of the world's own carry or held glide
+    /// under way, as [`Controller::recarry`] replaces them (#7478: a restart holds a body on a line of holds while the
+    /// foot is taken).
+    pub fn reglide(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.unheld(body)?;
+        self.glide_along(body, g, via)
+    }
+
+    /// Ends the world's own carry (no link) or a glide that lands nowhere under way of `body`, where it is.
+    fn unheld(&mut self, body: Id) -> R<()> {
+        let s = self.slot(body)?;
+        if s.glide.as_ref().is_some_and(|(g, _)| g.land.is_some())
+            || s.track.as_ref().is_some_and(|t| t.link.is_some())
+        {
+            return refuse("crossing-under-way", replica::world_model::show(body));
+        }
+        s.track = None;
+        s.glide = None;
+        s.glide_via = Vec::new();
         Ok(())
     }
 
@@ -1202,7 +1390,148 @@ impl Controller {
         s.landing = 0;
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_activity = None;
         Ok(())
+    }
+
+    /// Checks installation identities for a batch before any of its tracks are installed.
+    pub fn check_activity_track_capacity(&self, count: usize) -> R<()> {
+        if u64::try_from(count)
+            .ok()
+            .and_then(|n| self.track_generation.checked_add(n))
+            .is_none()
+        {
+            return refuse(
+                "track-generation-exhausted",
+                "activity track installation identity exhausted",
+            );
+        }
+        Ok(())
+    }
+
+    /// Installs a stance movement owned by this activity, replacing only an ordinary world track.
+    pub fn carry_for_activity(&mut self, body: Id, activity: Id, track: Track) -> R<()> {
+        let generation = self
+            .track_generation
+            .checked_add(1)
+            .ok_or_else(|| Refusal {
+                name: "track-generation-exhausted",
+                detail: replica::world_model::show(body),
+            })?;
+        self.carry_on(body, track)?;
+        let s = self.slot(body)?;
+        s.track_activity = Some(activity);
+        s.track_generation = generation;
+        self.track_generation = generation;
+        Ok(())
+    }
+
+    /// Prevalidates a nonempty same-surface activity track before holds or membership change.
+    /// An unrelated track is untouched.
+    pub fn prepare_activity_track_cancel(
+        &self,
+        body: Id,
+        activity: Id,
+        surfaces: &BTreeMap<Id, Surface>,
+    ) -> R<Option<TrackCancel>> {
+        let Some(s) = self
+            .get(body)
+            .filter(|s| s.track_activity == Some(activity))
+        else {
+            return Ok(None);
+        };
+        let Some(track) = &s.track else {
+            return Ok(None);
+        };
+        let on = surfaces.get(&track.to).ok_or_else(|| Refusal {
+            name: "no-surface",
+            detail: replica::world_model::show(track.to),
+        })?;
+        Ok(self
+            .check_track_cancel(body, track, on)?
+            .map(|placed| TrackCancel {
+                activity,
+                generation: s.track_generation,
+                placed,
+            }))
+    }
+
+    /// Consumes a checked departure without moving the body or changing its current input.
+    pub fn cancel_activity_track(&mut self, checked: TrackCancel) {
+        let body = checked.placed.id;
+        if self.get(body).is_some_and(|s| {
+            s.track_activity == Some(checked.activity)
+                && s.track_generation == checked.generation
+                && s.moved.pose == checked.placed.pose
+        }) {
+            self.end_track(body, checked.placed);
+        }
+    }
+
+    /// Ends only this exact, one- or two-segment world track on the body's current surface. False means ownership
+    /// is no longer current; pose, support and any newer input remain unchanged in either case.
+    /// The caller supplies the body's actual current ground surface and retains authority over this track.
+    /// Equality cannot distinguish identical replacement generations: ownership must be exclusive at the caller.
+    pub fn cancel_owned_track(&mut self, body: Id, expected: &Track, on: &Surface) -> R<bool> {
+        if expected.line.len() > 2 {
+            return refuse(
+                "track-cancel-invalid",
+                "expected a short same-surface world track",
+            );
+        }
+        let Some(placed) = self.check_track_cancel(body, expected, on)? else {
+            return Ok(false);
+        };
+        self.end_track(body, placed);
+        Ok(true)
+    }
+
+    fn check_track_cancel(&self, body: Id, expected: &Track, on: &Surface) -> R<Option<Moved>> {
+        if expected.link.is_some()
+            || expected.arrive.is_some()
+            || expected.line.is_empty()
+            || expected.hold
+            || expected.speed <= 0
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "expected a nonempty same-surface world track",
+            );
+        }
+        let Some(s) = self.get(body) else {
+            return Ok(None);
+        };
+        if s.glide.is_some() || s.track.as_ref() != Some(expected) {
+            return Ok(None);
+        }
+        if s.moved.pose.frame.node != expected.to
+            || s.moved.pose.frame.slot.is_some()
+            || !matches!(s.moved.pose.support, Support::Surface { surface, .. } if surface == expected.to)
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "the owned track is not on the current surface",
+            );
+        }
+        let pose = s.moved.pose;
+        let placed = on.place_built(body, pose.frame, pose.position, pose.orientation, s.build)?;
+        if placed.pose != pose {
+            return refuse(
+                "track-cancel-invalid",
+                "current ground does not preserve the exact supported pose",
+            );
+        }
+        Ok(Some(placed))
+    }
+
+    fn end_track(&mut self, body: Id, placed: Moved) {
+        let s = self.slot(body).expect("checked body");
+        s.moved.piece = placed.piece;
+        s.moved.tri = placed.tri;
+        s.track = None;
+        s.track_activity = None;
+        s.track_len = 0;
+        s.landing = 0;
     }
 
     /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
@@ -1216,7 +1545,36 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
+        s.glide_via = Vec::new();
         Ok(())
+    }
+
+    /// [`Controller::glide`] through `via`'s points in order before its end (#7373: a line of holds climbed): eased as a
+    /// straight glide is, over the whole line's length, so it passes each point and never cuts a corner between them.
+    pub fn glide_along(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide(body, g)?;
+        self.slot(body)?.glide_via = via;
+        Ok(())
+    }
+
+    /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
+    pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
+        let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
+        s.glide.as_ref().map(|(g, _)| g.to)
+    }
+
+    /// Where the world itself is moving bodies onto a floor, by node (#6718): each glide that lands (a step off a seat)
+    /// to its end, and each carry of the world's own (a climb out, a step down: no link) to its end. A body stepping
+    /// off its seat still stands where it sat and one climbing out is on its way, so one choosing where to stand keeps
+    /// its room from where they are going. A glide into a seat lands nowhere: it is not one.
+    pub fn landings(&self) -> impl Iterator<Item = (Id, Id, Vec3)> + '_ {
+        self.bodies.iter().filter_map(|(id, s)| {
+            if let Some((g, _)) = &s.glide {
+                return g.land.map(|node| (*id, node, g.to));
+            }
+            let t = s.track.as_ref().filter(|t| t.link.is_none())?;
+            Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+        })
     }
 
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
@@ -1338,6 +1696,12 @@ impl Controller {
     /// The spatial index of the bodies not being carried across a link, as the mover last left them (N16).
     pub fn near(&self) -> &Index {
         &self.near
+    }
+
+    /// The bodies being carried across a link now, in id order (#6719): out of [`Controller::near`] while they cross,
+    /// each where the mover last left it in the frame it crosses in.
+    pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
+        self.crossing.iter().filter_map(|id| self.body(*id))
     }
 
     /// The bodies as the mover last left them, in id order.
@@ -1523,6 +1887,18 @@ impl Controller {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
+                // A body moving over between places of its thing glides in its slot's frame (#7265), visited each tick
+                // until it arrives.
+                if let Some((g, from)) = s.glide {
+                    s.moved.pose.position = g.at(from, at);
+                    s.touched = true;
+                    match at >= g.by {
+                        true => s.glide = None,
+                        false => {
+                            self.woken.insert(id);
+                        }
+                    }
+                }
                 s.speak(id, at, &mut out.said);
                 if s.voice.now.is_some() || !s.voice.waiting.is_empty() {
                     // A seated body's voice still carries or waits: visited again next tick (B11 in a slot).
@@ -1683,6 +2059,13 @@ impl Controller {
                 .filter(|(_, put)| *put)
                 .map(|(s, _)| &s.moved),
         );
+        // Those whose crossing ended are back among the near.
+        let bodies = &self.bodies;
+        self.crossing.retain(|id| {
+            bodies
+                .get(id)
+                .is_some_and(|s| s.track.as_ref().is_some_and(|t| t.link.is_some()))
+        });
         out
     }
 }
@@ -1763,7 +2146,7 @@ impl Slot {
             return;
         }
         let end = at;
-        let p = g.at(from, end);
+        let p = g.along(from, &self.glide_via, end);
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -1831,6 +2214,7 @@ impl Slot {
             match t.advance(&mut self.moved, surfaces, dt) {
                 Ok(true) => {
                     self.track = None;
+                    self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
                     self.input.velocity = Vec3::ZERO;
                     // A changed input: logged at the next step (B2's `touched`).
@@ -1839,6 +2223,7 @@ impl Slot {
                 Ok(false) => {}
                 Err(r) => {
                     self.track = None;
+                    self.track_activity = None;
                     self.lands = None;
                     o.refused.push((id, r));
                 }
@@ -2352,6 +2737,47 @@ mod class_tests {
         assert_eq!(c.build_basis(id).unwrap(), slot);
     }
 
+    /// #7427: a height change keeps the body where it is; a class or hover change is refused by name.
+    #[test]
+    fn a_height_is_admitted_alone_and_a_class_change_is_refused() {
+        let (id, family, surface) = fixture();
+        let frame = Frame {
+            node: id,
+            slot: None,
+        };
+        let moved = surface
+            .place(id, frame, Vec3::ZERO, Quat::IDENTITY)
+            .unwrap();
+        let mut c = Controller::new();
+        c.add(family, moved).unwrap();
+        let short = Build {
+            height_mm: 1_500,
+            ..Build::STANDARD
+        };
+        c.admit_height(id, short).unwrap();
+        assert_eq!(c.build(id), Some(short));
+        assert_eq!(c.body(id).map(|b| b.pose), Some(moved.pose));
+        for other in [
+            Build {
+                size: Size::Small,
+                ..short
+            },
+            Build {
+                hover_mm: 10,
+                ..short
+            },
+        ] {
+            let e = c.admit_height(id, other).unwrap_err();
+            assert_eq!(e.name, "body-change-class");
+        }
+        assert_eq!(c.build(id), Some(short));
+        let nobody = Id::new(id.scope(), 99).unwrap();
+        assert_eq!(
+            c.admit_height(nobody, short).unwrap_err().name,
+            "body-unknown"
+        );
+    }
+
     #[test]
     fn refused_and_stale_build_commits_preserve_all_controller_state() {
         let (id, family, surface) = fixture();
@@ -2584,6 +3010,585 @@ mod class_tests {
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
         assert!(!c.carried(id));
+    }
+
+    fn owned_track(id: Id) -> Track {
+        Track {
+            link: None,
+            line: vec![GLIDE_TO],
+            speed: 100_000,
+            to: id,
+            arrive: None,
+            hold: false,
+        }
+    }
+
+    type TrackState = (
+        Moved,
+        Input,
+        Option<Track>,
+        Option<(Glide, Vec3)>,
+        i64,
+        u32,
+        bool,
+    );
+
+    fn track_state(c: &Controller, id: Id) -> TrackState {
+        let s = c.get(id).unwrap();
+        (
+            s.moved,
+            s.input.clone(),
+            s.track.clone(),
+            s.glide,
+            s.track_len,
+            s.landing,
+            s.touched,
+        )
+    }
+
+    #[test]
+    fn activity_track_ownership_survives_only_owned_replacements() {
+        let (id, mut c, floors) = gliding();
+        let other = Id::new(Scope([0x66; 16]), 2).unwrap();
+        let original = owned_track(id);
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+        for replacement in [
+            original.clone(),
+            Track {
+                speed: original.speed + 1,
+                ..original.clone()
+            },
+        ] {
+            c.carry_for_activity(id, id, original.clone()).unwrap();
+            let checked = c
+                .prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .unwrap();
+            c.carry_on(id, replacement).unwrap();
+            c.cancel_activity_track(checked);
+            assert!(c.carried(id));
+            assert!(
+                c.prepare_activity_track_cancel(id, id, &floors)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        c.carry_for_activity(id, id, original.clone()).unwrap();
+        assert!(
+            c.prepare_activity_track_cancel(id, other, &floors)
+                .unwrap()
+                .is_none()
+        );
+        assert!(c.carry(id, original.clone()).is_err());
+        assert!(
+            c.carry_on(
+                id,
+                Track {
+                    link: Some(id),
+                    ..original.clone()
+                }
+            )
+            .is_err()
+        );
+        let _prepared = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        let before = track_state(&c, id);
+        // A refused/deferred departure does not consume its preflight.
+        assert_eq!(track_state(&c, id), before);
+        assert_eq!(c.get(id).unwrap().track_activity, Some(id));
+        c.carry_for_activity(id, other, original.clone()).unwrap();
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+        let checked = c
+            .prepare_activity_track_cancel(id, other, &floors)
+            .unwrap()
+            .unwrap();
+        c.cancel_activity_track(checked);
+        assert!(!c.carried(id));
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+        c.carry(id, original).unwrap();
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+    }
+
+    #[test]
+    fn activity_track_cancellation_covers_two_segments_and_current_same_activity_track() {
+        let (id, mut c, floors) = gliding();
+        let original = owned_track(id);
+        c.carry_for_activity(id, id, original.clone()).unwrap();
+        c.carry_for_activity(
+            id,
+            id,
+            Track {
+                line: vec![Vec3::new(10_000, 0, 0), GLIDE_TO],
+                ..original
+            },
+        )
+        .unwrap();
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = track_state(&c, id);
+        let checked = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        c.cancel_activity_track(checked);
+        assert_eq!(c.body(id).unwrap(), &before.0);
+        assert_eq!(c.input(id).unwrap(), &before.1);
+        assert!(!c.carried(id));
+    }
+
+    #[test]
+    fn activity_multipoint_cancel_keeps_exact_supported_pose() {
+        let (id, mut c, floors) = gliding();
+        let mut track = owned_track(id);
+        track.line = (1..=60).map(|k| Vec3::new(0, 0, k * 10_000)).collect();
+        c.carry_for_activity(id, id, track).unwrap();
+        assert!(c.step(&floors, 1_000, 1_000).refused.is_empty());
+        let before = track_state(&c, id);
+        let placed = floors[&id]
+            .place_built(
+                id,
+                before.0.pose.frame,
+                before.0.pose.position,
+                before.0.pose.orientation,
+                c.build(id).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(placed.pose, before.0.pose);
+        assert_ne!(
+            placed.tri, before.0.tri,
+            "exercise the actual triangle seam"
+        );
+        // The earlier full-body assertion incorrectly retained the stale triangle.
+        // Cancellation refreshes its surface certificate while preserving every physical field.
+        let expected = Moved {
+            piece: placed.piece,
+            tri: placed.tri,
+            ..before.0
+        };
+        let checked = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        c.cancel_activity_track(checked);
+        assert!(!c.carried(id));
+        assert_eq!(c.body(id).unwrap(), &expected);
+        assert_eq!(c.input(id).unwrap(), &before.1);
+    }
+
+    #[test]
+    fn activity_cancel_does_not_consume_new_same_activity_installation() {
+        for changed in [false, true] {
+            let (id, mut c, floors) = gliding();
+            let original = owned_track(id);
+            c.carry_for_activity(id, id, original.clone()).unwrap();
+            let stale = c
+                .prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .unwrap();
+            let replacement = Track {
+                speed: original.speed + i64::from(changed),
+                ..original
+            };
+            c.carry_for_activity(id, id, replacement).unwrap();
+            let before = track_state(&c, id);
+            c.cancel_activity_track(stale);
+            assert!(c.carried(id), "a newer installation keeps ownership");
+            assert_eq!(track_state(&c, id), before);
+            let current = c
+                .prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .unwrap();
+            c.cancel_activity_track(current);
+            assert!(!c.carried(id));
+        }
+    }
+
+    #[test]
+    fn activity_multipoint_cancel_preserves_support_and_applicability_guards() {
+        let original = |id| Track {
+            line: (1..=60).map(|k| Vec3::new(0, 0, k * 10_000)).collect(),
+            ..owned_track(id)
+        };
+        for variant in 0..8 {
+            let (id, mut c, floors) = gliding();
+            let mut track = original(id);
+            match variant {
+                0 => track.arrive = Some(GLIDE_TO),
+                1 => track.line.clear(),
+                2 => track.hold = true,
+                3 => track.speed = 0,
+                _ => {}
+            }
+            c.carry_for_activity(id, id, track).unwrap();
+            match variant {
+                4 => c.slot(id).unwrap().moved.pose.support = Support::None,
+                5 => c.slot(id).unwrap().moved.pose.frame.slot = Some(1),
+                6 => c.slot(id).unwrap().build.hover_mm = 1,
+                _ => {}
+            }
+            let before = track_state(&c, id);
+            let absent = BTreeMap::new();
+            assert!(
+                c.prepare_activity_track_cancel(
+                    id,
+                    id,
+                    if variant == 7 { &absent } else { &floors }
+                )
+                .is_err(),
+                "guard {variant}"
+            );
+            assert_eq!(track_state(&c, id), before);
+        }
+    }
+
+    #[test]
+    fn activity_cancel_token_does_not_survive_body_removal() {
+        let (id, mut c, floors) = gliding();
+        let track = owned_track(id);
+        c.carry_for_activity(id, id, track.clone()).unwrap();
+        let stale = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        let moved = *c.body(id).unwrap();
+        let family = c.claims(id).unwrap().family().clone();
+        assert!(c.remove(id));
+        c.add(family, moved).unwrap();
+        c.carry_for_activity(id, id, track).unwrap();
+        let before = track_state(&c, id);
+        c.cancel_activity_track(stale);
+        assert_eq!(track_state(&c, id), before);
+        assert!(c.carried(id));
+    }
+
+    #[test]
+    fn activity_track_generation_exhaustion_refuses_before_mutation() {
+        let (id, mut c, _) = gliding();
+        c.carry_for_activity(id, id, owned_track(id)).unwrap();
+        c.track_generation = u64::MAX - 1;
+        let before = track_state(&c, id);
+        assert!(c.check_activity_track_capacity(1).is_ok());
+        assert_eq!(
+            c.check_activity_track_capacity(2).unwrap_err().name,
+            "track-generation-exhausted"
+        );
+        assert_eq!(track_state(&c, id), before);
+        c.track_generation = u64::MAX;
+        assert_eq!(
+            c.carry_for_activity(id, id, owned_track(id))
+                .unwrap_err()
+                .name,
+            "track-generation-exhausted"
+        );
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn activity_track_completion_failure_and_removal_clear_ownership() {
+        let (id, mut c, floors) = gliding();
+        for fail in [false, true] {
+            c.carry_for_activity(id, id, owned_track(id)).unwrap();
+            let absent = BTreeMap::new();
+            let result = c.step(if fail { &absent } else { &floors }, 20_000_000, 20_000_000);
+            assert_eq!(result.refused.is_empty(), !fail);
+            assert!(!c.carried(id));
+            assert_eq!(c.get(id).unwrap().track_activity, None);
+        }
+        c.carry_for_activity(id, id, owned_track(id)).unwrap();
+        let moved = *c.body(id).unwrap();
+        assert!(c.remove(id));
+        let (_, family, _) = fixture();
+        c.add(family, moved).unwrap();
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_keeps_pose_support_and_new_input_for_the_first_walk_tick() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert!(before.pose.position.z > 0);
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        let input = c.input(id).unwrap().clone();
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(
+            c.body(id).unwrap().pose,
+            before.pose,
+            "cancellation moves nothing and preserves physical support"
+        );
+        assert_eq!(c.body(id).unwrap().linear, before.linear);
+        assert_eq!(
+            *c.input(id).unwrap(),
+            input,
+            "new ordinary input stays intact"
+        );
+        assert!(!c.carried(id));
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        let after = c.body(id).unwrap();
+        assert!(
+            after.pose.position.x > before.pose.position.x,
+            "the first ordinary tick moves independently"
+        );
+        assert_eq!(
+            after.pose.position.z, before.pose.position.z,
+            "the old track does not advance"
+        );
+        assert_eq!(after.pose.support, before.pose.support);
+        assert!(
+            !c.cancel_owned_track(id, &expected, &floors[&id]).unwrap(),
+            "completion is idempotent"
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_across_a_piece_seam_allows_the_first_walk_tick() {
+        let (id, family, _) = fixture();
+        let pieces = [0, 16_000].map(|x| {
+            let vertices = vec![
+                [x, 0, -8_000],
+                [x + 16_000, 0, -8_000],
+                [x + 16_000, 0, 8_000],
+                [x, 0, 8_000],
+            ];
+            Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                ground: crate::gaits::Ground::Dry,
+            }
+        });
+        let surface = Surface::new(id, pieces.into());
+        let body = surface
+            .place(
+                id,
+                Frame {
+                    node: id,
+                    slot: None,
+                },
+                Vec3::new(15_990_000, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        assert_eq!(body.piece, 0);
+        let mut c = Controller::new();
+        c.add(family, body).unwrap();
+        let expected = Track {
+            line: vec![Vec3::new(16_090_000, 0, 0)],
+            speed: 400_000,
+            ..owned_track(id)
+        };
+        c.carry_on(id, expected.clone()).unwrap();
+        let floors = BTreeMap::from([(id, surface)]);
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert_eq!(before.pose.position.x, 16_010_000);
+        assert_eq!(
+            before.piece, 0,
+            "the unfinished track retains its initial topology"
+        );
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(c.body(id).unwrap().pose, before.pose);
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        assert!(
+            c.body(id).unwrap().pose.position.x > before.pose.position.x,
+            "the first ordinary tick must cross the already passed piece seam"
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_never_cancels_a_replacement_or_glide() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        for replacement in [
+            Track {
+                speed: expected.speed + 1,
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO],
+                ..expected.clone()
+            },
+            Track {
+                to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+                ..expected.clone()
+            },
+        ] {
+            c.carry_on(id, replacement).unwrap();
+            // A newer owner may already have changed support and ordinary input. Check identity first.
+            let slot = c.slot(id).unwrap();
+            slot.moved.pose.support = Support::None;
+            slot.input.velocity = Vec3::new(1000, 0, 0);
+            let before = track_state(&c, id);
+            assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+            assert_eq!(track_state(&c, id), before);
+        }
+        let (id, mut c, floors) = gliding();
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        let before = track_state(&c, id);
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_invalid_expected_forms_without_mutation() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        for invalid in [
+            Track {
+                link: Some(id),
+                ..expected.clone()
+            },
+            Track {
+                arrive: Some(GLIDE_TO),
+                ..expected.clone()
+            },
+            Track {
+                line: vec![],
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO, GLIDE_TO, Vec3::ZERO],
+                ..expected.clone()
+            },
+            Track {
+                hold: true,
+                ..expected.clone()
+            },
+            Track {
+                speed: 0,
+                ..expected.clone()
+            },
+        ] {
+            let before = track_state(&c, id);
+            assert_eq!(
+                c.cancel_owned_track(id, &invalid, &floors[&id])
+                    .unwrap_err()
+                    .name,
+                "track-cancel-invalid"
+            );
+            assert_eq!(track_state(&c, id), before);
+        }
+        let cross_frame = Track {
+            to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+            ..expected
+        };
+        c.carry_on(id, cross_frame.clone()).unwrap();
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &cross_frame, &floors[&id])
+                .unwrap_err()
+                .name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
+
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().moved.pose.support = Support::None;
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &expected, &floors[&id])
+                .unwrap_err()
+                .name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_wrong_ground_without_snapping_or_losing_input() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().input.velocity = Vec3::new(1000, 0, 0);
+        let mut raised = floors[&id].pieces()[0].clone();
+        for vertex in &mut raised.vertices {
+            vertex[1] += 1;
+        }
+        for ring in &mut raised.outline {
+            for vertex in ring {
+                vertex[1] += 1;
+            }
+        }
+        let other = Id::new(Scope([0x66; 16]), 2).unwrap();
+        for on in [
+            Surface::new(id, vec![]),
+            Surface::new(other, floors[&id].pieces().iter().cloned().collect()),
+            Surface::new(id, vec![raised]),
+        ] {
+            let before = track_state(&c, id);
+            assert!(c.cancel_owned_track(id, &expected, &on).is_err());
+            assert_eq!(track_state(&c, id), before);
+        }
+        c.slot(id).unwrap().build.hover_mm = 1;
+        let before = track_state(&c, id);
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).is_err());
+        assert_eq!(
+            track_state(&c, id),
+            before,
+            "current build must preserve support too"
+        );
     }
 
     /// (d) A track is refused while a glide is under way, and a glide while a track is.

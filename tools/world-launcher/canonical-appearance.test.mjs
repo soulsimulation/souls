@@ -40,9 +40,29 @@ test('ambiguous native revisions/entries and malformed world stay unsupported',(
  const editKinds=()=>JSON.stringify({[KIND]:{admits:['thing']},[KIND.replace(/.$/,'e')]:{admits:['thing']}});
  assert.equal(canonicalAppearance({...f.input,editKinds}).rows.length,0);
 });
+// #7092: the revisions worldd pins for Eden's apple and carry weight, which no template thing uses (its made kinds).
+const MADE={'eden:apple':'eden:apple@1220719d3cb2cac5d634863941cd4a248f3e3d448a33ca336c3cd4aad399467dad6a','eden:carry_weight':'eden:carry_weight@1220bc4d04e1c706fb94bf9ae83b3c9c81caaf232e4206ba35a490ed965722f6a829'};
+const madeLine=name=>`{1: ${JSON.stringify(name)}, 2: "thing", 6: {}, 11: ["thing"], 19: "${sha(`souls/made/${name}`)}"}`;
+function madeFixture(){
+ const entries=['food/apple','exercise/carry_weight'].map(f=>readFileSync(new URL(`../../content/kinds/${f}.json`,import.meta.url),'utf8'));
+ const pinned=Object.fromEntries(Object.values(MADE).map(k=>[k,{admits:['thing'],slots:{}}]));
+ const editKinds=text=>JSON.stringify(text==='world kinds'?pinned:Object.fromEntries(Object.entries(MADE).filter(([n])=>text===madeLine(n)).map(([,k])=>[k,pinned[k]])));
+ return {world:'eden',stream:'/s/eden/',facts:JSON.stringify({ground:{defs:[]},kinds:[],things:[]}),kinds:'world kinds',entries,editKinds};
+}
+test('#7092: a kind the world pins for its entry alone (its made kind) is bound by that revision, with no def and no origins',()=>{
+ const input=madeFixture(),p=canonicalAppearance(input);
+ assert.deepEqual(p.rows.map(r=>r.kind).sort(),Object.values(MADE).sort());
+ for(const row of p.rows){const entry=JSON.parse(input.entries.find(e=>JSON.parse(e).kind===row.sourceEntry.kind));
+  assert.equal(row.sourceDef,undefined);assert.equal(row.origins,undefined);
+  assert.deepEqual(row.entry.points,entry.points);assert.deepEqual(row.entry.looks.shape,entry.looks.shape);assert.equal(row.entrySHA256,sha(JSON.stringify(row.entry)));}
+ // a revision of that name the world pins otherwise (a template's def, a kind a creator defined) is not its made kind
+ const other={...input,editKinds:text=>text==='world kinds'?input.editKinds(text):'{}'};
+ assert.equal(canonicalAppearance(other).rows.length,0,'no made kind: no row, the hand keeps its stand-in');
+});
 test('existing pinned native editKinds accepts the exact import identity (optional decoder integration)',{skip:!process.env.SOULS_REPLICA_PKG?'Native decoder package absent; pure recorded-answer controls still run. Set SOULS_REPLICA_PKG for actual decoder integration.':false},async()=>{
  const pkg=process.env.SOULS_REPLICA_PKG,wire=await import(pathToFileURL(join(pkg,'replica.js')).href);wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
  const f=appearanceFixture();assert.equal(canonicalAppearance({...f.input,editKinds:wire.editKinds}).rows[0].kind,KIND);
+ for(const [name,kind] of Object.entries(MADE))assert.ok(Object.hasOwn(JSON.parse(wire.editKinds(madeLine(name))),kind),`${name}: the made line is the world's pin`);
 });
 test('an exported world keeps each own def as stored: its body hashes to the hash its kind row names (mars-camp stair)',async()=>{
  const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os');

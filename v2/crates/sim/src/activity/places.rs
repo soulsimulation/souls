@@ -8,18 +8,22 @@
 //! A role may instead stand its members in a shape sized by how many it has (#6481, [`replica::activity::Role::shape`]):
 //! a ring, rows, a line or pairs, worked out by [`replica::arrange::around`] for the members it has now ([`in_shapes`]).
 //! When one joins or leaves such an activity after it started, every member takes its place again, so the shape closes
-//! up; the frame stays the one set at the start.
+//! up; the frame stays the one set at the start, but for a shape that closes up after a leave, which moves off bodies at
+//! rest that are not its members (the leavers, standing where they stood) until its places keep their room from them
+//! ([`clear_of`], #7111).
 
 use std::collections::BTreeSet;
 
 use replica::activity::Role;
 use replica::effects::Refusal;
 use replica::encode::Name;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 
 type R<T> = Result<T, Refusal>;
 
-fn len(x: i64, z: i64) -> i64 {
+/// The length of `(x, z)` on the ground, µm.
+pub fn len(x: i64, z: i64) -> i64 {
     (i128::from(x).pow(2) + i128::from(z).pow(2)).isqrt() as i64
 }
 
@@ -101,13 +105,35 @@ impl Frame {
     }
 }
 
+/// Where each member of an activity whose members stand in pairs stands (#6491): the place of its pair's index and its
+/// side in that pair ([`replica::activity::Node::pair_place`], [`replica::arrange::pair_places`]); none for one in no
+/// pair.
+pub fn in_pairs(
+    node: &replica::activity::Node,
+    a: &replica::arrange::Arrange,
+) -> Vec<Option<(Vec3, i64)>> {
+    node.members
+        .iter()
+        .map(|m| {
+            let (k, side) = node.pair_place(m.body)?;
+            Some(replica::arrange::pair_places(a, k)[side])
+        })
+        .collect()
+}
+
 /// The stands of the members of `members` that stand in a shape (#6481), in the order the activity holds them: each
 /// member's own role's name and the role whose shape it stands in ([`replica::activity::ActivityKind::arranged`]),
 /// none for a member that stands in none (then its stand here is none). The members of one shape stand in it in the
 /// order the activity holds them, those of other roles first (a lead at a ring's first place), each the place of its
 /// index among them in the shape [`replica::arrange::around`] works out for their count: so a leave moves every later
 /// member up one place and leaves no gap, and a restart, holding the members in the same order, gives each the same.
-pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3, i64)>> {
+///
+/// `sizes` are the members' body sizes, in the same order (#7081; a member none is given for is a standard body): a
+/// shape is spaced by its members' rooms ([`replica::arrange::around_sized`]), so each one's place can be granted.
+pub fn in_shapes(
+    members: &[(Option<&Name>, Option<&Role>)],
+    sizes: &[Size],
+) -> Vec<Option<(Vec3, i64)>> {
     let mut out = vec![None; members.len()];
     let mut seen = BTreeSet::new();
     for (_, s) in members {
@@ -121,12 +147,100 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
             .filter(|&i| members[i].1.is_some_and(|a| a.name == s.name))
             .collect();
         group.sort_by_key(|&i| (members[i].0 == Some(&s.name), i));
-        let all = replica::arrange::around(&shape, group.len() as u64);
+        // #6491: pairs stand pair by pair, two by two in this order, each pair's places its own whatever the count.
+        // #7081: any other shape is spaced by its members' rooms.
+        let all: Vec<(Vec3, i64)> = if shape.shape == replica::arrange::Shape::Pairs {
+            (0..group.len())
+                .map(|k| replica::arrange::pair_places(&shape, k / 2)[k % 2])
+                .collect()
+        } else {
+            let of: Vec<Size> = group
+                .iter()
+                .map(|&i| sizes.get(i).copied().unwrap_or(Size::Standard))
+                .collect();
+            replica::arrange::around_sized(&shape, group.len() as u64, &of)
+        };
         for (k, i) in group.into_iter().enumerate() {
             out[i] = all.get(k).copied();
         }
     }
     out
+}
+
+/// How far apart the shifts a shape that closes up is tried at, µm ([`clear_of`]).
+const SHIFT_STEP: i64 = 100_000;
+/// In how many ways round a shape that closes up is tried shifted ([`clear_of`]).
+const SHIFT_WAYS: i64 = 32;
+
+/// How far to shift a shape that closes up after a leave (#7111), µm on the ground (x, z): none when its places keep
+/// their room ([`replica::arrange::room_um`]) from every body at rest that is not its member, else the least shift
+/// that gives them it, tried 100 mm at a time in 32 ways round, out to the shape's reach from `middle` and the most
+/// room beyond; none when no shift does (then a member whose place is kept is left off it, as before). A shift is
+/// taken only when no fewer of the places can be stood on than unshifted: `stood` counts those of the places shifted
+/// so that the ground holds and their members can reach (the world's own ground, never guessed here). `places` are the
+/// members' places with their bodies' sizes; `still`, each body at rest that is not a member, where it stands and its
+/// size. A leaver stays where it stood, on or beside the smaller shape's places: the shape moves off it, by its
+/// members' ordinary walks, and nobody else is moved.
+pub fn clear_of(
+    places: &[(Vec3, Size)],
+    still: &[(Vec3, Size)],
+    middle: Vec3,
+    mut stood: impl FnMut((i64, i64)) -> usize,
+) -> (i64, i64) {
+    let sq = |x: i64, z: i64| i128::from(x).pow(2) + i128::from(z).pow(2);
+    let most = places
+        .iter()
+        .flat_map(|(_, a)| {
+            still
+                .iter()
+                .map(move |(_, b)| replica::arrange::room_um(*a, *b))
+        })
+        .max()
+        .unwrap_or(0);
+    let reach = places
+        .iter()
+        .map(|(p, _)| len(p.x - middle.x, p.z - middle.z))
+        .max()
+        .unwrap_or(0);
+    let bound = reach.saturating_add(most);
+    // Only a body within the farthest shift, the shape's reach and its room of the middle can keep a place.
+    let far = i128::from(bound.saturating_add(reach).saturating_add(most)).pow(2);
+    let near: Vec<(Vec3, Size)> = still
+        .iter()
+        .filter(|(o, _)| sq(o.x - middle.x, o.z - middle.z) < far)
+        .copied()
+        .collect();
+    let clear = |v: (i64, i64)| {
+        places.iter().all(|(p, a)| {
+            near.iter().all(|(o, b)| {
+                sq(p.x + v.0 - o.x, p.z + v.1 - o.z)
+                    >= i128::from(replica::arrange::room_um(*a, *b)).pow(2)
+            })
+        })
+    };
+    if near.is_empty() || clear((0, 0)) {
+        return (0, 0);
+    }
+    let unshifted = stood((0, 0));
+    let ways: Vec<Vec3> = (0..SHIFT_WAYS)
+        .filter_map(|k| {
+            Quat::from_yaw_mdeg(k * 360_000 / SHIFT_WAYS)
+                .ok()?
+                .rotate(Vec3::new(0, 0, 1_000_000))
+                .ok()
+        })
+        .collect();
+    let mut r = SHIFT_STEP;
+    while r <= bound {
+        for w in &ways {
+            let v = (w.x * r / 1_000_000, w.z * r / 1_000_000);
+            if clear(v) && stood(v) >= unshifted {
+                return v;
+            }
+        }
+        r += SHIFT_STEP;
+    }
+    (0, 0)
 }
 
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept
@@ -135,10 +249,13 @@ pub fn in_shapes(members: &[(Option<&Name>, Option<&Role>)]) -> Vec<Option<(Vec3
 /// [`super::Activities::pending_places`]' for members none of whom holds a stand yet: the k-th member of a role takes
 /// its role's k-th stand; the frame is set from where all of them stand, on one node, turned by the first member
 /// given a stand; members in a shape (#6481) take theirs as [`in_shapes`] gives them, the shape the first of the
-/// members' roles with one. A member keeps where it stands (none) when its role names no stand or none is left, when the
+/// members' roles with one, spaced by `sizes`, the members' body sizes in the same order (#7081). A member keeps where it stands (none) when its role names no stand or none is left, when the
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
-pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Option<Vec3>> {
+pub fn ahead(
+    members: &[(&Role, Option<(replica::ids::Id, Vec3)>)],
+    sizes: &[Size],
+) -> Vec<Option<Vec3>> {
     let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
     let arranged: Vec<(Option<&Name>, Option<&Role>)> = members
         .iter()
@@ -151,7 +268,7 @@ pub fn ahead(members: &[(&Role, Option<(replica::ids::Id, Vec3)>)]) -> Vec<Optio
             (Some(&r.name), a)
         })
         .collect();
-    let in_shape = in_shapes(&arranged);
+    let in_shape = in_shapes(&arranged, sizes);
     let mut stands = Vec::new();
     for (i, (role, _)) in members.iter().enumerate() {
         if arranged[i].1.is_some() {

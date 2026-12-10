@@ -457,7 +457,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             }
             Ok(())
         };
-        let admits = |parent: &str, child: &str, slot: Option<u64>| -> Result<(), Refused> {
+        // Names the parent and the child it judged (#7581): an id, or a name the edit places.
+        let admits = |(parent, at): (&str, Ref),
+                      (child, of): (&str, Ref),
+                      slot: Option<u64>|
+         -> Result<(), Refused> {
             let (Some(pk), Some(ck)) = (kinds.get(parent), kinds.get(child)) else {
                 return refuse(here, "edit.kind-unknown", format!("{parent} or {child}"));
             };
@@ -472,9 +476,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     here,
                     "edit.child-not-admitted",
                     format!(
-                        "{} does not admit {} (slot {slot:?})",
+                        "{} ({}) does not admit {} ({}) (slot {slot:?})",
                         plain(parent),
-                        plain(child)
+                        ref_text(at),
+                        plain(child),
+                        ref_text(of)
                     ),
                 )
             }
@@ -495,12 +501,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "owned geometry is written only by the doorway operation",
                     );
                 }
-                if initial_fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
-                    return refuse(
-                        here,
-                        crate::bodies::DEFAULT_FAMILY_REFUSED,
-                        "what the default body is made of is written only by the world",
-                    );
+                if let Some((code, words)) = initial_fields
+                    .keys()
+                    .find_map(|&f| crate::fields::world_only(f))
+                {
+                    return refuse(here, code, words);
                 }
                 let k = kind.as_str();
                 // A kind defined later in the batch is not yet pinned here.
@@ -518,7 +523,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 let (pk, _) = named(*parent)?;
                 // A definition sits at the root, which `define` checked; nothing else admits one.
                 if !defined::is_definition(k) {
-                    admits(&pk, k, at.slot)?;
+                    admits((&pk, *parent), (k, Ref::New(*name)), at.slot)?;
                 }
                 for (f, v) in initial_fields {
                     if let Err(why) = crate::who_may::check_mark(*f, v) {
@@ -558,7 +563,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.root", "the zone's root does not move");
                 };
                 let (pk, _) = named(parent)?;
-                admits(&pk, &k, at.slot)?;
+                admits((&pk, parent), (&k, *node), at.slot)?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -572,12 +577,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "owned geometry is written only by the doorway operation",
                     );
                 }
-                if *field == crate::bodies::F_DEFAULT_FAMILY {
-                    return refuse(
-                        here,
-                        crate::bodies::DEFAULT_FAMILY_REFUSED,
-                        "what the default body is made of is written only by the world",
-                    );
+                if let Some((code, words)) = crate::fields::world_only(*field) {
+                    return refuse(here, code, words);
                 }
                 let (k, _) = named(*node)?;
                 if defined::is_definition(&k) {
@@ -648,12 +649,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "the arrival is set whole, a place's id or none, never in rows",
                     );
                 }
-                if *field == crate::bodies::F_DEFAULT_FAMILY {
-                    return refuse(
-                        here,
-                        crate::bodies::DEFAULT_FAMILY_REFUSED,
-                        "what the default body is made of is written only by the world",
-                    );
+                if let Some((code, words)) = crate::fields::world_only(*field) {
+                    return refuse(here, code, words);
                 }
                 if *field == DOOR_GEOMETRY || *field == 7 {
                     return refuse(
@@ -728,12 +725,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "the arrival is a place's id or none, never a link's row",
                     );
                 }
-                if *field == crate::bodies::F_DEFAULT_FAMILY {
-                    return refuse(
-                        here,
-                        crate::bodies::DEFAULT_FAMILY_REFUSED,
-                        "what the default body is made of is written only by the world",
-                    );
+                if let Some((code, words)) = crate::fields::world_only(*field) {
+                    return refuse(here, code, words);
                 }
                 if *field == DOOR_GEOMETRY
                     || *field == 7
@@ -1339,6 +1332,14 @@ impl Unsafe {
             name: self.name,
             detail: self.text(),
         }
+    }
+}
+
+/// A node an edit names, in a refusal: its id, or the name the edit places it by.
+fn ref_text(r: Ref) -> String {
+    match r {
+        Ref::Node(id) => crate::world_model::show(id),
+        Ref::New(n) => format!("name {n}"),
     }
 }
 
