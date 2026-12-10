@@ -177,3 +177,24 @@ fn three_bodies_sent_to_one_point_at_once_rest_outside_each_others_room() {
         );
     }
 }
+
+#[test]
+fn probe_7557_cases() {
+    let cases: Vec<(&str, Vec<[i64; 2]>, [i64; 2])> = vec![
+        ("line, goal 1 m ahead", vec![[-1_000, 0], [-1_600, 0], [-2_200, 0]], [0, 0]),
+        ("line, goal at the second", vec![[600, 0], [0, 0], [-600, 0]], [0, 0]),
+        ("abreast tight, goal 1 m", vec![[-1_000, -570], [-1_000, 0], [-1_000, 570]], [0, 0]),
+        ("six from one side", vec![[-3_000, -900], [-3_000, -300], [-3_000, 300], [-3_000, 900], [-3_600, 0], [-3_600, 600]], [0, 0]),
+        ("eight round", vec![[-2_000, 0], [2_000, 0], [0, 2_000], [0, -2_000], [-1_400, -1_400], [1_400, 1_400], [-1_400, 1_400], [1_400, -1_400]], [0, 0]),
+    ];
+    for (name, starts, goal) in cases {
+        let (at, how) = run(&starts, goal);
+        let mut least = (i64::MAX, 0, 0);
+        for a in 0..at.len() {
+            for c in a + 1..at.len() {
+                least = least.min((flat(at[a], at[c]), a, c));
+            }
+        }
+        println!("#7557 probe {name}: ended {how:?}, nearest pair {} mm ({}, {})", least.0 / 1000, least.1, least.2);
+    }
+}
