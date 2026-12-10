@@ -4662,6 +4662,7 @@ fn serve(args: &[String]) -> R<()> {
         fact: place_classes,
         path: dir.join(worldd::place_classes::FILE),
         kinds: slot_names,
+        dirty: false,
     };
     place_classes.write().map_err(io(&place_classes.path))?;
     cfg.place_classes = Some(place_classes);

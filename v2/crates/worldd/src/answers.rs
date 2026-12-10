@@ -414,6 +414,8 @@ pub enum Event {
     WaysGone,
     /// An undo or a redo checked off the clock thread (G4 served, #3694), or its refusal.
     Undone(Box<(Id, Result<crate::undo::Checked, Refused>)>),
+    /// #7688: judging the place classes again after an edit failed on the checker's thread: counted as a fault.
+    PlaceClassesFailed(String),
     /// The directory's Souls file as it now reads, and where the answers to the intents it causes go (W11b).
     Directory(Box<(Directory, Reply)>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
@@ -1506,8 +1508,8 @@ struct Clock {
     roots: Option<File>,
     /// Whether the world changed since the last seal (the roots file's and the checkpoints').
     unsealed: bool,
-    /// The served place classes, judged again after each god's edit (#7688).
-    place_classes: Option<crate::place_classes::Served>,
+    /// Whether the edit checker keeps the served place classes, to be judged again after each god's edit (#7688).
+    place_classes: bool,
     /// The nodes the roots file's seals hashed since the last checkpoint: the next checkpoint writes them too, as its
     /// own seal finds only what changed after them.
     fresh: Vec<(Hash, Vec<u8>)>,
@@ -1802,6 +1804,8 @@ enum CheckJob {
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
+    /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
+    PlaceClasses(Box<(Vec<sim::slots::PlaceAt>, BTreeSet<Id>)>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -3854,6 +3858,17 @@ impl Clock {
     /// The tick's checked undos and redos (#3694): each still open is written through the history at this tick, whose
     /// rule finds the very effects checked off the clock and judges G2's guard against the bodies as they stand
     /// (lookups only); with walkers, through their prepared maps as an edit is. Else refused by name, nothing written.
+    /// #7688: the world's places and the things an edit or its undo touched, handed to the edit checker's thread,
+    /// which judges the place classes again on its own town ([`crate::place_classes::Served::edited`]). Never on the
+    /// clock; nothing when the world serves no place classes.
+    fn places_again(&self, touched: BTreeSet<Id>) {
+        let (true, Some(b), Some(q)) = (self.place_classes, &self.bodies, &self.edits) else {
+            return;
+        };
+        let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
+        let _ = q.send(CheckJob::PlaceClasses(Box::new((now, touched))));
+    }
+
     fn undos(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.undone) {
@@ -3942,6 +3957,8 @@ impl Clock {
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), None);
                     }
+                    // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
+                    self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
@@ -4084,30 +4101,26 @@ impl Clock {
             match committed {
                 Ok((c, mine, places, before)) => {
                     let part = Arc::clone(&c.part);
+                    let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
-                        let replaced = places.things(&c.names);
                         if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
                         }
-                        // #7688: the places the edit touched, and those near ground it cut again, judged again.
-                        if let Some(served) = &mut self.place_classes {
-                            let now: Vec<sim::slots::PlaceAt> =
-                                b.slots.every_place().cloned().collect();
-                            if let Err(e) = served.edited(&mut b.town, &now, &replaced) {
-                                self.faults += 1;
-                                eprintln!("worldd: place classes not written: {e}");
-                            }
-                        }
                         // A seat the edit made is found by a sit by kind too (#3178).
                         b.file_seats(self.replica.tree(), c.names.values().copied());
                     }
+                    // #7688: the places the edit touched, and those near ground it cut again, judged again off the
+                    // clock (handed to the checker after `committed` below, which its town installs first).
+                    let mut touched = replaced;
+                    touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;
                     // The edit checker's town installs the ground prepared for this edit (#3743), or is built again
                     // from a copy with it (G1e).
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
+                    self.places_again(touched);
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
@@ -9097,6 +9110,9 @@ pub fn start<S: Storage + 'static>(
     let walkers = (editing || cfg.wear.is_some() || set_downs.is_some())
         .then(|| Arc::new(buildsafe::Moving::default()));
     let creator = cfg.creator.take();
+    // #7688: the served place classes go to the edit checker, which judges them again after each edit.
+    let place_classes = cfg.place_classes.take().filter(|_| walkers.is_some());
+    let judges_places = place_classes.is_some();
     let building_ids = buildsafe::ids_most(&rules.kinds);
     let edits = walkers
         .clone()
@@ -9113,6 +9129,7 @@ pub fn start<S: Storage + 'static>(
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
+                place_classes,
             )
             .map(|tx| EditQueue {
                 tx,
@@ -9215,7 +9232,6 @@ pub fn start<S: Storage + 'static>(
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
-    let place_classes = cfg.place_classes.take();
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
@@ -9241,7 +9257,7 @@ pub fn start<S: Storage + 'static>(
         arrivals: cfg.arrivals,
         roots: cfg.roots,
         unsealed: false,
-        place_classes,
+        place_classes: judges_places,
         fresh,
         checked: Vec::new(),
         replies: Vec::new(),
@@ -9522,6 +9538,10 @@ pub fn start<S: Storage + 'static>(
                     Event::Undone(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.undone.push(*k);
+                    }
+                    Event::PlaceClassesFailed(why) => {
+                        c.faults += 1;
+                        eprintln!("worldd: {}: {why}", crate::place_classes::FAULT);
                     }
                     Event::Directory(d) => {
                         let (d, reply) = *d;
@@ -9844,6 +9864,7 @@ fn edit_checker(
     entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
+    mut place_classes: Option<crate::place_classes::Served>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -9871,6 +9892,35 @@ fn edit_checker(
                         drop(kept);
                         continue;
                     }
+                    // #7688: the place classes judged again on this thread's town, with every committed edit
+                    // installed; a panic or a failed write is the clock's fault by name, never the clock's stop.
+                    Ok(CheckJob::PlaceClasses(job)) => {
+                        let (now, touched) = *job;
+                        town.add(walkers.take());
+                        let copy = publisher.wait_for(walkers.edited(), Duration::from_secs(1));
+                        let ground = buildsafe::open_ground(&copy);
+                        let Some(served) = place_classes.as_mut() else {
+                            continue;
+                        };
+                        let judged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            town.on(&copy, ground, false)
+                                .map(|t| served.edited(t, &now, &touched))
+                        }));
+                        let failed = match judged {
+                            Ok(Some(Ok(_)) | None) => None,
+                            Ok(Some(Err(e))) => Some(format!("not written: {e}")),
+                            Err(_) => {
+                                town.reset();
+                                Some("judging panicked".into())
+                            }
+                        };
+                        if let Some(why) = failed
+                            && events.send(Event::PlaceClassesFailed(why)).is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     // B12b: only placing, on the surfaces kept with the edit; no check, plan, rebuild or map.
                     Ok(CheckJob::Reprepare(job)) => {
                         let (id, mut checked, bases) = *job;
@@ -9896,6 +9946,14 @@ fn edit_checker(
                 let job = match next {
                     Ok(job) => job,
                     Err(_) => {
+                        // #7688: a place-classes file whose write failed, written again.
+                        if let Some(Err(e)) = place_classes.as_mut().and_then(|s| s.retry())
+                            && events
+                                .send(Event::PlaceClassesFailed(format!("not written: {e}")))
+                                .is_err()
+                        {
+                            break;
+                        }
                         let copy = publisher.wait_for(edited, Duration::from_secs(1));
                         town.on(&copy, buildsafe::open_ground(&copy), true);
                         continue;

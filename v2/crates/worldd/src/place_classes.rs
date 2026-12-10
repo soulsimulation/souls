@@ -20,11 +20,19 @@
 //!   never named.
 //! - **Who reads it.** A client leaves out, for its body's class, the places that name it; a scene that sends bodies to
 //!   seats picks from the others (the crowd gate).
-//! - **After a god's edit** (#7688): when an edit commits and its places are installed, the world judges again the
-//!   places it registered again (made, moved, removed: `crate::edit_places`) and every place whose walk map changed
-//!   near its walk end (the edit cut ground within [`AGAIN_WITHIN`] of it again, by each class's map's stamp,
+//! - **After a god's edit or its undo** (#7688): when it commits, the clock hands the world's places and the things it
+//!   touched to the edit checker's thread (`crate::answers`), which judges again, on its own copy of the town with the
+//!   edit installed, the places of those things (made, moved, removed: `crate::edit_places`) and every place whose walk
+//!   map changed near its walk end (ground within [`AGAIN_WITHIN`] of it cut again, by each class's map's stamp,
 //!   `sim::routes::Map::stamp`), and writes the file again when the fact changed ([`Served::edited`]); the gateway
-//!   serves the new one at its next read. A kind defined since has no slot names here: its slots are named by number.
+//!   serves the new one at its next read. Never on the clock: a building moved cuts its ground whole, and every place
+//!   on it is judged again. A panic or a failed write is counted as the fault [`FAULT`] and never stops the clock; a
+//!   write that failed is tried again at the checker's next turn ([`Served::retry`]).
+//! - **Limits.** A kind defined since has no slot names here: its slots are named by number. Where only a building is
+//!   read again (its ground not cut whole), its floors take new versions but the open ground's doorway passages near
+//!   it are judged by the stamps of the squares round them, which may not change. A Soul's set-down and an
+//!   assembly's parts change the ground without a god's edit, and do not have the fact judged again until the next
+//!   start or edit near them.
 //! - **Not judged:** the other places of a seat of several (each walker aims at its own, `aim_places`); only the seat's
 //!   own stand point.
 //!
@@ -275,11 +283,17 @@ fn id_text(id: Id) -> String {
     )
 }
 
-/// The fact as a running world keeps and serves it (#7688): where its file is, and the entries that name its slots.
+/// The fault counted when judging the fact again after an edit fails (a panic, or its file not written).
+pub const FAULT: &str = "place-classes.failed";
+
+/// The fact as a running world keeps and serves it (#7688): where its file is, the entries that name its slots, and
+/// whether the file still waits to be written.
 pub struct Served {
     pub fact: PlaceClasses,
     pub path: std::path::PathBuf,
     pub kinds: Vec<(String, Json)>,
+    /// The fact changed and its file was not written (a write failed): written at the next turn.
+    pub dirty: bool,
 }
 
 impl Served {
@@ -290,7 +304,8 @@ impl Served {
         std::fs::rename(&tmp, &self.path)
     }
 
-    /// [`PlaceClasses::edited`], and the file written again when the fact changed. Whether it changed.
+    /// [`PlaceClasses::edited`], and the file written again when the fact changed or a write still waits. Whether it
+    /// changed; a write that fails leaves it waiting ([`Served::dirty`]).
     pub fn edited(
         &mut self,
         town: &mut Town,
@@ -298,10 +313,19 @@ impl Served {
         replaced: &std::collections::BTreeSet<Id>,
     ) -> std::io::Result<bool> {
         let changed = self.fact.edited(town, &self.kinds, now, replaced);
-        if changed {
-            self.write()?;
-        }
+        self.dirty |= changed;
+        self.retry().unwrap_or(Ok(()))?;
         Ok(changed)
+    }
+
+    /// The file written again when a write still waits: `None` when none does.
+    pub fn retry(&mut self) -> Option<std::io::Result<()>> {
+        if !self.dirty {
+            return None;
+        }
+        let written = self.write();
+        self.dirty = written.is_err();
+        Some(written)
     }
 }
 
