@@ -883,7 +883,7 @@ fn s5711_crew_and_one_thing_keep_no_room() {
 }
 
 /// #7557's review: a walk ends after stepping back from the same body at rest ([`skills::route::BACKS`]) at once only
-/// near its goal, where the crowd may end it short; farther out only after `BACKS_FAR`, past the ladder's turns. A still body (no order to stay) stands in the 0.9 m corridor upstairs; a
+/// near its goal, where the crowd may end it short; farther out only after `BACKS_FAR`, past the ladder's end. A still body (no order to stay) stands in the 0.9 m corridor upstairs; a
 /// walker comes along it toward a goal at the far end, more than `CROWDED` past where the two meet. Its walk is not
 /// ended short by stepping back: the ladder's make-way gets its turn (the still body is asked to make way). Sent to
 /// a point within `CROWDED` of the still body, the same walker ends short there, as near as the crowd allows.

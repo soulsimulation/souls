@@ -136,9 +136,9 @@ pub const WALKS_OUT: u32 = 4;
 /// there that only bring it back to the same place.
 pub const BACKS: u32 = 2;
 /// How long a walk on its last leg but farther out than where it may end keeps stepping back from the same body at
-/// rest before [`BACKS`] ends it, µs (#7557): past N10's ladder's shoulder turn (9 s), so its make-way and shoulder
-/// turn have their turns first.
-pub const BACKS_FAR: Micros = 10_000_000;
+/// rest before [`BACKS`] ends it, µs (#7557): past N10's ladder's end (15 s), so its make-way and shoulder turn have
+/// their turns first, and a walk the ladder keeps ends by its name (`goal-unreachable`), not quietly short.
+pub const BACKS_FAR: Micros = 16_000_000;
 /// A walk to its own granted spot (N9) held near it this many ticks in all, its spot not taken, ends as near as the
 /// crowd allows: past a way round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4).
 pub const CROWD_TICKS: u32 = DETOUR_AFTER + DETOUR_TICKS;
@@ -244,8 +244,8 @@ pub struct Route {
     /// new route to the same goal counted with the old, so it never walks out and back in for good.
     walked_out: Option<(Vec3, u32)>,
     /// On its last leg: the body at rest it last stepped back from, how near its goal it was then, µm, and how many
-    /// times in a row it stepped back from that body getting no nearer, since when (#7557).
-    backs: Option<(Id, i64, u32, Micros)>,
+    /// times in a row it stepped back from that body getting no nearer, since when and when last (#7557).
+    backs: Option<(Id, i64, u32, Micros, Micros)>,
     /// Its walk out of the rooms at rest ends the walk where it gets out (#7557): a crowd at rest it keeps stepping
     /// back from.
     end_out: bool,
@@ -1431,19 +1431,29 @@ impl Skill for Route {
                             // goal: the crowd at rest is as near as it gets. It ends here, or walks out of the rooms
                             // at rest first and ends there: at once where the walk may end (within where the crowd may
                             // end it short, never in a doorway's mouth: `ending`), farther out only once it has
-                            // stepped back so for [`BACKS_FAR`], after the ladder's make-way and shoulder turn.
+                            // stepped back so for [`BACKS_FAR`], past the ladder's end.
                             // Only a body that keeps a room at rest: never a load carried across the way.
                             let last_leg = leg.link.is_none()
                                 && self.leg + 1 == self.legs.len()
                                 && rest_of(b.id).is_some();
                             if back && last_leg {
+                                // In a row: from the same body, no nearer, and each within two ways round of the
+                                // last (a step back and the walk back up to it); else counted afresh.
                                 let now = host.now();
+                                let within = i64::from(2 * DETOUR_TICKS) * self.tick;
                                 self.backs = match self.backs {
-                                    Some((i, g, k, since)) if i == b.id && gap + AT_DETOUR >= g => {
-                                        Some((i, g, k + 1, since))
+                                    Some((i, g, k, since, last))
+                                        if i == b.id
+                                            && gap + AT_DETOUR >= g
+                                            && now.saturating_sub(last) <= within =>
+                                    {
+                                        Some((i, g, k + 1, since, now))
                                     }
-                                    _ => Some((b.id, gap, 1, now)),
+                                    _ => Some((b.id, gap, 1, now, now)),
                                 };
+                            } else {
+                                // A way round that is no step back: it is not stepping back in a row.
+                                self.backs = None;
                             }
                             let held = |since: Micros| {
                                 ending || host.now().saturating_sub(since) >= BACKS_FAR
@@ -1452,7 +1462,7 @@ impl Skill for Route {
                                 && last_leg
                                 && self
                                     .backs
-                                    .is_some_and(|(.., k, since)| k > BACKS && held(since))
+                                    .is_some_and(|(_, _, k, since, _)| k > BACKS && held(since))
                             {
                                 let out = if in_room {
                                     self.room_to_stand(host, p, &near, &rooms)
