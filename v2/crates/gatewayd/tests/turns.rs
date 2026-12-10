@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -225,11 +224,11 @@ fn sequence_of(v: &Value) -> Option<u64> {
 // Real processes on the real clock: a receipt's time is real time.
 #[allow(clippy::disallowed_methods)]
 async fn arm(name: &str, flood: bool, start: &tokio::sync::Barrier) -> (Vec<f64>, usize, f64) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("s2-{name}"));
+    // #7515: the run's folder, which holds its sockets, in the system's temporary folder, never the build folder.
+    let dir = std::env::temp_dir().join(format!("gw-s2-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // #7515: the world's socket in the system's temporary folder, never under the build folder.
-    let world_path = std::env::temp_dir().join(format!("gw-s2-{name}-{}.sock", std::process::id()));
+    let world_path = dir.join("w.sock");
     tokio::spawn(world(UnixListener::bind(&world_path).unwrap()));
     // Tokens: agent 0 floods, 1..=99 are quiet.
     let mut lines = String::new();

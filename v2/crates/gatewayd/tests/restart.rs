@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -235,11 +235,11 @@ async fn i4_a_walk_sent_again_through_the_new_gateway_gets_its_receipt_once() {
 /// A walk through one gateway, `kill -9`, a second gateway (and with `resend`, the walk sent again through it), then
 /// its receipt from the world twice on the newest connection: the Soul gets it once.
 async fn restart(name: &str, resend: bool) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // #7515: the run's folder, which holds its sockets, in the system's temporary folder, never the build folder.
+    let dir = std::env::temp_dir().join(format!("gw-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // #7515: the world's socket in the system's temporary folder, never under the build folder.
-    let world_path = std::env::temp_dir().join(format!("gw-{name}-{}.sock", std::process::id()));
+    let world_path = dir.join("w.sock");
     let conns: Conns = Arc::default();
     tokio::spawn(world(
         UnixListener::bind(&world_path).unwrap(),
