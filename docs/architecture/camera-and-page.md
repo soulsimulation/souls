@@ -18,7 +18,7 @@ back to the engine.
 
 | Concern | Where |
 |---|---|
-| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow` | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
+| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
 | Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/WorldDirector.ts`, asked by `apps/web/src/WorldBroadcast.ts`; as built in `docs/design/auto-camera.md` |
 | Broadcast: filming a Soul or a scene (one path: the planner, beat by beat, with its pans and zooms) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-programme.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/` |
 | Broadcast: the ride shot and the town views | `apps/web/src/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/WorldTour.ts` |
