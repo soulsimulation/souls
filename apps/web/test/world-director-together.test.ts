@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorldDirector, HOLD_LIMIT, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { WorldDirector, HOLD_LIMIT, MIN_CUT, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #7667, #7704: while Souls together (tier 1) are live on screen, neither the ride's share of the air, a scheduled town
@@ -68,5 +68,30 @@ test('#7704: the floor\'s turn-away does not cut into Souls together live on scr
     // (a lone Soul: only the floor's turn away from Souls together leads there in this scene)
     assert.deepEqual(cutsIn(shot, (c) => c.kind === 'subjects' && c.key.startsWith('soul:')), [], `seed ${seed}`);
     assert.ok(shot.some((x) => x.c?.kind === 'subjects' && x.c.key.startsWith('soul:')), `seed ${seed}: the floor still turns away`);
+  }
+});
+
+test('#7719: a new key over the same Souls (an activity that becomes a dance) does not restart their time on screen: the turn away comes at HOLD_LIMIT from when they took it', () => {
+  // a and b take something up together for 40 s of every minute, and dance from its 20th second: the director's key for
+  // them changes from the activity to the dance while the same two Souls stay on screen
+  const L2: Landmark[] = L;
+  for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true, stories: true });
+    let before: Story[] | null = null; const shot: { t: number; c: DirectorChoice | null }[] = [];
+    for (let t = 0; t < 200; t += 0.25) {
+      const dance = t % 60 >= 20;
+      const input = { bodies: [body('a', 0, 0, dance ? 'dance' : 'idle'), body('b', 1, 0, dance ? 'dance' : 'idle'), body('r', 40, -5, 'read'), body('p', 30, 40, 'paint'), body('w', 10 + t * 0.5, -20, 'walk')], speaking: new Map(), now: t, landmarks: L2 };
+      before = stories({ activities: t % 60 < 40 ? [{ id: 'x' + Math.floor(t / 60), started: true, members: [{ body: 'a' }, { body: 'b' }] }] : [], bodies: input.bodies, speaking: input.speaking, now: t, before });
+      shot.push({ t, c: d.choose({ ...input, stories: before }) });
+    }
+    // runs of shots of a and b, whatever their key; each is left by HOLD_LIMIT (and the cut's MIN_CUT) at the latest
+    const runs: string[] = []; let from: number | null = null;
+    for (const x of shot) {
+      const ab = x.c?.kind === 'subjects' && x.c.members.some((id) => id === 'a' || id === 'b');
+      if (ab && from === null) from = x.t;
+      if (!ab && from !== null) { runs.push(`${from}-${x.t}`); from = null; }
+    }
+    const long = runs.filter((r) => { const [a, b] = r.split('-').map(Number); return b - a > HOLD_LIMIT + MIN_CUT + 0.5; });
+    assert.deepEqual(long, [], `seed ${seed}: ${runs.join(' ')}`);
   }
 });

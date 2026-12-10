@@ -498,7 +498,10 @@ export class WorldDirector {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();
     }
-    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) this.since = this.shownAt = now; this.current = choice; }
+    if (choice && choice !== this.current) {
+      if (choice.key !== this.current?.key) { this.since = now; if (!this.sameSouls(this.current, choice)) this.shownAt = now; }
+      this.current = choice;
+    }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
     this.rememberTalk();
@@ -527,8 +530,13 @@ export class WorldDirector {
   /** #7704: the floor has turned away: it stays away until tier-1 shots are back under FLOOR_HIGH, while there is another
    *  Soul to turn to (it waits HOLD_LIMIT for Souls together, so one turn is longer than MIN_CUT). */
   private away = false;
-  /** #7704: when the choice on screen took it (`since` is moved back to hold a subject on; this is not). */
+  /** #7704: when the choice on screen took it (`since` is moved back to hold a subject on; this is not). #7719: when its
+   *  Souls did: a new key over the same Souls (an activity that becomes a dance, a talk renamed) is no new shot of them. */
   private shownAt = -Infinity;
+  /** #7719: two subject choices that share a Soul. */
+  private sameSouls(a: DirectorChoice | null, b: DirectorChoice): boolean {
+    return a?.kind === 'subjects' && b.kind === 'subjects' && b.members.some(id => a.members.includes(id));
+  }
   /** #7704: what waited has its turn at the cut that leaves the Souls together, before the subject that cut was going
    *  to (the next story usually, fresh: it follows by the ordinary rules): a view due, as a bridge to it, else the best
    *  subject of none of their Souls, as the floor's turn-away would have taken. */
