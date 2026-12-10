@@ -14,7 +14,6 @@ const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const GUARDED: Record<string, number> = {
   'browser-storage.ts': 4,
   'god-ui/god-api.ts': 14,
-  'god-ui/god-early.ts': 4,
   'god-ui/governance-api.ts': 2,
   'god-ui/HomeSouls.tsx': 3,
   'god-ui/window-approvals.ts': 2,

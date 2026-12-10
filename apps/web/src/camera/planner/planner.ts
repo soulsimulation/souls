@@ -34,7 +34,8 @@
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
-import { arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, judge, kindOf, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
+import { BLOCKED } from '../space-map/space-map.ts';
+import { arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
  *  frame without), which the subject is sized for and composed in. */
@@ -48,7 +49,7 @@ export type View = {
  *  and why: `moving` / `still` (it does not fit what the subject does), `none` (no shot of that kind passes the
  *  planner's checks), `path` (none whose whole path is clear), `wait` (the camera is still on its way to its shot). */
 export type Preferred = { taken: boolean; kind?: Prefer['kind']; move?: 'arc' | 'push'; why: string | null };
-export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit' | 'recover';
+export type Reason = 'start' | 'ahead' | 'better' | 'wait' | 'ease' | 'replan' | 'cut' | 'stuck' | 'enter' | 'exit' | 'recover' | 'hand';
 export type Pose = {
   eye: Vec3; look: Vec3; fov: number;
   /** True on the frame the camera was set down somewhere new. */
@@ -126,6 +127,7 @@ export const TUNING = {
 };
 
 const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
+const clampTo = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 /** #6939: how far round the subject a shot back from a close stands from the medium the close replaced (radians). */
 const ASIDE = 45 * DEG;
@@ -135,6 +137,9 @@ const RECENT = 180;
  *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
  *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
+/** #5389: the distances a viewer's zoom in Follow may set (metres from the subject, in the ground plane), and how near
+ *  the running shot must stay to the hand's bearing and distance for the hand's shot to be said to hold. */
+export const STEER = { near: 1.2, far: 30, holdsAz: 20 * DEG, holdsDist: 1.25, handLost: 1 };
 
 export class FollowPlanner {
   /** The running shot and its successor (null before the first frame, or when nothing else stands). */
@@ -196,6 +201,12 @@ export class FollowPlanner {
   private prefer: Prefer | null = null;
   preferred: Preferred | null = null;
   private moveNext: Shot | null = null; private moveFrom: Shot | null = null;
+  /** #5389: the viewer's hand in Follow (`steer`): the bearing round the subject it chose, relative to the subject's
+   *  front, and the distance. Kept until Follow starts afresh (`release`, `reset`, a subject found elsewhere). Indoors,
+   *  the room's vantage the hand moved the camera from (`handRoom`), so the vantage is not cut back to. */
+  hand: { az: number; dist: number } | null = null;
+  private handRoom: Shot | null = null; private handLostAt: number | null = null; private steeredAt = -1;
+  private now = 0;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -210,7 +221,56 @@ export class FollowPlanner {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
-    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0;
+    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.release();
+  }
+
+  /** #5389: the viewer's hand is let go of: the planner chooses alone again. */
+  release(): void { this.hand = null; this.handRoom = null; this.handLostAt = null; }
+
+  /** #5389: a drag or a zoom in Follow. The running shot's direction round the subject turns by `daz` (radians, world)
+   *  and its distance changes by `ddist` (metres, within `STEER`), at its height, and the camera is there on the next
+   *  frame with no blend: the viewer's hand wins at once. From then on the hand's bearing (in the subject's own frame)
+   *  and distance are the shot the planner prefers (shots.ts `HAND`): round a still subject they are kept as they are;
+   *  round a moving one they are kept while they work, and where they fail the planner chooses (it never climbs for
+   *  it: every rung of its ladder keeps the camera's height or goes lower). False before a first shot, and where no
+   *  distance at that bearing is clear (the shot is left as it was). */
+  steer(daz: number, ddist: number): boolean {
+    const s = this.subject, shot = this.shot;
+    if (!s || !shot || !Number.isFinite(daz) || !Number.isFinite(ddist)) return false;
+    // (a second drag in the same frame starts from where the first put the camera, not from the frame's drawn eye)
+    const c = s.centre, e = shot.anchor && this.steeredAt === this.now ? shot.anchor : this.rig.eye, sp = this.space, head = c[1] + Math.min(s.height, 2.6) * 0.9, room = sp.roomAt(c[0], c[1] + 1, c[2]);
+    const plain = { over: undefined, move: undefined, high: undefined, drop: undefined };
+    // a camera that stands is turned round the subject where it stands now, at its height; a travelling one rides on
+    // at the hand's bearing and distance
+    const bearing = shot.anchor ? Math.atan2(e[2] - c[2], e[0] - c[0]) + daz : shot.frame + shot.az + daz;
+    const want = clampTo((shot.anchor ? Math.hypot(e[0] - c[0], e[2] - c[2]) : shot.dist) + ddist, STEER.near, STEER.far);
+    const at = (d: number): Shot => shot.anchor
+      ? { ...shot, ...plain, kind: shot.kind === 'close' || shot.kind === 'wide' ? 'hold' : shot.kind, az: wrap(bearing - shot.frame), dist: d, anchor: [c[0] + Math.cos(bearing) * d, e[1], c[2] + Math.sin(bearing) * d] }
+      : { ...shot, ...plain, az: wrap(bearing - shot.frame), dist: d };
+    // (the hand turns the camera round the subject, never through what stands round it: where the way out at that
+    // bearing is shut, by a wall, or it leaves the Soul's room or comes indoors from the street, the camera comes in along
+    // it as far as it must; where even STEER.near is shut, that bearing is not taken and the shot stays as it is)
+    const clear = (d: number) => { const q = eyeOf(at(d), c[0], c[1], c[2], tmp2), r = sp.roomAt(q[0], q[1], q[2]); return sp.clearance(q[0], q[1], q[2], 1) >= ROOM && r === room && sp.sight(q[0], q[1], q[2], c[0], head, c[2]) !== BLOCKED; };
+    let d = want;
+    while (d > STEER.near && !clear(d)) d = Math.max(STEER.near, d - 0.25);
+    if (!clear(d)) return false;
+    const next = at(d);
+    this.steeredAt = this.now;
+    this.hand = { az: wrap(next.frame + next.az - s.front), dist: next.dist };
+    if (this.room) { this.handRoom ??= this.room; this.room = next; }
+    this.take(this.now, next, 'hand'); this.pendingCut = false;
+    this.rig.steer(next);
+    return true;
+  }
+
+  /** #5389: whether the running shot is still the hand's: within `STEER.holdsAz` of its bearing and a factor of
+   *  `STEER.holdsDist` of its distance (null: no hand). */
+  get handHolds(): boolean | null {
+    const h = this.hand, s = this.subject, shot = this.shot;
+    if (!h) return null;
+    if (!s || !shot) return false;
+    const e = eyeOf(shot, s.centre[0], s.centre[1], s.centre[2], tmp2), flat = Math.hypot(e[0] - s.centre[0], e[2] - s.centre[2]);
+    return Math.abs(wrap(Math.atan2(e[2] - s.centre[2], e[0] - s.centre[0]) - s.front - h.az)) <= STEER.holdsAz && Math.max(flat / h.dist, h.dist / flat) <= STEER.holdsDist;
   }
 
   /** #6512: the subject as the last frame had it (null before one): its forecast is what Broadcast's stage checks a
@@ -257,12 +317,14 @@ export class FollowPlanner {
       ...(this.sceneIn && s.kind === 'group' ? { scene: true } : {}),
       vista: plain && !opening && s.moving && s.walked >= T.vistaWalk && !!shot && !shot.drop && t - this.since >= T.vistaShot && t - this.lastVista >= T.vistaRest,
       ...(this.types.length && !opening ? { recent: this.types } : {}),
+      ...(this.hand ? { hand: this.hand } : {}),
       side: shot && !opening ? sideOf(s.line, Math.atan2(e[2] - s.centre[2], e[0] - s.centre[0])) : 0,
     };
   }
 
   /** One frame. `t` seconds on a steady clock, `dt` since the last frame; `view` is the camera as the page has it. */
   update(t: number, dt: number, input: SubjectIn, view: View): Pose {
+    this.now = t;
     // C19: the scene this subject belongs to; a new one (or none) forgets the side of the last one's line
     this.sceneIn = input.scene ?? null; this.direct = !!input.direct; this.same = this.direct && !!input.same; this.fresh = this.direct && !!input.fresh; this.near = this.direct && !!input.close; this.prefer = this.direct ? input.prefer ?? null : null; this.preferred = null; this.subjectKey = input.scene?.id ?? input.members[0]?.id ?? '';
     // (#5771: the scene on screen stays the scene: a beat from it to one of its members, or back, is no change of scene)
@@ -322,7 +384,13 @@ export class FollowPlanner {
     const I = this.interior;
     if (!I) return null;
     if (s.jumped) { I.reset(); this.room = null; }
-    const want = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
+    const asked = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
+    // (#5389: the vantage the viewer's hand turned the camera from is the hand's shot while the room keeps it; another
+    // vantage, or none, lets the hand's room shot go)
+    if (this.handRoom && asked !== this.handRoom) this.handRoom = null;
+    // (and once the drawn scene has not shown the Soul from it for `handLost` seconds: the room's vantage is cut back to)
+    if (this.handRoom) { if (this.real(s, this.rig.eye)) this.handLostAt = null; else if (t - (this.handLostAt ??= t) >= STEER.handLost) this.handRoom = null; }
+    const want = this.handRoom && asked === this.handRoom ? this.room : asked;
     if (!want && !this.room) return null;
     // C12: going in or out waits for the limiter while the camera still sees the Soul from where it is (through the
     // doorway, from the room before); once the Soul is out of its sight the cut is made whatever the limiter says.
@@ -370,6 +438,7 @@ export class FollowPlanner {
     // (#6977: an asked close, and leaving one for a fresh shot, is a cut where the limiter has one to give: a move into
     // a close is still far off when the shot is first seen, and a move out of one opens where the close stood, on the
     // side of the medium before it, and reads as that shot again)
+    this.release();
     const sharp = this.fresh && (this.near || (this.shot?.kind === 'close' && !!this.beforeClose)) && this.mayCut(t);
     const glide = jumped && this.glide && !!this.shot && !sharp;
     if (!glide) this.rig.reset();
@@ -714,6 +783,8 @@ export class FollowPlanner {
       }
       return;
     }
+    // #5389: round a still subject the viewer's hand is kept as it is: no better shot is looked for while it works
+    if (this.hand && !s.moving && s.kind !== 'ride') { this.betterSince = null; return; }
     // #6512: the travelling shot the stage asks: taken by a slow move round the walker where one passes the planner's
     // checks and its whole path is clear, and held while it is asked (a better shot must be one too)
     const ask = this.prefer?.kind ? this.prefer : null, held = !!ask && this.meets(shot, ask);

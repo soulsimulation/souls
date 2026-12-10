@@ -198,6 +198,26 @@ fn serve_seeded(
     tag: &str,
     lineage: Scope,
 ) -> (Served, Client, PathBuf, Vec<String>) {
+    let (served, dir, lines) = seed_and_serve(facts, entries, more, at, tag, &[]);
+    let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
+    let mut soul = Client(s, Id::new(Scope([0xc1; 16]), 1).unwrap(), 0, lineage);
+    let joined = soul.act(JOIN, None, BTreeMap::new());
+    println!("join: {joined:?}");
+    joined.expect("born by the entry");
+    (served, soul, dir, lines)
+}
+
+/// `worldd seed` (its further arguments `more`) and `worldd serve` with `envs`, up to its `listening` line: the world,
+/// its folder and the lines both printed. Nobody joined.
+fn seed_and_serve(
+    facts: &str,
+    entries: &str,
+    more: &[&str],
+    at: &str,
+    tag: &str,
+    envs: &[(&str, &str)],
+) -> (Served, PathBuf, Vec<String>) {
     let dir = std::env::temp_dir().join(format!("eden-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let worldd = env!("CARGO_BIN_EXE_worldd");
@@ -217,6 +237,7 @@ fn serve_seeded(
     let mut child = Command::new(worldd)
         .args(["serve", "--dir"])
         .arg(&dir)
+        .envs(envs.iter().copied())
         .stdout(Stdio::piped())
         .spawn_world()
         .unwrap();
@@ -238,13 +259,7 @@ fn serve_seeded(
             println!("worldd: {l}");
         }
     });
-    let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
-    let mut soul = Client(s, Id::new(Scope([0xc1; 16]), 1).unwrap(), 0, lineage);
-    let joined = soul.act(JOIN, None, BTreeMap::new());
-    println!("join: {joined:?}");
-    joined.expect("born by the entry");
-    (served, soul, dir, lines)
+    (served, dir, lines)
 }
 
 /// Where the bodies stood at each tick record that moved one, from the world's log: `(tick, node, x m, z m)`.
@@ -8527,11 +8542,130 @@ fn body_places(dir: &Path) -> BTreeMap<Id, Vec<(Id, replica::pose::Vec3)>> {
 /// and where the body ends (from the world's log) are printed. None is stuck: each walk is answered with a receipt
 /// within the act's expiry, the walk in ends on the floor it was sent to (a seat's: the floor under it), and the walk
 /// back ends on the open ground by the fountain.
-// A real process on the real clock: the answers' seconds are real time.
-#[allow(clippy::disallowed_methods)]
+// On the test clock (#7529, #6999's protocol): every walk starts and ends on a named tick, so a run repeats tick for
+// tick. On the real clock the five walks' starts drifted with the machine's load, and the meeting on the shop's
+// landing came in some runs and not others.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
+    let failed = w9_walks("w9", [0; 5]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A served world on the test clock (#6999): `worldd serve` with `WORLDD_TEST_CLOCK=1` runs its ticks only when asked,
+/// on `gateway.clock` beside the world's socket, each after every intent sent has reached it.
+struct Clock {
+    s: UnixStream,
+    /// The tick the world stands at.
+    tick: i64,
+    /// The intents sent the world.
+    sent: u64,
+    /// The intents answered, final (a receipt or a refusal): the actor's id, encoded, and its sequence.
+    answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
+}
+
+impl Clock {
+    fn connect(dir: &Path) -> Clock {
+        let s = UnixStream::connect(dir.join("gateway.clock")).expect("the test clock's socket");
+        s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+        let mut c = Clock {
+            s,
+            tick: 0,
+            sent: 0,
+            answered: Default::default(),
+        };
+        c.ask(i64::MIN);
+        c
+    }
+
+    /// Runs the world to tick `to`, once every intent sent has reached it, and notes the intents answered.
+    fn ask(&mut self, to: i64) {
+        let mut ask = to.to_be_bytes().to_vec();
+        ask.extend(self.sent.to_be_bytes());
+        self.s.write_all(&ask).expect("the test clock asked");
+        let mut b8 = [0u8; 8];
+        self.s.read_exact(&mut b8).expect("the test clock's tick");
+        self.tick = i64::from_be_bytes(b8);
+        let mut state = [0u8; 32];
+        self.s
+            .read_exact(&mut state)
+            .expect("the test clock's state hash");
+        self.s
+            .read_exact(&mut b8)
+            .expect("the test clock's count of intents");
+        self.sent = self.sent.min(u64::from_be_bytes(b8));
+        let mut b4 = [0u8; 4];
+        self.s
+            .read_exact(&mut b4)
+            .expect("the test clock's answers");
+        for _ in 0..u32::from_be_bytes(b4) {
+            self.s.read_exact(&mut b4).expect("an answer's length");
+            let mut f = vec![0u8; u32::from_be_bytes(b4) as usize];
+            self.s.read_exact(&mut f).expect("an answer");
+            let Ok(Value::Map(f)) = decode(&f).map(|v| v.value) else {
+                continue;
+            };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
+            let (Some(Value::Map(who)), Some(Value::Uint(seq)), Some(Value::Uint(1 | 2))) =
+                (a.get(&1), a.get(&2), a.get(&3))
+            else {
+                continue;
+            };
+            if let Some(id) = who.get(&2) {
+                self.answered.insert((encode(id).unwrap(), *seq));
+            }
+        }
+    }
+
+    /// One more intent sent: the world is waited for until it has it, running no tick.
+    fn sent_one(&mut self) {
+        self.sent += 1;
+        self.ask(self.tick);
+    }
+
+    fn run(&mut self, ticks: i64) {
+        self.ask(self.tick + ticks);
+    }
+
+    fn is_answered(&self, c: &Client) -> bool {
+        self.answered
+            .contains(&(encode(&c.1.to_value()).unwrap(), c.2))
+    }
+}
+
+impl Client {
+    /// [`Client::send`] on the test clock `clock`.
+    fn send_clocked(&mut self, clock: &mut Clock, verb: &str, target: Option<Id>, within: i64) {
+        self.send(verb, target, BTreeMap::new(), within);
+        clock.sent_one();
+    }
+
+    /// [`Client::act`] on the test clock: the world run on tick by tick until it answers.
+    fn act_clocked(
+        &mut self,
+        clock: &mut Clock,
+        verb: &str,
+        target: Option<Id>,
+    ) -> Result<Vec<u64>, String> {
+        self.send_clocked(clock, verb, target, 120_000_000);
+        while !clock.is_answered(self) {
+            clock.run(1);
+        }
+        self.answer(verb)
+    }
+}
+
+/// W9 (#4085) on a served Eden on the test clock: the import's one-way check walked no way back to the quad within
+/// 600 s from the floors of two old-town buildings, the bell tower (`e_1277cee2`) and the south arcade's first shop
+/// (`e_47f02c93`), and from seats in the shop. Here Souls born at the quad walk there the normal way (a walk to the
+/// floor, a walk to the seat, which ends at its stand point), and from there to the quad's fountain, each walk sent
+/// `start[k]` ticks after the first (all at once by default): each walk's answer, its world time and where the body
+/// ends (from the world's log) are printed. Returns what is stuck: a walk not answered with a receipt, a walk in that
+/// does not end on the floor it was sent to (a seat's: the floor under it), or a walk back that does not end on the open
+/// ground by the fountain.
+fn w9_walks(tag: &str, start: [i64; 5]) -> Vec<String> {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
@@ -8548,63 +8682,93 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
         ("e_b26197b0", "e_47f02c93/floor-0"),
     ];
     let lineage = im.nodes["world"].scope();
-    let (served, first, dir, _) = serve_lines(&facts, "-12.0,-92.0", "w9", lineage);
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let (served, dir, _) = seed_and_serve(
+        &facts,
+        &format!("{root}/content/kinds"),
+        &[],
+        "-12.0,-92.0",
+        tag,
+        &[("WORLDD_TEST_CLOCK", "1")],
+    );
+    let mut clock = Clock::connect(&dir);
     // One Soul a target, each joined in turn so its body is known by the rows it adds.
-    let (mut first, mut souls, mut known) = (Some(first), Vec::new(), Vec::<Id>::new());
+    let (mut souls, mut known) = (Vec::new(), Vec::<Id>::new());
     for (k, (target, floor)) in targets.iter().enumerate() {
-        let soul = match first.take() {
-            Some(soul) => soul,
-            None => join(&dir, k as u64 + 1, lineage),
-        };
+        let mut soul = reconnect(&dir, k as u64 + 1, 0, lineage);
+        soul.act_clocked(&mut clock, JOIN, None)
+            .expect("born by the entry");
         let body = *body_places(&dir)
             .keys()
             .find(|b| !known.contains(b))
             .expect("the new body");
         known.push(body);
-        soul.0
-            .set_read_timeout(Some(Duration::from_secs(660)))
-            .unwrap();
         souls.push((*target, im.nodes[*floor], body, soul));
     }
-    // A walk answered within the act's expiry (600 s): its answer and its seconds. None within the socket's wait (the
-    // read times out) is named so, and the other walks go on.
-    let walked = |soul: &mut Client, to: Id| {
-        let t0 = std::time::Instant::now();
-        let a = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            soul.act_within("eden:walk", Some(to), BTreeMap::new(), 600_000_000)
-        }))
-        .unwrap_or_else(|_| Err("no answer within 660 s".into()));
-        (a, t0.elapsed().as_secs_f64())
-    };
-    let ends = std::thread::scope(|s| {
-        let runs: Vec<_> = souls
-            .into_iter()
-            .map(|(target, floor, body, mut soul)| {
-                let (walked, dir) = (&walked, &dir);
-                let node = im.nodes[target];
-                s.spawn(move || {
-                    let there = walked(&mut soul, node);
-                    let at = *body_places(dir)[&body].last().unwrap();
-                    let back = there.0.is_ok().then(|| walked(&mut soul, fountain));
-                    (target, floor, body, (there, at), back)
-                })
-            })
-            .collect();
-        runs.into_iter()
-            .map(|r| r.join().expect("a walk answered"))
-            .collect::<Vec<_>>()
-    });
+    // Each Soul's walks: 0 not sent, 1 walking there, 2 walking back, 3 done. A walk is answered within the act's
+    // expiry (600 s of world time).
+    let t0 = clock.tick;
+    let mut phase = [0u8; 5];
+    #[allow(clippy::type_complexity)]
+    let mut there: Vec<Option<(Result<Vec<u64>, String>, f64, (Id, replica::pose::Vec3))>> =
+        vec![None; 5];
+    #[allow(clippy::type_complexity)]
+    let mut back: Vec<Option<(Result<Vec<u64>, String>, f64)>> = vec![None; 5];
+    let mut sent_at = [0i64; 5];
+    let secs = |from: i64, to: i64| (to - from) as f64 * 0.05;
+    while phase.iter().any(|p| *p < 3) {
+        assert!(
+            clock.tick - t0 < 40_000,
+            "the walks unanswered after 2000 s of world time"
+        );
+        for k in 0..5 {
+            let (target, _, body, soul) = &mut souls[k];
+            match phase[k] {
+                0 if clock.tick - t0 >= start[k] => {
+                    soul.send_clocked(
+                        &mut clock,
+                        "eden:walk",
+                        Some(im.nodes[*target]),
+                        600_000_000,
+                    );
+                    sent_at[k] = clock.tick;
+                    phase[k] = 1;
+                }
+                1 if clock.is_answered(soul) => {
+                    let a = soul.answer("eden:walk");
+                    let at = *body_places(&dir)[body].last().unwrap();
+                    let ok = a.is_ok();
+                    there[k] = Some((a, secs(sent_at[k], clock.tick), at));
+                    if ok {
+                        soul.send_clocked(&mut clock, "eden:walk", Some(fountain), 600_000_000);
+                        sent_at[k] = clock.tick;
+                        phase[k] = 2;
+                    } else {
+                        phase[k] = 3;
+                    }
+                }
+                2 if clock.is_answered(soul) => {
+                    back[k] = Some((soul.answer("eden:walk"), secs(sent_at[k], clock.tick)));
+                    phase[k] = 3;
+                }
+                _ => {}
+            }
+        }
+        if phase.iter().any(|p| *p < 3) {
+            clock.run(1);
+        }
+    }
     let rows = body_places(&dir);
     let m = |v: i64| v as f64 / 1e6;
     let mut failed = Vec::new();
-    for (target, floor, body, (there, (on, at)), back) in ends {
-        let r = &rows[&body];
+    for (k, (target, floor, body, _)) in souls.iter().enumerate() {
+        let (a, s, (on, at)) = there[k].clone().unwrap();
+        let back = back[k].clone();
+        let r = &rows[body];
         let (end_on, end_at) = *r.last().unwrap();
         println!(
-            "W9 Eden walk to {target}: {:?} in {:.1} s, ends on {} at ({:.2}, {:.2}, {:.2}) m; back to the quad \
+            "W9 Eden walk to {target}: {a:?} in {s:.1} s, ends on {} at ({:.2}, {:.2}, {:.2}) m; back to the quad \
              fountain: {:?}, ends on {} at ({:.2}, {:.2}) m; {} records",
-            there.0,
-            there.1,
             name_of(on),
             m(at.x),
             m(at.y),
@@ -8617,55 +8781,18 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
         );
         let gap = ((m(end_at.x) + 12.0).powi(2) + (m(end_at.z) + 97.0).powi(2)).sqrt();
         match back {
-            Some((Ok(_), _)) if on == floor && end_on == ground && gap <= 10.0 => {}
+            Some((Ok(_), _)) if on == *floor && end_on == ground && gap <= 10.0 => {}
             _ => failed.push(format!(
-                "{target}: there {:?} on {} (sent to {}), back {back:?}, ends on {} {gap:.1} m from the fountain",
-                there.0,
+                "{target}: there {a:?} on {} (sent to {}), back {back:?}, ends on {} {gap:.1} m from the fountain",
                 name_of(on),
-                name_of(floor),
+                name_of(*floor),
                 name_of(end_on)
             )),
         }
     }
-    if !failed.is_empty() {
-        // #6736: what a stuck walk said when it ended (the ladder's detail: the link it waited for, or how far its
-        // leg's end was) and, every fifth record over the 600 before it, where each body stood: who stood in its way.
-        let bytes = std::fs::read(dir.join("log")).unwrap();
-        let records = sim::log::recover(&bytes).unwrap().records;
-        let parts: Vec<(usize, Part)> = (records.iter().enumerate())
-            .filter(|(_, r)| !sim::recorder::is_input(r))
-            .filter_map(|(i, r)| Some((i, Part::read(r).ok()?)))
-            .collect();
-        let ended = parts
-            .iter()
-            .filter(|(_, p)| format!("{p:?}").contains("no progress"))
-            .map(|(i, p)| {
-                let said = format!("{p:?}");
-                println!("W9 ended at record {i}: {}", &said[..said.len().min(4000)]);
-                *i
-            })
-            .min();
-        let to = ended.unwrap_or(records.len());
-        for (i, p) in parts
-            .iter()
-            .filter(|(i, _)| *i + 600 >= to && *i <= to && i % 5 == 0)
-        {
-            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    println!(
-                        "W9 record {i}: {id:?} on {} at ({:.2}, {:.2}, {:.2}) m",
-                        name_of(pose.frame.node),
-                        m(pose.position.x),
-                        m(pose.position.y),
-                        m(pose.position.z)
-                    );
-                }
-            }
-        }
-    }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(failed.is_empty(), "{failed:#?}");
+    failed
 }
 
 /// #5796: Eden's classroom question stand (`classroom-conference-question`, its `post_question` a point at its face

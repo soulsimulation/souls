@@ -717,6 +717,186 @@ fn a_body_handed_into_a_closed_place_reaches_its_own_soul_alone() {
     assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
 }
 
+#[test]
+/// #7471: what a hidden body holds is kept to the same readers as the body. A Soul holding a cup is handed into a
+/// closed place: an entry that touches the cup reaches its actor (a third Soul, beside it) and the hidden body's own
+/// Soul, never a Soul standing by. Once the body comes out, the cup with it, such an entry reaches everyone near again.
+fn a_thing_a_hidden_body_holds_is_kept_to_the_bodys_readers() {
+    use replica::effects::TransferRec;
+    use replica::rules::json::parse;
+    use worldd::closed::Closed;
+    const PLACE: &str =
+        "test:box@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb3";
+    const CUP: &str =
+        "test:cup@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb4";
+    let entry =
+        parse(r#"{"kind": "test:box", "closed": {"audience": {"rule": "creator"}, "fields": []}}"#)
+            .unwrap();
+    let (room, place, cup, hider, seeker, toucher, hider_soul, seeker_soul, toucher_soul) = (
+        id(1),
+        id(2),
+        id(3),
+        id(10),
+        id(11),
+        id(12),
+        id(20),
+        id(21),
+        id(22),
+    );
+    let mut w = w();
+    let mut hub = Hub::new();
+    hub.closed(&Closed::of(&[("test:box".to_owned(), entry)]));
+    let own = |w: &mut W, link: Id, body: Id, soul: Id| {
+        w.entry(
+            body,
+            Change::Link {
+                link,
+                ty: Name::new("souls:body-of").unwrap(),
+                ends: [body, soul],
+                owner: End::First,
+                audience: Audience::Everyone,
+            },
+        )
+    };
+    let e = vec![
+        w.body(hider, room, 0),
+        w.body(seeker, room, 500_000),
+        w.body(toucher, room, 250_000),
+        w.entry(
+            room,
+            Change::Create {
+                node: place,
+                kind: Name::new(PLACE).unwrap(),
+                pose: pose(room, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+        // the cup in the hider's hand: the body's child
+        w.entry(
+            hider,
+            Change::Create {
+                node: cup,
+                kind: Name::new(CUP).unwrap(),
+                pose: pose(hider, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+        own(&mut w, id(30), hider, hider_soul),
+        own(&mut w, id(31), seeker, seeker_soul),
+        own(&mut w, id(32), toucher, toucher_soul),
+    ];
+    hub.tick(&w.part(e)).unwrap();
+    let sub = |hub: &mut Hub, body: Id, soul: Id| {
+        hub.subscribe_as(
+            Request {
+                scopes: vec![Scope::Follow(body)],
+                level: Level::Full,
+                budget: 64_000,
+            },
+            BTreeSet::from([soul]),
+        )
+        .unwrap()
+    };
+    let (sa, sb, sc) = (
+        sub(&mut hub, hider, hider_soul),
+        sub(&mut hub, seeker, seeker_soul),
+        sub(&mut hub, toucher, toucher_soul),
+    );
+    let e = vec![w.walk(hider, room, 100_000), w.walk(seeker, room, 400_000)];
+    hub.tick(&w.part(e)).unwrap();
+    let entries = |hub: &mut Hub, s| {
+        hub.drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .count()
+    };
+    // A third Soul's entry that touches its own body and the cup (it tags the cup it reaches).
+    let about_cup = |w: &mut W, hub: &mut Hub| {
+        let set = |node: Id, field: u64| ChangeRec {
+            change: Change::Set {
+                node,
+                field,
+                to: Value::Uint(1),
+                by: None,
+            },
+            rest: Rest::new(),
+        };
+        let mut e = w.entry(toucher, Change::Remove { node: id(99) });
+        e.envelope.actor = Actor::Soul(toucher_soul);
+        e.body = Body::Changes(vec![set(toucher, 41), set(cup, 40)]);
+        hub.tick(&w.part(vec![e])).unwrap();
+    };
+    let drain = |hub: &mut Hub| {
+        for s in [sa, sb, sc] {
+            hub.drain(s);
+        }
+    };
+    drain(&mut hub);
+    about_cup(&mut w, &mut hub);
+    assert_eq!(
+        entries(&mut hub, sa),
+        1,
+        "in the open, the hider hears of its cup"
+    );
+    assert_eq!(entries(&mut hub, sb), 1, "and so does the Soul standing by");
+    assert_eq!(entries(&mut hub, sc), 1, "and its actor");
+    // The world hands the hider's body, cup in hand, into the place's slot.
+    let mut hide = w.entry(hider, Change::Remove { node: id(99) });
+    hide.body = Body::Transfer(TransferRec::Leave {
+        transfer: id(50),
+        node: hider,
+        lineage: IdScope([7; 16]),
+        zone: room,
+        pose: seated(place, 2),
+    });
+    hub.tick(&w.part(vec![hide])).unwrap();
+    drain(&mut hub);
+    about_cup(&mut w, &mut hub);
+    assert_eq!(entries(&mut hub, sc), 1, "hidden, its actor is sent it");
+    assert_eq!(entries(&mut hub, sa), 1, "and the hidden body's own Soul");
+    assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
+    // The world's entry about the hidden body and its cup goes to the body's own Soul, and to no one else.
+    let set = |node: Id, field: u64| ChangeRec {
+        change: Change::Set {
+            node,
+            field,
+            to: Value::Uint(2),
+            by: None,
+        },
+        rest: Rest::new(),
+    };
+    let mut held = w.entry(hider, Change::Remove { node: id(99) });
+    held.body = Body::Changes(vec![set(hider, 41), set(cup, 40)]);
+    hub.tick(&w.part(vec![held])).unwrap();
+    assert_eq!(
+        entries(&mut hub, sa),
+        1,
+        "the hidden body's own Soul hears of it"
+    );
+    assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by does not");
+    assert_eq!(entries(&mut hub, sc), 0, "nor the Soul beside it");
+    // Out again, the cup with it: seen as usual.
+    let mut out = w.entry(hider, Change::Remove { node: id(99) });
+    out.body = Body::Transfer(TransferRec::Leave {
+        transfer: id(51),
+        node: hider,
+        lineage: IdScope([7; 16]),
+        zone: room,
+        pose: pose(room, 100_000),
+    });
+    hub.tick(&w.part(vec![out])).unwrap();
+    drain(&mut hub);
+    about_cup(&mut w, &mut hub);
+    assert_eq!(
+        entries(&mut hub, sa),
+        1,
+        "out again, the hider hears of its cup"
+    );
+    assert_eq!(entries(&mut hub, sb), 1, "and so does the Soul standing by");
+}
+
 /// 0.134 I3: a move's end, as the world writes it (on the zone, no changes, its event's field 1 the body that moved), is
 /// that body's entry: a Soul following its own body near it is sent it at `sampled`, so it hears another Soul arrive.
 #[test]
