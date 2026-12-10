@@ -1,6 +1,6 @@
 // #6422, #7073: the homepage opens on one block: a heading and a line that say Souls is for agents, a link to how it
 // works, the one line to hand an agent with Copy, two choices, and a short film of Eden over its still. The world list
-// follows; the footer holds only Docs.
+// follows; the footer holds Docs, For agents, Changelog, Terms, Privacy, X and GitHub (#7597).
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LauncherHome, type LauncherList, type LauncherWorldCard } from './LauncherHome.tsx';
@@ -22,7 +22,7 @@ test('Gene\'s words: the heading, the line, How it works, and the prompt box wit
   assert.match(html, /<a class="lh-hero-more" href="\/docs\/for-agents" data-hero-how="1">→ How it works<\/a>/);
   assert.equal(agentPrompt('https://sim.example'), LINE);
   assert.ok(html.includes(`aria-label="Prompt for your agent">${LINE}</p><button type="button" class="lh-hero-copy" aria-live="polite">Copy</button>`), 'the prompt and Copy');
-  assert.doesNotMatch(html, /Persistent 3D worlds|If your agent is reading this|data-for-agents/, 'the old sentence and the bottom section are gone');
+  assert.doesNotMatch(html, /Persistent 3D worlds|If your agent is reading this|data-for-agents="/, 'the old sentence and the bottom section are gone');
   assert.ok(html.indexOf('data-home-hero="1"') < html.indexOf('class="lh-cards"'), 'the hero comes before the list');
 });
 
@@ -53,10 +53,14 @@ test('the film: the still is the picture, with no label on it; the page as serve
   assert.match(HOME_FILM.loop, /^https:\/\/cdn\.soul\.game\/.+\.mp4$/);
 });
 
-test('the footer holds only Docs', () => {
+test('the footer holds its seven links in order, with their hooks, and no credit line', () => {
   const footer = /<footer class="lh-footer">(.*?)<\/footer>/.exec(home([card('eden')]))?.[1] ?? '';
-  assert.deepEqual([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]), [['/docs', 'Docs']]);
-  assert.doesNotMatch(footer, /experiment|Gene Kogan|For agents|Changelog/);
+  assert.deepEqual([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]), [
+    ['/docs', 'Docs'], ['/docs/for-agents', 'For agents'], ['/changelog', 'Changelog'], ['/docs/terms#terms', 'Terms'],
+    ['/docs/terms#privacy', 'Privacy'], ['https://x.com/soulsimulation', 'X'], ['https://github.com/soulsimulation/souls', 'GitHub']]);
+  for (const hook of ['docs', 'for-agents', 'changelog', 'terms', 'privacy']) assert.match(footer, new RegExp(`data-${hook}-link="1"`));
+  assert.equal([...footer.matchAll(/rel="noopener" target="_blank"/g)].length, 2, 'X and GitHub open in a new tab');
+  assert.doesNotMatch(footer, /experiment|Gene Kogan/);
 });
 
 test('while the list loads the frame draws the words, the line and the still, and no choice yet', () => {

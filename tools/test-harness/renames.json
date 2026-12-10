@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "note": "Reviewed renames and replacements of baseline assertions (docs/testing/remote-gate.md#renames). A removed baseline id is satisfied only when every `to` id is new (absent from the baseline) and ran and passed in the candidate's same step. Ids are exactly as the receipt prints them.",
   "entries": [
+    {"step": "V4-web", "from": "the footer holds only Docs", "to": "the footer holds its seven links in order, with their hooks, and no credit line", "reason": "Intended change (#7597): the home footer holds seven links again; same test, its title and expectations read them", "pr": "#7602"},
     {
       "step": "V5-server-full",
       "from": "Little Martians startup does not queue occupied-link routing or concurrent link egress",
