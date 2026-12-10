@@ -4004,7 +4004,7 @@ impl Engine {
                             self.broke.insert(a, why);
                             let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
                             let next = format!(
-                                "set down at {},{} m once its landing is judged clear; next: part take {} {}",
+                                "set down at {},{} m if clear; next: part take {} {}",
                                 metres(rest.x),
                                 metres(rest.z),
                                 show(a),
@@ -8718,11 +8718,7 @@ fn blocked_words(
         "{what}; set down at {},{} m{}; next: {again}{then}",
         metres(rest.x),
         metres(rest.z),
-        if judged {
-            " once its landing is judged clear"
-        } else {
-            ""
-        }
+        if judged { " if clear" } else { "" }
     )
 }
 
