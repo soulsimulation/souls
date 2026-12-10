@@ -49,7 +49,7 @@ use super::{correlate, principal_text};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -96,10 +96,11 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
 }
 
 /// [`run`], and with `private` (#6539) a second listener on this machine's listed address, which answers only a
-/// listed machine: any other source is answered `403 {"refused":"not-a-listed-machine"}`, nothing of it read.
+/// listed machine: any other source is answered `403 {"refused":"not-a-listed-machine"}`, nothing of it read. An address
+/// not up yet at start is bound once it is (#7520, [`listen::when_up`]); `listener` serves meanwhile.
 pub fn run_on(
     listener: TcpListener,
-    private: Option<(TcpListener, std::path::PathBuf)>,
+    private: Option<(listen::Private, std::path::PathBuf)>,
     app: Arc<App>,
 ) {
     if configure_current_authority(&app).is_err() {
@@ -112,15 +113,36 @@ pub fn run_on(
         eprintln!("directoryd: degraded: feedback sweep not started: {e}");
     }
     if let Some((at, machines)) = private {
-        let app = app.clone();
         let listed: Listed = Arc::new(move |peer| crate::machines::listed(&machines, peer));
+        serve_private(at, listed, &app, TcpListener::bind);
+    }
+    serve(listener, &app, SERVING_MOST);
+}
+
+/// The private listener (#6539), served on a thread of its own once `bind` binds its address (#7520): at once when it
+/// is up at start, else when it comes up. Its wait is said on the directory's log; nothing ends meanwhile.
+fn serve_private<B>(at: listen::Private, listed: Listed, app: &Arc<App>, bind: B)
+where
+    B: Fn(std::net::SocketAddr) -> std::io::Result<TcpListener> + Send + 'static,
+{
+    let (log, app) = (app.clone(), app.clone());
+    let say = move |line: &str| {
+        let _ = log
+            .log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write_all(format!("directoryd: {line}\n").as_bytes());
+    };
+    listen::when_up_with(at, bind, say, move |l: TcpListener| {
+        if let Ok(at) = l.local_addr() {
+            println!("listening on {at} for the listed machines");
+        }
         if let Err(e) = std::thread::Builder::new()
-            .spawn(move || serve_from(at, &app, SERVING_MOST, Some(listed)))
+            .spawn(move || serve_from(l, &app, SERVING_MOST, Some(listed)))
         {
             eprintln!("directoryd: degraded: the private listener not started: {e}");
         }
-    }
-    serve(listener, &app, SERVING_MOST);
+    });
 }
 
 /// One connection answered now; the count goes down when its thread ends, on any path (a panic too).
@@ -197,16 +219,10 @@ fn serve_from(listener: TcpListener, app: &Arc<App>, most: usize, listed: Option
 /// at once from the accept loop and closed, as [`busy`]'s is: nothing of it is read and no thread is started, so a
 /// scan or a slow sender holds nothing. Logged once a minute at most, with an address, which is no person's.
 fn not_listed(mut stream: TcpStream, app: &App) {
-    // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log.
-    static SAID: AtomicU64 = AtomicU64::new(0);
-    static REFUSED: AtomicU64 = AtomicU64::new(0);
-    let refused = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
-    let said = SAID.load(Ordering::Relaxed);
-    if now() >= said + 60
-        && SAID
-            .compare_exchange(said, now(), Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-    {
+    // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log (the
+    // gateway's rule too, `listen::Refused`).
+    static REFUSED: listen::Refused = listen::Refused::new();
+    if let Some(refused) = REFUSED.count(now()) {
         let peer = stream
             .peer_addr()
             .map_or_else(|_| "unknown".to_string(), |p| p.ip().to_string());
@@ -1808,6 +1824,76 @@ mod serving_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(next.starts_with("HTTP/1.1 404"), "{next}");
+    }
+
+    /// #7520: the directory started with a private address that comes up only after a delay (its first binds fail as
+    /// an address not up yet) serves its own listener at once and the private one once the address exists; nothing
+    /// ends meanwhile, and the wait is said on its log.
+    #[test]
+    fn t7520_a_private_address_that_comes_up_late_is_served_once_it_is() {
+        let own = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let own_at = own.local_addr().unwrap();
+        // a free port of loopback stands in for the machine's listed address
+        let at = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let t = tries.clone();
+        let bind = move |a: std::net::SocketAddr| {
+            if t.fetch_add(1, Ordering::SeqCst) < 4 {
+                Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable))
+            } else {
+                TcpListener::bind(a)
+            }
+        };
+        let private = listen::first_with(at, &bind).unwrap();
+        assert!(matches!(private, listen::Private::Later(_)), "{private:?}");
+        let log = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut a = app();
+        a.log = Mutex::new(Box::new(Shared(log.clone())));
+        let app = Arc::new(a);
+        serve_private(private, Arc::new(|peer| peer.is_loopback()), &app, bind);
+        let served = app.clone();
+        std::thread::spawn(move || serve(own, &served, 4));
+        // its own listener answers at once, while the private address is not bound yet
+        let mut c = TcpStream::connect(own_at).unwrap();
+        ask(&mut c);
+        assert!(answer(c).starts_with("HTTP/1.1 404"));
+        assert!(TcpStream::connect(at).is_err(), "not bound yet");
+        // once the address is up, the private listener answers a listed machine
+        let mut up = None;
+        for _ in 0..100 {
+            if let Ok(c) = TcpStream::connect(at) {
+                up = Some(c);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut c = up.expect("the private listener once its address is up");
+        write!(c, "GET /v1/worlds HTTP/1.1\r\ncontent-length: 0\r\n\r\n").unwrap();
+        assert!(
+            answer(c).contains("not-on-this-address"),
+            "the private listener's rule"
+        );
+        assert_eq!(tries.load(Ordering::SeqCst), 5);
+        let said = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains("is not up yet") && said.contains("is up after 5 tries"),
+            "{said}"
+        );
+    }
+
+    /// A log both the test and the directory hold.
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+    impl Write for Shared {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     /// #6539: on the private listener a source the machines list does not name is answered `403` at once and closed,

@@ -250,7 +250,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        // On the test clock (#7529): each act lands on a named tick, so a crew lets go of a part it unseated on the
+        // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
+        // made it, the unseat's track had carried the part further by then, and where it was set down decided
+        // whether the next beam's ends could be walked to (`walk.stopped-short`).
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -634,7 +638,7 @@ impl Bay {
             let got = self.act(a, "part:lower", c, self.frames[f]);
             self.ok(got, &format!("frame {} lowered", f + 1));
             // The lowering is a track; the part lies at its end and its crew can let go.
-            std::thread::sleep(Duration::from_secs(8));
+            pass(&self.w, Duration::from_secs(8));
             self.leave(a, c);
             self.leave(b, c);
             assert_eq!(

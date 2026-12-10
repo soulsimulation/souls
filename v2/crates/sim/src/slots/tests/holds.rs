@@ -459,3 +459,78 @@ fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
     assert_eq!(w.c.body(b).expect("a body").pose.position, land.position);
     assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
 }
+
+/// #7472: a form's leave first asks, without moving anything, whether a body standing in its place has a way out
+/// ([`Slots::way_out`]). Asked of a body at the top of a line of holds, the dry run leaves its pose and its climb
+/// records as they were, and the rise after it still climbs the body down the holds to the stand point.
+#[test]
+fn a_way_out_asked_at_the_top_of_a_line_of_holds_moves_nothing_and_the_body_still_climbs_down() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let n = get_on(&mut w, "souls:rise");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    while t < contact + 500_000 {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    let before = (
+        w.c.body(b).expect("a body").pose,
+        format!("{:?}", w.slots.on_line.get(&b)),
+        format!("{:?}", w.slots.down.get(&b)),
+    );
+    w.slots
+        .way_out(&mut w.c, &w.floors, b, t)
+        .expect("a way out down the holds");
+    let after = (
+        w.c.body(b).expect("a body").pose,
+        format!("{:?}", w.slots.on_line.get(&b)),
+        format!("{:?}", w.slots.down.get(&b)),
+    );
+    assert_eq!(before, after, "asking moves and forgets nothing");
+    assert_eq!(w.slots.holder(w.chair), Some(b), "still in its place");
+    let rise = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            b,
+            &mv("souls:rise"),
+            t,
+        )
+        .expect("rising");
+    let down_at = w.moves.record(rise).expect("in progress").contact_at();
+    while t < down_at {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    run_near_until(&mut w, down_at + 1);
+    let rec = w.moves.record(rise).cloned().expect("the rise's record");
+    assert!(rec.holds.is_some(), "climbed down its line of holds");
+    assert_eq!(
+        w.slots.climbing_on(&w.c, w.chair),
+        Some(b),
+        "on the thing while it climbs down"
+    );
+    while w.c.carried(b) {
+        assert!(t < down_at + 10_000_000, "down within 10 s");
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    let stand = w
+        .slots
+        .place(w.chair)
+        .expect("the chair")
+        .stand()
+        .expect("a stand point");
+    let p = w.c.body(b).expect("a body").pose;
+    assert_eq!(
+        (p.position.x, p.position.y, p.position.z),
+        (stand.x, 0, stand.z),
+        "at the foot, on the stand point"
+    );
+    assert_eq!(w.slots.holder(w.chair), None, "the place is free");
+}

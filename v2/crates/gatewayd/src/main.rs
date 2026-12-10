@@ -308,27 +308,23 @@ async fn main() {
     // The machines' listener, awaited in the same drain as the sockets: on another machine every request comes through it.
     let mut machines_served = None;
     if let Some((at, list)) = private {
-        let machines = match tokio::net::TcpListener::bind(at).await {
-            Ok(l) => l,
+        // #7520: an address not up yet at start is bound once it is; loopback serves meanwhile.
+        let first = match listen::first(at) {
+            Ok(first) => first,
             Err(e) => {
                 eprintln!("gatewayd: listen for the machines on {at}: {e}");
                 std::process::exit(1);
             }
         };
-        println!("listening on {at} for the listed machines");
-        let (app, mut closing) = (socket::router(gw.clone()), gw.closing.subscribe());
-        machines_served = Some(tokio::spawn(async move {
-            let stopped = async move {
-                let _ = closing.wait_for(|c| *c).await;
-            };
-            let listed = gatewayd::listed::Listed::new(machines, list);
-            if let Err(e) = axum::serve(listed, app)
-                .with_graceful_shutdown(stopped)
-                .await
-            {
-                eprintln!("gatewayd: the machines' listener: {e}");
-            }
-        }));
+        machines_served = Some(gatewayd::listed::serve_when_up(
+            first,
+            list,
+            machines::owner(),
+            socket::router(gw.clone()),
+            gw.closing.subscribe(),
+            gw.log.clone(),
+            std::net::TcpListener::bind,
+        ));
     }
     // Stop accepting first, then close every signed-in socket with 1012; exit once they are closed, or after DRAIN.
     let stopping = {

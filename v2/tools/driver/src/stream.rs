@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use replica::effects::{Body, Cause, Part};
+use replica::effects::{Body, Cause, Part, read_id};
 use replica::encode::{Value, decode, to_hex};
 use replica::ids::Id;
 use replica::stream::{Pointer, StreamPart};
@@ -46,6 +46,10 @@ pub struct Seen {
     /// S11: the `body-of` links the stream showed, each its two ends: a Soul born during the run (C3: at its first
     /// act) and its body.
     pub body_of: Vec<[Id; 2]>,
+    /// #7479: each body's moves as the stream showed them (a run's `souls:form-move` record): Unix ms of its start and
+    /// of its end (the record's ending, else its last phase's; `u64::MAX` for a phase held until released), cut
+    /// short by the run's `souls:form-ended`.
+    pub moves: HashMap<Id, Vec<(u64, u64)>>,
 }
 
 /// An HTTP/1.1 GET (one connection a request, as `--remote` is plain): the status and the body.
@@ -117,6 +121,36 @@ fn pointer(bytes: &[u8]) -> Option<(Option<u64>, String, Pointer)> {
     Some((p.newest, generation, p))
 }
 
+/// #7479: a run's move as it starts, and a run's end (`v2/web/src/source/worker.ts` reads the same two).
+const MOVED: &str = "souls:form-move";
+const RUN_ENDED: &str = "souls:form-ended";
+/// A phase end at or past this is a held phase's (`Micros::MAX`, B2's record): it lasts until released.
+const HELD: i64 = i64::MAX / 2;
+
+/// A `souls:form-move` event's body and its move's span in world µs: `{2: body, 3: record}`, the record `{7: start,
+/// 8: [phase end, ...], 9: {1: ended at}}` (`replica::moves::MoveRecord::to_value`).
+pub fn move_span(fields: &std::collections::BTreeMap<u64, Value>) -> Option<(Id, i64, i64)> {
+    let body = read_id(fields.get(&2)?).ok()?;
+    let Value::Map(r) = fields.get(&3)? else {
+        return None;
+    };
+    let int = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    let start = int(r.get(&7)?)?;
+    let ended = match r.get(&9) {
+        Some(Value::Map(m)) => m.get(&1).and_then(int),
+        _ => None,
+    };
+    let last = match r.get(&8)? {
+        Value::Array(a) => a.last().and_then(int),
+        _ => None,
+    };
+    Some((body, start, ended.or(last)?))
+}
+
 /// Whether an effect shows something on the page: changes, a transfer, or events (a say's `souls:said`).
 fn visible(e: &replica::effects::Effect) -> bool {
     match &e.body {
@@ -184,6 +218,34 @@ pub async fn read(base: String, stop: Arc<AtomicBool>) -> Seen {
             for e in &part.effects {
                 if let (Cause::Intent(id), true) = (e.envelope.cause, visible(e)) {
                     seen.first.entry(id).or_insert(at);
+                }
+                // #7479: a move's span in wall ms, by the pointer's anchor (as the part's end above)
+                let wall = |us: i64| {
+                    (p.anchor_wall_ms as i64 + (us - p.anchor_world) / 1000).max(0) as u64
+                };
+                for ev in e.events.iter().flatten() {
+                    match ev.name.as_str() {
+                        MOVED => {
+                            if let Some((body, start, end)) = move_span(&ev.fields) {
+                                let end = if end >= HELD { u64::MAX } else { wall(end) };
+                                seen.moves.entry(body).or_default().push((wall(start), end));
+                            }
+                        }
+                        RUN_ENDED => {
+                            let ended = wall(e.envelope.at);
+                            if let Some(spans) = ev
+                                .fields
+                                .get(&2)
+                                .and_then(|b| read_id(b).ok())
+                                .and_then(|b| seen.moves.get_mut(&b))
+                            {
+                                for s in spans.iter_mut().filter(|s| s.0 <= ended && s.1 > ended) {
+                                    s.1 = ended;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 if let Body::Changes(changes) = &e.body {
                     for c in changes {

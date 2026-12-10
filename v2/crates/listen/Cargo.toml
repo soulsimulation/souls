@@ -1,0 +1,8 @@
+[package]
+name = "listen"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "A private listener whose address is not up yet at start (#7520): the process serves its other listeners and binds it once its address comes up. One rule for the gateway and the directory."
+
+[dependencies]
