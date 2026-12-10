@@ -62,7 +62,8 @@
 //!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`]); a page plays a still world to there, and no
 //!     empty part is ever written (rule 3). A record that reaches the writer later than [`SETTLE_US`] after its world
 //!     time is still written, in its own stretch; a page that has drawn past it has missed only its motion, never its
-//!     state.
+//!     state. The public writer, told how far the world has handed its records ([`PublicWriter::reached`]), waits for
+//!     that instead of [`SETTLE_US`]: a stretch is written once the world has handed past its end (#6893).
 //! 12. **A hiding place's contents stay out** (#3948). The public writer opened with the world's closed kinds
 //!     ([`PublicWriter::open_hiding`]) leaves what a closed container holds out of its state and baselines
 //!     ([`crate::closed::Closed::hides`]) and its entries ([`crate::closed::Inside`], the hub's rule), until it is
@@ -5137,9 +5138,13 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         let world = mapped_now(self.canonical.tree().time(), self.clock_seed, real)?;
-        // #6893: never past what the world has handed (a sleeping world has handed all: the stream drained it).
+        // #6893: never past what the world has handed (a sleeping world has handed all: the stream drained it). Told how
+        // far it has handed, that is the whole wait: no record before it is still to come, so a half second is cut as soon
+        // as the world has handed past its end, not SETTLE_US of clock later (cut by its next record, a part waited ~10 ms;
+        // by the clock, ~110 ms more, and that swing on a page's fixed poll put parts 750 ms apart). Not told yet (a
+        // writer without a world thread), the clock less SETTLE_US as before.
         let settled = match (self.reached, self.asleep) {
-            (Some(r), None) => world.saturating_sub(SETTLE_US).min(r),
+            (Some(r), None) => world.min(r),
             _ => world.saturating_sub(SETTLE_US),
         };
         if self
