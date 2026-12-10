@@ -851,8 +851,8 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     // #7310: and taken down from its own end places, on its posts' line (no stand-in distance outside it), carried
     // out west: nothing set down on the way. Each end stands 120 mm off the rail's line and beyond its place, clear of
     // the posts' room, as a walk to its place can leave it (the back east of the line, the front west): the crew would
-    // hold the rail along their crooked line, its south end pushed into its post as it goes west, and the carry was
-    // stopped there. The unseat squares both ends onto the rail's line first.
+    // hold the rail along their crooked line (on the template's yard such a rail going out was pushed into its post and
+    // its carry stopped). The unseat squares both ends onto the rail's line first.
     done(
         hands[0].act("activity:leave", c, BTreeMap::new()),
         "Soul 1 lets go",
@@ -883,9 +883,11 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     );
     std::thread::sleep(Duration::from_secs(4));
     for k in [0, 3] {
-        println!(
-            "rail crew {k} unseated at {:?}",
-            body_at(&w, body_of(&w, w.souls[k]))
+        let p = body_at(&w, body_of(&w, w.souls[k]));
+        println!("rail crew {k} unseated at {p:?}");
+        assert!(
+            (p.x - line).abs() < 20_000,
+            "end {k} squared onto the rail's line as it is unseated: {p:?}"
         );
     }
     walk_all(
