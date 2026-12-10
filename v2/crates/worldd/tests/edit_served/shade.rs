@@ -996,7 +996,49 @@ fn shade_a_bents_own_back_where_it_goes_is_walked_to_its_place_and_it_is_seated(
 /// in: the crew comes in square, and the cloth is put on both rails.
 #[test]
 fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rails() {
-    let d = scratch("shadeclothin");
+    cloth_walked_in(
+        "shadeclothin",
+        &[(3_500, "beside the site"), (600, "0.6 m east of the slot")],
+    );
+}
+
+/// #7315: the same crew walks the cloth in from 0.9 m east of its slot and then from 0.6 m. The step beyond held only
+/// for a walk that started close enough: from 0.9 m the ends were judged from where they then stood, already beyond
+/// their places, so the next walk in took them back to their places, inside the posts' room, and ended
+/// `souls:carry-blocked`. Every end's place is now measured from the carry's own span, one rule for the walk's goal and
+/// its keepers, so each walk in whose end lands an end's place in a post's room goes beyond, wherever it starts.
+#[test]
+fn shade_the_cloth_walked_in_from_nine_tenths_of_a_metre_then_six_is_seated() {
+    cloth_walked_in(
+        "shadecloth7315",
+        &[
+            (3_500, "beside the site"),
+            (900, "0.9 m east of the slot"),
+            (600, "0.6 m east of the slot"),
+        ],
+    );
+}
+
+/// #7315: one walk takes the cloth's ends out beyond their places (in to 0.6 m east of its slot, its ends' places in the
+/// posts' room), and the next walks it in (to 0.3 m): the back end, already beyond, is never brought back into a
+/// post's room, nor pressed against its edge.
+#[test]
+fn shade_the_cloth_walked_out_beyond_then_in_keeps_its_ends_out_of_the_posts() {
+    cloth_walked_in(
+        "shadecloth7315b",
+        &[
+            (3_500, "beside the site"),
+            (600, "0.6 m east of the slot"),
+            (300, "0.3 m east of the slot"),
+        ],
+    );
+}
+
+/// The cloth's crew of four at its own places, the frame built, walked in by its leader to each `(east of the slot,
+/// mm, what)` of `walks` in turn and then put: every walk done, neither end in a post's room at a walk's end, and the
+/// cloth seated in its slot with nothing set down.
+fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
+    let d = scratch(name);
     let (facts, slots) = shade_world_with(&d, true, 5_000);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -1105,7 +1147,25 @@ fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rai
     done(hands[0].act("part:take", c, part(cloth)), "the cloth taken");
     // The leader's walks, as `carry to <crew> x,z` sends them: to the goal with its own offset, naming the crew.
     let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
-    for (dx, what) in [(3_500, "beside the site"), (600, "0.6 m east of the slot")] {
+    // The bents' posts (100 mm square, 850 mm either side of the site's middle, on each bent's line), and how far a
+    // body's centre stays off each: a body's room, and 5 mm more, so an end held against a room's edge counts too.
+    let posts = [
+        at(-850, -1_500),
+        at(850, -1_500),
+        at(-850, 1_500),
+        at(850, 1_500),
+    ];
+    let room = sim::ground::HUMAN_RADIUS * 1000 + 5_000;
+    let in_room = |p: Vec3| {
+        posts.iter().any(|q| {
+            let (dx, dz) = (
+                ((p.x - q.x).abs() - 50_000).max(0),
+                ((p.z - q.z).abs() - 50_000).max(0),
+            );
+            (dx as f64).hypot(dz as f64) < room as f64
+        })
+    };
+    for &(dx, what) in walks {
         let goal = at(dx, back);
         hands[0].send(
             "eden:walk",
@@ -1119,8 +1179,20 @@ fn shade_the_cloth_walked_in_by_its_crew_at_its_own_places_is_seated_on_both_rai
         for (k, b) in bodies.iter().enumerate() {
             println!("{what}: Soul {} at {:?}", k + 1, body_at(&w, *b));
         }
-        println!("the cloth's crew walks in, {what}: {:?}", set_downs(&w));
+        println!(
+            "the cloth's crew walks in, {what}: {got:?}, set down {:?}",
+            set_downs(&w)
+        );
         done(got, what);
+        for k in [0, 1] {
+            still(&w, w.souls[k]);
+            let p = body_at(&w, bodies[k]);
+            assert!(
+                !in_room(p),
+                "{what}: Soul {}, an end, in or against a post's room at {p:?}",
+                k + 1
+            );
+        }
     }
     done(
         hands[0].act("part:put", c, into("cloth")),
