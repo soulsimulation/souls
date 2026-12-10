@@ -69,6 +69,8 @@ async function main() {
   const child = spawn(bin, args, { stdio: ['inherit', 'pipe', 'inherit'], env: process.env });
   let out = '';
   child.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
+  // a stopped turn stops its call too, and the call is still entered in the ledger
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => child.kill(sig));
   const code = await new Promise((ok) => child.on('close', (c) => ok(c ?? 1)));
   const r = resultIn(out), calls = ledger(dir);
   const session = r?.session_id ?? null, total = r?.total_cost_usd ?? null, u = r?.usage ?? {};
