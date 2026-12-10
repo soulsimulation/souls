@@ -437,12 +437,15 @@ impl Seating {
             let by = ends[usize::from(owner == End::Second)];
             out.push((by, a, changes(vec![Change::Unlink { link: e.link }])));
         }
-        // #5453: a part taken up from rest, in no assembly, records where it lay or stood, once.
+        // #5453: a part taken up from rest, in no assembly and no crew's hands, records where it was, once.
         let loose = tree
             .node(ph)
             .and_then(|n| n.parent())
             .and_then(|p| tree.node(tree.handle(p)?))
-            .is_some_and(|p| !self.structure.is_assembly(p.kind().as_str()));
+            .is_some_and(|p| {
+                let k = p.kind().as_str();
+                !self.structure.is_assembly(k) && !self.structure.is_crew(k)
+            });
         if loose && let Some(c) = origin_taken(tree, part) {
             out.push((part, a, changes(vec![c])));
         }
