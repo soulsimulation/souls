@@ -1999,12 +1999,31 @@ pub struct PartMaps {
 
 impl PartMaps {
     /// The guard's verdict on `bodies`, each on its own class's guard (#7230; `classes` as the controller has them now).
+    /// A body of a class it has no guard for (one it took since the check) is given back, never judged on another's
+    /// (#7584).
     fn judge(
         &self,
         bodies: &[sim::edit::safety::Who],
         classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
-    ) -> Vec<replica::edit::Unsafe> {
+    ) -> Result<Vec<replica::edit::Unsafe>, sim::edit::safety::Unchecked> {
         sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
+    }
+
+    /// [`PartMaps::judge`] at the commit: refused by the first unsafe body, or `edit.class-unchecked` for a body whose
+    /// class has no guard, as an edit's commit refuses it (#7584).
+    fn commit_verdict(
+        &self,
+        bodies: &[sim::edit::safety::Who],
+        classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
+    ) -> Result<(), crate::setdown::PartRefusal> {
+        match self.judge(bodies, classes) {
+            Ok(v) => crate::setdown::part_verdict(&v),
+            Err(u) => Err(Refusal {
+                name: sim::edit::safety::CLASS_UNCHECKED,
+                detail: u.to_string(),
+            }
+            .into()),
+        }
     }
 }
 
@@ -3568,15 +3587,20 @@ impl Clock {
                 let answer = match &mut checked {
                     Ok(Some(pm)) => {
                         kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                        let verdict = self.bodies.as_ref().map_or(Ok(()), |b| {
+                        let verdict = self.bodies.as_ref().map_or(Ok(Vec::new()), |b| {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes()))
+                            pm.judge(&bodies, &b.classes())
                         });
                         match verdict {
-                            Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
-                            _ => Some(Ok(())),
+                            Ok(v) if !v.is_empty() => Some(Err(v)),
+                            Ok(_) => Some(Ok(())),
+                            // #7584: a body that took a class the guards were not made for: asked again.
+                            Err(u) => {
+                                eprintln!("worldd: carry.landing-unjudged: {u}");
+                                None
+                            }
                         }
                     }
                     Ok(None) => Some(Ok(())),
@@ -3612,7 +3636,7 @@ impl Clock {
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                 bodies.retain(|w| !pm.holders.contains(&w.body));
-                if let Err(e) = crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes())) {
+                if let Err(e) = pm.commit_verdict(&bodies, &b.classes()) {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }

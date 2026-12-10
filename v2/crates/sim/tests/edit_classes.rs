@@ -9,6 +9,9 @@
 //!   east edge, set to a crate: the edge moves in, and the verdicts are the same. `eden_edge_edits_timed`
 //!   (`--ignored`, the Eden facts file): edits on the things at Eden's four edges, the kept guard for all four classes
 //!   timed (`cargo test -p sim --release --test edit_classes eden_edge -- --ignored --nocapture`).
+//! - **#7584** (`a_body_that_changed_class_since_the_check_is_never_judged_on_another_classes_guard`, in CI): a crew's
+//!   part checked with every body standard, one of them large by its commit: given back, to be refused
+//!   `edit.class-unchecked` as an edit's commit refuses it, never judged on the standard guard.
 //! - **A1** (`eden_edit_classes_timed`, `--ignored`, needs the exported Eden facts file): the same on Eden, timed: the
 //!   guard for the standard class alone (an edit with no other body class present), the guard as `plan_classes` made it
 //!   before #6285 (the standard class kept, each other class built whole), and the kept guard for all four classes.
@@ -28,7 +31,10 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::world_model::Audience;
-use sim::edit::safety::{Known, Who, guard_for, guard_kept, guard_kept_classes};
+use sim::edit::safety::{
+    CLASS_UNCHECKED, Known, Unchecked, Who, check_on_classes, guard_for, guard_kept, guard_kept_classes,
+    judge_by_class,
+};
 use sim::routes::ALL;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
@@ -393,4 +399,37 @@ fn eden_edit_classes_timed() {
         mean(&after),
         mean(&after) / mean(&standard)
     );
+}
+
+/// #7584: a part checked with its bodies' classes as they were (all standard here, so no other class's guard is made),
+/// then judged at its commit with one body of the large class since: that body is given back as unchecked, never judged
+/// on the standard guard, so the commit refuses it `edit.class-unchecked` as an edit's commit does. A body still of its
+/// checked class is judged as before.
+#[test]
+fn a_body_that_changed_class_since_the_check_is_never_judged_on_another_classes_guard() {
+    let (t, names) = common::town(b"souls/edit-classes-test/1");
+    let who = bodies(&t, 8);
+    let p = set_box(&t, names["ring"], 500, 500);
+    let header = t.doors.header.clone();
+    let known = Known::of(&t);
+    let at_check = BTreeMap::new();
+    let (standard, by_class, checked) =
+        check_on_classes(&t.tree, &header, &p, &who, &known, &at_check).expect("checked");
+    assert!(by_class.is_empty(), "SETUP: every body standard at the check");
+    assert_eq!(
+        judge_by_class(&standard, &by_class, &at_check, &who),
+        Ok(checked),
+        "unchanged: judged as at the check"
+    );
+    let changed = who[3].body;
+    let at_commit = BTreeMap::from([(changed, Size::Large)]);
+    assert_eq!(
+        judge_by_class(&standard, &by_class, &at_commit, &who),
+        Err(Unchecked {
+            body: changed,
+            size: Size::Large
+        }),
+        "a body that took the large class since is not judged on the standard guard"
+    );
+    assert_eq!(CLASS_UNCHECKED, "edit.class-unchecked");
 }
