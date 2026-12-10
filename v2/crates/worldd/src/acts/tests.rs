@@ -1251,6 +1251,73 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
         Ok(None),
         "nothing of the kind: nothing selected"
     );
+    // #7638: a list of kinds takes any of them; `held` is the things the body holds, its children (here the ground's
+    // things stand in for what a body holds), and a body holding nothing selects nothing.
+    let kind_of = |id: Id| plain(tree.node(tree.handle(id).unwrap()).unwrap().kind()).to_owned();
+    let either = Json::Obj(vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("parent".into())),
+        ("anchor".into(), Json::Str("this".into())),
+        ("order".into(), Json::Str("nearest".into())),
+        ("rank".into(), Json::Int(1)),
+        (
+            "kind".into(),
+            Json::Arr(vec![
+                Json::Str("test:no_such_kind".into()),
+                Json::Str(kind_of(by[0].1)),
+            ]),
+        ),
+    ]);
+    let pick = |select: &Json, body: Id| {
+        select_thing(
+            tree,
+            &Json::Null,
+            &OnceLock::new(),
+            select,
+            this,
+            body,
+            None,
+        )
+    };
+    assert_eq!(
+        pick(&either, nobody),
+        Ok(Some(by[0].1)),
+        "any kind of a list"
+    );
+    let held = Json::Obj(vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("held".into())),
+        ("anchor".into(), Json::Str("this".into())),
+        ("order".into(), Json::Str("nearest".into())),
+        ("rank".into(), Json::Int(1)),
+    ]);
+    assert_eq!(
+        pick(&held, ground),
+        Ok(Some(by[0].1)),
+        "what the body holds"
+    );
+    assert_eq!(
+        pick(&held, nobody),
+        Ok(None),
+        "a body holding nothing: nothing selected"
+    );
+    let Json::Obj(mut held_either) = held.clone() else {
+        unreachable!()
+    };
+    held_either.push((
+        "kind".into(),
+        Json::Arr(vec![
+            Json::Str("test:no_such_kind".into()),
+            Json::Str(kind_of(by[0].1)),
+        ]),
+    ));
+    let held_either = Json::Obj(held_either);
+    assert_eq!(
+        pick(&held_either, ground),
+        Ok(Some(by[0].1)),
+        "what it holds of a list of kinds"
+    );
+    assert_eq!(pick(&held_either, nobody), Ok(None), "holding none of them");
     let off = Json::Obj(vec![("of".into(), Json::Str("free_slots".into()))]);
     assert_eq!(
         select_thing(
