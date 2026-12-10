@@ -646,7 +646,10 @@ async fn walk_goal_a_point_another_soul_keeps_is_done_beside_it_naming_that_soul
         f.get(&11)
     );
     assert!(got.is_ok(), "done: {got:?}");
-    assert!(off <= 450_000, "on the fine rings round its point: {off} µm");
+    assert!(
+        off <= 450_000,
+        "on the fine rings round its point: {off} µm"
+    );
     assert!(
         gap(at[&body[1]], at[&body[0]]) >= 560_000 - 20_000,
         "out of Soul 1's room"
