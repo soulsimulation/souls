@@ -12635,11 +12635,8 @@ mod tests {
             );
         }
         assert!(last.1 >= 4_000_000, "{seen:?}");
-        assert_eq!(
-            read(&answer(&rx)).0,
-            1,
-            "answered once the clock thread is back"
-        );
+        let got = read(&answer(&rx));
+        assert_eq!(got.0, 1, "answered once the clock thread is back: {got:?}");
         world.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
