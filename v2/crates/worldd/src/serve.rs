@@ -7995,9 +7995,10 @@ mod header_tests {
 
     /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
     /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
-    /// A creator's copy keys those by this build's pins, so the world's pin was no kind of it, and a place in such a
-    /// thing was refused `edit.kind-unknown` before it was sent (the showcase's linen, on 0.161). The text now lists the
-    /// taken kind by both pins, and the copy's reading of it knows the world's pin as this build's kind.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
     #[test]
     fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
         let mut b = built();

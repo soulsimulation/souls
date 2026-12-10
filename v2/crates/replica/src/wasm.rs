@@ -990,8 +990,6 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
         }
         Ok(kinds)
     })?;
-    // #7412: a kind the world takes at its own revision is checked under the pin its things hold.
-    crate::world_model::take_revisions(text, &mut kinds)?;
     // C3 extends body admission at boot without revising imported kind definitions. The world's export names
     // those exact full place kinds; both description and local checks apply the same in-memory extension.
     for line in text
@@ -1067,6 +1065,9 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
             .children
             .insert(base.to_owned());
     }
+    // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
+    // admissions above.
+    crate::world_model::take_revisions(text, &mut kinds)?;
     Ok(kinds)
 }
 
