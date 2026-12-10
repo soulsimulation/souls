@@ -2095,6 +2095,9 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
+    /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
+    no_reach: Arc<crate::no_reach::NoReach>,
 }
 
 /// A form's links from a body that sat it on a seat of another thing (E14b: a lecture's listener on the hall's
@@ -3078,6 +3081,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            no_reach: Arc::default(),
         }
     }
 
@@ -3427,6 +3431,12 @@ impl Acts {
 
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
     /// of the row at the top of its pile.
+    /// The forms whose walk point no body reaches, as the world's start worked them out (#7365): the same fact the
+    /// gateway serves its clients (`no-reach.json`).
+    pub fn no_reach(&mut self, no_reach: Arc<crate::no_reach::NoReach>) {
+        self.no_reach = no_reach;
+    }
+
     pub fn stocks(&mut self, stocks: Arc<sim::forms::Stocks>) {
         self.forms.stocks(Arc::clone(&stocks));
         self.stocks = stocks;
@@ -4147,6 +4157,14 @@ impl Acts {
                     first.get_or_insert(e);
                     continue;
                 }
+            }
+            // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
+            // refused by that reason's name before any walk, never `souls:no-way` after one.
+            if !self.forms.known(intent.id)
+                && let Some(e) = self.no_reach.refusal(*node, form)
+            {
+                first.get_or_insert(e);
+                continue;
             }
             // A form's code hatch (F8, #3713) checks the act before any walk, and its answered fields are written
             // with the form's effects, in place of the form's own sets of those fields.

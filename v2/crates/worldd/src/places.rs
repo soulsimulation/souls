@@ -321,7 +321,7 @@ pub fn ride_trips(
 /// a walk from the main ground reaches ([`sim::walk::town::View::sealed`]): never a pocket sealed off between things
 /// (a bench 950 mm from its table), where a seat's walk would end `no-way` and a body rising would be shut in. The
 /// nearest place ([`sim::spots::within`]) when it is not sealed; else the nearest on a 50 mm grid round `at`.
-fn clear_near(view: &sim::walk::town::View<'_>, floor: Id, at: Vec3) -> Option<Vec3> {
+pub(crate) fn clear_near(view: &sim::walk::town::View<'_>, floor: Id, at: Vec3) -> Option<Vec3> {
     const STEP: i64 = 50_000;
     let reach = skills::form_runner::REACH;
     let first = view.stand_near(floor, at, reach, None)?;
