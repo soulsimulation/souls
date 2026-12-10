@@ -3939,7 +3939,7 @@ impl Clock {
             };
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots)?;
+                    places.check(&b.slots, &b.runner.controller)?;
                 }
                 let current = self
                     .bodies
@@ -7627,6 +7627,9 @@ impl Clock {
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
+            && self.seated.is_empty()
+            && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 

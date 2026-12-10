@@ -113,9 +113,13 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reach the
      launcher because the front door installed on the machine predates their lines. The first real release with
      `front_door=install` installs `soul-game-moved.caddy`, which has them (#6004, #6558); until then they fail this job.
-   - `POST https://souls.game/...` answers 404: souls.game reaches the machine, whose site for it redirects GET and HEAD
-     only. The owner installs [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in its place (308 for
-     every other method) or gives souls.game the CDN redirect rules sim.eden.art has (#4972); until then `domains` fails.
+   - `POST https://souls.game/...` answered 404: souls.game reaches the machine, whose site for it redirected GET and
+     HEAD only. The front door's install now also puts [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in
+     place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
+     The install refuses, changing nothing for souls.game, while another file Caddy imports has a site for the name,
+     and names that file: the owner takes that site out, and the next such release installs it. Until then `domains`
+     gives the warning `domains.not-ours` (souls.game's answers are not our file's), not a problem, so `ship` still
+     runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for

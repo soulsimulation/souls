@@ -2,9 +2,12 @@
 // order, the stub's reading of the real turn prompt, and the table.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { turnPrompt } from '../../../client/src/away/runner.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 import { EXPECTED, arms, ownerSchedule, table } from './away-scale.mjs';
 import { claimedOf } from './stub-harness.mjs';
+
+// the real turn prompt, from the client people are served (#7364)
+const { turnPrompt } = await (await pinnedClient()).module('away/runner.mjs');
 
 test('even load gives every Soul about one message per --wake-sec; uneven load is skewed; both are seeded', () => {
   const even = ownerSchedule('uniform', 20, 300, 60, 's');
@@ -23,7 +26,7 @@ test('arms run each repeat in turn over every size and shape', () => {
 });
 
 test('the stub reads the client path and the claimed wakes from the real turn prompt', () => {
-  const script = '/some where/v2/client/src/cli/souls.mjs';
+  const script = '/some where/src/cli/souls.mjs';
   const souls = [{ soul: 's_as0', pending: [{ wakeId: 'm-1' }, { wakeId: 'm-2' }] }, { soul: 's_as1', pending: [{ wakeId: 'm-3' }] }];
   const prompt = turnPrompt({ souls }, script);
   assert.deepEqual(claimedOf(prompt), { script, souls: [{ soul: 's_as0', wakeIds: ['m-1', 'm-2'] }, { soul: 's_as1', wakeIds: ['m-3'] }] });
@@ -31,7 +34,7 @@ test('the stub reads the client path and the claimed wakes from the real turn pr
   // the expected prompt size holds a real prompt with uuid-length ids within a tenth
   const ids = (n, k) => Array.from({ length: n }, (_, i) => ({ soul: `s_as${i}`, pending: Array.from({ length: k }, () => ({ wakeId: '0'.repeat(36) })) }));
   for (const [n, k] of [[1, 1], [20, 2], [50, 3]]) {
-    const bytes = Buffer.byteLength(turnPrompt({ souls: ids(n, k) }, `/${'x'.repeat(52)}/v2/client/src/cli/souls.mjs`)), exp = EXPECTED.promptBytes(n, n * k);
+    const bytes = Buffer.byteLength(turnPrompt({ souls: ids(n, k) }, `/${'x'.repeat(61)}/src/cli/souls.mjs`)), exp = EXPECTED.promptBytes(n, n * k);
     assert.ok(Math.abs(bytes - exp) / bytes < 0.1, `${n} Souls, ${k} wakes each: ${bytes} bytes against ${exp}`);
   }
 });

@@ -42,7 +42,9 @@ removal end to end (W7) and who may act (F6) are not here.
    **Until E22, a sync keeps a closed container's contents apart** (#3915): the world answers a record under a node
    whose kind's entry declares `closed` with empty bytes, as it answers a node not granted, to any Soul that is not
    in the rule's audience at the container now (`owner` and `linked` resolved as above; `creator` is the creator
-   alone) and is not the Soul that put the thing in. The creator always sees in. The client holds such a record as
+   alone) and is not the Soul that put the thing in. The creator always sees in, and a body in a place of the
+   container (a Soul hiding inside it, #7375) is never withheld from its own Soul, with what it holds; the hub sends
+   that Soul its body's entries too. The client holds such a record as
    withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
    to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
    neither counts nor can test them. The view tier's hub sends an entry that puts a thing into such a container, or

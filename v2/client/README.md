@@ -21,9 +21,9 @@ What stays here:
 - **`test/compat/`**: the world keeps answering released clients: the two 2.36 bundles, and the pinned release
   with each supported one (`test/compat/pinned/`), fetched by hash.
 
-**Client work goes to [soul](https://github.com/soulsimulation/soul)** (#6216). The client's source still here
-(`src/`, `skill/`, `skills/`) is the tree soul was carried from; it stays only while tools
-outside this folder import it (#6399), and is no longer changed here. CI's `client-moved` job fails a pull request
+**Client work goes to [soul](https://github.com/soulsimulation/soul)** (#6216). The client's source left this
+repository (#7364: `src/` deleted; every tool here runs the pinned release). `skill/` and `skills/` are what remains of
+the tree soul was carried from and are no longer changed here. CI's `client-moved` job fails a pull request
 that changes anything under `v2/client/` but the world's side: `release.json`, this README, `pin.mjs`,
 `pin.test.mjs`, `served/serve.mjs`, `served/switch.mjs`, their two tests and `test/compat/`. What worlds serve is
 the pinned release, not a build of this tree.

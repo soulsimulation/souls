@@ -2557,6 +2557,9 @@ pub struct BodySlot {
     /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
     /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
     pub turns: Vec<i64>,
+    /// Its line of holds (#7373, its `holds_mm`): each hold's offset from `at` in the thing's axes, µm, foot to top, as
+    /// `sim::slots::Slots::set_holds` takes them. Empty for a place got into without climbing.
+    pub holds: Vec<Vec3>,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2655,6 +2658,8 @@ struct Laid {
     more: Vec<Vec3>,
     facings: Vec<i64>,
     turns: Vec<i64>,
+    /// [`BodySlot::holds`].
+    holds: Vec<Vec3>,
 }
 
 /// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
@@ -2709,6 +2714,15 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => 0,
                 };
                 let at = um(d.get("at_mm"))?;
+                // Its line of holds (#7373), each an offset from its point; a row not in whole mm leaves them out.
+                let holds: Vec<Vec3> = d
+                    .get("holds_mm")
+                    .and_then(J::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|h| um(Some(h)).map(|h| Vec3::new(h.x - at.x, h.y - at.y, h.z - at.z)))
+                    .collect::<Option<_>>()
+                    .unwrap_or_default();
                 // The space the places must fit in: the slot's own (`fits_mm`, centred on its point) when it declares
                 // one, else the thing's footprint, but only for a thing no taller than a body's standing reach (a tent,
                 // a piste): a taller thing (a big wheel, a cable car) has room that is not the slot's, so a slot on it
@@ -2725,7 +2739,11 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Laid::default(), None));
+                    let laid = Laid {
+                        holds,
+                        ..Laid::default()
+                    };
+                    return Some((n, lie, at, stand, board, laid, None));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2760,6 +2778,7 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     more,
                     facings,
                     turns,
+                    holds,
                 };
                 let fit = Fit {
                     slot: d,
@@ -2861,10 +2880,17 @@ fn slots_on(
                     more,
                     facings,
                     turns,
+                    ..
                 } = if borrowed {
                     Laid::default()
                 } else {
                     refit.unwrap_or_else(|| places.clone())
+                };
+                // A borrowed entry's holds were placed on the entry's shape, not this thing's: none.
+                let holds = if borrowed {
+                    Vec::new()
+                } else {
+                    places.holds.clone()
                 };
                 Some(BodySlot {
                     thing: id,
@@ -2876,6 +2902,7 @@ fn slots_on(
                     more,
                     facings,
                     turns,
+                    holds,
                 })
             }),
     );
@@ -3043,6 +3070,7 @@ impl OnOutline {
             more,
             facings,
             turns,
+            holds: Vec::new(),
         })
     }
 }

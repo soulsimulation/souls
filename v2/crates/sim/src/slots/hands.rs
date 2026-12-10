@@ -522,8 +522,8 @@ impl Holding {
 
 /// `slot-occupied` when `to` names a slot someone or something is in, asked of the one slot model: a seat a body
 /// holds, or a slot the tree holds a thing in.
-/// Refuses `thing-occupied` when a body sits in `thing`: one holding a seat of it (the slot model), or a body's node
-/// in one of its slots (a kind whose owner is a family). A thing someone sits in is never taken into a hand, so a
+/// Refuses `thing-occupied` when a body sits in `thing`: one holding a seat of it (the slot model), a body's node in
+/// one of its slots (a kind whose owner is a family), or one climbing down its line of holds (#7373). A thing someone sits in is never taken into a hand, so a
 /// vehicle that can be held never carries its rider off (0.135 E10b).
 fn seated_in<G: Reach>(cx: &Cx<'_, G>, thing: Id) -> R<()> {
     let family = |k: &Name| {
@@ -542,7 +542,9 @@ fn seated_in<G: Reach>(cx: &Cx<'_, G>, thing: Id) -> R<()> {
         .filter_map(|c| cx.tree.node(*c))
         .find(|n| n.slot().is_some() && family(n.kind()))
         .map(|n| n.id());
-    match cx.slots.holder(thing).or(in_slot) {
+    // A body climbing down its line of holds is on it still (#7373).
+    let climbing = || cx.slots.climbing_on(cx.c, thing);
+    match cx.slots.holder(thing).or(in_slot).or_else(climbing) {
         Some(rider) => refuse(
             "thing-occupied",
             format!("{} sits in {}", show(rider), show(thing)),

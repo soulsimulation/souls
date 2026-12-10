@@ -1556,8 +1556,9 @@ fn a2_every_point_a_form_walks_to_on_eden_can_be_stood_on() {
 }
 
 /// #5848: the things of Eden's showcase areas: each thing a showcase batch (`worlds/patches/eden-2026-showcase-*`)
-/// moves, places into or names, with everything in it, and each thing on the open ground within [`SHOWCASE_NEAR`] of
-/// one of those on the open ground or of a place a batch puts a thing there. By id, with its area's batch.
+/// moves, places into or names (a `<building>/<room>` path: the things in that room), with everything in it, and each
+/// thing on the open ground within [`SHOWCASE_NEAR`] of one of those on the open ground or of a place a batch puts a
+/// thing there. By id, with its area's batch.
 fn showcase_things(
     root: &str,
     facts: &replica::rules::json::Value,
@@ -1571,10 +1572,11 @@ fn showcase_things(
         J::Num(s) => s.parse::<f64>().ok(),
         _ => None,
     };
-    let by_name: BTreeMap<&str, &str> =
-        (facts.get("things").and_then(J::arr).unwrap_or(&[]).iter())
-            .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
-            .collect();
+    let things = facts.get("things").and_then(J::arr).unwrap_or(&[]);
+    let by_name: BTreeMap<&str, &str> = things
+        .iter()
+        .filter_map(|t| Some((t.get("name")?.str()?, t.get("id")?.str()?)))
+        .collect();
     let mut out = BTreeMap::new();
     // On the open ground: (x, z) µm, and the batch.
     let mut centres: Vec<(i64, i64, String)> = Vec::new();
@@ -1609,11 +1611,49 @@ fn showcase_things(
                     }
                     continue;
                 }
-                let first = name.split('/').next().unwrap();
+                let (first, inner) = name.split_once('/').unwrap_or((name, ""));
                 let Some(&id) = by_name.get(first).and_then(|f| nodes.get(*f)) else {
                     continue;
                 };
-                let mut next = vec![tree.handle(id).unwrap()];
+                // What the path names: `<building>/<room>` the things in that room (by the room's name or id),
+                // `<building>/<thing>` that thing, a bare name its thing; each with everything in it. A building's other
+                // rooms and floors are not in the area (the hotel batch's lobby is not its guest rooms upstairs).
+                let fact = |f: &str| {
+                    things
+                        .iter()
+                        .find(|t| t.get("id").and_then(J::str) == Some(f))
+                };
+                let building = by_name[first];
+                let room = fact(building)
+                    .and_then(|b| b.get("rooms"))
+                    .and_then(J::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .find(|r| {
+                        [r.get("name"), r.get("id")]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(J::str)
+                            .any(|n| n.eq_ignore_ascii_case(inner))
+                    })
+                    .and_then(|r| r.get("id")?.str());
+                let roots: Vec<Id> = match (inner, room) {
+                    ("", _) => vec![id],
+                    (_, Some(room)) => things
+                        .iter()
+                        .filter(|t| {
+                            t.get("parent").and_then(J::str) == Some(building)
+                                && t.get("slot").and_then(|s| s.get("room")).and_then(J::str)
+                                    == Some(room)
+                        })
+                        .filter_map(|t| nodes.get(t.get("id")?.str()?).copied())
+                        .collect(),
+                    (thing, None) => match by_name.get(thing).and_then(|f| nodes.get(*f)) {
+                        Some(&t) => vec![t],
+                        None => vec![id],
+                    },
+                };
+                let mut next: Vec<_> = roots.iter().filter_map(|&r| tree.handle(r)).collect();
                 while let Some(h) = next.pop() {
                     next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
                     if let Some(n) = tree.node(h) {
@@ -8389,6 +8429,42 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
             )),
         }
     }
+    if !failed.is_empty() {
+        // #6736: what a stuck walk said when it ended (the ladder's detail: the link it waited for, or how far its
+        // leg's end was) and, every fifth record over the 600 before it, where each body stood: who stood in its way.
+        let bytes = std::fs::read(dir.join("log")).unwrap();
+        let records = sim::log::recover(&bytes).unwrap().records;
+        let parts: Vec<(usize, Part)> = (records.iter().enumerate())
+            .filter(|(_, r)| !sim::recorder::is_input(r))
+            .filter_map(|(i, r)| Some((i, Part::read(r).ok()?)))
+            .collect();
+        let ended = parts
+            .iter()
+            .filter(|(_, p)| format!("{p:?}").contains("no progress"))
+            .map(|(i, p)| {
+                let said = format!("{p:?}");
+                println!("W9 ended at record {i}: {}", &said[..said.len().min(4000)]);
+                *i
+            })
+            .min();
+        let to = ended.unwrap_or(records.len());
+        for (i, p) in parts
+            .iter()
+            .filter(|(i, _)| *i + 600 >= to && *i <= to && i % 5 == 0)
+        {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    println!(
+                        "W9 record {i}: {id:?} on {} at ({:.2}, {:.2}, {:.2}) m",
+                        name_of(pose.frame.node),
+                        m(pose.position.x),
+                        m(pose.position.y),
+                        m(pose.position.z)
+                    );
+                }
+            }
+        }
+    }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "{failed:#?}");
@@ -8697,4 +8773,155 @@ fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
     act_in(&facts, "277.0,66.0", &ring, "eden:sit", "rugsit").expect("sat on the carpet, done");
     act_in(&facts, "277.0,66.0", &ring, "eden:lie_down", "ruglie")
         .expect("lay down on the carpet, done");
+}
+
+/// Every node id a whole sync of the world in `dir` holds, asked on the world's own socket as the gateway asks for
+/// `soul` ([`served_words`]' frames, with the asker's key), or as nobody.
+fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let key = soul.map(|soul| {
+        Value::Bytes(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Uint(1)),
+                (2, soul.to_value()),
+            ])))
+            .unwrap(),
+        )
+    });
+    let mut ask = |mut m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        if let Some(k) = &key {
+            m.insert(wire::ACTOR, k.clone());
+        }
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).unwrap();
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).unwrap();
+        let Value::Map(a) = decode(&frame).unwrap().value else {
+            panic!("a sync answer")
+        };
+        a
+    };
+    let mut copy = Copy::default();
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut d = copy.compare(&ids, hashes);
+    for n in 2.. {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(n)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("the records match their hashes");
+    }
+    copy.finish(d).expect("the sync finishes");
+    copy.reach()
+        .expect("the copy's records")
+        .iter()
+        .filter_map(|h| match decode(copy.record(h)?).ok()?.value {
+            Value::Map(m) => replica::effects::read_id(m.get(&1)?).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 2 opens the upstairs bedroom's wardrobe
+/// (e_032cfe40), so it is the wardrobe's opener, and Soul 1 hides in it by its own form; Soul 1's body stands in the
+/// wardrobe's `inside` place and the doors are shut, every opener's link dropped. Soul 2 syncs a copy that does not
+/// hold Soul 1's body, nor does the public; Soul 1's own copy does. Soul 1 steps out on its own, and Soul 2's copy
+/// holds its body again.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (wardrobe, lineage) = (im.nodes["e_032cfe40"], im.nodes["world"].scope());
+    let (_served, mut hider, dir) = serve(&facts, "178.8,39.2", "i7375", lineage);
+    let mut seeker = join(&dir, 2, lineage);
+    let (hider_soul, seeker_soul) = (
+        Id::new(Scope([0xc1; 16]), 1).unwrap(),
+        Id::new(Scope([0xc1; 16]), 2).unwrap(),
+    );
+    let bodies_before: std::collections::BTreeSet<Id> = last_frames(&dir).into_keys().collect();
+    println!("bodies: {bodies_before:?}");
+    let open = seeker.act("eden:open", Some(wardrobe), BTreeMap::new());
+    println!("open: {open:?}");
+    open.expect("the doors open");
+    // The opener steps away from the doors, to the bed (e_a9988e06) across the room, and leaves them open.
+    let away = seeker.act("eden:walk", Some(im.nodes["e_a9988e06"]), BTreeMap::new());
+    println!("seeker walks away: {away:?}");
+    away.expect("the seeker walks to the bed");
+    let hide = hider.act("eden:hide_in", Some(wardrobe), BTreeMap::new());
+    println!("hide_in: {hide:?}");
+    hide.expect("the Soul hides inside");
+    std::thread::sleep(Duration::from_secs(2));
+    let frames = last_frames(&dir);
+    let inside: Vec<(Id, Option<u64>)> = frames
+        .iter()
+        .filter(|(_, (node, _))| *node == wardrobe)
+        .map(|(b, (_, s))| (*b, *s))
+        .collect();
+    println!("in the wardrobe: {inside:?}");
+    let [(body, Some(_))] = inside.as_slice() else {
+        panic!("one body in a place of the wardrobe: {inside:?}")
+    };
+    let body = *body;
+    let seen_by = |soul| synced_ids(&dir, soul);
+    let (seeker_copy, hider_copy, public) = (
+        seen_by(Some(seeker_soul)),
+        seen_by(Some(hider_soul)),
+        seen_by(None),
+    );
+    println!(
+        "hidden: in the seeker's copy {}, the hider's {}, the public's {}; the wardrobe in the seeker's {}",
+        seeker_copy.contains(&body),
+        hider_copy.contains(&body),
+        public.contains(&body),
+        seeker_copy.contains(&wardrobe)
+    );
+    assert!(
+        seeker_copy.contains(&wardrobe),
+        "the seeker sees the wardrobe"
+    );
+    assert!(
+        !seeker_copy.contains(&body),
+        "the seeker's copy does not hold the hidden body"
+    );
+    assert!(!public.contains(&body), "nor does the public's");
+    assert!(
+        hider_copy.contains(&body),
+        "the hider's own copy holds its body"
+    );
+    // The doors are shut: a close is refused as already shut.
+    let close = hider.act("eden:close", Some(wardrobe), BTreeMap::new());
+    println!("close while hidden: {close:?}");
+    assert!(close.is_err(), "the doors are already shut");
+    let out = hider.act("eden:step_out", Some(wardrobe), BTreeMap::new());
+    println!("step_out: {out:?}");
+    out.expect("the Soul steps out on its own");
+    std::thread::sleep(Duration::from_secs(2));
+    let after = last_frames(&dir);
+    println!("after: {:?}", after.get(&body));
+    assert_ne!(
+        after.get(&body).map(|f| f.0),
+        Some(wardrobe),
+        "out of the wardrobe"
+    );
+    assert!(
+        seen_by(Some(seeker_soul)).contains(&body),
+        "the seeker's copy holds the body again"
+    );
 }

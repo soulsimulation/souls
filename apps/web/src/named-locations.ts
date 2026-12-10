@@ -86,9 +86,20 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
 /** What the named locations say now (ids, names, aliases, descriptions): a page compares it to know when to list again. */
 export const namedSignature = (nodes: ReadonlyMap<string, NamedNode> | null) => JSON.stringify(namedLocations(nodes).map((l) => [l.id, l.label, l.aliases, l.what ?? null]));
 
+/** The listed rows a named location stands for: its imported place's row (`context:<origin>`), when it has one. */
+const staleRows = (named: readonly NamedLocation[]) => new Set(named.flatMap((l) => (l.origin ? [`context:${l.origin}`] : [])));
+
 /** `named` before `listed`, less the listed rows a named one stands for (an imported place a creator has named since). */
 export function withNamed<L extends { id: string }>(named: readonly NamedLocation[], listed: readonly L[]): readonly (L | NamedLocation)[] {
   if (!named.length) return listed;
-  const stale = new Set(named.flatMap((l) => (l.origin ? [`context:${l.origin}`] : [])));
+  const stale = staleRows(named);
   return [...named, ...(stale.size ? listed.filter((l) => !stale.has(l.id)) : listed)];
+}
+
+/** #7415: how many locations `withNamed` adds to a listing of `total` whose loaded rows are `listed`: each named one,
+ *  less the listed rows it replaces. A renamed imported place found by its new name alone stands for no listed row (the
+ *  published listing searches its old words), so it counts: "1 of 0 locations" was its count before. */
+export function namedCount(named: readonly NamedLocation[], listed: readonly { id: string }[]): number {
+  const stale = staleRows(named);
+  return named.length - (stale.size ? listed.filter((l) => stale.has(l.id)).length : 0);
 }

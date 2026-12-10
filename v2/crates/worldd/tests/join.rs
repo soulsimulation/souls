@@ -1392,9 +1392,11 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// walks to the place's stand point first, then sits, where it was refused `out-of-reach` as it started (this history's
 /// sit on the chair from afar), watched as a gateway walk (its deadline entry and progress answer): 981 records, 1,701
 /// motion samples. Main at b52cb68619 writes the previous pin
-/// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference.
+/// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference. Re-pinned by #6185: a
+/// walker on the same floor sees a seated body at its place's point, not at its slot frame's origin; with only that line
+/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "cc36ff073f65c1763868b4dacfbc34eb2f790290c5cec66482837f55896550f7";
+    "dc9412cab431360602d31e4f1d0ccb50503dba6b3a2e9e7aa2a5ad886f948804";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

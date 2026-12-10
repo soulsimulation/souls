@@ -592,7 +592,7 @@ async fn grips_a_seating_track_never_takes_the_part_out_of_a_carriers_reach() {
 /// #5067 (reachable carriers, acceptance 2 and 3b; the retained frame case): a crew of two takes the loose 2.4 m rack
 /// frame standing, from beside its edges.
 /// Its crew sets it down (#5373: bound while loaded; before, its back walked off). Each carrier then
-/// walks to its end where the client's approach aims it (`v2/client/src/carry/carry.mjs` `gripSpot`: along the frame's
+/// walks to its end where the client's approach aims it (soul's `src/carry/carry.mjs` `gripSpot`: along the frame's
 /// long axis if it lies, else its own z, at its places), and the same crew lifts it again: admitted, not refused
 /// `carry-grip-out-of-reach` (the approach stood 2.2 m off, 1420 mm from its grip, before).
 #[tokio::test(flavor = "multi_thread")]
