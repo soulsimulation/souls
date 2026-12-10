@@ -4634,6 +4634,21 @@ fn i7472_a_leave_is_accepted_while_another_run_holds_the_thing() {
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(slots.holder_in(floor, s1), None, "Ada is out of its place");
     assert_eq!(slots.held_by(ada), None);
+    let stand = slots
+        .place_in(floor, s1)
+        .and_then(|p| p.stand().ok())
+        .expect("a stand point");
+    let p = b.c.body(ada).expect("a body").pose;
+    println!(
+        "#7472: Ada stands at {:?}, the stand point {stand:?}",
+        p.position
+    );
+    assert_eq!(
+        (p.position.x, p.position.z),
+        (stand.x, stand.z),
+        "Ada stands at the stand point"
+    );
+    assert!(matches!(p.support, replica::pose::Support::Surface { .. }));
     assert!(
         b.forms.ended.iter().all(|e| e.body != bea),
         "Bea's run goes on: {:?}",
@@ -4841,6 +4856,8 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     assert_eq!((e.run, e.how.as_str()), (run, "done"));
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(slots.holder_in(chair, slot), None, "out of its place");
+    let p = b.c.body(body).expect("a body").pose.position;
+    assert_eq!((p.x, p.z), (stand.x, stand.z), "at the stand point");
     assert!(b.forms.waits.is_empty(), "named once");
     b.clean();
 }
