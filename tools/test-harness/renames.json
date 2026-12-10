@@ -60,6 +60,13 @@
     },
     {
       "step": "V4-web",
+      "from": "the directory's rows for this world, with the portrait each has kept",
+      "to": "every Soul row the directory lists, with the portrait each has kept, whatever world it names",
+      "reason": "#7598: the world filter is dropped",
+      "pr": "#7610"
+    },
+    {
+      "step": "V4-web",
       "from": "it runs from just covering the text to the corners, on any aspect ratio, and the disc is sized to cover them",
       "to": [
         "\\#1318: it runs from 55% of just covering the text to 60% of the way to the corners, on any aspect ratio",
