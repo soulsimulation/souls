@@ -11,7 +11,10 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. `activities.json`
+//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
+//!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
+//!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
+//!   `activities.json`
 //!   (written at each start, [`served_activities`]): the activities as this start serves them, which the gateway
 //!   hands its clients with the entries.
 //! - `facts.json`: the facts file N1's exporter wrote (`v2/tools/import-eden`, or X6's `v2/tools/import-world` for a
@@ -1345,6 +1348,94 @@ fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
         .collect()
 }
 
+/// A fork's kinds as its start serves them (#7715): each kind its header pins that this build makes by another
+/// revision (how code makes a kind from an unchanged entry changed since) is served from the fork's kept kinds text,
+/// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), never made again by this
+/// build's rules; then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
+fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
+    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
+    let taken = kept_revisions(&kept, header, built);
+    if !taken.is_empty() {
+        let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
+        println!(
+            "kinds: {} pinned revisions served as the fork keeps them [{}]",
+            taken.len(),
+            shown.join(", ")
+        );
+    }
+    let makes: Vec<Name> = built.header.kinds.iter().cloned().chain(taken).collect();
+    fork_support(dir, header, &makes)
+}
+
+/// A world's kinds text (`world.kinds`): a fork's, written at the fork from its template and at each start, keeps the
+/// line of each kind its header pins by that revision ([`kept_revisions`]).
+const KEPT_KINDS: &str = "world.kinds";
+
+/// The pins of `header` this build does not make that `kept` (a kinds text, one kind a line, each named on its own as
+/// the import names it; a name may have two revisions) holds, by the same revision: each is served from its kept line,
+/// its rules read from it (with what this build adds to a line of that name: the activities on it, a body on the
+/// ground) and its line put in `built`'s kinds text in place of this build's other revision of it, so the next start
+/// keeps it too and a creator's copy checks it as the world does. Returns the pins taken; a pin `kept` does not hold
+/// is left to [`fork_support`]'s refusal.
+fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
+    let missing: Vec<&Name> = header
+        .kinds
+        .iter()
+        .filter(|k| !built.header.kinds.contains(k))
+        .collect();
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let lines = |text: &str| -> BTreeMap<String, (String, replica::world_model::Kind)> {
+        text.lines()
+            .filter_map(|l| {
+                let (name, kind) = parse_kinds(l).ok()?.into_iter().next()?;
+                Some((name, (l.to_owned(), kind)))
+            })
+            .collect()
+    };
+    let (kept, today) = (lines(kept), lines(&built.kinds_text));
+    let mut taken = Vec::new();
+    let mut added = String::new();
+    for pin in missing {
+        let Some((line, kind)) = kept.get(pin.as_str()) else {
+            continue;
+        };
+        let mut kind = kind.clone();
+        for (made, (_, read)) in today
+            .iter()
+            .filter(|(k, _)| plain(k) == plain(pin.as_str()))
+        {
+            if let Some(now) = built.rules.kinds.get(made) {
+                kind.children
+                    .extend(now.children.difference(&read.children).cloned());
+            }
+        }
+        built.rules.kinds.insert(pin.as_str().to_owned(), kind);
+        added.push_str(line);
+        added.push('\n');
+        taken.push(pin.clone());
+    }
+    let replaced = |l: &str| {
+        parse_kinds(l)
+            .ok()
+            .and_then(|k| k.into_keys().next())
+            .is_some_and(|name| {
+                !header.kinds.iter().any(|k| k.as_str() == name)
+                    && taken.iter().any(|t| plain(t.as_str()) == plain(&name))
+            })
+    };
+    let mut text: String = built
+        .kinds_text
+        .lines()
+        .filter(|l| !replaced(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    text.push_str(&added);
+    built.kinds_text = text;
+    taken
+}
+
 /// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
 /// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
 /// The start checks:
@@ -1374,7 +1465,7 @@ fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     }
     if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
         return Err(refused(format!(
-            "the world's header pins {}, which this build does not make",
+            "the world's header pins {}, which this build does not make nor the fork's {KEPT_KINDS} keep",
             k.as_str()
         )));
     }
@@ -1419,8 +1510,9 @@ fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     Ok(())
 }
 
-/// Checks a trusted public template's support against this build, including its authoritative sealed header.
-pub(crate) fn template_pins(dir: &Path) -> R<Vec<Name>> {
+/// Checks a trusted public template's support against this build, including its authoritative sealed header. Returns
+/// its pins and this build's kinds text, which makes each by that pin: the fork keeps it ([`KEPT_KINDS`], #7715).
+pub(crate) fn template_pins(dir: &Path) -> R<(Vec<Name>, String)> {
     let facts = std::fs::read_to_string(dir.join("facts.json")).map_err(io(dir))?;
     let mut kinds = Vec::new();
     if dir.join("entries").is_dir() {
@@ -1441,7 +1533,7 @@ pub(crate) fn template_pins(dir: &Path) -> R<Vec<Name>> {
             "template-pins-mismatch: public boot pins differ from the sealed template".into(),
         );
     }
-    Ok(parent.kinds)
+    Ok((parent.kinds, built.kinds_text))
 }
 
 /// A world creator's principal as `world.json` and `seed --creator` write it, `<32 hex>-<counter>` (its grant is
@@ -4024,9 +4116,10 @@ fn serve(args: &[String]) -> R<()> {
         if header.zone != built.root {
             return Err("served-fork-support-mismatch: the header is another world's".into());
         }
-        fork_support(&dir, &header, &built.header.kinds)?;
-        // Every kind the header pins is this build's by its exact pin, so what `adopt` leaves new are the kinds the
-        // release's move added since the fork (#6802), which `added_kinds` defines at the first tick.
+        fork_kinds(&dir, &header, &mut built)?;
+        // Every kind the header pins is this build's by its exact pin, or kept by the fork's own kinds text (#7715),
+        // so what `adopt` leaves new are the kinds the release's move added since the fork (#6802), which
+        // `added_kinds` defines at the first tick.
         let _ = adopt(&mut built, header.clone(), &owners(&dir));
         Some(header)
     } else {
@@ -4382,6 +4475,18 @@ fn serve(args: &[String]) -> R<()> {
         worldd::no_reach::NOT_REACHED
     );
     stamp("walk points judged");
+    // #7671: which body classes each place to sit or lie takes, published beside the entries so an agent knows before it walks.
+    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
+    let (not_all, by_class) = place_classes.counts();
+    println!(
+        "places to sit or lie some body class cannot take: {not_all} ({})",
+        by_class
+            .iter()
+            .map(|(size, n)| format!("{} {n}", size.name()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    stamp("place classes judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
@@ -4628,7 +4733,8 @@ fn serve(args: &[String]) -> R<()> {
         });
     }
     let kinds_path = dir.join("world.kinds");
-    std::fs::write(&kinds_path, &built.kinds_text).map_err(io(&kinds_path))?;
+    // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
+    view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
     // Whole or not at all: the gateway may read it at any moment.
     let served_path = dir.join(ACTIVITIES_FILE);
@@ -4642,6 +4748,11 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
     cfg.no_reach = Arc::new(no_reach);
+    // Which body classes each place to sit or lie takes (#7671), which the gateway hands out after the entries too.
+    let place_classes_path = dir.join(worldd::place_classes::FILE);
+    let tmp = place_classes_path.with_extension("json.tmp");
+    std::fs::write(&tmp, place_classes.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &place_classes_path).map_err(io(&place_classes_path))?;
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -8150,6 +8261,221 @@ mod header_tests {
             "the header's kind's revision stays unmade"
         );
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// A kind as two builds make it (#7715): this build's pin, the fork's, the fork's kept line and this build's line.
+    type Revisions = (String, String, String, String);
+
+    /// A fork made on a build that read two of its kinds otherwise than this build (#7715): a thing kind with slots
+    /// given none (as before #7669 a kind whose facts gave it no slots took none of its entry's), and the ground with
+    /// one more section. Its kept kinds text, the header pinning those revisions and `boot` as the fork wrote them.
+    /// Returns the folder, the header, and for the thing and the ground: this build's pin, the fork's, the kept line
+    /// and this build's line.
+    fn forked_on_another_build(tag: &str) -> (PathBuf, Header, [Revisions; 2]) {
+        let now = built();
+        let one = |l: &str| parse_kinds(l).ok()?.into_iter().next();
+        let thing = now
+            .kinds_text
+            .lines()
+            .find(|l| {
+                one(l).is_some_and(|(_, k)| k.owner == "thing" && !k.slots.is_empty())
+                    && l.matches("6: {").count() == 1
+            })
+            .expect("a thing kind with slots");
+        let at = thing.find("6: {").unwrap();
+        let close = at + thing[at..].find('}').unwrap();
+        let old_thing = format!("{}6: {{}}{}", &thing[..at], &thing[close + 1..]);
+        let ground = now
+            .kinds_text
+            .lines()
+            .find(|l| one(l).is_some_and(|(k, _)| plain(&k) == import_eden::GROUND))
+            .expect("the ground");
+        let old_ground = format!(
+            "{}, 19: \"before\"}}",
+            ground.trim_end().strip_suffix('}').unwrap()
+        );
+        let pairs = [(thing, old_thing), (ground, old_ground)].map(|(ours, theirs)| {
+            let pin = |l: &str| one(l).unwrap().0;
+            (pin(ours), pin(&theirs), theirs, ours.to_owned())
+        });
+        let kept: String = now
+            .kinds_text
+            .lines()
+            .map(|l| {
+                let kept = pairs.iter().find(|p| p.3 == l).map_or(l, |p| p.2.as_str());
+                format!("{kept}\n")
+            })
+            .collect();
+        let header = kinds_of(&now.header, |k| {
+            for (ours, theirs, ..) in &pairs {
+                assert_ne!(ours, theirs, "another revision");
+                for p in k.iter_mut().filter(|p| *p == ours) {
+                    p.clone_from(theirs);
+                }
+            }
+        });
+        let d = folder(tag);
+        std::fs::write(d.join("facts.json"), b"{}").unwrap();
+        std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
+        std::fs::write(d.join(KEPT_KINDS), &kept).unwrap();
+        (d, header, pairs)
+    }
+
+    /// #7715: a fork made on a build that makes two kinds by one revision, started on a build that makes those
+    /// unchanged entries' kinds by another, serves the fork's pins from its kept kinds text, never this build's rules:
+    /// the start takes them (before, `served-fork-support-mismatch: the world's header pins …, which this build does
+    /// not make`); the thing's rules are the kept line's, so placing a thing in a slot only this build's revision has
+    /// is refused `child-not-admitted` (and admitted by this build's, the control); the ground keeps what this build
+    /// adds to it beyond its line (a body, each activity); the kinds text it serves holds the kept lines in place of
+    /// this build's; and the next start, reading that text, takes them again.
+    #[test]
+    fn a_fork_serves_a_pin_this_build_makes_otherwise_from_its_kept_line() {
+        let (d, header, [thing, ground]) = forked_on_another_build("fork-kept");
+        for start in ["the first start on this build", "the next start"] {
+            let mut b = built();
+            fork_kinds(&d, &header, &mut b).unwrap_or_else(|e| panic!("{start}: {e}"));
+            let slot = *built().rules.kinds[&thing.0].slots.keys().next().unwrap();
+            let mut b2 = b.rules.kinds.clone();
+            b2.insert(thing.0.clone(), built().rules.kinds[&thing.0].clone());
+            let admits = |kinds: &BTreeMap<String, replica::world_model::Kind>, kind: &str| {
+                let k = &kinds[kind];
+                k.slots.get(&slot).is_some_and(|a| a.contains("thing"))
+            };
+            assert!(
+                !admits(&b.rules.kinds, &thing.1),
+                "{start}: the kept thing has no slot {slot}"
+            );
+            assert!(
+                admits(&b2, &thing.0),
+                "{start}: this build's revision has it"
+            );
+            let refused = refusal_placing(&b.rules.kinds, &ground.1, &thing.1, slot, &thing.1);
+            assert_eq!(refused.as_deref(), Some("child-not-admitted"), "{start}");
+            let control = refusal_placing(&b2, &ground.1, &thing.0, slot, &thing.0);
+            assert_eq!(control, None, "{start}: this build's revision admits it");
+            let g = &b.rules.kinds[&ground.1];
+            assert!(
+                g.children.contains("body"),
+                "{start}: the ground takes a body"
+            );
+            for a in &b.activities {
+                assert!(
+                    g.children.contains(plain(a.name.as_str())),
+                    "{start}: the ground takes {}",
+                    a.name.as_str()
+                );
+            }
+            for (ours, _, kept, ours_line) in [&thing, &ground] {
+                assert!(b.kinds_text.lines().any(|l| l == kept), "{start}: {ours}");
+                assert!(
+                    !b.kinds_text.lines().any(|l| l == ours_line),
+                    "{start}: {ours}"
+                );
+            }
+            let was = parse_kinds(&std::fs::read_to_string(d.join(KEPT_KINDS)).unwrap()).unwrap();
+            assert!(
+                parse_kinds(&b.kinds_text).unwrap().keys().eq(was.keys()),
+                "{start}: the served text makes each kind by the kept revision"
+            );
+            // As the start writes it.
+            std::fs::write(d.join(KEPT_KINDS), &b.kinds_text).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a
+    /// thing of kind `child` in its slot `slot`, loaded through the commit's checks with `kinds`.
+    fn refusal_placing(
+        kinds: &BTreeMap<String, replica::world_model::Kind>,
+        root: &str,
+        parent: &str,
+        slot: u64,
+        child: &str,
+    ) -> Option<String> {
+        let id = |k: u64| Id::new(Scope([0xaa; 16]), k).unwrap();
+        let node =
+            |n: u64, kind: &str, parent: Option<(u64, Option<u64>)>| replica::world_model::Node {
+                id: id(n),
+                kind: kind.to_owned(),
+                parent: parent.map(|p| id(p.0)),
+                slot: parent.and_then(|p| p.1),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+        let draft = replica::world_model::Draft {
+            kinds: kinds.clone(),
+            souls: Default::default(),
+            audiences: Default::default(),
+            nodes: vec![
+                node(1, root, None),
+                node(2, parent, Some((1, None))),
+                node(3, child, Some((2, Some(slot)))),
+            ],
+            links: Vec::new(),
+        };
+        replica::tree::Tree::load(&draft)
+            .err()
+            .map(|r| r.name.to_owned())
+    }
+
+    /// #7715: a pin neither this build makes nor the fork's kinds text keeps is still refused by name.
+    #[test]
+    fn a_fork_pinning_a_revision_nothing_keeps_is_refused_by_name() {
+        let (d, header, [thing, ground]) = forked_on_another_build("fork-unknown");
+        let unknown = pin(plain(&thing.1), 7);
+        // The ground as this build makes it: the unknown pin is the only one missing.
+        let header = kinds_of(&header, |k| {
+            for p in k.iter_mut() {
+                if *p == thing.1 {
+                    p.clone_from(&unknown);
+                } else if *p == ground.1 {
+                    p.clone_from(&ground.0);
+                }
+            }
+        });
+        std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
+        for kept in [true, false] {
+            if !kept {
+                std::fs::remove_file(d.join(KEPT_KINDS)).unwrap();
+            }
+            let e = fork_kinds(&d, &header, &mut built()).expect_err("an unknown pin");
+            println!("{e}");
+            assert!(
+                e.starts_with(&format!(
+                    "served-fork-support-mismatch: the world's header pins {unknown}, which this build does not make"
+                )),
+                "{e}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #7715 on a real world: a folder an earlier build seeded and served (its `header`, `facts.json`, `entries/` and
+    /// `world.kinds` as that build wrote them, `SOULS_KEPT_WORLD`), read by this build: every pin of its header is made
+    /// by this build or kept by its kinds text. Prints the pins this build makes otherwise and takes as kept.
+    #[test]
+    #[ignore = "needs a world folder an earlier build seeded and served (SOULS_KEPT_WORLD)"]
+    fn a_world_folders_pins_are_made_or_kept_by_this_build() {
+        let dir = PathBuf::from(std::env::var("SOULS_KEPT_WORLD").expect("SOULS_KEPT_WORLD"));
+        let header = Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+        let facts = std::fs::read_to_string(dir.join("facts.json")).unwrap();
+        let mut found = Vec::new();
+        entries(&dir.join("entries"), &mut found).unwrap();
+        let mut b = build(&facts, &found).unwrap();
+        let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap();
+        let taken = kept_revisions(&kept, &header, &mut b);
+        let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
+        println!(
+            "{} pins this build makes otherwise, kept: {shown:?}",
+            taken.len()
+        );
+        let unmade: Vec<&str> = header
+            .kinds
+            .iter()
+            .filter(|k| !b.header.kinds.contains(k) && !taken.contains(k))
+            .map(Name::as_str)
+            .collect();
+        assert!(unmade.is_empty(), "neither made nor kept: {unmade:?}");
     }
 
     /// #6802 (A4): a fork's start takes an entry its `boot` does not name only as an added kind's: one of a kind its

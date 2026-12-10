@@ -1575,3 +1575,91 @@ fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
         steps.at
     );
 }
+
+/// `p` moved `by` µm toward `to`, on the plan.
+fn toward(p: Vec3, to: Vec3, by: i64) -> Vec3 {
+    let (dx, dz) = (to.x - p.x, to.z - p.z);
+    let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+    Vec3::new(p.x + dx * by / len, p.y, p.z + dz * by / len)
+}
+
+/// #7664: two bodies reach the stair's two ends in the same tick, one going up and one coming down, each started the
+/// same way from its end (and a few millimetres either side of that). The one not let in stands exactly on its end (a
+/// gap of 0): it steps back out of the mouth as one short of it does, so the one let in lands at least two radii from
+/// it. On main it stood its ground and the crosser landed about 26 mm from it.
+#[test]
+fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
+    use sim::walk::World;
+    let (mut t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let (low, high) = (spots(&t0, f0)[0], spots(&t0, f1)[0]);
+    // Each end of the stair, where a walk up and a walk down are taken to it.
+    let from = stand(&t0, id(9), f0, low);
+    let up = t0.plan(&from, f1, high).expect("a way up");
+    let up = up.iter().find(|l| l.link.is_some()).expect("the stair").to;
+    let from = stand(&t0, id(9), f1, high);
+    let down = t0.plan(&from, f0, low).expect("a way down");
+    let down = down
+        .iter()
+        .find(|l| l.link.is_some())
+        .expect("the stair")
+        .to;
+    let (mut nearest, mut ends) = (Vec::new(), Vec::new());
+    for lead in [-20_000, -10_000, 0, 10_000, 20_000] {
+        let (mut t, _) = town();
+        let mut c = Runner::new(TICK);
+        let a = stand(&t, id(1), f0, toward(up, low, 2_000_000));
+        let b = stand(&t, id(2), f1, toward(down, high, 2_000_000 + lead));
+        walk(&mut c, &mut t, a, SPEED, f1, high).expect("the walk up");
+        walk(&mut c, &mut t, b, SPEED, f0, low).expect("the walk down");
+        // The nearest the two come once one has landed beside the other, on the same floor, and the tick.
+        let mut near = (i64::MAX, 0);
+        for tick in 0..1_200 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let (x, y) = (
+                *c.controller.body(id(1)).expect("the one going up"),
+                *c.controller.body(id(2)).expect("the one coming down"),
+            );
+            if c.controller.carrying(id(1)).is_none()
+                && c.controller.carrying(id(2)).is_none()
+                && sim::walk::node_of(&x) == sim::walk::node_of(&y)
+            {
+                let d = dist(
+                    Vec3::new(x.pose.position.x, 0, x.pose.position.z),
+                    Vec3::new(y.pose.position.x, 0, y.pose.position.z),
+                );
+                if d < near.0 {
+                    near = (d, tick);
+                }
+            }
+            if arrived(&c, id(1)).is_some() && arrived(&c, id(2)).is_some() {
+                break;
+            }
+        }
+        println!(
+            "#7664 lead {lead} µm: nearest on one floor {near:?} (µm, tick); arrived {:?} {:?}",
+            arrived(&c, id(1)),
+            arrived(&c, id(2))
+        );
+        nearest.push((lead, near));
+        // Each walk arrives, or ends by a name the world publishes, within the ticks: a frozen walker fails.
+        ends.push((
+            lead,
+            [id(1), id(2)].map(|w| c.ended.get(&w).map(|e| e.1.clone())),
+        ));
+    }
+    assert!(
+        ends.iter().all(|(_, e)| e.iter().all(|p| matches!(
+            p,
+            Some(replica::host::Progress::Done | replica::host::Progress::Failed(_))
+        ))),
+        "both walks arrive or end by name: {ends:?}"
+    );
+    assert!(
+        nearest
+            .iter()
+            .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
+        "two reaching the stair's two ends at once came within two radii: {nearest:?}"
+    );
+}
