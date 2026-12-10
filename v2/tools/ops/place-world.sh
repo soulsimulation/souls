@@ -57,7 +57,14 @@ while [ $# -gt 0 ]; do
 done
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port <n> is needed"
 [[ "$BUILD" = unpinned || "$BUILD" =~ ^1220[0-9a-f]{64}$ ]] || die "--build is a pinned build hash"
-if [ -n "$DIRECTORY" ]; then [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || die "--directory is the installed loopback directory"; fi
+# The directory: the installed one on loopback, or on another machine at its listed private address (#6539: the
+# machines list, `SOULS_MACHINES` for a stand-in), which answers only the listed machines.
+MACHINES=${SOULS_MACHINES:-$R/etc/souls/machines.json}
+listed() { [ -f "$MACHINES" ] && grep -Eq "\"address\": *\"${1//./\\.}\"" "$MACHINES"; }
+if [ -n "$DIRECTORY" ]; then
+  [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || { [[ "$DIRECTORY" =~ ^([0-9.]+):[0-9]+$ ]] && listed "${BASH_REMATCH[1]}"; } \
+    || die "--directory is the installed loopback directory or a listed machine's address"
+fi
 [ "$CONFIG_ONLY" = 0 ] || [ "$DATA_ONLY" = 0 ] || die "placement modes conflict"
 [ "$DATA_ONLY" = 0 ] || [ "$START" = 0 ] || die "data placement does not start units"
 if [ "$CONFIG_ONLY" = 0 ]; then
@@ -133,7 +140,16 @@ if [ "$DATA_ONLY" = 0 ]; then
     if [ -z "$R" ] && getent group souls > /dev/null 2>&1; then chown root:souls "$k"; fi
     chmod 640 "$R$k"
   done
-  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s --inbox-dir %s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY" "$WORLD/inbox")
+  # --machines --machine (#7348): on a machine of a machines list that names others too (SOULS_MACHINE, this one's
+  # name), the gateway also listens on this machine's listed private address, where machine 1's front and relay reach
+  # it (#6540's route), and answers there only the listed machines. Last, so a world placed before keeps its file.
+  ON_MACHINES=
+  if [ -n "${SOULS_MACHINE:-}" ] && [ -f "$MACHINES" ] && [ "$(grep -Eo '"address": *"' "$MACHINES" | wc -l)" -gt 1 ]; then
+    [[ "$SOULS_MACHINE" =~ ^[A-Za-z0-9._-]+$ ]] && grep -Eq "\"${SOULS_MACHINE//./\\.}\": *\{" "$MACHINES" \
+      || die "this machine (SOULS_MACHINE) is not in the machines list"
+    ON_MACHINES=" --machines ${SOULS_MACHINES:-/etc/souls/machines.json} --machine $SOULS_MACHINE"
+  fi
+  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s --inbox-dir %s%s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY" "$WORLD/inbox" "$ON_MACHINES")
   DROP_TEXT=$(printf '# Written by place-world.sh (C1, #3365).\n[Service]\nEnvironment=WORLDD_SOCKET=%s%s' "$SOCKET" "$STORE")
   if [ -e "$R$ENV" ]; then [ "$(cat "$R$ENV")" = "$ENV_TEXT" ] || die "gateway configuration differs"; else printf '%s\n' "$ENV_TEXT" > "$R$ENV"; fi
   if [ -e "$R$DROPIN" ]; then [ "$(cat "$R$DROPIN")" = "$DROP_TEXT" ] || die "world configuration differs"; else printf '%s\n' "$DROP_TEXT" > "$R$DROPIN"; fi

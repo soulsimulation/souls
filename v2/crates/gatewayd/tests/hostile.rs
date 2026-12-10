@@ -6,7 +6,6 @@
 //! directory and is answered busy for the rest (#6585).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,7 +66,7 @@ async fn silent_world(listener: UnixListener) {
 }
 
 async fn start(name: &str, tokens: Tokens) -> (Arc<Gateway>, String) {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gw-o8-{name}.sock"));
+    let path = std::env::temp_dir().join(format!("gw-o8-{name}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     tokio::spawn(silent_world(UnixListener::bind(&path).unwrap()));
     let log: Log = Arc::new(|_: &str| {});

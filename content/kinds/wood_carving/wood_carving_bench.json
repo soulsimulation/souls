@@ -9,6 +9,10 @@
     "top": { "admits": "thing", "kinds": ["eden:wooden_blank"], "most": 1, "at_mm": [-50, 990, 20], "stand": "worker" }
   },
   "geometry": { "bounds_mm": [900, 1120, 650] },
+  "forms": {
+    "set_blank": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing"}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "thing"}}, {"need": "slot_free", "slot": "top"}], "steps": [{"step": "walk_to", "point": "worker"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "top", "event": "blank_set"}]},
+    "take_blank": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "worker"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand", "event": "blank_taken"}]}
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
@@ -32,7 +36,7 @@
     }
   },
   "text": {
-    "card": "A carving bench with a chisel and mallet: set a wooden blank on it to carve.",
+    "card": "A carving bench with chisel and mallet: set a wooden blank on it or take it off.",
     "woodwork": "woodwork",
     "workbench": "workbench",
     "carve": "carve"

@@ -1,0 +1,129 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:wildflowers (#7264): a flower picked into the hand, and the meadow in bloom again after ten minutes.",
+ "cases": [
+  {
+   "name": "pick_a_flower_then_it_grows_back",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "m1"
+      ]
+     },
+     "m1": {
+      "kind": "eden:wildflowers"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "m1",
+      "form": "pick"
+     },
+     "actor": "b1",
+     "now_us": 0,
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "r1.0",
+        "kind": "eden:cut_flower",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       },
+       {
+        "change": "set",
+        "node": "m1",
+        "field": "blooms",
+        "n": 28,
+        "to": 7
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:flower_picked",
+        "node": "m1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:bloom_gone",
+        "node": "m1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:regrow_due",
+        "node": "m1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "m1",
+        "form": "regrow",
+        "after_us": 600000000,
+        "event": 2
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "m1",
+      "form": "regrow"
+     },
+     "now_us": 600000000,
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "m1",
+        "field": "blooms",
+        "n": 28,
+        "to": 8
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:bloomed_again",
+        "node": "m1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "m1": {
+     "kind": "eden:wildflowers",
+     "fields": {
+      "blooms": 8
+     }
+    }
+   }
+  }
+ ]
+}

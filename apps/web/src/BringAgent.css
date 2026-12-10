@@ -21,3 +21,9 @@
 .bring-agent-name input{box-sizing:border-box;width:min(280px,100%);padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:16px/1.3 system-ui,sans-serif}
 .bring-agent-name input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .bring-agent .bring-agent-name-note{margin:-6px 0 12px;color:var(--dim);font-size:13px}
+/* #6424: "I use a chat app", a second choice under the line (behind SIM_CHAT_APP_DOOR) */
+.bring-agent-chat{margin:4px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.bring-agent-chat-open{padding:6px 0;border:0;background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}
+.bring-agent-chat-address code{overflow-wrap:anywhere;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+.bring-agent-chat-steps{margin:0 0 12px;padding-left:20px}
+.bring-agent-chat-steps li{margin:0 0 6px}

@@ -355,8 +355,8 @@ async fn c0_retained_authorized_view_gets_whisper_named_and_invite_without_prese
         .write("Hello, Élm".as_bytes(), Audience::Everyone, id(4))
         .unwrap();
     let feed = served::start_with(Hub::with_words(words)).unwrap();
-    let scratch =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/inbox-5751");
+    // #7515: the socket in the system's temporary folder, never under the checkout, whose path can run past the limit.
+    let scratch = std::env::temp_dir().join(format!("souls-inbox-5751-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let path = scratch.canonicalize().unwrap().join("source.views");
     served::listen(feed.clone(), &path).unwrap();
@@ -493,8 +493,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
-    // Socket names are kept in the short ignored fixture area for the platform's Unix-socket bound.
-    let socket_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/i5751");
+    // #7515: sockets in the system's temporary folder, never under the checkout, whose path can run past the limit.
+    let socket_dir = std::env::temp_dir().join(format!("souls-i5751-{}", std::process::id()));
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let world_path = socket_dir.join("world");
@@ -723,7 +723,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
     replay.close(None).await.unwrap();
     drop(replay);
     // Reopen the durable store as a fresh process would; sending alone did not remove the item.
-    let restored = Runtime::open(scratch.join("kept"), profiles).unwrap();
+    let copy = runtime.settled_copy(&scratch.join("kept"), &scratch.join("kept-restarted"));
+    let restored = Runtime::open(copy, profiles).unwrap();
     let after = json::parse(&restored.frame(&gw, grant()).unwrap()).unwrap();
     assert_eq!(
         after
@@ -831,7 +832,8 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     // Socket names are kept short for the platform's Unix-socket bound.
-    let socket_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/i7045");
+    // #7515: sockets in the system's temporary folder, never under the checkout, whose path can run past the limit.
+    let socket_dir = std::env::temp_dir().join(format!("souls-i7045-{}", std::process::id()));
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let (world_path, views_path) = (socket_dir.join("world"), socket_dir.join("views"));
@@ -1051,7 +1053,8 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     })
     .await
     .expect("the writer takes every word");
-    let mut reopened = super::store::Store::open(scratch.join("kept")).unwrap();
+    let copy = runtime.settled_copy(&scratch.join("kept"), &scratch.join("kept-on-disk"));
+    let mut reopened = super::store::Store::open(copy).unwrap();
     let on_disk = reopened
         .frame(&grant().to_text(), i64::try_from(crate::unix_ms()).unwrap())
         .unwrap();
@@ -1105,7 +1108,8 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     // Socket names are kept short for the platform's Unix-socket bound.
-    let socket_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/i7104");
+    // #7515: sockets in the system's temporary folder, never under the checkout, whose path can run past the limit.
+    let socket_dir = std::env::temp_dir().join(format!("souls-i7104-{}", std::process::id()));
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let (world_path, views_path) = (socket_dir.join("world"), socket_dir.join("views"));

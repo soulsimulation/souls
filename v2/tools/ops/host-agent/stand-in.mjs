@@ -88,9 +88,14 @@ if (mode === 'create') {
       const sock = join(dir, 'w.sock');
       const world = child(join(bin, 'worldd'), ['serve', '--dir', folder, '--socket', sock]);
       await until('worldd', world, () => existsSync(sock));
-      const gateway = child(join(bin, 'gatewayd'), ['--listen', `${address}:${placing.port}`, '--world', sock, '--tokens', join(folder, 'tokens'),
+      // #7348: on a machine of a machines list (SOULS_MACHINES, SOULS_MACHINE), as place-world.sh writes it: loopback,
+      // and this machine's listed address for the listed machines alone.
+      const { SOULS_MACHINES: list, SOULS_MACHINE: machine } = process.env;
+      const listen = list && machine ? ['--listen', `127.0.0.1:${placing.port}`, '--machines', list, '--machine', machine] : ['--listen', `${address}:${placing.port}`];
+      const gateway = child(join(bin, 'gatewayd'), [...listen, '--world', sock, '--tokens', join(folder, 'tokens'),
         '--build', `1220${'0'.repeat(64)}`, '--entries', join(folder, 'entries')]);
-      await until('gatewayd', gateway, () => gateway.log().includes(`listening ${address}:${placing.port}`));
+      const ready = list && machine ? `listening on ${address}:${placing.port} for the listed machines` : `listening ${address}:${placing.port}`;
+      await until('gatewayd', gateway, () => gateway.log().includes(ready));
     },
   };
   const agent = verbs(config, { placeOptions, archiveOptions: { getState: async () => null }, facts: async () => 'machine-facts/1 stand-in\n' });

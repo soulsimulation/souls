@@ -71,6 +71,15 @@ test('a gallery that exits before capturing fails with its exit and its last wor
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
+test('#7244: a gallery with no browser says how to install it', () => {
+  const {dir, run} = setup(['furniture'], `console.error("browserType.launch: Executable doesn't exist at /nowhere/chrome"); console.error('npx playwright install'); console.error('Node.js v0'); process.exit(1);`);
+  try {
+    const [r] = run();
+    assert.equal(r.errors.length, 1);
+    assert.match(r.errors[0], /the browser the gallery draws in is not installed: run `pnpm --filter \.\/apps\/web exec playwright install chromium`/);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
 test('a gallery run with a capture is not a zero-capture failure', () => {
   assert.equal(noCaptures({tags: ['marker']}, {status: 0, gallery: {captures: [{file: 'pixels/0000.rgba'}]}}), null);
 });

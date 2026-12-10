@@ -136,7 +136,7 @@ fn fixture(
 fn exact_creator_entry_precedes_active_catalogue() {
     let (tree, _, _, _, object, engine) = fixture(true, None);
     let before = tree.to_state();
-    let effects = engine.resting_solids(&tree, 0).unwrap();
+    let effects = engine.resting_geometry(&tree, 0).unwrap();
     assert_eq!(
         tree.to_state(),
         before,
@@ -164,7 +164,7 @@ fn admitted_catalogue_supplies_missing_geometry_but_recorded_empty_wins() {
     apply(
         &mut projected,
         &header,
-        engine.resting_solids(&tree, 0).unwrap(),
+        engine.resting_geometry(&tree, 0).unwrap(),
     );
     assert_eq!(
         projected.node_state_of(object).unwrap().fields[&F_SOLIDS],
@@ -175,7 +175,7 @@ fn admitted_catalogue_supplies_missing_geometry_but_recorded_empty_wins() {
         solids_for_entry(&entry(900)).unwrap().unwrap(),
     ] {
         let (tree, _, _, _, _, engine) = fixture(true, Some(existing));
-        assert!(engine.resting_solids(&tree, 0).unwrap().is_empty());
+        assert!(engine.resting_geometry(&tree, 0).unwrap().is_empty());
     }
 }
 
@@ -187,13 +187,13 @@ fn projected_startup_map_equals_recorded_geometry_on_every_restart() {
     apply(
         &mut projected,
         &header,
-        engine.resting_solids(&tree, 0).unwrap(),
+        engine.resting_geometry(&tree, 0).unwrap(),
     );
     let mut recorded = tree.frozen();
     apply(
         &mut recorded,
         &header,
-        engine.resting_solids(&tree, 0).unwrap(),
+        engine.resting_geometry(&tree, 0).unwrap(),
     );
     let at = Vec3::new(-36_000_000, 0, 30_000_000);
     for _ in 0..20 {
@@ -219,7 +219,7 @@ fn projected_startup_map_equals_recorded_geometry_on_every_restart() {
                 .place(body, frame, at, Quat::IDENTITY)
                 .is_err()
         );
-        assert!(engine.resting_solids(&recorded, 0).unwrap().is_empty());
+        assert!(engine.resting_geometry(&recorded, 0).unwrap().is_empty());
     }
     assert_eq!(tree.to_state(), before);
 }
@@ -232,7 +232,7 @@ fn restored_creator_definition_needs_no_boot_catalogue_rule() {
         .remove(tree.node_state_of(object).unwrap().kind.as_str());
     let engine = Engine::new(header, rules, vec![], Scope([98; 16]));
     assert_eq!(
-        engine.resting_solids(&tree, 0).unwrap().len(),
+        engine.resting_geometry(&tree, 0).unwrap().len(),
         1,
         "the exact stored definition admits a restored creator kind"
     );
@@ -247,7 +247,7 @@ fn prepared_geometry_installs_when_canonical_node_is_new_to_town() {
     changes(&mut older, &header, vec![Change::Remove { node: object }]);
     let next = older.next();
     let mut town = Town::new(older, ground, Doors::new(header.clone(), rules, next)).unwrap();
-    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    let mut effects = engine.resting_geometry(&canonical, 0).unwrap();
     for (k, effect) in effects.iter_mut().enumerate() {
         effect.envelope.sequence = canonical.next() + k as u64;
     }
@@ -353,7 +353,7 @@ fn held_transfer_installs_new_crew_and_final_load_poses() {
             fields: BTreeMap::new(),
         }],
     );
-    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    let mut effects = engine.resting_geometry(&canonical, 0).unwrap();
     // This fixture's crew has no physical boxes: only the load is solid.
     effects.retain(|e| e.envelope.node == load);
     let load_pose = pose(ground, Vec3::new(-32_000_000, 0, 30_000_000));
@@ -491,7 +491,7 @@ fn existing_frame_conflict_refuses_without_repair_or_paired_write() {
     );
     let next = older.next();
     let mut town = Town::new(older, ground, Doors::new(header.clone(), rules, next)).unwrap();
-    let mut effects = engine.resting_solids(&canonical, 0).unwrap();
+    let mut effects = engine.resting_geometry(&canonical, 0).unwrap();
     effects.push(effect(
         object,
         Body::Changes(vec![ChangeRec {
@@ -542,4 +542,33 @@ fn existing_frame_conflict_refuses_without_repair_or_paired_write() {
     assert_eq!(town.tree.to_state(), before);
     assert_eq!(town.versions, versions);
     assert_eq!(town.doors.next, next);
+}
+
+/// #7101 review: serve projects its walk map before `added_kinds` names a start-written definition in the rules; the
+/// writer is given the rules after. A kind the world's history defines is admitted by that definition either way, so
+/// the walk map and the writer record the same box.
+#[test]
+fn a_start_written_definition_admits_its_kind_with_or_without_the_rules_naming_it() {
+    let (tree, header, mut rules, _, object, named) = fixture(false, None);
+    let full = tree
+        .node(tree.handle(object).unwrap())
+        .unwrap()
+        .kind()
+        .as_str()
+        .to_owned();
+    assert!(
+        rules.kinds.remove(&full).is_some(),
+        "the fixture's rules name it"
+    );
+    let unnamed = Engine::new(header, rules, vec![], Scope([98; 16]))
+        .with_loads(&Arc::new(Json::Obj(vec![("crate".into(), entry(700))])));
+    let set = |engine: &Engine| {
+        let effects = engine.resting_geometry(&tree, 0).unwrap();
+        assert_eq!(effects.len(), 1, "one box");
+        let Body::Changes(cs) = &effects[0].body else {
+            panic!("geometry change")
+        };
+        cs[0].change.clone()
+    };
+    assert_eq!(set(&unnamed), set(&named));
 }

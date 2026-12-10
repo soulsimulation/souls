@@ -160,9 +160,8 @@ mod tests {
     fn folder() -> PathBuf {
         let mut bytes = [0; 4];
         getrandom::fill(&mut bytes).unwrap();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.local")
-            .join(format!("c{}", replica::encode::to_hex(&bytes)));
+        // #7515: in the system's temporary folder, never under the checkout, whose path can run past the socket limit.
+        let root = std::env::temp_dir().join(format!("souls-c{}", replica::encode::to_hex(&bytes)));
         std::fs::create_dir_all(&root).unwrap();
         root.canonicalize().unwrap()
     }

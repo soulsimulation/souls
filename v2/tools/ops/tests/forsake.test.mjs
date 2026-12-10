@@ -6,7 +6,7 @@
 // body). A creator hands the world on with a one-use link that a signed-in person accepts, and the gateway follows the
 // new creator; then the new creator archives it, which queues the stop and deletes nothing. Run from v2/ after
 // `cargo build -p gatewayd -p worldd -p directoryd --bins --locked`. World-side since #6591: it checks the directory and
-// the gateway, no client code; the carried copy under v2/client/src/creator is soul's and no longer runs here.
+// the gateway, no client code; the creator's code is soul's and runs in its CI.
 
 import { strict as assert } from 'node:assert';
 import { execFile, spawn } from 'node:child_process';
@@ -35,7 +35,7 @@ const instance = `${lineage}-${randomBytes(16).toString('hex')}-0`;
 const tokens = join(dir, 'worlds', instance, 'tokens');
 const inbox = join(dir, 'placement', 'requests');
 const procs = [];
-let directory, gateway, ada, bea, host;
+let directory, gateway, ada, bea, host, agent, archiveFails = null;
 
 function run(path, args, ready, env) {
   const p = spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(env ? { env } : {}) });
@@ -110,8 +110,9 @@ before(async () => {
   const config = { format: 'souls/placement/1', build: `1220${'ab'.repeat(32)}`, worldsRoot: dir, templates: join(dir, 'templates'), library: dir,
     placement: join(dir, 'placement'), backup: dir, worldRoutes: join(dir, 'routes.json'), routesOut: dir, portFirst: 1, portLast: 1,
     directory: 'http://localhost:1', originUpstream: 'http://localhost:1' };
-  const archive = async (_, request) => { writeFileSync(join(inbox, request), ''); return true; };
-  host = server(verbs(config, { archive, log: () => {} }), { key, log: () => {} });
+  const archive = async (_, request) => { if (archiveFails) throw Error(archiveFails); writeFileSync(join(inbox, request), ''); return true; };
+  agent = verbs(config, { archive, log: () => {} });
+  host = server(agent, { key, log: () => {} });
   await new Promise((ok) => host.listen(0, '127.0.0.1', ok));
   [, directory] = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', ...accounts], /listening on (\S+)\n/, {
     ...store, DIRECTORYD_TEMPLATES: join(dir, 'templates'), DIRECTORYD_AUTHORITY_MAP: join(dir, 'authority.json'),
@@ -183,6 +184,16 @@ test('archive waits while other people\'s Souls live in the world, and goes thro
   await soulOf('Dee');
   assert.deepEqual(await page('/v1/worlds/archive', 'Bea', { world: WORLD, confirm: WORLD }), asked, 'asking again reads the same request');
   assert.deepEqual(readdirSync(inbox), queued);
+
+  // a run of the archive that is refused is named on the next ask (#7507), and a run that succeeds is pending again
+  const again = async () => { const answer = await page('/v1/worlds/archive', 'Bea', { world: WORLD, confirm: WORLD }); await agent.idle(); return answer; };
+  const named = { status: 409, body: { refused: 'archive-stop-pending', world: WORLD } };
+  archiveFails = 'archive-stop-pending';
+  await again();
+  assert.deepEqual(await again(), named, 'the step that stopped the last run');
+  archiveFails = null;
+  assert.deepEqual(await again(), named, 'still the last run\'s, while this ask runs it again');
+  assert.deepEqual(await again(), asked, 'the run after the refusal succeeded');
 
   assert.equal(await listed(), false, 'off the list while it stops');
   assert.deepEqual(await page('/v1/worlds/handoff/offer', 'Bea', { world: WORLD }), { status: 409, body: { refused: 'world-archived' } });

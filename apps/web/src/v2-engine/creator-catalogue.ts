@@ -1,6 +1,6 @@
 // #5006 rows 7 and 9: Build's whole catalogue and its turn. Place offered only the kinds already standing in the world
 // (7 of the 499 a world pins); it now offers every kind the world pins that a creator may place on the open ground, and
-// searches them as the creator's agent's `find` does (v2/client/src/creator/catalog.mjs, its words, not its scores).
+// searches them as the creator's agent's `find` does (soul's src/creator/catalog.mjs, its words, not its scores).
 //
 // The kinds a world pins are its stream's header's (field 6, `ns:name@hash`, the full names a place must name; the
 // world refuses any other `edit.kind-unknown`): the page's reader reads the header at `../../../headers/<hash>` of the

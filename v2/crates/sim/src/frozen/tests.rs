@@ -166,3 +166,47 @@ fn a3_a_held_copy_does_not_change_while_the_clock_advances() {
         c.published, c.whole
     );
 }
+
+/// #7531: a copy a reader held, once let go, is not kept as a spare behind a newer free one. Kept, it would never be
+/// reused while the newer one is free, and every part published since its version would wait for it: at 300 agents
+/// the world's held memory grew half a gigabyte in ten minutes. The parts kept stand only behind copies a reader holds.
+#[test]
+fn a_copy_let_go_behind_a_newer_free_one_keeps_no_parts() {
+    let mut live = world();
+    let p = Publisher::new(&live);
+    let mut sequence = live.version();
+    let mut step = |live: &mut Replica| {
+        tick_part(live, &p, walk(sequence));
+        sequence += 1;
+        p.wait_for(sequence, WAIT)
+    };
+    // A reader holds the newest copy across two ticks, so the publisher makes a whole copy beside it.
+    step(&mut live);
+    let held = p.latest();
+    step(&mut live);
+    step(&mut live);
+    let held_at = held.version();
+    drop(held);
+    // Then a long run with no reader: each tick reuses the newest spare.
+    for _ in 0..200 {
+        step(&mut live);
+    }
+    let c = p.counts();
+    assert_eq!(p.latest().version(), live.version());
+    assert!(
+        c.kept <= 4,
+        "the parts kept stand behind spares a few ticks old, not behind the copy let go at version {held_at}: {c:?}"
+    );
+    // While a reader holds a copy, the parts since it are kept; once it lets go they go too.
+    let held = p.latest();
+    for _ in 0..20 {
+        step(&mut live);
+    }
+    assert!(p.counts().kept >= 20, "{:?}", p.counts());
+    drop(held);
+    for _ in 0..5 {
+        step(&mut live);
+    }
+    assert!(p.counts().kept <= 4, "{:?}", p.counts());
+    assert_eq!(p.counts().refused, 0);
+}

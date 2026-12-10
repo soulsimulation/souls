@@ -271,6 +271,8 @@ canvas[data-pointer-focus]:focus{outline:none}
 .human-world:not(.has-advanced) .camera-split button{min-height:36px;border:0;background:transparent;color:var(--fg);padding:6px 10px;font:600 12.5px/1.2 system-ui,sans-serif}
 .human-world .camera-main{display:flex;align-items:center;gap:6px;border-radius:20px 0 0 20px;max-width:210px}
 .camera-main span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* #7518: the label and a hidden "Broadcast" share one grid cell, so the button is never narrower than "Broadcast" */
+.camera-main .camera-label{display:grid;min-width:0}.camera-label>span{grid-area:1/1}.camera-label::after{content:"Broadcast";grid-area:1/1;visibility:hidden;white-space:nowrap}
 .camera-main svg,.navbar-menu-trigger svg{width:20px;height:20px;flex:none}
 .human-world:not(.has-advanced) .camera-split .navbar-menu-trigger{width:34px;border-left:1px solid var(--glass-line);border-radius:0 20px 20px 0}
 .navbar-menu{position:relative;display:inline-flex;flex:none}

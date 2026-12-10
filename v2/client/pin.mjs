@@ -82,9 +82,23 @@ export function checkProtocol(pin, protocol = worldProtocol()) {
   }
 }
 
-const download = (r, to) => {
-  const g = spawnSync('gh', ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'], { encoding: 'utf8' });
-  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
+/** How long one `gh release download` may take, and how many tries a fetch gets, before it is refused. */
+export const DOWNLOAD_TIMEOUT_MS = 120_000, DOWNLOAD_TRIES = 2;
+
+/**
+ * The release file from the `soul` release, by `gh` (GH_TOKEN, when set, authenticates it; without one the anonymous
+ * rate limit applies). Each try is bounded by `timeout` ms; a failed or timed-out try is tried once more, then refused
+ * `pin.unreachable` with the last try's reason, never left hanging.
+ */
+export const download = (r, to, { run = spawnSync, timeout = DOWNLOAD_TIMEOUT_MS, tries = DOWNLOAD_TRIES } = {}) => {
+  const args = ['release', 'download', `v${r.version}`, '--repo', REPOSITORY, '--pattern', `soul-client-${r.version}.tar`, '--output', to, '--clobber'];
+  let why = '';
+  for (let i = 1; i <= tries; i++) {
+    const g = run('gh', args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
+    if (!g.error && g.status === 0) return;
+    why = g.error?.code === 'ETIMEDOUT' ? `no answer in ${timeout / 1000} s` : (g.error?.message ?? g.stderr ?? '').trim();
+  }
+  refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY} (${tries} tries${process.env.GH_TOKEN ? '' : ', no GH_TOKEN'}): ${why}`);
 };
 
 /**
@@ -158,11 +172,7 @@ export async function check({ pin = readPin(), scratch = join(CACHE, 'check'), .
  * release pinned before becomes supported[0] and minVersion (the recommended client and the one before it). Pinning
  * the pinned version again keeps the window; a first pin's window is that release alone. A hold is not carried over.
  */
-export function pinTo(version, { file = PIN, read = (v) => {
-  const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
-  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
-  return JSON.parse(g.stdout);
-} } = {}) {
+export function pinTo(version, { file = PIN, read = readReleaseJson } = {}) {
   const was = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}, r = read(version);
   const moved = X_Y_Z.test(was.version ?? '') && was.version !== version;
   const window = moved ? { minVersion: was.version, supported: [release(was, 'the pin before')] }
@@ -171,6 +181,29 @@ export function pinTo(version, { file = PIN, read = (v) => {
   if (next.version !== version) refuse('pin.bad', `release v${version}'s release.json names ${next.version}`);
   writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
   return readPin(file);
+}
+
+/** A release's own release.json (version, hash, length, kit), from its `soul` GitHub release. */
+const readReleaseJson = (v) => {
+  const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
+  if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
+  return JSON.parse(g.stdout);
+};
+
+/**
+ * The release before the pinned one: soul's newest published release (neither draft nor prerelease) older than
+ * `pin.version`, named by its own release.json (version, sha256, bytes), so `fetchRelease` fetches it and checks it by
+ * hash as it does the pin's. For a test that needs an earlier real release whatever the pin's `supported` holds (K43's
+ * switch). Refused `pin.unreachable` when soul has none.
+ */
+export function previousRelease(pin = readPin(), { ask = ghLines, read = readReleaseJson } = {}) {
+  const older = (ask(`repos/${REPOSITORY}/releases`, '.[] | select((.draft or .prerelease) | not) | .tag_name'))
+    .map((t) => /^v(\d+\.\d+\.\d+)$/.exec(t)?.[1]).filter((v) => v && cmp(v, pin.version) < 0);
+  const v = newest(older);
+  if (!v) refuse('pin.unreachable', `${REPOSITORY} has no release before ${pin.version}`);
+  const r = release(read(v), `release v${v}`);
+  if (r.version !== v) refuse('pin.bad', `release v${v}'s release.json names ${r.version}`);
+  return r;
 }
 
 export const SOULS = 'soulsimulation/souls';

@@ -144,7 +144,8 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
   const placeKinds = placeKindsOf(JSON.parse(readFileSync(mods.world().facts, 'utf8')));
   // 0.133 Q1: a live seat (claude-headless) is a real agent through the same client (live.mjs); else the scripted one
   const live = seatCfg.adapter === 'claude-headless';
-  const budgets = live ? [worldBudgetFor(dir), ...(cap ? [cap] : [])] : [];
+  // an item may let one turn spend more of its world's budget (`turnCapUsd`, never past the world's own cap)
+  const budgets = live ? [worldBudgetFor(dir, item.turnCapUsd ? { turnCapUsd: item.turnCapUsd } : {}), ...(cap ? [cap] : [])] : [];
   const seat = live ? await liveSeat({ world: mods.world(), dir, model: seatCfg.model ?? 'sonnet', effort: seatCfg.effort ?? null, maxWallSec: item.timeoutSec ?? 240, budgets, turn: await turnOf(seatCfg), log })
     : await mods.seat.createSeat({ runDir: dir, seat: { ...seatCfg, id: 'wren', soulName: seatCfg.soulName ?? 'Wren' } });
   let other = null, others = [];
@@ -178,10 +179,19 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
       if (r.error || r.refused) throw new Error(`${o.name}: poke ${st[0]} ${r.error ?? `refused ${r.answer?.code ?? ''}`}`);
     }
     const deadline = sentLocal + (item.timeoutSec ?? 240) * 1000;
+    // the owner's later messages (`later`: [{atSec, text}]), each sent at its time after the instruction (#7206)
+    const later = [...(item.later ?? [])].sort((a, b) => a.atSec - b.atSec), laterSent = [];
+    const grace = (item.graceSec ?? graceSec) * 1000;
     let verdict = { ok: false, why: 'timeout' }, card = null, successAt = null, closedAt = null, firstMotionMs = null, endedBy = 'timeout';
     const samples = [];
     while (Date.now() < deadline) {
       await sleep(sampleMs);
+      while (later.length && Date.now() - sentLocal >= later[0].atSec * 1000) {
+        const m = later.shift(), s2 = await mods.owner.sendCard({ soulId, identity: 'wren', text: m.text });
+        laterSent.push({ id: s2.messageId, atSec: m.atSec });
+        log(`${item.id}: sent ${s2.messageId} at ${m.atSec} s`);
+        if (live) seat.deliver({ id: s2.messageId, text: m.text });
+      }
       const tr = await truth.soul(soulId), view = await mods.owner.cardView({ soulId, identity: 'wren' });
       const m = (view.messages ?? []).find((x) => x.id === sent.messageId) ?? null;
       card = m ? { messageId: m.id, state: m.state, outcome: ['done', 'failed'].includes(m.state) ? m.state : null } : null;
@@ -199,7 +209,7 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
       if (!verdict.ok) successAt = null;
       if (verdict.ok && closed) { endedBy = 'success+closed'; break; }
       if (verdict.ok && t - successAt >= (item.holdSec ?? holdSec) * 1000) { endedBy = 'success-held'; break; }
-      if (closed && !verdict.ok && t - closedAt >= graceSec * 1000) { endedBy = 'closed-unmet'; break; }
+      if (closed && !verdict.ok && t - closedAt >= grace) { endedBy = 'closed-unmet'; break; }
       if (live && seat.budgetRefused) { endedBy = 'budget'; break; }   // the turn was refused before its call: nothing more comes
     }
     if (live) await seat.settle();   // the agent's turn ends (its last report and ack) before its commands are counted
@@ -215,7 +225,7 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
       seat: live ? { adapter: 'claude-headless', model: seat.info.model, modelTurns: seat.usage.turns, apiCalls: 0, tokensIn: seat.usage.tokensIn, tokensOut: seat.usage.tokensOut, costUsd: seat.usage.costUsd, denied: seat.usage.denied, cliCalls }
         : { modelTurns: 0, apiCalls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0, cliCalls }, ...(live && seat.budgetRefused ? { budgetRefused: seat.budgetRefused } : {}), skipped: [...seat.skipped],
       kickoff: { costUsd: 0 }, worldCalls: cmds.length, longPolls: all.length - cmds.length, routes: [], refusals, intents, clientMsPerCall: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null, serverMsPerCall: null,
-      client: { cli: 'v2', skill: 'v2' }, samples: samples.length, bootMs, ...(calendarFirst ? { calendarFirst } : {}),
+      client: { cli: 'v2', skill: 'v2' }, samples: samples.length, bootMs, ...(calendarFirst ? { calendarFirst } : {}), ...(laterSent.length ? { later: laterSent } : {}),
     };
     writeJson(join(dir, 'episode.json'), rec);
     writeJson(join(dir, 'samples.json'), samples);

@@ -125,6 +125,19 @@ pub fn register(
     (out, things.len(), all, left, moved)
 }
 
+/// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by
+/// thing and slot: each hold's offset from the slot's point in the thing's axes, µm, as `sim::slots::Slots::set_holds`
+/// takes them.
+pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>)> {
+    let (mut found, _) = import_eden::body_slots(&town.tree, kinds);
+    found.extend(creator_slots(&town.tree, kinds));
+    found
+        .into_iter()
+        .filter(|s| !s.holds.is_empty())
+        .map(|s| (s.thing, s.slot, s.holds))
+        .collect()
+}
+
 /// The body slots of the things of a creator's kind (#6877): those whose entry is none of `kinds` and whose kind is
 /// defined in `tree` (`souls:kind`), each read from its own revision's record, as a god edit's places are
 /// (`edit_places::Projection::prepare`), so a god's chair has its seat again after a restart.
@@ -321,7 +334,7 @@ pub fn ride_trips(
 /// a walk from the main ground reaches ([`sim::walk::town::View::sealed`]): never a pocket sealed off between things
 /// (a bench 950 mm from its table), where a seat's walk would end `no-way` and a body rising would be shut in. The
 /// nearest place ([`sim::spots::within`]) when it is not sealed; else the nearest on a 50 mm grid round `at`.
-fn clear_near(view: &sim::walk::town::View<'_>, floor: Id, at: Vec3) -> Option<Vec3> {
+pub(crate) fn clear_near(view: &sim::walk::town::View<'_>, floor: Id, at: Vec3) -> Option<Vec3> {
     const STEP: i64 = 50_000;
     let reach = skills::form_runner::REACH;
     let first = view.stand_near(floor, at, reach, None)?;

@@ -217,9 +217,30 @@ pub const RESTARTED: &str = "souls:restarted";
 /// again where the log had it (`crate::bodies::Bodies::add_body_at_built`): on the body, at `at`, changing nothing, so
 /// its Soul's client reads it as it reads the ladder's entries on its body. Its event's fields: 1 the body, 2 how, by
 /// name (`climb-out`, `resume-nearest`, `resume-seated`, `resume-seated-other`, `resume-placed`, `resume-stood`,
-/// `resume-lifted`, `resume-entry`, `resume-overlap`: found inside a thing's boxes and left there, #7129), 3 the
-/// node it is on now, 4 where the log had it, 5 where it is placed (carried on: where it lands).
-pub fn restarted(at: Micros, body: Id, how: &str, node: Id, from: Vec3, to: Vec3) -> Effect {
+/// `resume-lifted`, `resume-entry`, `resume-overlap`: found inside a thing's boxes and left there, #7129;
+/// `resume-holds`: found on a line of holds, carried down them, #7373; `holds-foot-taken`, `holds-foot-blocked`: held
+/// on the line while its foot is taken or blocked, #7478), 3 the node it is on now, 4 where the log had it,
+/// 5 where it is placed (carried on: where it lands), and with `holds` 6 the line it comes down and each limb's contact
+/// on the way (`replica::moves::HoldLine`, as a move record's field 11), so the page draws it on the holds.
+pub fn restarted(
+    at: Micros,
+    body: Id,
+    how: &str,
+    node: Id,
+    from: Vec3,
+    to: Vec3,
+    holds: Option<&replica::moves::HoldLine>,
+) -> Effect {
+    let mut fields = BTreeMap::from([
+        (1, body.to_value()),
+        (2, text(how)),
+        (3, node.to_value()),
+        (4, point(from)),
+        (5, point(to)),
+    ]);
+    if let Some(h) = holds {
+        fields.insert(6, h.to_value());
+    }
     Effect {
         envelope: Envelope {
             sequence: 0,
@@ -232,13 +253,7 @@ pub fn restarted(at: Micros, body: Id, how: &str, node: Id, from: Vec3, to: Vec3
         body: Body::Changes(Vec::new()),
         events: Some(vec![Event {
             name: Name::new(RESTARTED).unwrap_or_else(|| unreachable!("a name")),
-            fields: BTreeMap::from([
-                (1, body.to_value()),
-                (2, text(how)),
-                (3, node.to_value()),
-                (4, point(from)),
-                (5, point(to)),
-            ]),
+            fields,
             changes: Vec::new(),
             rest: Rest::new(),
         }]),

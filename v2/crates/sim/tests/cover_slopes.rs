@@ -187,7 +187,7 @@ fn stand_grid(t: &Town, ground: Id) -> Vec<(usize, Vec3)> {
 /// cover of an exported world (`COVER_FACTS`, one file), written to `STAND_OUT` a line a body: the cover's index and
 /// where it stands, µm. Not a log of real Souls: where a log written by that build would have had them stand.
 #[test]
-#[ignore = "needs an exported facts file (COVER_FACTS) and STAND_OUT"]
+#[ignore = "a measure: needs an exported facts file (COVER_FACTS) and STAND_OUT"]
 fn stand_on_covers_write() {
     let path = std::env::var("COVER_FACTS").expect("COVER_FACTS names the facts file");
     let out = std::env::var("STAND_OUT").expect("STAND_OUT names the file written");
@@ -205,7 +205,7 @@ fn stand_on_covers_write() {
 /// restart's own rule (`sim::slots::Slots::resume`), counted by what it does, the lifts by how far, and the covers with
 /// the most lifted, (index, centre m, top mm, lifted, most lift mm).
 #[test]
-#[ignore = "needs an exported facts file (COVER_FACTS) and STAND_IN"]
+#[ignore = "a measure: needs an exported facts file (COVER_FACTS) and STAND_IN"]
 fn stand_on_covers_resume() {
     use replica::kinds::sizes::Build;
     use std::collections::BTreeMap;

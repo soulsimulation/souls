@@ -113,6 +113,29 @@ test('W2: a content kind\'s own shape draws only what no old or library def draw
   assert.match(ups.find((u) => u.id === entityId('cc.3'))?.def ?? '', /^v2-mars-crate-x-/, 'a kind nothing else draws: its entry\'s box');
 });
 
+test('#7242: a thing of a kind the page has no entry for is drawn as the box its solids give; its shape replaces it', () => {
+  const k = new CreatorKinds();
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  // the walk box worldd gives a placed thing (`[cx, cz, hx, hz, yaw, y0, y1]` mm): a tray 360 x 340 x 360
+  const solids = [[0, 0, 180, 180, 0, 0, 340]];
+  k.apply([root, node('t.1', 'eden:tray_set@1220ab', [1_000_000, 0, 0], { solids }), node('m.2', 'eden:chalk_mark@1220cd', [2_000_000, 0, 0]),
+    node('f.3', 'eden:floor@1220ef', [0, 0, 0], { solids: [[0, 0, 4000, 3000, 0, 0, 200]] })], []);
+  const first = k.next(layer, 1)!;
+  const ups = first.diff.upserts as { id: string; def: string }[];
+  assert.deepEqual(ups.map((u) => u.id), [entityId('t.1')], 'the thing with solids only: not a flat one, not a frame');
+  assert.match(ups[0].def, /^v2-eden-tray-set-.*-box@1$/, 'its bounds as one box');
+  const box = (first.diff.defs as { ref: string; size?: { box?: number[] } }[]).find((d) => d.ref === ups[0].def)!;
+  assert.deepEqual(box.size?.box, [0.36, 0.34, 0.36], 'the size its solids give, in metres');
+  for (const e of ups) layer.model.entities.set(e.id, e as never);
+  layer.model.defs.set(ups[0].def, box);
+  // the page's looks file arrives later (take-parts.ts addLooks): the thing is drawn again from its own shape
+  const look = { format: 'souls-entry/1', kind: 'eden:tray_set', geometry: { bounds_mm: [360, 340, 360] },
+    looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 8, 0], r: 170, h: 16, segments: 24, tint: 'tray' }], palette: { tray: '#b8bcc0' } } } };
+  k.apply([node('entry:eden:tray_set@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:tray_set@1220ab', entry: bytes(look) })], []);
+  const then = (k.next(layer, 2)!.diff.upserts as { def: string }[])[0];
+  assert.doesNotMatch(then.def, /-box@/, 'drawn from its shape once the page has it');
+});
+
 test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {
   const { readFileSync } = await import('node:fs');
   const zoe = JSON.parse(readFileSync(new URL('../../../../content/kinds/optical_toys/zoetrope.json', import.meta.url), 'utf8'));

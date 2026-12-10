@@ -1,4 +1,4 @@
-import type { MoveRec } from './source.ts';
+import type { HoldLineRec, MoveRec } from './source.ts';
 
 const num = (v: unknown): number => typeof v === 'bigint' ? Number(v) : v as number;
 type IdValue = [Uint8Array, number];
@@ -39,5 +39,27 @@ export function moveRec(m: Map<number, unknown>, run?: unknown): MoveRec {
     if (!Number.isFinite(at) || at < start || !position.every(Number.isFinite)) throw new Error('not a landing');
     rec.land = { at, on: key(l.get(2) as IdValue), position };
   }
+  if (m.has(11)) rec.holds = holdLine(m.get(11), start);
   return rec;
+}
+
+/** Field 11 (#7373, `HoldLine::to_value`): `{1: on, 2: [[x, y, z], ...], 3: [[at, limb, hold?], ...]}`. Each contact's
+ *  hold is a point of the line; a contact with none lets go. */
+function holdLine(v: unknown, start: number): HoldLineRec {
+  const bad = () => { throw new Error('not a line of holds'); };
+  if (!(v instanceof Map)) return bad();
+  const points = v.get(2), rows = v.get(3);
+  if (!Array.isArray(points) || !points.length || !Array.isArray(rows)) return bad();
+  const line = points.map(p => {
+    const q = Array.isArray(p) && p.length === 3 ? p.map(num) as [number, number, number] : null;
+    return q && q.every(Number.isFinite) ? q : bad();
+  });
+  const contacts = rows.map(r => {
+    if (!Array.isArray(r) || r.length < 2 || r.length > 3) return bad();
+    const at = num(r[0]), limb = text(r[1]), hold = r.length === 3 ? num(r[2]) : undefined;
+    if (!Number.isFinite(at) || at < start || typeof limb !== 'string' || !limb.length) return bad();
+    if (hold !== undefined && !(Number.isInteger(hold) && hold >= 0 && hold < line.length)) return bad();
+    return hold === undefined ? { at, limb } : { at, limb, hold };
+  });
+  return { on: key(v.get(1) as IdValue), line, contacts };
 }

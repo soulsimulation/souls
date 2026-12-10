@@ -192,15 +192,18 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     places_sized(a, most, space, &[])
 }
 
-/// How much more than their room two places of bodies wider than standard ones keep, µm (#7081): a walk ends within
-/// 50 mm of its spot (`skills::route::AT_SPOT`) and a shape turned into its activity's frame rounds each place by a few
+/// How much more than their room two places of bodies wider than standard ones keep, µm (#7081): a walk to a place
+/// ends within 10 mm of its spot (`skills::route::ON_SPOT`), or up to 50 mm (`skills::route::AT_SPOT`) when held
+/// short there, and a shape turned into its activity's frame rounds each place by a few
 /// micrometres, so a member standing that far toward a co-member's place still leaves it its room. The spot tables
 /// refuse a place even a micrometre short of its room, and wide bodies packed close have no room to be stepped aside.
 const ROOM_SPARE: i64 = 50_000;
 
 /// The room places of a body of `a` and one of `b` keep, µm: [`Size::room_mm`], and [`ROOM_SPARE`] more when that is
-/// more than two standard bodies keep (two standard bodies keep theirs exactly, as shapes always have).
-fn room_um(a: Size, b: Size) -> i64 {
+/// more than two standard bodies keep (two standard bodies keep theirs exactly, as shapes always have). A shape that
+/// closes up keeps its places this far from bodies at rest that are not its members, too (#7111,
+/// `sim::activity::places::clear_of`).
+pub fn room_um(a: Size, b: Size) -> i64 {
     let room = a.room_mm(b) * 1000;
     if room > Size::Standard.room_mm(Size::Standard) * 1000 {
         room + ROOM_SPARE

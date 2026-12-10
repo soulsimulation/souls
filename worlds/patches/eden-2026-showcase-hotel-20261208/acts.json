@@ -1,0 +1,15 @@
+[
+  {"body": 1, "do": ["act", "walk:?reception bell"]},
+  {"do": ["sleep",170]},
+  {"body": 1, "do": ["act", "ring:?reception bell", "--wait"]},
+  {"body": 1, "do": ["act", "open:?chest of drawers", "--wait"]},
+  {"body": 1, "do": ["act", "close:?curtained window", "--wait"]},
+  {"body": 1, "do": ["act", "close:?window with a blind", "--wait"]},
+  {"body": 1, "do": ["act", "close:?beach parasol", "--wait"]},
+  {"body": 1, "do": ["act", "write:?journal page", "words=the sea was calm", "--wait"]},
+  {"body": 1, "do": ["act", "write:?letter to seal", "words=greetings from the seafront", "--wait"]},
+  {"body": 1, "do": ["act", "play_dark:?checkers table", "--wait"]},
+  {"body": 1, "do": ["act", "take_up:?hand of cards", "--wait"]},
+  {"body": 1, "do": ["act", "take:?field journal", "--wait"]},
+  {"body": 1, "do": ["act", "rises_3:?exercise chair", "--wait"]}
+]

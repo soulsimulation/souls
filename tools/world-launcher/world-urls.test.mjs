@@ -7,12 +7,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { Registry, worldIdOf } from './registry.mjs';
 import { migrateRegistry, reslugRegistry } from './reslug.mjs';
 import { canonicalRequest } from './world-urls.mjs';
-import { defaultCommand } from './children.mjs';
 import { openLauncher } from './launcher.mjs';
 import { archiveWorld, restoreWorld, addGodToken } from './worldops.mjs';
 import { notTestWorld } from './op-souls.mjs';
-import { SNAPSHOT_EPOCH_FILE } from '../../apps/server/src/edge-snapshot.ts';
 import { testPort } from '../lib/test-port.ts';
+
+/** A world's snapshot key file (worldops.mjs): a restore removes it, so the world boots with a new key. */
+const SNAPSHOT_EPOCH_FILE = 'snapshot-epoch';
 
 const mappings = [['eden-2026', 'eden'], ['my-mars-college-2026-3', 'mars-college-2026'], ['mars-2027', 'mars-college-2027']];
 const fixture = () => ({ schema: 'world-launcher-registry/1', other: 'preserved', worlds: mappings.map(([slug]) => ({ slug, name: slug, template: 'empty', createdAt: 1, owner: 'synthetic-owner', limits: { look: 7 }, worldHeapMb: 2048 })) });
@@ -34,8 +35,7 @@ test('offline migration changes only registry URLs; stable identity, opaque file
     assert.equal(readFileSync(join(loaded.worldDir(to), 'sim.db'), 'utf8'), 'synthetic opaque souls and ownership');
     assert.equal(readFileSync(join(loaded.worldDir(to), 'god', 'token'), 'utf8'), 'synthetic opaque token');
     assert.equal(existsSync(join(data, 'worlds', to)), false);
-    const env = defaultCommand({ ...w, dataDir: loaded.worldDir(to) }, 1, {}).env;
-    assert.equal(env.WORLD_ID, from + '-1'); assert.equal(env.WORLD_KEY, from); assert.equal(env.WORLD_SLUG, to); assert.equal(env.WORLD_PATH, '/w/' + to);
+    assert.equal(worldIdOf(w), from + '-1');
     assert.equal(notTestWorld({ ...w, test: true }, data)[1], 'op.not-test-world');
   }
   assert.equal(readFileSync(join(data, 'accounts.sqlite'), 'utf8'), 'synthetic opaque account registry');

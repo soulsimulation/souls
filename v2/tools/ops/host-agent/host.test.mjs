@@ -58,6 +58,21 @@ test('A1 request: a placement or an archive request is run, once at a time, and 
   } finally { await f.close(); }
 });
 
+test('#7507 request: a request whose step throws is answered with that step\'s name on the next ask, until a run succeeds', async () => {
+  const fails = [Error('archive-stop-pending'), Error('placement-command-failed: systemctl stop worldd@x | a private tail'),
+    Object.assign(Error('ENOENT: no such file or directory, open \'/a/private/path\''), { code: 'ENOENT' }), null];
+  const f = await fixture({ archive: async () => { const error = fails.shift(); if (error) throw error; return true; } });
+  try {
+    const one = 'a'.repeat(64), ask = async () => { const { body } = await f.call('request', { request: one }); await f.agent.idle(); return body; };
+    assert.deepEqual(await ask(), { request: one, accepted: true }, 'the first ask has no run behind it yet');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'archive-stop-pending' }, 'the step that stopped the first run');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'placement-command-failed' }, 'a name, never a command\'s output');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'request-failed-enoent' }, 'a code, never a path');
+    assert.deepEqual(await ask(), { request: one, accepted: true }, 'the run that succeeded cleared it');
+    assert.deepEqual((await f.call('request', { request: 'b'.repeat(64) })).body, { request: 'b'.repeat(64), accepted: true }, 'another request has its own');
+  } finally { await f.close(); }
+});
+
 test('A1 status: by name and lineage, as directoryd reads it: placed, still placing, or none', async () => {
   const f = await fixture();
   try {
@@ -71,11 +86,33 @@ test('A1 status: by name and lineage, as directoryd reads it: placed, still plac
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body, { state: 'none' });
     await writeFile(join(status, phase.request), JSON.stringify({ ...phase, ready: true }));
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body,
-      { state: 'placed', request: phase.request, instance: WORLD, creator: phase.creator, port: 7500 });
+      { state: 'placed', request: phase.request, instance: WORLD, creator: phase.creator, port: 7500, route: null });
+    // #6540: with its own route here, the paths the front's route on another machine names.
+    const own = { stream: `/s/w/${WORLD}/views/v1/`, history: `/s/w/${WORLD}/history/` };
+    await mkdir(join(f.dir, 'routes'), { recursive: true });
+    await writeFile(f.config.worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'new-world': { canonical: true, gateway: 'http://127.0.0.1:7500', ...own } } }));
+    assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.route, own);
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
     // A status that cannot be parsed makes it not known, as directoryd's `placed` says.
     await writeFile(join(status, 'b'.repeat(64)), 'null');
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'unknown', why: 'unreadable' });
+  } finally { await f.close(); }
+});
+
+test('#6540 route: the front\'s route of a world on another listed machine, its gateway at that machine\'s listed address', async () => {
+  const machine = (address) => ({ address, origin: `http://${address}:7320`, memory_bytes: 1, accepts: true });
+  const list = { here: 'm1', machines: { m1: machine('10.0.0.1'), m2: machine('10.0.0.2') } }; // scrub-guard: allow (made-up private addresses)
+  const f = await fixture({ machines: () => list });
+  try {
+    const route = { name: 'far-world', machine: 'm2', port: 7501, stream: `/s/w/${WORLD}/views/v1/`, history: `/s/w/${WORLD}/history/` };
+    assert.deepEqual(await f.call('route', route), { status: 200, body: { name: 'far-world', machine: 'm2', written: true } });
+    const routes = JSON.parse(await readFile(f.config.worldRoutes, 'utf8'));
+    assert.deepEqual(routes.worlds['far-world'], { canonical: true, machine: 'm2', gateway: 'http://10.0.0.2:7501', stream: route.stream, history: route.history }); // scrub-guard: allow (made-up private address)
+    for (const [bad, why] of [[{ machine: 'm9' }, 'host-machine-unlisted'], [{ machine: 'm1' }, 'host-machine-unlisted'], [{ port: 0 }, 'host-body-invalid'],
+      [{ stream: '/s/w/../x/' }, 'host-body-invalid'], [{ gateway: 'http://evil' , port: 'x' }, 'host-body-invalid']]) {
+      assert.equal((await f.call('route', { ...route, name: 'other-world', ...bad })).body.refused, why, JSON.stringify(bad));
+    }
+    assert.equal(JSON.parse(await readFile(f.config.worldRoutes, 'utf8')).worlds['other-world'], undefined, 'a refused route writes nothing');
   } finally { await f.close(); }
 });
 

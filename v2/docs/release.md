@@ -95,6 +95,16 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
+   #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only
+   fail. The move names it, checks the fence again just before each world's deploy, does not upgrade its gateway or ask
+   it here, and `news` does not wait for it.
+   A world that does not serve before the move (#7527: its socket, asked as the canary watch asks it, does not answer
+   within 10 s) is dead on any build: 0.164's move deployed one, and the old build did not serve it either. It is left
+   as it is, never deployed, its gateway not upgraded or asked here, named in the move's output, the step summary (a
+   warning) and `news`' output as `left as it is: not serving before the move`, and `news` announces the release
+   without it. A world that served before the move and fails after it still stops the release. A dead canary refuses
+   the move (`release.canary-not-serving`); name another.
    **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
@@ -143,9 +153,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
-   state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
-   enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
+   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
+   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
+   staged (`entries.<name>`). An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the

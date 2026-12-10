@@ -1,0 +1,139 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:round_carpet (#7234): two Souls sit on the carpet's edge places and one lies down in its middle, each while the place is free, as in a bed (rest); a taken place refuses.",
+ "cases": [
+  {
+   "name": "sit_down",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:round_carpet"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "sit",
+      "args": {
+       "seat": "seat_2"
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "c1",
+         "slot": "seat_2"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:sat_down",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:round_carpet",
+     "slots": {
+      "seat_2": [
+       "b1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "lie_down",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "c1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:round_carpet"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "lie_down"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "c1",
+         "slot": "middle"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:lay_down",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:round_carpet",
+     "slots": {
+      "middle": [
+       "b1"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

@@ -19695,7 +19695,7 @@
         {
           "op": "place",
           "tmp": "$f0",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-1-kitchen",
@@ -20057,7 +20057,7 @@
         {
           "op": "place",
           "tmp": "$f0",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-2-kitchen",
@@ -20146,7 +20146,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-1-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-2-kitchen",
@@ -20508,7 +20508,7 @@
         {
           "op": "place",
           "tmp": "$f0",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-3-kitchen",
@@ -20597,7 +20597,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-1-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-3-kitchen",
@@ -20959,7 +20959,7 @@
         {
           "op": "place",
           "tmp": "$f0",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-4-kitchen",
@@ -21048,7 +21048,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-1-counter",
           "in": {
             "parent": "region-courtyard-quarter-house-4-kitchen",
@@ -21410,7 +21410,7 @@
         {
           "op": "place",
           "tmp": "$f0",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-abbey-cloister-kitchen",
@@ -21499,7 +21499,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-1-counter",
           "in": {
             "parent": "region-abbey-cloister-kitchen",
@@ -23834,7 +23834,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-farm-hamlet-farmhouse",
@@ -23882,11 +23882,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -24353,7 +24353,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-vineyard-villa",
@@ -25083,7 +25083,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-west-lake-inn",
@@ -25507,7 +25507,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-campsite-lodge",
@@ -26397,7 +26397,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "region-west-river-watermill",
@@ -29996,7 +29996,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "campus-residence-1",
@@ -30580,7 +30580,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "campus-residence-2",
@@ -31123,7 +31123,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-1",
@@ -31148,7 +31148,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -31173,7 +31173,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -31187,11 +31187,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -31522,7 +31522,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-2",
@@ -31547,7 +31547,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -31572,7 +31572,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -31586,11 +31586,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -32065,7 +32065,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-3",
@@ -32090,7 +32090,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -32115,7 +32115,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -32129,11 +32129,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -32608,7 +32608,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-4",
@@ -32633,7 +32633,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -32658,7 +32658,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -32672,11 +32672,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -33151,7 +33151,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-5",
@@ -33176,7 +33176,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -33201,7 +33201,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -33215,11 +33215,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -33694,7 +33694,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-6",
@@ -33719,7 +33719,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -33744,7 +33744,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -33758,11 +33758,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -34237,7 +34237,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-7",
@@ -34262,7 +34262,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -34287,7 +34287,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -34301,11 +34301,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -34780,7 +34780,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-8",
@@ -34805,7 +34805,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -34830,7 +34830,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -34844,11 +34844,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -35179,7 +35179,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-9",
@@ -35204,7 +35204,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -35229,7 +35229,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -35243,11 +35243,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -35722,7 +35722,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-10",
@@ -35747,7 +35747,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -35772,7 +35772,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -35786,11 +35786,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -36121,7 +36121,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-11",
@@ -36146,7 +36146,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -36171,7 +36171,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -36185,11 +36185,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -36520,7 +36520,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-west-home-12",
@@ -36545,7 +36545,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -36570,7 +36570,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -36584,11 +36584,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -36919,7 +36919,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-1",
@@ -36944,7 +36944,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -36969,7 +36969,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -36983,11 +36983,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -37462,7 +37462,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-2",
@@ -37487,7 +37487,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -37512,7 +37512,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -37526,11 +37526,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -37861,7 +37861,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-3",
@@ -37886,7 +37886,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -37911,7 +37911,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -37925,11 +37925,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -38260,7 +38260,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-4",
@@ -38285,7 +38285,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -38310,7 +38310,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -38324,11 +38324,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -38659,7 +38659,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-5",
@@ -38684,7 +38684,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -38709,7 +38709,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -38723,11 +38723,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -39058,7 +39058,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-6",
@@ -39083,7 +39083,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -39108,7 +39108,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -39122,11 +39122,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -39601,7 +39601,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-7",
@@ -39626,7 +39626,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -39651,7 +39651,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -39665,11 +39665,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -40144,7 +40144,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-8",
@@ -40169,7 +40169,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -40194,7 +40194,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -40208,11 +40208,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -40543,7 +40543,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-9",
@@ -40568,7 +40568,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -40593,7 +40593,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -40607,11 +40607,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -40942,7 +40942,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-10",
@@ -40967,7 +40967,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -40992,7 +40992,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -41006,11 +41006,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -41341,7 +41341,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-11",
@@ -41366,7 +41366,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -41391,7 +41391,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -41405,11 +41405,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -41740,7 +41740,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "canal-east-home-12",
@@ -41765,7 +41765,7 @@
           "p": [
             0.138,
             0,
-            0
+            0.4
           ],
           "r": 1.571
         },
@@ -41790,7 +41790,7 @@
           "p": [
             0.75,
             0,
-            0
+            0.4
           ],
           "r": -1.571
         },
@@ -41804,11 +41804,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.138,
             0,
-            0,
-            -0.831
+            1.231
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -47783,7 +47783,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-1",
@@ -47831,11 +47831,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -48175,7 +48175,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-2",
@@ -48223,11 +48223,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -48567,7 +48567,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-3",
@@ -48615,11 +48615,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -48959,7 +48959,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-4",
@@ -49007,11 +49007,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -49351,7 +49351,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-5",
@@ -49399,11 +49399,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -49743,7 +49743,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-6",
@@ -49791,11 +49791,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -50135,7 +50135,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "alpine-chalet-7",
@@ -50183,11 +50183,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.953
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -50511,7 +50511,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-1",
@@ -50522,7 +50522,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -50559,11 +50559,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -50727,7 +50727,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-2",
@@ -50738,7 +50738,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -50775,11 +50775,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -51039,7 +51039,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-3",
@@ -51050,7 +51050,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -51087,11 +51087,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -51255,7 +51255,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-4",
@@ -51266,7 +51266,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -51303,11 +51303,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -51567,7 +51567,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-5",
@@ -51578,7 +51578,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -51615,11 +51615,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -51783,7 +51783,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-8",
@@ -51794,7 +51794,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -51831,11 +51831,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -52095,7 +52095,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "artists-studio-9",
@@ -52106,7 +52106,7 @@
             0,
             -1.047
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -52143,11 +52143,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.865
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -52311,7 +52311,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-2",
@@ -52375,11 +52375,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            -0.874
+            0
           ],
-          "r": 0
+          "r": -1.571
         },
         {
           "op": "place",
@@ -52479,7 +52479,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-3",
@@ -52502,9 +52502,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.556
+            0.593
           ],
           "r": 3.142
         },
@@ -52518,11 +52518,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.397
+            0.593
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -53289,7 +53289,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-9",
@@ -53312,9 +53312,9 @@
             "slot": "kitchen"
           },
           "p": [
-            0.001,
+            0.0,
             0,
-            0.565
+            0.606
           ],
           "r": 3.142
         },
@@ -53328,11 +53328,11 @@
             "slot": "kitchen"
           },
           "p": [
-            0.001,
+            0.55,
             0,
-            -0.404
+            0.606
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -53709,7 +53709,7 @@
         {
           "op": "place",
           "tmp": "$f2",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-13",
@@ -53732,9 +53732,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.632
+            0.701
           ],
           "r": 3.142
         },
@@ -53748,11 +53748,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.451
+            0.701
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -53939,7 +53939,7 @@
         {
           "op": "place",
           "tmp": "$f3",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-14",
@@ -54066,7 +54066,7 @@
         {
           "op": "place",
           "tmp": "$f2",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-15",
@@ -54130,11 +54130,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            -0.797
+            0
           ],
-          "r": 0
+          "r": -1.571
         },
         {
           "op": "place",
@@ -54314,7 +54314,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-17",
@@ -54482,7 +54482,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-18",
@@ -54546,11 +54546,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            -0.826
+            0
           ],
-          "r": 0
+          "r": -1.571
         },
         {
           "op": "place",
@@ -54879,7 +54879,7 @@
         {
           "op": "place",
           "tmp": "$f2",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-21",
@@ -54902,9 +54902,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.613
+            0.675
           ],
           "r": 3.142
         },
@@ -54918,11 +54918,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.438
+            0.675
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -55229,7 +55229,7 @@
         {
           "op": "place",
           "tmp": "$f4",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-24",
@@ -55252,9 +55252,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.61
+            0.671
           ],
           "r": 3.142
         },
@@ -55268,11 +55268,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.436
+            0.671
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -55443,7 +55443,7 @@
         {
           "op": "place",
           "tmp": "$f2",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-25",
@@ -55466,9 +55466,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.55
+            0.66
           ],
           "r": 3.142
         },
@@ -55482,11 +55482,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.393
+            0.66
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -55682,7 +55682,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "cliff-house-27",
@@ -55850,7 +55850,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-1",
@@ -55861,7 +55861,7 @@
             0,
             -0.985
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -55898,11 +55898,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.823
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -56178,7 +56178,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-2",
@@ -56490,7 +56490,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-3",
@@ -56501,7 +56501,7 @@
             0,
             -1.161
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -56538,11 +56538,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.944
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -56818,7 +56818,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-4",
@@ -57050,7 +57050,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-5",
@@ -57061,7 +57061,7 @@
             0,
             -1.096
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -57098,11 +57098,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.9
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -57426,7 +57426,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-7",
@@ -57449,9 +57449,9 @@
             "slot": "kitchen"
           },
           "p": [
+            0.0,
             0,
-            0,
-            0.697
+            0.794
           ],
           "r": 3.142
         },
@@ -57465,11 +57465,11 @@
             "slot": "kitchen"
           },
           "p": [
+            0.55,
             0,
-            0,
-            -0.498
+            0.794
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -57633,7 +57633,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-8",
@@ -58025,7 +58025,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-9",
@@ -58241,7 +58241,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-10",
@@ -58252,7 +58252,7 @@
             0,
             -1.013
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -58289,11 +58289,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.842
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -58473,7 +58473,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-11",
@@ -58484,7 +58484,7 @@
             0,
             -1.111
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -58521,11 +58521,11 @@
             "slot": "kitchen"
           },
           "p": [
-            -0.001,
+            -0.07,
             0,
-            0.909
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -58689,7 +58689,7 @@
         {
           "op": "place",
           "tmp": "$f5",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-12",
@@ -58944,7 +58944,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-13",
@@ -59192,7 +59192,7 @@
         {
           "op": "place",
           "tmp": "$f7",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-14",
@@ -59584,7 +59584,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-15",
@@ -59595,7 +59595,7 @@
             0,
             -1.133
           ],
-          "r": 0
+          "r": 3.142
         },
         {
           "op": "place",
@@ -59632,11 +59632,11 @@
             "slot": "kitchen"
           },
           "p": [
+            -0.07,
             0,
-            0,
-            0.926
+            0
           ],
-          "r": 3.142
+          "r": -1.571
         },
         {
           "op": "place",
@@ -59896,7 +59896,7 @@
         {
           "op": "place",
           "tmp": "$f6",
-          "def": "core/workbench@1",
+          "def": "core/counter@1",
           "name": "kitchen-counter",
           "in": {
             "parent": "hillside-home-16",
@@ -61767,7 +61767,7 @@
         },
         {
           "op": "place",
-          "def": "core/round-carpet-pack@1",
+          "def": "core/round-carpet-pack@2",
           "name": "office-f2-meeting-rug",
           "in": {
             "parent": "eden-office-1",
@@ -73644,7 +73644,7 @@
         },
         {
           "op": "place",
-          "def": "core/round-carpet-pack@1",
+          "def": "core/round-carpet-pack@2",
           "name": "big-top-ring",
           "in": {
             "parent": "region-festival-meadow-big-top",
@@ -110436,8 +110436,16 @@
                 63
               ],
               [
-                147,
+                127,
                 63
+              ],
+              [
+                130,
+                66
+              ],
+              [
+                147,
+                66
               ]
             ]
           }

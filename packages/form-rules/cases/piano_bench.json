@@ -1,0 +1,80 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:piano_bench (#7234): a Soul sits on the bench facing the piano while its one seat is free, as on a camp chair (camp); a taken seat refuses.",
+ "cases": [
+  {
+   "name": "sit_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "sit"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano_bench",
+      "slots": {
+       "seat": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "sit_when_taken",
+   "act": {
+    "this": "p1",
+    "form": "sit"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano_bench",
+      "slots": {
+       "seat": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "slot_taken"
+   }
+  }
+ ]
+}

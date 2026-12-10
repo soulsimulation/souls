@@ -9,7 +9,8 @@ import type { MapNode } from './space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import { BAND, DEG } from './planner/shots.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
-import { CABIN, CAR_DOWN, CAR_REST, Carried, OwnSpace, ownHit, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
+import { ShownClock } from './shown-clock.ts';
+import { CABIN, CAR_DOWN, CAR_REST, Carried, OwnSpace, ownHit, RidePlaces, rideSight, rideSpeed, rideSubject } from './rides.ts';
 import type { Ride } from './world-facts.ts';
 
 const Q = 2 ** 30;
@@ -131,10 +132,10 @@ test('take-off is handed over as the balloon leaves, not after it has drawn away
 // ---- the follow-up to C10: the camera's clock on a ride, a ride at rest framed for its rider, no climb at boarding
 
 /** The planner as follow-page.ts feeds it: the ride subject by what `Carried` says (at rest: the rider, a Soul), and on
- *  a ride the camera's time from `RideClock`. `world(i)`: the moment the page shows at frame i (60 frames a second);
+ *  a ride the camera's time from `ShownClock`. `world(i)`: the moment the page shows at frame i (60 frames a second);
  *  `rider(t)`: the body's feet at a world time; `board`: aboard from then; `places`: the course's places, if any. */
 function film(o: { frames: number; facts: Ride; rider: (t: number) => Vec3; board?: number; world?: (i: number) => number; course?: (t: number) => Vec3; space?: OwnSpace; facing?: number; real?: boolean; view?: View; spent?: number; car?: boolean }): Frame[] {
-  const space = o.space ?? new OwnSpace(new SpaceMap()), planner = new FollowPlanner(space), places = new RidePlaces(), carried = new Carried(), clock = new RideClock();
+  const space = o.space ?? new OwnSpace(new SpaceMap()), planner = new FollowPlanner(space), places = new RidePlaces(), carried = new Carried(), clock = new ShownClock();
   const world = o.world ?? ((i: number) => i / 60), out: Frame[] = [], dt = 1 / 60;
   if (o.course) places.keep(coursePlaces(courseOf(o.course), [{ id: o.facts.id, course: new Uint8Array(1) }], 0, (world(o.frames) + 1) * 1e6));
   let view: View = o.view ?? { eye: [-6, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, t = 0;
@@ -185,7 +186,7 @@ test("the camera's clock on a ride is the world's as the page plays it: the page
   };
   assert.ok(sway(false) < 0.05, `on the world's clock the camera stays by its rider (it moves ${sway(false).toFixed(3)} m against it)`);
   assert.ok(sway(true) > 0.3, `on the frames' clock it sways against the rider (${sway(true).toFixed(2)} m): what the reel counted`);
-  const clock = new RideClock();
+  const clock = new ShownClock();
   assert.equal(clock.step(10, 0.016), 0.016, 'the first frame takes its own step');
   assert.equal(clock.step(10, 0.016), 0, 'the world stood: so does the camera');
   assert.ok(Math.abs(clock.step(10.04, 0.016) - 0.04) < 1e-9, 'the world caught up: so does the camera');
