@@ -48,7 +48,8 @@
 //!   goal, which on a route with crossings lies past the leg's end): one that gains less than a quarter metre on
 //!   them over 3 s of world time, or whose least way left to the leg's end has not shrunk by a quarter metre in 30 s
 //!   (it circles or goes to and fro), ends `walk.blocked` in that tick, its body's driver released, and the act's
-//!   ending entry names the nearest thing or edge in its way ([`sim::walk::stall::blocker`]).
+//!   ending entry names the nearest thing or edge in its way ([`sim::walk::stall::blocker`]). A leg it leaves and
+//!   comes back to (out of a still body's room and back toward its goal) resumes its watch (#7686).
 //!
 //! - **Needs at commit** (#3888). After who may, every need of the form is decided by R2's one evaluator on the
 //!   world's own state, links, seats and hands included ([`crate::needs`]): an unmet need is refused by its reason's
