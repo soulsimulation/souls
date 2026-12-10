@@ -205,13 +205,29 @@ const isSkin = (g: THREE.BufferGeometry, i: number) => { const s = g.attributes.
 
 const HAIR_ROLE = 6;
 const beardPiece = (geo: THREE.BufferGeometry, bone: number): Piece => ({geo, slot: 'beard', role: HAIR_ROLE, rough: .8, bone});
-/** A mustache: two tapered bars under the nose, on the face's own surface (low-poly faces have no lip band to follow). */
-export function mustachePieces(face: THREE.BufferGeometry, fit: HeadFit, headBone: number): Piece[] {
-  const y = fit.eye[1] - 0.08, z = (surfaceZ(face, 0, y, 1, 0.002, 0.03) ?? fit.eye[2] + 0.02);
-  return [-1, 1].map(sx => { const g = new THREE.BoxGeometry(0.042, 0.013, 0.012); g.translate(sx * 0.021, 0, 0); return beardPiece(at(g, sx * 0.004, y, z, 0, -sx * 0.35, -sx * 0.32), headBone); });
+/** The front-most z of the triangles of `g` straight behind (x, y) (a ray along −z), or null when none lies there. */
+function rayZ(g: THREE.BufferGeometry, x: number, y: number) {
+  const P = g.attributes.position, I = g.index; let best = -Infinity;
+  const n = I ? I.count : P.count, v = (k: number) => I ? I.getX(k) : k;
+  for (let t = 0; t < n; t += 3) {
+    const a = v(t), b = v(t + 1), c = v(t + 2), ax = P.getX(a), ay = P.getY(a), bx = P.getX(b), by = P.getY(b), cx = P.getX(c), cy = P.getY(c);
+    const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(d) < 1e-12) continue;
+    const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d, w = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d;
+    if (u < 0 || w < 0 || u + w > 1) continue;
+    best = Math.max(best, u * P.getZ(a) + w * P.getZ(b) + (1 - u - w) * P.getZ(c));
+  }
+  return Number.isFinite(best) ? best : null;
 }
-/** A point on the face's front surface at (x, y), pushed out by `gap` (falls back to the eye plane). */
-const onFace = (face: THREE.BufferGeometry, fit: HeadFit, x: number, y: number, gap = 0.003) => new THREE.Vector3(x, y, surfaceZ(face, x, y, 1, gap, 0.02) ?? fit.eye[2] + 0.01 - Math.abs(x) * 0.6);
+/** A point on the face's front surface at (x, y), pushed out by `gap`: on the surface itself (a nearest-vertex search
+ *  finds a point further forward on a low-poly face and leaves the hair standing off the cheek), else the eye plane. */
+const onFace = (face: THREE.BufferGeometry, fit: HeadFit, x: number, y: number, gap = 0.003) => { const z = rayZ(face, x, y);
+  return new THREE.Vector3(x, y, z !== null ? z + gap : surfaceZ(face, x, y, 1, gap, 0.02) ?? fit.eye[2] + 0.01 - Math.abs(x) * 0.6); };
+/** A mustache: on each side two tapered bars along the face under the nose, the outer one bending down at the mouth's
+ *  corner, close to the skin (low-poly faces have no lip band to follow). */
+export function mustachePieces(face: THREE.BufferGeometry, fit: HeadFit, headBone: number): Piece[] {
+  const y = fit.eye[1] - 0.08;
+  return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.003, y, 0.004), onFace(face, fit, sx * 0.024, y - 0.004, 0.004), onFace(face, fit, sx * 0.035, y - 0.019, 0.003)], 0.013, 0.008, 0.009, headBone));
+}
 /** A bar of hair along points on the face (handlebar, walrus), tapering from `w0` to `w1`. */
 function strand(pts: THREE.Vector3[], w0: number, w1: number, t: number, bone: number): Piece[] {
   return pts.slice(1).map((b, i) => { const k = i / Math.max(1, pts.length - 2), w = w0 + (w1 - w0) * k; return beardPiece(bar(pts[i], b, w, t, new THREE.Vector3(0, 0, 1)), bone); });
@@ -245,7 +261,7 @@ export function facialHairPieces(kind: Look['facialHair'], face: THREE.BufferGeo
     case 'beard': return [...mustachePieces(face, fit, headBone), ...(length > 0.35 ? beardWedge(face, fit, length, headBone) : [])];
     case 'vandyke': { const chin = chinOf(face, fit), tip = new THREE.ConeGeometry(0.014, 0.03, 5); tip.rotateX(Math.PI); tip.scale(1, 1, 0.6);
       return [...mustachePieces(face, fit, headBone), beardPiece(at(tip, 0, chin.y - 0.008, chin.z - 0.002, 0.25, 0, 0), headBone)]; }
-    case 'handlebar': return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.004, y), onFace(face, fit, sx * 0.026, y - 0.004), onFace(face, fit, sx * 0.044, y - 0.001), onFace(face, fit, sx * 0.054, y + 0.012, 0.006), onFace(face, fit, sx * 0.05, y + 0.024, 0.008)], 0.013, 0.005, 0.009, headBone));
+    case 'handlebar': return [-1, 1].flatMap(sx => strand([onFace(face, fit, sx * 0.004, y), onFace(face, fit, sx * 0.026, y - 0.004), onFace(face, fit, sx * 0.042, y - 0.012), onFace(face, fit, sx * 0.05, y - 0.008, 0.003), onFace(face, fit, sx * 0.052, y + 0.002, 0.003)], 0.013, 0.005, 0.009, headBone));
     case 'walrus': { const z = onFace(face, fit, 0, y, 0.002).z; return [-1, 1].flatMap(sx => [[0.052, 0.026, 0.016, 0, 0.12], [0.046, 0.02, 0.012, -0.014, 0.3]].map(([w, h, d, dy, droop]) => { // bushy, drooping over the mouth
       const g = new THREE.BoxGeometry(w, h, d); g.translate(sx * w / 2, -h / 2, 0); return beardPiece(at(g, sx * 0.002, y + 0.012 + dy, z - 0.002 + (dy ? 0.003 : 0), 0, sx * 0.55, -sx * droop), headBone); })); }
     case 'soulpatch': { const p = onFace(face, fit, 0, ey - 0.128, 0.002), g = new THREE.ConeGeometry(0.01, 0.024, 4); g.rotateX(Math.PI); g.scale(1, 1, 0.45);
@@ -264,9 +280,11 @@ export function facialHairLayers(kind: Look['facialHair'], face: THREE.BufferGeo
   const lips = (p: THREE.Vector3) => p.y > ey - 0.115 && p.y < ey - 0.095 && Math.abs(p.x) < 0.028 && p.z > front + 0.05;
   const beard = (p: THREE.Vector3) => lower(p) && p.z > front - 0.05 && !lips(p); // leaves the lips
   const chin = chinOf(face, fit).y;
+  // stubble: the jaw, chin and upper lip only, below the nose and the cheekbones (a light shadow, not a mask)
+  const stubble = (p: THREE.Vector3) => beard(p) && p.y < ey - 0.078 && (Math.abs(p.x) < 0.034 || p.y < ey - 0.105);
   const chinstrap = (p: THREE.Vector3) => beard(p) && (p.y < chin + 0.045 || Math.abs(p.x) > 0.058);
   const chops = (p: THREE.Vector3) => p.y < ey - 0.01 && p.y > chin + 0.02 && Math.abs(p.x) > 0.06 && p.z > front - 0.06;
-  const region = {stubble: beard, goatee, vandyke, chinstrap, muttonchops: chops, beard}[kind as string];
+  const region = {stubble, goatee, vandyke, chinstrap, muttonchops: chops, beard}[kind as string];
   if (!region) return [];
   // a full beard's thickness: 4.5 mm short boxed (0), 8 mm today's medium (0.35), 12 mm long (1)
   const offset = kind === 'beard' ? (length <= 0.35 ? 0.008 - (0.35 - length) / 0.35 * 0.0035 : 0.008 + (length - 0.35) / 0.65 * 0.004) : kind === 'stubble' ? 0.0015 : kind === 'goatee' ? 0.005 : 0.006;
