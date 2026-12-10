@@ -849,25 +849,6 @@ impl Building {
                         .filter_map(|sm| own_part(o.on, sm))
                         .collect();
                     let stretches = runs(&gm.iter().collect::<Vec<_>>(), o.ground);
-                        eprintln!(
-                            "DBG gm all {:?}",
-                            o.meets
-                                .iter()
-                                .filter(|(_, m)| m.link == id && m.side == s)
-                                .map(|(q, m)| (q, m.piece, m.a, m.b))
-                                .collect::<Vec<_>>()
-                        );
-                        eprintln!(
-                            "DBG gm kept {:?}",
-                            gm.iter().map(|m| (m.a, m.b)).collect::<Vec<_>>()
-                        );
-                        eprintln!(
-                            "DBG floor {:?}",
-                            ms.iter()
-                                .map(|m| (m.side, m.piece, m.a, m.b))
-                                .collect::<Vec<_>>()
-                        );
-                    }
                     if let Some(&longest) = stretches.first() {
                         let mut e = longest;
                         // Only the parts of the two ends that face each other across the doorway are its ends
