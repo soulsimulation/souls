@@ -4862,6 +4862,84 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     b.clean();
 }
 
+/// #7494: a leave asked while the Soul's own run into a place of the thing is under way (its walk to the place, the sit
+/// not begun) stops that run, as a cancel does, and is accepted: the entering run ends `left`, the leave `done`, the
+/// body is in no place and nothing is written (the field the leave would set on its way). Asked with no such run, it
+/// is still refused `not-in-place`.
+#[test]
+fn i7494_a_leave_while_walking_into_the_place_stops_the_walk() {
+    use skills::form_runner::Step;
+    let (mut b, bench, [s1, _, _], [_, bea, _, _]) = three_spots();
+    let place = b
+        .slots
+        .as_ref()
+        .and_then(|s| s.place_in(bench, s1))
+        .expect("the place")
+        .clone();
+    let stand = place.stand().expect("a stand point");
+    let from = b.c.body(bea).expect("Bea").pose.position;
+    let entering = vec![
+        Step::WalkTo {
+            point: Name::new("seat").expect("a name"),
+            at: stand,
+            on: None,
+            approach: false,
+            face: None,
+        },
+        Step::Sit {
+            slot: s1,
+            lie: false,
+            stand: true,
+            on: None,
+        },
+    ];
+    let walk = b.steps(bea, bench, entering, intent(bea, 0), Limits::default());
+    let Ok(Asked::Started(walk)) = walk else {
+        panic!("started: {walk:?}")
+    };
+    b.run(b.now + 100_000);
+    assert!(
+        matches!(
+            b.forms.runs.get(&walk).and_then(|r| r.runner.step()),
+            Some(Step::WalkTo { .. })
+        ),
+        "Bea is on her way in, {} µm off",
+        (i128::from(from.x - stand.x).pow(2) + i128::from(from.z - stand.z).pow(2)).isqrt()
+    );
+    assert_eq!(b.slots.as_ref().expect("slots").held_by(bea), None);
+    b.forms.out.clear();
+    b.forms.ended.clear();
+    let left = leave_and_set(&mut b, bea, bench, 1);
+    println!("#7494: Bea, walking in, asks to leave: {left:?}");
+    let Ok(Asked::Started(leave)) = left else {
+        panic!("accepted: {left:?}")
+    };
+    b.run(b.now + 2_000_000);
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .map(|e| (e.run, e.how.as_str().to_owned()))
+        .collect();
+    println!("#7494: ended {hows:?}");
+    assert!(hows.contains(&(walk, "left".to_owned())), "{hows:?}");
+    assert!(hows.contains(&(leave, "done".to_owned())), "{hows:?}");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.held_by(bea), None, "in no place");
+    assert_eq!(slots.holder_in(bench, s1), None);
+    assert!(
+        effect_entries(&b.forms.out).is_empty(),
+        "nothing written: {:?}",
+        b.forms.out
+    );
+    // with no run into the place, the leave is refused as before
+    let again = leave_and_set(&mut b, bea, bench, 2);
+    assert!(
+        matches!(&again, Err(r) if r.name == super::NOT_IN_PLACE),
+        "{again:?}"
+    );
+}
+
 /// #7485: a leave of a place alone (a rise, the actor handed `here`, no link written) asked by a Soul that holds no
 /// place of the thing is refused by name, `not-in-place`, and writes nothing (the field it would set on its way). The
 /// thing here is a bench, not a wardrobe; the wardrobe's and the phone box's `step_out` bind as such a leave. A leave

@@ -1942,6 +1942,9 @@ impl Forms {
         // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
         // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
         // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.
+        // Asked while the body's own run into a place of the thing is under way (its walk there, or its sit not yet
+        // begun, #7494), it stops that run, as a cancel does, and is accepted with nothing of its own to do: no rise,
+        // nothing written. A sit already begun holds its place, so the leave above waits behind it and leaves it.
         if hands_out
             && !leaves
             && !effects.iter().any(|e| {
@@ -1951,14 +1954,30 @@ impl Forms {
                 )
             })
         {
-            return Err(Refusal {
-                name: NOT_IN_PLACE,
-                detail: format!(
-                    "{} holds no place of {}; next: go into one of its places first",
-                    show(body),
-                    show(node)
-                ),
+            let own = running.and_then(|old| self.runs.get(&old));
+            let into = |s: Option<&Step>, fr: &FormRun| {
+                matches!(s, Some(Step::Sit { on, .. }) if on.unwrap_or(fr.node) == node)
+            };
+            let entering = own.is_some_and(|fr| match fr.runner.step() {
+                Some(Step::WalkTo { .. }) => into(fr.runner.next_step(), fr),
+                s => into(s, fr),
             });
+            if !entering {
+                let next = match own.is_some_and(|fr| fr.node == node) {
+                    true => "cancel its run on it",
+                    false => "go into one of its places first",
+                };
+                return Err(Refusal {
+                    name: NOT_IN_PLACE,
+                    detail: format!(
+                        "{} holds no place of {}; next: {next}",
+                        show(body),
+                        show(node)
+                    ),
+                });
+            }
+            steps.clear();
+            effects.clear();
         }
         let own_slot = match leaves || rise_out_only(&steps, &effects, long.is_some()) {
             true => Some(
