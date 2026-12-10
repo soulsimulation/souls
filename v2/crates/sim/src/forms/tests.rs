@@ -4996,3 +4996,41 @@ fn i7374_a_round_whose_point_is_beyond_reach_is_refused_out_of_reach() {
     assert_eq!(b.forms.walking(), 0);
     b.clean();
 }
+
+/// #7569: a round the world's mover stops (here at the floor's edge, 0.2 m to one side of the body) is refused
+/// `round-blocked` with words an agent can act on: what is in the way and where the body stopped.
+#[test]
+fn i7569_a_blocked_round_names_what_is_in_its_way() {
+    let (mut b, body, node, entry) = round_bench();
+    let corners = vec![
+        [-30_000, 0, -200],
+        [30_000, 0, -200],
+        [30_000, 0, 30_000],
+        [-30_000, 0, 30_000],
+    ];
+    b.surfaces.insert(
+        fixture(1),
+        Surface::new(
+            fixture(1),
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            }],
+        ),
+    );
+    b.start(body, node, &entry, "go_round", Limits::default());
+    b.run(12_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    assert_eq!(e.how.as_str(), "round-blocked", "{e:?}");
+    let why = e.why.as_deref().unwrap_or("");
+    assert!(
+        why.starts_with("in the way: the edge of the walked ground at (")
+            && !why.contains("stopped at"),
+        "words: {why:?}"
+    );
+    b.clean();
+}
