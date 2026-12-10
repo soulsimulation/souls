@@ -188,8 +188,10 @@ export async function run(o) {
 
   // The owner's approvals: each waiting card for this world, as the owner (local test person, or the token's account).
   const approved = new Set();
-  // a check whose words name its Souls approves only those names; one that leaves the names to the chat takes any card
-  const mine = (name) => !check.make(worldUrl).includes(check.names?.[0] ?? '\0') || check.names.some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase());
+  // a check whose words name its Souls approves only those names; one that leaves the names to the chat takes any card,
+  // but only while its Souls are being made
+  let making = true;
+  const mine = (name) => (!check.make(worldUrl).includes(check.names?.[0] ?? '\0') ? making : check.names.some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase()));
   const approver = (async () => {
     if (!approveAs) { cues({ what: 'approve', text: `open ${worldUrl} signed in as the test account and press Approve on each card this chat asks for` }); return; }
     const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers() }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
@@ -234,6 +236,7 @@ export async function run(o) {
     // answers while Souls are still to come (at most two answers more than the Souls asked for).
     const want = o.home || meta.pairedByDriver ? 0 : (check.names?.length ?? 1);
     for (let n = 0; souls().length < want && !stopped && n < want + 2; n++) await turn(GO_AHEAD, { cause: 'owner-chat' });
+    making = false;
     meta.souls = souls().length; meta.firstTurnS = Math.round((Date.now() - t1) / 1000);
     log(`${meta.souls} Soul(s) in the home after the first turn (${meta.firstTurnS} s)`);
     if (!meta.souls) { stop('no Soul was paired'); }
