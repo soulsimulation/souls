@@ -3873,13 +3873,32 @@ impl Engine {
         else {
             return Vec::new();
         };
+        let grips = tree
+            .handle(h.load)
+            .and_then(|n| tree.node(n))
+            .and_then(|n| self.grips.get(plain(n.kind().as_str())));
         h.holds
             .iter()
             .filter_map(|hold| {
                 let [a, b] = hold.hands;
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
+                // Both hands' contacts on the crew's ground: admission checks each of an authored pair (#7755).
+                let contact = |p| {
+                    at.orientation.rotate(p).ok().map(|p| {
+                        Vec3::new(
+                            at.position.x + p.x,
+                            at.position.y + p.y,
+                            at.position.z + p.z,
+                        )
+                    })
+                };
+                let authored = grips.is_some_and(|g| crate::assembly::authored_hands(g, hold));
                 let carrier = crate::assembly::Carrier {
+                    hands: match authored {
+                        true => Some([contact(a)?, contact(b)?]),
+                        false => None,
+                    },
                     body: hold.body,
                     feet: Vec3::ZERO,
                     reach: slots.reach_of(hold.body),

@@ -1046,7 +1046,9 @@ mod from_entry {
             Load {
                 half_length: 3_048_000,
                 half_width: 609_500,
-                grips: [-2_748_000, 2_748_000],
+                // #7755: its top grip is on its top crossbar, 5.965 m up (was 5.796 m, off the bar), so the two ends'
+                // grips are no longer even about its middle.
+                grips: [-2_748_000, 2_917_000],
                 inner: [
                     Some(-1_649_000),
                     Some(-550_000),
