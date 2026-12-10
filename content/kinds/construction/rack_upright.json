@@ -45,11 +45,13 @@
   },
   "grip_low": {
    "role": "grip",
-   "at_mm": [0, 319, 0]
+   "at_mm": [0, 319, 0],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "grip_high": {
    "role": "grip",
-   "at_mm": [0, 2307, 0]
+   "at_mm": [0, 2307, 0],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "seat_front_l_0": {
    "role": "joint",
