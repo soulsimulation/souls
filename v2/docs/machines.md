@@ -195,6 +195,13 @@ machine; any other source is answered `403 {"refused":"not-a-listed-machine"}`. 
 given that address (`place-world.sh --directory <address>:<port>`, which takes only a listed address) for its owner's
 messages and its creator's sign-in. Stand-in: `v2/tools/ops/tests/directory-remote.sh`.
 
+A world's gateway on another machine (#7348): on a machine of a list of more than one, `place-world.sh` (with
+`SOULS_MACHINE`) gives the gateway `--machines /etc/souls/machines.json --machine <this machine>`, and it listens on this
+machine's listed address too, at its own port, where machine 1's front and relay reach it by the world's route (#6540).
+There it answers only a listed machine (403 `not-a-listed-machine` to any other, nothing read); a public listed address
+refuses start, and loopback is a listed address only in a stand-in. So every placed world's port is open on the private
+address, to the listed machines alone. Stand-in: `v2/tools/ops/tests/two-machines.sh`.
+
 Not yet covered, a later task of the plan: install, release and health on every machine (#6541). Today's launcher uses the same check: its world
 list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
 machine.

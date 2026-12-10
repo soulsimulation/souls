@@ -1700,3 +1700,141 @@ fn i5880_cost_of_a_say_in_a_circle_of_500() {
     assert_eq!(got[&last].len(), lines as usize);
     assert_eq!(got[&speaker][0].1, Some(n - 1));
 }
+
+/// #7239, #7278: an entry that changes two bodies is each one's, a stop and a sample alike. A Soul near only the
+/// second gets it, and a Soul near both gets it once.
+#[test]
+fn an_entry_of_two_bodies_reaches_a_soul_near_either_once() {
+    let (hall, me, near, far) = (id(1), id(10), id(11), id(12));
+    let mut w = w();
+    let mut hub = Hub::new();
+    let e = vec![
+        w.body(me, hall, 0),
+        w.body(near, hall, 1_000_000),
+        w.body(far, hall, 4 * LEAVE),
+    ];
+    hub.tick(&w.part(e)).expect("a tick");
+    let sub = |hub: &mut Hub, level| {
+        hub.subscribe(Request {
+            scopes: vec![Scope::Follow(me)],
+            level,
+            budget: 8_000,
+        })
+        .expect("subscribed")
+    };
+    let (full, sampled) = (sub(&mut hub, Level::Full), sub(&mut hub, Level::Sampled));
+    let e = vec![w.walk(me, hall, 0)];
+    hub.tick(&w.part(e)).expect("a tick");
+    hub.drain(full);
+    hub.drain(sampled);
+    assert!(hub.interest(full).expect("a set").contains(&near));
+    assert!(!hub.interest(full).expect("a set").contains(&far));
+    // One entry stops both: the far body first, then the near one (a group's stop names its members in any order).
+    let stop = |b: Id, x: i64| ChangeRec {
+        change: Change::Reparent {
+            node: b,
+            from: Frame {
+                node: hall,
+                slot: None,
+            },
+            pose: pose(hall, x),
+        },
+        rest: Rest::new(),
+    };
+    let mut both = w.entry(hall, Change::Unlink { link: id(999) });
+    both.body = Body::Changes(vec![
+        stop(far, 4 * LEAVE),
+        stop(near, 1_000_000),
+        stop(me, 0),
+    ]);
+    hub.tick(&w.part(vec![both])).expect("a tick");
+    for s in [full, sampled] {
+        let got: Vec<_> = hub
+            .drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .collect();
+        assert_eq!(
+            got.len(),
+            1,
+            "the stop arrives once, though it changes two bodies in the set"
+        );
+    }
+    // #7278: a plain motion sample of both, in a world second of its own (so `sampled` keeps it too), arrives once.
+    w.at = (w.at / 1_000_000 + 1) * 1_000_000;
+    let sample = |b: Id, x: i64, at| ChangeRec {
+        change: Change::Motion(HandOff {
+            node: b,
+            at,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose: pose(hall, x),
+            linear: Vec3::new(1_000_000, 0, 0),
+            angular: Vec3::ZERO,
+        }),
+        rest: Rest::new(),
+    };
+    let mut moving = w.entry(hall, Change::Unlink { link: id(999) });
+    moving.body = Body::Changes(vec![
+        sample(far, 4 * LEAVE, w.at),
+        sample(near, 1_000_000, w.at),
+    ]);
+    hub.tick(&w.part(vec![moving])).expect("a tick");
+    for s in [full, sampled] {
+        let got: Vec<_> = hub
+            .drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .collect();
+        assert_eq!(
+            got.len(),
+            1,
+            "the sample arrives once, though the body it reaches is the second it names"
+        );
+    }
+    // #7278 review: a Soul gets its entries in log order, whichever body an entry names first. A walk of the higher id,
+    // then one entry stopping both: the walk comes first, or the client refuses it as out of order.
+    let (lo, hi) = (me, near);
+    for names in [[hi, lo], [lo, hi]] {
+        w.at = (w.at / 1_000_000 + 1) * 1_000_000;
+        let walk = w.walk(hi, hall, 1_000_000);
+        let mut stop_both = w.entry(hall, Change::Unlink { link: id(999) });
+        stop_both.body = Body::Changes(
+            names
+                .iter()
+                .map(|b| stop(*b, if *b == hi { 1_000_000 } else { 0 }))
+                .collect(),
+        );
+        let want = [walk.envelope.sequence, stop_both.envelope.sequence];
+        hub.tick(&w.part(vec![walk, stop_both])).expect("a tick");
+        for s in [full, sampled] {
+            let got: Vec<u64> = hub
+                .drain(s)
+                .into_iter()
+                .filter(|o| o.kind == Kind::Entry)
+                .map(|o| sequence_of(&o.bytes))
+                .collect();
+            assert_eq!(
+                got,
+                want,
+                "in log order, naming {}, then {}",
+                show(names[0]),
+                show(names[1])
+            );
+        }
+    }
+}
+
+/// An entry item's sequence: `{1: 1, 2: entry}`, the entry's field 1.
+fn sequence_of(bytes: &[u8]) -> u64 {
+    let Value::Map(item) = replica::encode::decode(bytes).expect("an item").value else {
+        panic!("an item is a map")
+    };
+    let Some(Value::Map(e)) = item.get(&2) else {
+        panic!("an entry item holds its entry")
+    };
+    match e.get(&1) {
+        Some(Value::Uint(n)) => *n,
+        other => panic!("a sequence, not {other:?}"),
+    }
+}

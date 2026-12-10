@@ -67,7 +67,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const failure = stub.fail.shift();
     if (failure === 'drop') return req.socket.destroy();
     if (failure === 'store') return answer(503, { refused: 'store-unreachable', detail: '' });
-    if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'This machine is full. Try again later.', retry_after: null });
+    if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'Every machine is full. Try again later.', retry_after: null });
     if (!token) return answer(401, { refused: 'token-missing' });
     // a token is good for `expireMs` from its first use, as a Clerk session token is for about a minute
     if (!stub.firstSeen.has(token)) stub.firstSeen.set(token, Date.now());
@@ -212,7 +212,7 @@ test('#5491: a full machine is told to the maker in its one line', async t => {
   const out = await create({ name: 'Crowded', template: 'hello-hamlet' }, 'Bearer dev:ada');
   assert.equal(out.status, 429);
   assert.equal(out.body.code, 'world-limit-machine');
-  assert.equal(out.body.message, 'This machine is full. Try again later.');
+  assert.equal(out.body.message, 'Every machine is full. Try again later.');
   assert.equal(stub.asks.length, 1, 'asked once: a full machine is not asked again');
 });
 

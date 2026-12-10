@@ -68,14 +68,16 @@ export const ALLOWED = {
   // for a creator's edits end to end (G1b, #3362; dev only). #3697: a creator's upload passes G6's check and hold
   // point (assets), as a Soul's picture does in directoryd (W11). ureq: the away bell's one HTTPS POST to the owner's
   // own agent through rustls, the client directoryd already uses (#5864).
-  gatewayd: ['replica', 'axum', 'tokio', 'subtle', 'getrandom', 'tokio-tungstenite', 'futures-util', 'rustix', 'worldd', 'sim', 'miniz_oxide', 'assets', 'ureq'],
+  gatewayd: ['replica', 'axum', 'tokio', 'subtle', 'getrandom', 'tokio-tungstenite', 'futures-util', 'rustix', 'worldd', 'sim', 'miniz_oxide', 'assets', 'ureq', 'machines'],
   // The built-in skills reach the world through replica's host interface alone (T9, #2663).
   skills: ['replica'],
   // W8 (#2729): the object store's SigV4 signature (ring) and HTTP (ureq); sim's tick loop in a test (dev only).
   // W1 (#2704): RS256 checks and random ids (ring), the one-file account store (rusqlite), JWKS (serde_json, ureq).
   // W11 (#2749): a Soul's picture passes G6's check and hold point (assets).
   // W15 (#3582): socket2 bounds Unix connect; rustix supplies the monotonic lookup deadline.
-  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix'],
+  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix', 'machines'],
+  // machines: the machines list and its private-address rule, read by the directory and the gateway alike (#7348).
+  machines: ['serde_json'],
   // O1 (#2730): the launcher reads a world's pin from its directory record.
   // O7 (#2804): the rehearsal reads a world's log and writes its scratch copy (K4's log).
   supervisor: ['replica', 'directoryd', 'sim'],

@@ -16,6 +16,9 @@
 //! `--uploads-hold` holds every upload for review; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` set the
 //! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
+//! With `--machines <list> --machine <name>` (#7348), it listens on that machine's listed private address too, at
+//! `--listen`'s port, and answers there only a source the list names (`gatewayd::listed`); a public listed address
+//! refuses start.
 //!
 //! On SIGTERM or SIGINT it stops accepting, closes every signed-in socket with 1012 and exits within [`DRAIN`]
 //! (O16, #2809; `v2/docs/runbook/gateway-upgrade.md`).
@@ -64,9 +67,36 @@ async fn main() {
         arg("--build"),
     ) else {
         eprintln!(
-            "usage: gatewayd --listen <addr:port> --world <local socket> --tokens <file> --build <hex> [--receipts <dir>] [--views <path>] [--view-key <file>] [--mailbox <addr:port> --mailbox-key <file>] [--creator <32 hex>-<n> --directory <addr:port>] [--entries <dir>] [--wake <socket> --world-name <world>]"
+            "usage: gatewayd --listen <addr:port> --world <local socket> --tokens <file> --build <hex> [--receipts <dir>] [--views <path>] [--view-key <file>] [--mailbox <addr:port> --mailbox-key <file>] [--creator <32 hex>-<n> --directory <addr:port>] [--entries <dir>] [--wake <socket> --world-name <world>] [--machines <list> --machine <name>]"
         );
         std::process::exit(2);
+    };
+    // #7348: with `--machines <list> --machine <name>`, this machine's listed private address too, at the port of
+    // `--listen`, for the listed machines alone (gatewayd::listed); refused at start when that address is public, not
+    // listed, or the `--listen` address itself.
+    let private = match (arg("--machines"), arg("--machine")) {
+        (None, None) => None,
+        (Some(list), Some(name)) => {
+            fn refuse(why: &str) -> ! {
+                eprintln!("gatewayd: refusing to start: {why}");
+                std::process::exit(2);
+            }
+            let Ok(at) = listen.parse::<std::net::SocketAddr>() else {
+                refuse("--listen is not an address and port, which --machines needs");
+            };
+            let list = std::path::PathBuf::from(list);
+            match machines::private_listen(&list, &name, at.port()) {
+                Ok(p) if p.ip() == at.ip() => {
+                    refuse("--machine's listed address is the --listen address")
+                }
+                Ok(p) => Some((p, list)),
+                Err(why) => refuse(&why),
+            }
+        }
+        _ => {
+            eprintln!("gatewayd: refusing to start: --machines and --machine go together");
+            std::process::exit(2);
+        }
     };
     let tokens_file = tokens.clone();
     // The tokens file is read again when it changes, so a Soul paired while the gateway runs signs in at once (C3).
@@ -275,6 +305,31 @@ async fn main() {
     if let Ok(addr) = listener.local_addr() {
         println!("listening {addr}");
     }
+    // The machines' listener, awaited in the same drain as the sockets: on another machine every request comes through it.
+    let mut machines_served = None;
+    if let Some((at, list)) = private {
+        let machines = match tokio::net::TcpListener::bind(at).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("gatewayd: listen for the machines on {at}: {e}");
+                std::process::exit(1);
+            }
+        };
+        println!("listening on {at} for the listed machines");
+        let (app, mut closing) = (socket::router(gw.clone()), gw.closing.subscribe());
+        machines_served = Some(tokio::spawn(async move {
+            let stopped = async move {
+                let _ = closing.wait_for(|c| *c).await;
+            };
+            let listed = gatewayd::listed::Listed::new(machines, list);
+            if let Err(e) = axum::serve(listed, app)
+                .with_graceful_shutdown(stopped)
+                .await
+            {
+                eprintln!("gatewayd: the machines' listener: {e}");
+            }
+        }));
+    }
     // Stop accepting first, then close every signed-in socket with 1012; exit once they are closed, or after DRAIN.
     let stopping = {
         let gw = gw.clone();
@@ -293,6 +348,9 @@ async fn main() {
     }
     // #7045: within the same drain, the words handed to the kept-words writer are written before the process ends.
     let _ = tokio::time::timeout(DRAIN, async {
+        if let Some(served) = machines_served {
+            let _ = served.await;
+        }
         while gw.closing.receiver_count() > 0
             || gw.inbox.get().is_some_and(|inbox| inbox.waiting() > 0)
         {
