@@ -70,10 +70,40 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
         .send(answers::Event::RunTo { tick: 1000, done })
         .unwrap();
     ran.recv().unwrap();
-    let ends: Vec<_> = rx
-        .try_iter()
+    let frames: Vec<_> = rx.try_iter().collect();
+    println!(
+        "#7637 frames: {:?}",
+        frames.iter().map(|f| answers::progress_of(f)).collect::<Vec<_>>()
+    );
+    let ends: Vec<_> = frames
+        .into_iter()
         .filter(|f| answers::progress_of(f).is_none())
         .collect();
+    {
+        let log = run.store.0.lock().unwrap().bytes.clone();
+        let mut k = 0;
+        for rec in recover(&log).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            let p = Part::read(&rec).unwrap();
+            for e in &p.effects {
+                for v in e.events.iter().flatten() {
+                    println!("#7637 event {} {} on {:?}", e.envelope.at, v.name.as_str(), e.envelope.node == w1());
+                }
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                k += 1;
+                if k % 20 == 0 {
+                    for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if body == w1() {
+                            println!("#7637 w1 {k} {:?} {:?}", pose.position, pose.support);
+                        }
+                    }
+                }
+            }
+        }
+    }
     assert_eq!(ends.len(), 1, "one final answer");
     let sat = answer_in(&ends[0]).1;
     // Every body row of the log (the most the first Soul moved in a tick, the two Souls' last places) and every step
