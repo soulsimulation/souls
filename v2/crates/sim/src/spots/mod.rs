@@ -1607,7 +1607,8 @@ impl Spots {
                 grounds.start(size, node, p).map(|(_, w)| (who, w, size))
             }));
         }
-        // A holder held on its way whose way in bodies at rest have shut ([`way_in_shut`]) lets its place go (the target's own
+        // A holder held on its way whose straight way in bodies at rest have shut lets its place go (#7491: straight,
+        // not round a body: a walk round one that has stood still this long is not open, whatever the line says) (the target's own
         // spot aside, as in the grant below), and is granted
         // again from where it stands, in this pass, a place it can walk to (#6040). The runner plans it again
         // ([`Spots::revoked`]).
@@ -1615,7 +1616,7 @@ impl Spots {
             .iter()
             .filter(|&&(who, w)| {
                 let h = &self.held[&who];
-                h.place != (0, 0) && way_in_shut(&rest, who, h.size, w, h.world)
+                h.place != (0, 0) && way_shut(&rest, who, h.size, w, h.world)
             })
             .map(|&(who, _)| who)
             .collect();
@@ -1860,14 +1861,18 @@ impl Spots {
                                 &moved
                             }
                         };
+                        // #7491: a walker just let go for its way in held shut is granted again from where it
+                        // stands by the straight way alone, as before: it is not sent round a body again.
+                        let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match shut.contains(&a.who) {
+                            true => way_shut(rest, a.who, *size, w, q),
+                            false => way_in_shut(rest, a.who, *size, w, q),
+                        };
                         match way_from {
-                            Some(w) if flat(w, q) <= LANE => {
-                                way_in_shut(&rest_here, a.who, *size, w, q)
-                            }
+                            Some(w) if flat(w, q) <= LANE => way_in(&rest_here, w),
                             // From afar: not walled in, nor across the crowd round the target (#6776).
                             Some(w) => {
                                 walled(g, t.node, p, &rest_here, a.who, *size)
-                                    || way_in_shut(&crowd, a.who, *size, w, q)
+                                    || way_in(&crowd, w)
                             }
                             None => walled(g, t.node, p, &rest_here, a.who, *size),
                         }
