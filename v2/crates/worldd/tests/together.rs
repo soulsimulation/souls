@@ -3200,9 +3200,14 @@ fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
     // Four leave, one a second; the eight who stay close up.
     let leavers = [2, 5, 8, 11];
     let from = run.poses().len();
+    // Each at a tick the world has not run yet.
+    tick += 1;
     let mut left = Vec::new();
     for n in leavers {
-        left.push((n, arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[]))));
+        left.push((
+            n,
+            arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[])),
+        ));
         tick += SECOND;
         run_to(w, tick - 1);
     }
