@@ -3082,6 +3082,26 @@ impl Bodies {
             .make_way_for(&mut self.runner, &self.town, walker, line)
     }
 
+    /// #7637: `body`, whose form's walk toward `goal` (its leg's end, `body`'s frame) the world just ended
+    /// `walk.blocked` (C21), steps back out of every body's room it stopped in, as a walk refused `goal-unreachable` or
+    /// timed out does ([`sim::unstick::Ladder::step_back`], #5711): at its walking speed in a straight line on legal
+    /// ground, at most `BACK_MAX`, never nearer another body on the way; it stays where it is when it has that room
+    /// already or no such point is found. Two bodies whose walks to neighbouring places block each other so never
+    /// rest inside each other's room. Returns where it stood and where it is carried to.
+    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3) -> Option<(Vec3, Vec3)> {
+        let from = self.runner.controller.body(body)?.pose.position;
+        let to = self.unstuck.ladder.step_back(
+            &mut self.runner,
+            &self.town,
+            body,
+            body,
+            WALK,
+            goal,
+            None,
+        )?;
+        Some((from, to))
+    }
+
     /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
     /// rise) or holding a seat (#6188).
     fn keep_in_place(&mut self) {
