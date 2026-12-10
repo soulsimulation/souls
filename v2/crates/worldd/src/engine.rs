@@ -2549,7 +2549,7 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
-                    let reach = slots.reach_of(front).min(slots.reach_of(back));
+                    let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
                     let bodies: &Controller = c;
@@ -2797,7 +2797,7 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.reach_of(front).min(slots.reach_of(back)),
+                        slots.shared_reach(&[front, back]),
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
@@ -5759,7 +5759,7 @@ impl Engine {
             (f, k),
             ground,
             false,
-            slots.reach_of(front).min(slots.reach_of(back)),
+            slots.shared_reach(&[front, back]),
             crew.as_ref(),
         )?;
         Ok((load, "part:take"))
@@ -7474,6 +7474,19 @@ impl Engine {
         if let Some(a) = self.loaded_crew(body).filter(|a| named == Some(*a)) {
             self.marked.insert(id, a);
         }
+    }
+
+    /// Whether `body` takes part in a live activity now (#7427): a member of one, or a holder in the holds one keeps on
+    /// its node ([`holds_on`]), between moves too. A change to its build waits until it has left.
+    pub fn takes_part(&self, live: &Tree, body: Id) -> bool {
+        self.activities
+            .memberships()
+            .any(|(_, _, m)| m.iter().any(|m| m.body == body))
+            || self
+                .activities
+                .ids()
+                .into_iter()
+                .any(|a| holds_on(live, a).is_some_and(|h| h.holds.iter().any(|h| h.body == body)))
     }
 
     /// Whether `body` is a member of `activity` now.
