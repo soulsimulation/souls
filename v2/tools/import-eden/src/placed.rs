@@ -31,7 +31,7 @@ use super::{
 use replica::edit::{Op, Ref, Spot};
 use replica::encode::{Name, Value};
 use replica::ids::sha256;
-use replica::pose::{Quat, Support, Vec3};
+use replica::pose::{Support, Vec3};
 use replica::world_model::{Audience, End};
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ fn spot(p: [i64; 4]) -> R<Spot> {
     Ok(Spot {
         slot: None,
         position: Vec3::new(um(p[0])?, um(p[1])?, um(p[2])?),
-        orientation: Quat::from_yaw_mdeg(p[3].rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?,
+        orientation: crate::yaw_turn(p[3].rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?,
         support: Support::None,
     })
 }

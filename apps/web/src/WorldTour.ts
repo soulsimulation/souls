@@ -79,11 +79,25 @@ export const openingMove = (view: TourView): TourMove => makeMove(view, 'push', 
 const PANORAMA = /panorama|all of eden|overview/i, NIGHT = /night|town|street|plaza|canal|homes|courtyard|market|fountain|tea|tower|kiosk|bandstand/i;
 const SKYLINE = /panorama|lookout|hillside|cliff|seaside|harbour|vineyard|observatory|castle|alpine|festival|lake|river/i;
 
+/** #6939: a view shown again within this many seconds (the rundown's repeat window) is filmed from another side, its
+ *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). */
+const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** The bearing from a move's target to its camera where it begins. */
+const startBearing = (m: TourMove) => { const p = m.at(0); return Math.atan2(p.position[2] - p.target[2], p.position[0] - p.target[0]); };
+/** `v` with its eye turned `a` round its target, its height and distance kept. */
+function turned(v: TourView, a: number): TourView {
+  const dx = v.p[0] - v.target[0], dz = v.p[2] - v.target[2], c = Math.cos(a), s = Math.sin(a);
+  return { ...v, p: [v.target[0] + dx * c - dz * s, v.p[1], v.target[2] + dx * s + dz * c] };
+}
+
 export class WorldTour {
   private next = rng(Date.now());
   private move: TourMove | null = null;
   private start = 0;
   private recentViews: string[] = [];
+  /** #6939: where each view's moves began (the bearing from its target to the camera) and when, for `AGAIN_S`. */
+  private stood: { id: string; bearing: number; t: number }[] = [];
   private recentTypes: MoveType[] = [];
   private from: TourPose | null = null;
   private last: TourPose | null = null;
@@ -91,7 +105,7 @@ export class WorldTour {
   private run = 0;
   private views: readonly TourView[];
   constructor(views: readonly TourView[], seed?: number) { this.views = views; if (seed !== undefined) this.next = rng(seed); }
-  reset() { this.move = null; this.from = null; this.last = null; this.recentViews = []; this.recentTypes = []; this.count = 0; this.run = 0; }
+  reset() { this.move = null; this.from = null; this.last = null; this.recentViews = []; this.recentTypes = []; this.stood = []; this.count = 0; this.run = 0; }
   get current() { return this.move; }
   /** #6511: a new list of views (the found views are remade as Souls move); the move running keeps its own view. */
   setViews(views: readonly TourView[]) { if (views.length) this.views = views; }
@@ -135,7 +149,18 @@ export class WorldTour {
     }
     return true;
   }
-  private choose(ctx: TourContext): TourMove {
+  /** #6939: a view shown again within `AGAIN_S` is filmed from another side: its eye turned round its target (height and
+   *  distance kept) until the move begins `AGAIN_APART` or more from every side it began on then, and is safe. A view
+   *  with no such side keeps its own. */
+  private aside(view: TourView, now: number, make: (v: TourView) => TourMove, ok: (m: TourMove) => boolean): TourMove | null {
+    const before = this.stood.filter((x) => x.id === view.id && now - x.t <= AGAIN_S).map((x) => x.bearing);
+    for (const turn of TURNS) {
+      const m = make(turn ? turned(view, turn) : view);
+      if (before.every((b) => Math.abs(wrapAngle(startBearing(m) - b)) >= AGAIN_APART) && ok(m)) return m;
+    }
+    return null;
+  }
+  private choose(ctx: TourContext, now: number): TourMove {
     const prefer = ctx.prefer && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
     if (ctx.quick) return openingMove(prefer ?? this.pick(this.views, v => this.weight(v, ctx.daylight)));
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -143,8 +168,9 @@ export class WorldTour {
       const options = this.types(view, ctx.daylight);
       for (let tries = 0; tries < 3 && options.length; tries++) {
         const type = this.pick(options, () => 1), seconds = type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
-        const m = makeMove(view, type, seconds, this.next() < .5 ? 1 : -1);
-        if (this.safe(m, ctx)) return m;
+        const side = this.next() < .5 ? 1 : -1;
+        const m = this.aside(view, now, v => makeMove(v, type, seconds, side), m => this.safe(m, ctx));
+        if (m) return m;
         options.splice(options.indexOf(type), 1);
       }
       // The authored view itself is clear: a gentle push along its sightline is always safe.
@@ -158,7 +184,8 @@ export class WorldTour {
     let cut = false;
     if (!this.move || now - this.start >= this.move.seconds) {
       const previous = this.last;
-      this.move = this.choose(ctx); this.start = now; this.count++;
+      this.move = this.choose(ctx, now); this.start = now; this.count++;
+      this.stood = [...this.stood.filter((x) => now - x.t <= AGAIN_S), { id: this.move.view.id, bearing: startBearing(this.move), t: now }];
       this.recentViews = [...this.recentViews, this.move.view.id].slice(-10);
       this.recentTypes = [...this.recentTypes, this.move.type].slice(-4);
       // Continuous when the next move begins near the camera; a deliberate cut otherwise.

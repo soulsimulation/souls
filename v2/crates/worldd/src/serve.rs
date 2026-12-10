@@ -1509,7 +1509,7 @@ fn hatches(dir: &Path) -> R<Vec<Vec<u8>>> {
 }
 
 /// Every `.wasm` file under `dir`, sorted.
-fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
+pub(crate) fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -4369,7 +4369,9 @@ fn serve(args: &[String]) -> R<()> {
         ),
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
+    stamp("main ground");
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
     let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);

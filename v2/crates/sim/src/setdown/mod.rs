@@ -212,6 +212,36 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
         .collect()
 }
 
+/// Where a thing put in `node` at `p` (its own frame, µm) with no slot and no support rests (#7503, a creator's place in
+/// a table): raised out of each of the node's boxes (its solids) whose footprint holds the point and whose height span
+/// holds its height, to that box's top, again while it stands in another (boxes stacked). None when it stands in none:
+/// a box wholly above it (a lintel, a stair over it, a shelf board) is left alone, and the ground, a floor or a place
+/// has none.
+pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
+    let h = tree.handle(node)?;
+    let over: Vec<[i64; 2]> = boxes(tree, h)
+        .into_iter()
+        .filter(|(bx, half, _)| {
+            into(bx, Vec3::new(p.x, 0, p.z))
+                .is_ok_and(|q| q.x.abs() <= half[0] && q.z.abs() <= half[1])
+        })
+        .map(|(_, _, ys)| ys)
+        .collect();
+    let mut y = p.y;
+    for _ in 0..over.len() {
+        let Some(top) = over
+            .iter()
+            .filter(|ys| ys[0] <= y && y < ys[1])
+            .map(|ys| ys[1])
+            .max()
+        else {
+            break;
+        };
+        y = top;
+    }
+    (y > p.y).then_some(y)
+}
+
 fn then(a: &Xform, b: &Xform) -> R<Xform> {
     Ok(Xform {
         pos: a.point(b.pos).map_err(err)?,
