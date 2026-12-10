@@ -520,9 +520,9 @@ pub struct Engine {
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
-    /// How far beyond its place each end of a crew stands for each marked walk about to start, µm (#7181,
-    /// [`Engine::crew_walk_goal`]), until the walk leads its crew ([`Led::out`]).
-    outs: BTreeMap<Id, i64>,
+    /// How far beyond its place each end of a crew stands as each marked walk about to start begins, and by its end,
+    /// µm (#7181, #7576, [`Engine::crew_walk_goal`]), until the walk leads its crew ([`Led::out_from`], [`Led::out`]).
+    outs: BTreeMap<Id, (i64, i64)>,
     /// The crews whose node holds a goal (#5373, `sim::activity::carry::F_GOAL`), and whether each has held its load
     /// since: the goal is set to `[]` once a part is seated in its slot, or once the load it held is set down.
     goals: BTreeMap<Id, bool>,
@@ -551,6 +551,9 @@ pub struct Led {
     /// How far beyond its place in the carry each end stands on this walk, µm (#7181, [`Engine::crew_walk_goal`]): zero
     /// unless an end's straight way to its place where the walk ends is ground it may not stand on.
     pub out: i64,
+    /// How far beyond its place each end stood as this walk began, µm (#7576): each end's place eases from there to
+    /// [`Led::out`] by the share of the way walked.
+    pub out_from: i64,
 }
 
 /// A carrier keeping its place in a led carry (moving-group rule 3): the carry, its front, the carrier's body and
@@ -1019,6 +1022,32 @@ fn walk_track(ground: Id, w: &crate::assembly::Walk) -> sim::controller::Track {
         arrive: None,
         hold: false,
     }
+}
+
+/// Whether a body of `radius` (mm) walks straight from `a` to `b` through none of `fx`'s boxes: a square of its radius
+/// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
+fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
+    let r = radius * 1000;
+    let n = (apart(a, b) / WALK_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
+        let (x, z) = (at(a.x, b.x), at(a.z, b.z));
+        let q = [
+            [x - r, z - r],
+            [x + r, z - r],
+            [x + r, z + r],
+            [x - r, z + r],
+        ];
+        fx.hit(&q).is_none()
+    })
+}
+
+/// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
+/// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
+fn class_radius(c: &Controller, body: Id) -> i64 {
+    c.build(body)
+        .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+        .radius_mm()
 }
 
 /// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
@@ -2578,28 +2607,15 @@ impl Engine {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
                         })
                     };
-                    // A carrier walks beside a fed part over ground, and through no part of the bay at a body's height.
+                    // A carrier walks beside a fed part over ground, and through no part of the holder at a body's
+                    // height, its body of its own size class's radius (#7584).
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
                         walkable(body, a, b)
                             && geometry(t).as_ref().is_some_and(|fx| {
-                                let r = sim::ground::HUMAN_RADIUS * 1000;
-                                let n = (apart(a, b) / WALK_STEP).max(1);
-                                (0..=n).all(|k| {
-                                    let at = |u: i64, v: i64| {
-                                        u + (i128::from(v - u) * i128::from(k) / i128::from(n))
-                                            as i64
-                                    };
-                                    let (x, z) = (at(a.x, b.x), at(a.z, b.z));
-                                    let q = [
-                                        [x - r, z - r],
-                                        [x + r, z - r],
-                                        [x + r, z + r],
-                                        [x - r, z + r],
-                                    ];
-                                    fx.hit(&q).is_none()
-                                })
+                                walks_beside(fx, a, b, class_radius(bodies, body))
                             })
                     };
+                    let radius = |b: Id| class_radius(bodies, b);
                     let feed = crate::assembly::Feed {
                         most: 2 * load.half_length + crate::assembly::PUT_REACH,
                         half_length: load.half_length,
@@ -2607,6 +2623,7 @@ impl Engine {
                         clear: &clear,
                         bears: &bears,
                         walk: &walk,
+                        radius: &radius,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
@@ -2779,15 +2796,142 @@ impl Engine {
                         .handle(part)
                         .and_then(|h| tree.node(h))
                         .map(|n| plain(n.kind().as_str()).to_owned());
-                    let crew = kind.as_deref().and_then(|kind| {
-                        Some(crate::assembly::Crew {
-                            grips: self.grips.get(kind)?,
-                            load: self.loads.get(kind)?,
-                            front: stood(front, f),
-                            back: stood(back, k),
-                            sides: &beside,
+                    let crew_at = |f: Vec3, k: Vec3| {
+                        kind.as_deref().and_then(|kind| {
+                            Some(crate::assembly::Crew {
+                                grips: self.grips.get(kind)?,
+                                load: self.loads.get(kind)?,
+                                front: stood(front, f),
+                                back: stood(back, k),
+                                sides: &beside,
+                            })
                         })
-                    });
+                    };
+                    let reach = slots.shared_reach(&[front, back]);
+                    // #7310: an unseat's ends are squared onto the part's line, and one gripped at its place between
+                    // what stands at the part's ends, with no way across the part's line, is walked out on its own line
+                    // from its hold as the part comes out ([`crate::assembly::unseat_place`]); each walk is judged as a
+                    // put's step of its own carrier is, and the take is judged from where they go, else taken from
+                    // where they stand with no walk ([`crate::assembly::unseat_ends`]).
+                    let mut out = Vec::new();
+                    let (f, k) = match (a.verb, crew_at(f, k)) {
+                        (Verb::Unseat, Some(crew)) => {
+                            let check = |(f, k): (Vec3, Vec3), crew: &crate::assembly::Crew| {
+                                asm.take_check(
+                                    &tree,
+                                    &self.activities,
+                                    activity,
+                                    part,
+                                    (f, k),
+                                    ground,
+                                    true,
+                                    reach,
+                                    Some(crew),
+                                )
+                            };
+                            match check((f, k), &crew) {
+                                Ok((t, _)) => {
+                                    let (len, (dx, dz)) =
+                                        (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
+                                    let side =
+                                        crew.load.half_width + sim::activity::carry::SIDE_REACH;
+                                    let across = [-dz * side / len, dx * side / len];
+                                    // The part's middle and long axis where it is seated, for each end's own place.
+                                    let (lay, load) = (t.lay, crew.load);
+                                    let axis = load.lies_along(lay.1).ok().flatten();
+                                    let middle = lay.1.rotate(load.middle).ok().map(|m| {
+                                        Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z)
+                                    });
+                                    let wanted: Vec<_> = [front, back]
+                                        .iter()
+                                        .filter_map(|body| {
+                                            let e = t.carriers.iter().find(|e| e.body == *body)?;
+                                            let g = t.to.1.rotate(e.grip).ok()?;
+                                            let hold = Vec3::new(t.to.0.x + g.x, 0, t.to.0.z + g.z);
+                                            let place = match (middle, axis) {
+                                                (Some(m), Some(a)) => crate::assembly::end_place(
+                                                    hold,
+                                                    m,
+                                                    a,
+                                                    load.reach(),
+                                                    e.feet,
+                                                ),
+                                                _ => None,
+                                            };
+                                            let to = crate::assembly::unseat_place(
+                                                e,
+                                                t.to,
+                                                place,
+                                                across,
+                                                &|p, q| way_is_ground(c, town, ground, *body, p, q),
+                                            )?;
+                                            Some((*e, to))
+                                        })
+                                        .collect();
+                                    let walks = match wanted.is_empty() {
+                                        true => Vec::new(),
+                                        false => {
+                                            let seated = std::cell::OnceCell::new();
+                                            let loads = &self.loads;
+                                            let bodies = &*c;
+                                            let around = crate::assembly::Around {
+                                                body: &|b| {
+                                                    let lies = bodies.input(b)?.stance
+                                                        == sim::controller::Stance::Lie;
+                                                    Some((lies, bodies.build(b)?))
+                                                },
+                                                clear: &|t, a, b, r| {
+                                                    seated
+                                                        .get_or_init(|| {
+                                                            fixed_seated(t, loads, ground).ok()
+                                                        })
+                                                        .as_ref()
+                                                        .is_some_and(|(f, _)| {
+                                                            crate::assembly::walk_clear(f, a, b, r)
+                                                        })
+                                                },
+                                            };
+                                            let walkable = |body: Id, p: Vec3, q: Vec3| {
+                                                !bodies.carried(body)
+                                                    && way_is_ground(
+                                                        bodies, town, ground, body, p, q,
+                                                    )
+                                            };
+                                            let crew_ids: Vec<Id> =
+                                                members.iter().map(|m| m.body).collect();
+                                            asm.unseat_steps(
+                                                &tree,
+                                                ground,
+                                                now,
+                                                &crew_ids,
+                                                &t.carriers,
+                                                t.to,
+                                                &wanted,
+                                                &walkable,
+                                                &around,
+                                            )
+                                            .unwrap_or_default()
+                                        }
+                                    };
+                                    let busy = c.carried(front) || c.carried(back);
+                                    let ([f, k], walks) = crate::assembly::unseat_ends(
+                                        [(front, f), (back, k)],
+                                        walks,
+                                        busy,
+                                        &mut |[f, k]| {
+                                            crew_at(f, k)
+                                                .is_some_and(|crew| check((f, k), &crew).is_ok())
+                                        },
+                                    );
+                                    out = walks;
+                                    (f, k)
+                                }
+                                Err(_) => (f, k),
+                            }
+                        }
+                        _ => (f, k),
+                    };
+                    let crew = crew_at(f, k);
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
@@ -2799,9 +2943,18 @@ impl Engine {
                         (f, k),
                         ground,
                         a.verb == Verb::Unseat,
-                        slots.shared_reach(&[front, back]),
+                        reach,
                         crew.as_ref(),
                     )?;
+                    // Both ends were free of any track ([`crate::assembly::unseat_ends`]): each is carried on its walk now.
+                    for w in &out {
+                        if let Err(r) = c.carry(w.body, walk_track(ground, w)) {
+                            eprintln!(
+                                "worldd: {} did not walk out of its place: {r}",
+                                show(w.body)
+                            );
+                        }
+                    }
                     let (at, turn) = taken.to;
                     // #6152: a take its carriers all reach straight up holds its part there; any other at their middle.
                     let held = match taken.held {
@@ -4534,12 +4687,9 @@ impl Engine {
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
-            let radius = |b: Id| {
-                c.build(b)
-                    .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
-                    .radius_mm()
-            };
-            s.due(tr, &self.activities, &mut self.mint, now, &radius);
+            s.due(tr, &self.activities, &mut self.mint, now, &|b| {
+                class_radius(c, b)
+            });
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
@@ -7574,11 +7724,13 @@ impl Engine {
         }
         let leader = members.iter().position(|m| m.body == body)?;
         let lead = crew_place(carry, leader, body, 0)?;
-        let place_of = |k: usize, e: &crate::assembly::Carrier| -> Option<Vec3> {
-            let own = crew_place(carry, k, e.body, 0)?;
+        // Each member's place where the walk ends, its ends `out` beyond theirs.
+        let place_at = |k: usize, e: &crate::assembly::Carrier, out: i64| -> Option<Vec3> {
+            let own = crew_place(carry, k, e.body, out)?;
             let d = on_plan([own[0] - lead[0], own[1] - lead[1]], heading);
             Some(Vec3::new(goal.x + d[0], e.feet.y, goal.z + d[1]))
         };
+        let place_of = |k: usize, e: &crate::assembly::Carrier| place_at(k, e, 0);
         let holds = holds_on(live, a)?;
         let carriers = self.reaches_of(live, c, slots, a, &holds);
         let ends = [members.first()?.body, members.get(1)?.body]
@@ -7619,14 +7771,43 @@ impl Engine {
             let p = crate::assembly::step_beyond(&moved, (to, turn), place, &far)?;
             Some((apart(place, p), p))
         };
+        // #7576: how far beyond their places the ends stand as the walk begins: what the last walk took them out to, not
+        // how far apart their feet stand now (a crew stretched by an end held up is not beyond its places).
+        let from = self.led.get(&a).map_or(0, |l| l.out);
         let (mut f, mut k) = (beyond(0, &front, 0)?, beyond(1, &back, 0)?);
         if (f.0, k.0) == (0, 0) {
-            return None;
+            if from == 0 {
+                return None;
+            }
+            // Ends that start beyond come back in to their places only on a straight way that is ground: the keepers
+            // ease each end from where it stands to its place at the goal by the share of the way walked, a straight
+            // line behind a leader walking straight. Else each keeps the least offset, at most where it stands, whose
+            // way is: beside what it passes, as far beyond as it already is, until a later walk from open ground.
+            let clear = |out: i64| {
+                [(0, &front), (1, &back)].into_iter().all(|(n, e)| {
+                    place_at(n, e, out)
+                        .is_some_and(|p| way_is_ground(c, town, node, e.body, e.feet, p))
+                })
+            };
+            let out = least_clear(from, clear);
+            self.outs.insert(intent, (from, out));
+            if out == 0 {
+                return None;
+            }
+            // The walker's own goal: its place, that far beyond, when it is an end.
+            let (n, e) = if body == front.body {
+                (0, &front)
+            } else if body == back.body {
+                (1, &back)
+            } else {
+                return None;
+            };
+            return place_at(n, e, out).map(|p| Vec3::new(p.x, goal.y, p.z));
         }
         // The farther of the two, for both: each is tried again from it until they agree.
         for _ in 0..4 {
             if (f.0 - k.0).abs() <= STEP_EVEN {
-                self.outs.insert(intent, f.0.max(k.0));
+                self.outs.insert(intent, (from, f.0.max(k.0)));
                 let own = if body == front.body { f.1 } else { k.1 };
                 return (body == front.body || body == back.body)
                     .then_some(Vec3::new(own.x, goal.y, own.z));
@@ -7738,7 +7919,8 @@ impl Engine {
                     goal: goal
                         .filter(|(n, _)| self.carries.get(&a).is_some_and(|c| c.ground == *n))
                         .map(|(_, g)| g),
-                    out: self.outs.remove(&intent).unwrap_or_default(),
+                    out: self.outs.get(&intent).map_or(0, |o| o.1),
+                    out_from: self.outs.remove(&intent).map_or(0, |o| o.0),
                 },
             );
             return;
@@ -8090,16 +8272,18 @@ impl Engine {
                     .find(|(_, m)| m.body == led.front)
                     .and_then(|(k, m)| from_middle(k, m.body, out))
             };
-            let (Some(lead), Some(lead0)) = (lead(led.out), lead(0)) else {
+            // #7576: each place eases from where the ends stood as the walk began ([`Led::out_from`]).
+            let (Some(lead), Some(lead0)) = (lead(led.out), lead(led.out_from)) else {
                 continue;
             };
             for (k, m) in members.iter().enumerate() {
                 if m.body == led.front {
                     continue;
                 }
-                let (Some(at), Some(at0)) =
-                    (from_middle(k, m.body, led.out), from_middle(k, m.body, 0))
-                else {
+                let (Some(at), Some(at0)) = (
+                    from_middle(k, m.body, led.out),
+                    from_middle(k, m.body, led.out_from),
+                ) else {
                     continue;
                 };
                 let place = [at[0] - lead[0], at[1] - lead[1]];
@@ -8139,7 +8323,7 @@ impl Engine {
     }
 
     /// A carrier of led carry `activity` about to walk into a part seated on its ground (#5571, [`Seated`]): its body,
-    /// a circle of [`sim::ground::HUMAN_RADIUS`] about its feet, moved on by its velocity for [`SEATED_AHEAD`] (from
+    /// a circle of its size class's radius about its feet (#7584), moved on by its velocity for [`SEATED_AHEAD`] (from
     /// rest while its leader's walk is going, `walking`: at [`CREW_PACE`] toward its own place at the walk's goal), no
     /// further than it has left to that place, would meet a seated part's box within a body's height that it does not
     /// meet now, or come nearer one it already meets (so a carrier that starts beside or on one may walk off or along
@@ -8158,7 +8342,6 @@ impl Engine {
             return None;
         }
         let members = self.activities.members(activity)?;
-        let r = sim::ground::HUMAN_RADIUS * 1000;
         // Each carrier's place at the walk's goal: the front's and the back's ends there; any other, the leader's goal.
         let ends = carry.ends().ok().flatten();
         let goal = members
@@ -8175,6 +8358,7 @@ impl Engine {
         let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
         for (k, m) in members.iter().enumerate() {
             let body = c.body(m.body)?;
+            let r = class_radius(c, m.body) * 1000;
             let p = [body.pose.position.x, body.pose.position.z];
             let to = place(k);
             let left = to.map_or(i64::MAX, |t| plan_len([t[0] - p[0], t[1] - p[1]]));
@@ -8763,7 +8947,24 @@ fn led_span(carry: &Carry, led: &Led) -> i64 {
 /// The span a led carry's ends keep now, standing `now` apart, µm: their span at the lift or take, or as far beyond as
 /// the walk takes them ([`led_span`]), whichever is nearest (#7181: they go beyond by the share of the way walked).
 fn span_now(carry: &Carry, led: Option<&Led>, now: i64) -> i64 {
-    led.map_or(carry.span, |l| now.clamp(carry.span, led_span(carry, l)))
+    led.map_or(carry.span, |l| span_kept(carry.span, l, now))
+}
+
+/// The span a led walk's ends keep, standing `now` apart, its carry's own span `span`, µm (#7576): between as far beyond
+/// as they stood as the walk began ([`Led::out_from`]) and as far as it takes them ([`Led::out`]), in or out.
+fn span_kept(span: i64, led: &Led, now: i64) -> i64 {
+    let (a, b) = (span + 2 * led.out_from, span + 2 * led.out);
+    now.clamp(a.min(b), a.max(b))
+}
+
+/// The offset a walk keeps its ends beyond their places by when they stand `from` beyond and its goal needs none
+/// (#7576): the least of none, half and all of `from` at which every end's straight way to its place is ground
+/// (`clear`), else `from`: they come back in only where they can walk.
+fn least_clear(from: i64, clear: impl Fn(i64) -> bool) -> i64 {
+    [0, from / 2, from]
+        .into_iter()
+        .find(|o| clear(*o))
+        .unwrap_or(from)
 }
 
 /// [`goal_ends`]'s carriers' ends as the ends of the held outline there (#6152, `Carry::held_ends`): about the node its
@@ -9092,6 +9293,31 @@ mod feet_tests {
 mod fed_tests {
     use super::*;
 
+    /// #7584: a carrier walks beside a fed part as a body of its own size class. A post 76 mm square, its face 240 mm
+    /// off the walk's line: a small body (200 mm) passes it, a standard one (280 mm) does not; 300 mm off, both do.
+    #[test]
+    fn a_walk_beside_a_fed_part_is_judged_by_the_walkers_own_class() {
+        use replica::kinds::sizes::Size;
+        let post = |off: i64| {
+            let (x, z) = (1_000_000, off * 1000 + 38_000);
+            sim::activity::carry::Fixed::new(vec![[
+                [x - 38_000, z - 38_000],
+                [x + 38_000, z - 38_000],
+                [x + 38_000, z + 38_000],
+                [x - 38_000, z + 38_000],
+            ]])
+        };
+        let (a, b) = (Vec3::ZERO, Vec3::new(2_000_000, 0, 0));
+        let walks = |off: i64, size: Size| walks_beside(&post(off), a, b, size.radius_mm());
+        assert!(walks(240, Size::Small), "a small body passes 240 mm off");
+        assert!(!walks(240, Size::Standard), "a standard body does not");
+        assert!(
+            walks(300, Size::Standard),
+            "300 mm off, a standard body passes"
+        );
+        assert!(!walks(300, Size::Large), "a large one does not");
+    }
+
     /// Review of #5386: a fed part's holds are said without the carrier who let go; on the way back it is said again
     /// only once it reaches its hold from where it stands, and a carrier who has left the crew is never said again.
     #[test]
@@ -9253,4 +9479,79 @@ enum Left {
     Done,
     /// Refused for a passing reason: asked again later.
     Again,
+}
+
+#[cfg(test)]
+mod out_from_tests {
+    use super::*;
+
+    /// #7576 on a beam between two columns (not the shade): a 2.4 m beam carried along x, its ends at z = ±1.2 m, two
+    /// 0.1 m columns at x = 0.85 m on its ends' lines, a body's room 0.25 m. The crew walked in to x = 0.6 m stands 0.3 m
+    /// beyond (the ends at z = ±1.5 m). Walked out to x = 2 m, an end's straight way at its plain place passes the
+    /// column's room, so the walk keeps the ends beyond; walked on from open ground, they come back in.
+    #[test]
+    fn a_beam_walked_out_from_between_its_columns_keeps_its_ends_beyond_until_its_way_is_clear() {
+        const SPAN: i64 = 2_400_000;
+        const ROOM: i64 = 250_000;
+        let column = [850_000, 1_200_000];
+        // The back end's straight way, x from `x0` to `x1`, beyond its place by `from` at the start and `out` at the
+        // end: whether it keeps clear of the column's room (a 0.1 m square, its centre `column`).
+        let way_clear = |x0: i64, x1: i64, from: i64, out: i64| {
+            (0..=100).all(|k| {
+                let x = x0 + (x1 - x0) * k / 100;
+                let z = SPAN / 2 + from + (out - from) * k / 100;
+                let (dx, dz) = (
+                    ((x - column[0]).abs() - 50_000).max(0),
+                    ((z - column[1]).abs() - 50_000).max(0),
+                );
+                i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(ROOM).pow(2)
+            })
+        };
+        let from = 300_000;
+        // Walked out to 2 m: back in at once would cross the column's room; half way in, still; kept beyond, clear.
+        assert!(!way_clear(600_000, 2_000_000, from, 0));
+        assert_eq!(
+            least_clear(from, |o| way_clear(600_000, 2_000_000, from, o)),
+            from
+        );
+        // Walked on from 2 m to 3 m, open ground: back to their places.
+        assert_eq!(
+            least_clear(from, |o| way_clear(2_000_000, 3_000_000, from, o)),
+            0
+        );
+        // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
+        let led = |out_from: i64, out: i64| Led {
+            front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
+            walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
+            turn: None,
+            from: 0,
+            goal: None,
+            out,
+            out_from,
+        };
+        let beyond = SPAN + 2 * from;
+        assert_eq!(
+            span_kept(SPAN, &led(from, from), SPAN),
+            beyond,
+            "never pulled in walking out"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), beyond),
+            beyond,
+            "starts where it stands"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), SPAN),
+            SPAN,
+            "and comes in to its places"
+        );
+        assert_eq!(
+            span_kept(SPAN, &led(from, 0), SPAN - 100_000),
+            SPAN,
+            "never nearer than its own span"
+        );
+        // The walk in that took it beyond: from its places out, as before.
+        assert_eq!(span_kept(SPAN, &led(0, from), SPAN), SPAN);
+        assert_eq!(span_kept(SPAN, &led(0, from), beyond + 100_000), beyond);
+    }
 }

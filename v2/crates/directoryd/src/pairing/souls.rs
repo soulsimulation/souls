@@ -596,6 +596,15 @@ impl Pairing {
                 retire_asked: false,
             });
         }
+        // #7620: an imported Soul with no look of its own shows the one it was brought over with. The looks are an
+        // extra: when they cannot be read the list is still given, with none, and the reason is logged by name.
+        let looks = store.imported_looks(account).unwrap_or_else(|e| {
+            eprintln!("directoryd: imported-looks-unreadable: {e}");
+            Default::default()
+        });
+        for row in rows.iter_mut().filter(|row| row.look.is_none()) {
+            row.look = looks.get(&row.soul).cloned();
+        }
         rows.sort_by(|a, b| a.soul.cmp(&b.soul));
         Ok(rows)
     }

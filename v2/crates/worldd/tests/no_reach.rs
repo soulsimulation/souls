@@ -84,8 +84,17 @@ fn add(entry: &mut Json, key: &str, name: &str, value: Json) {
     o.push((name.to_owned(), value));
 }
 
-#[test]
-fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() {
+/// The party's town, its entries, its table's id and each thing's name in the facts.
+type Party = (
+    sim::walk::town::Town,
+    Vec<(String, Json)>,
+    Id,
+    BTreeMap<Id, String>,
+);
+
+/// The party scene's town, its table's entry given a form that walks to each of `points` (name, `at_mm`) and waits
+/// there and `seats` seats more, with the entries and the table's id.
+fn party_town(points: &[(&str, &str)], seats: usize) -> Party {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = party_facts();
     let mut found = Vec::new();
@@ -100,8 +109,6 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
     let ground = im.nodes["ground"];
     let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
     let next = im.tree.to_state().next;
-    // The table's entry, as the tree names it, given a point 5 m off on the grass and one 900 m off every ground, and a
-    // form that walks to each and waits there.
     let entry = {
         let n = im.tree.node(im.tree.handle(table).unwrap()).unwrap();
         import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned()
@@ -110,7 +117,7 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
         .iter_mut()
         .find(|(k, _)| *k == entry)
         .expect("the table's entry");
-    for (point, at) in [("grass", "[0,0,5000]"), ("far_off", "[900000,0,0]")] {
+    for (point, at) in points {
         add(
             e,
             "points",
@@ -127,6 +134,22 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
             .unwrap(),
         );
     }
+    for k in 0..seats {
+        // Each seat beside the table, with its own stand point in front of it.
+        let x = 500 * k as i64 - 2000;
+        let stand = json::parse(&format!(r#"{{"at_mm":[{x},0,1700]}}"#)).unwrap();
+        add(e, "points", &format!("seat_{k}_stand"), stand);
+        let at = format!("[{x},450,1200]");
+        add(
+            e,
+            "slots",
+            &format!("seat_{k}"),
+            json::parse(&format!(
+                r#"{{"admits":"body","posture":"sit","most":1,"at_mm":{at},"stand":"seat_{k}_stand"}}"#
+            ))
+            .unwrap(),
+        );
+    }
     let mut town = sim::walk::town::Town::new(
         im.tree,
         ground,
@@ -134,6 +157,14 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
     )
     .unwrap();
     town.prepare_classes([Size::Standard]).unwrap();
+    (town, found, table, names)
+}
+
+#[test]
+fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() {
+    // The table's entry given a point 5 m off on the grass and one 900 m off every ground.
+    let (mut town, found, table, names) =
+        party_town(&[("grass", "[0,0,5000]"), ("far_off", "[900000,0,0]")], 0);
     let _ = worldd::places::register(&mut town, &found);
     let no_reach = worldd::no_reach::NoReach::of(&mut town, &found);
     let listed: Vec<String> = no_reach
@@ -161,4 +192,35 @@ fn a_form_whose_walk_point_no_body_can_reach_is_published_and_refused_by_name() 
     let r = no_reach.refusal(&town.tree, table, "walk_far_off").unwrap();
     assert_eq!(r.name, "no-place-to-stand");
     println!("{}: {}", names[&table], r.detail);
+}
+
+/// #7618: a start judges the places and the walk points on its threads, each with a run of them; on one thread or on
+/// eight, the same places in the same order, the same stand points moved and the same walk points no body reaches. The
+/// party's places with eight seats more on its table, and eleven walk points on the table, split into several runs.
+#[test]
+fn places_and_walk_points_are_judged_the_same_on_one_thread_and_on_eight() {
+    let points: Vec<(String, String)> = (0..10)
+        .map(|k| {
+            (
+                format!("p{k}"),
+                format!("[{},0,{}]", 400 * k, 5000 - 300 * k),
+            )
+        })
+        .chain([("far_off".to_owned(), "[900000,0,0]".to_owned())])
+        .collect();
+    let points: Vec<(&str, &str)> = points
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let judged = |threads: usize| {
+        let (mut town, found, ..) = party_town(&points, 8);
+        let (places, _, _, _, moved) = worldd::places::register_on(&mut town, &found, threads);
+        let no_reach = worldd::no_reach::NoReach::of_on(&mut town, &found, threads);
+        (places, moved, no_reach.to_json().to_json())
+    };
+    let (one, eight) = (judged(1), judged(8));
+    assert!(one.0.len() >= 9, "{} places", one.0.len());
+    assert!(one.2.contains("far_off"), "{}", one.2);
+    assert_eq!(format!("{:?}", one.0), format!("{:?}", eight.0));
+    assert_eq!((one.1, &one.2), (eight.1, &eight.2));
 }

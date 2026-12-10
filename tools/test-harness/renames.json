@@ -67,6 +67,13 @@
     },
     {
       "step": "V4-web",
+      "from": "only a new-engine Soul with no photo and a look to draw is drawn",
+      "to": "every new-engine Soul with no photo is drawn, one with no look of its own too",
+      "reason": "#7620: a Soul with no look is drawn in its seeded look",
+      "pr": "#7620"
+    },
+    {
+      "step": "V4-web",
       "from": "it runs from just covering the text to the corners, on any aspect ratio, and the disc is sized to cover them",
       "to": [
         "\\#1318: it runs from 55% of just covering the text to 60% of the way to the corners, on any aspect ratio",
@@ -738,7 +745,6 @@
     {"step": "V4-web", "from": "the film: the still is the picture, labelled; the page as served asks for no video", "to": "the film: the still is the picture, with no label on it; the page as served asks for no video", "reason": "Gene's home page rework, #7073: the same check, rewritten for the new copy", "pr": "#7077"},
     {"step": "V4-web", "from": "while the list loads the frame draws the sentence and the still, and no choice yet", "to": "while the list loads the frame draws the words, the line and the still, and no choice yet", "reason": "Gene's home page rework, #7073: the same check, rewritten for the new copy", "pr": "#7077"},
     {"step": "V4-web", "from": "\\#6565: with no Eden the home page gives the first listed world's line", "to": "\\#6565: with no Eden the home page's dialog is for the first listed world", "reason": "Gene's home page rework, #7073: the same check, rewritten for the new copy", "pr": "#7077"},
-    {"step": "V3-launcher-unit", "from": "the directory's six world routes are relayed to it; any other method is 405; the world list and settings are not", "to": "the directory's world routes are relayed to it; any other method is 405; the world list and settings are not", "reason": "Intended change (#7589): the directory gains a seventh world route (/v1/worlds/mine); same test, its title no longer counts them", "pr": "#7595"},
     {"step": "V4-web", "from": "a raise's hands are placed by rule each frame: the lifter where its post is 1.9 m up or at its top, the footer 0.4 m up; carried on into its hold, re-said holds are the world's", "to": "a raise's hands are placed by rule each frame: the lifter where its post is 1.65 m up or at its top, the footer 0.4 m up; carried on into its hold, re-said holds are the world's", "reason": "Intended change (#6597): the lifter's hold came down from 1.9 m to 1.65 m with the world's LIFT_HAND; same test, its title and expectations read the new hold", "pr": "#7067"}
   ]
 }

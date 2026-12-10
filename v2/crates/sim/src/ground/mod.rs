@@ -521,8 +521,10 @@ impl Door {
             (dx * self.across[0] + dz * self.across[1]) / 1000,
         )
     }
-    fn rect(&self, a0: i64, a1: i64, n0: i64, n1: i64) -> Vec<P> {
-        vec![
+    /// Four corners, kept off the heap: a cut asks it of every doorway for every square, on every start thread at
+    /// once, and a heap block each time had the threads queueing on the allocator (#7618).
+    fn rect(&self, a0: i64, a1: i64, n0: i64, n1: i64) -> [P; 4] {
+        [
             self.point(a0, n0),
             self.point(a1, n0),
             self.point(a1, n1),
@@ -864,9 +866,9 @@ fn meets(
                 clip.push(r.clone());
             }
         }
-        let passage = op(&[q0], &clip, OverlayRule::Difference);
+        let passage = op(&[q0.to_vec()], &clip, OverlayRule::Difference);
         let strip = door.rect(-door.half - 1, door.half + 1, -1, 1);
-        let middle = shapes_op(&passage, &[strip], OverlayRule::Intersect);
+        let middle = shapes_op(&passage, &[strip.to_vec()], OverlayRule::Intersect);
         // The narrowest cross-section, at the doorway's middle: each of its pieces is a portal (a post in the
         // opening halves it, #7543), and the widest is the doorway's width left.
         let mut portals: Vec<(i64, i64)> = Vec::new();

@@ -1472,7 +1472,8 @@ struct Tick {
     ran: Option<(Sender<Ran>, Ran)>,
     /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
     size: u64,
-    /// #6893: the world time its tick ends at (its records are all earlier); none for a lockstep run's report.
+    /// #6893: what its tick has handed ([`handed_after`]: no later tick writes a record before it); none for a
+    /// lockstep run's report.
     to: Option<Micros>,
 }
 
@@ -2012,13 +2013,50 @@ pub struct PartMaps {
 
 impl PartMaps {
     /// The guard's verdict on `bodies`, each on its own class's guard (#7230; `classes` as the controller has them now).
+    /// A body of a class it has no guard for (one it took since the check) is given back, never judged on another's
+    /// (#7584).
     fn judge(
         &self,
         bodies: &[sim::edit::safety::Who],
         classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
-    ) -> Vec<replica::edit::Unsafe> {
+    ) -> Result<Vec<replica::edit::Unsafe>, sim::edit::safety::Unchecked> {
         sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
     }
+
+    /// [`PartMaps::judge`] at the commit: refused by the first unsafe body, or `edit.class-unchecked` for a body whose
+    /// class has no guard, as an edit's commit refuses it (#7584).
+    fn commit_verdict(
+        &self,
+        bodies: &[sim::edit::safety::Who],
+        classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
+    ) -> Result<(), crate::setdown::PartRefusal> {
+        match self.judge(bodies, classes) {
+            Ok(v) => crate::setdown::part_verdict(&v),
+            Err(u) => Err(Refusal {
+                name: sim::edit::safety::CLASS_UNCHECKED,
+                detail: u.to_string(),
+            }
+            .into()),
+        }
+    }
+}
+
+/// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
+/// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
+/// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
+fn prepared_again(name: &str) -> bool {
+    matches!(
+        name,
+        "edit.body-stale" | "edit.stale" | sim::edit::safety::CLASS_UNCHECKED
+    )
+}
+
+/// Whether a crew's landing refused `refused` at its commit, past any retries, is set down on the clock with no body
+/// judged (`Engine::landing_unmapped`: no ground, no checker). Never for bodies in its way (it waits for them, #7128),
+/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
+/// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
+fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
+    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name)
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -3557,7 +3595,7 @@ impl Clock {
                 }
             }
             Err(refused) => {
-                let stale = matches!(refused.name, "edit.body-stale" | "edit.stale");
+                let stale = prepared_again(refused.name);
                 for m in members {
                     if !stale {
                         self.alone.insert(m.activity);
@@ -3597,15 +3635,20 @@ impl Clock {
                 let answer = match &mut checked {
                     Ok(Some(pm)) => {
                         kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                        let verdict = self.bodies.as_ref().map_or(Ok(()), |b| {
+                        let verdict = self.bodies.as_ref().map_or(Ok(Vec::new()), |b| {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes()))
+                            pm.judge(&bodies, &b.classes())
                         });
                         match verdict {
-                            Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
-                            _ => Some(Ok(())),
+                            Ok(v) if !v.is_empty() => Some(Err(v)),
+                            Ok(_) => Some(Ok(())),
+                            // #7584: a body that took a class the guards were not made for: asked again.
+                            Err(u) => {
+                                eprintln!("worldd: carry.landing-unjudged: {u}");
+                                None
+                            }
                         }
                     }
                     Ok(None) => Some(Ok(())),
@@ -3641,7 +3684,7 @@ impl Clock {
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                 bodies.retain(|w| !pm.holders.contains(&w.body));
-                if let Err(e) = crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes())) {
+                if let Err(e) = pm.commit_verdict(&bodies, &b.classes()) {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }
@@ -3719,23 +3762,23 @@ impl Clock {
             }
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
             // (0.135 A2: a retiring holder's set-down, its body leaving; #5067: a raise's or a seating's end, bodies
-            // walking meanwhile), never refused for it: at most `RETRIES` times, a raise's or a set-in's end for the
+            // walking meanwhile; #7584: a body of a class its guards were not made for), never refused for it: at
+            // most `RETRIES` times, a raise's or a set-in's end for the
             // world's seat wait (`Engine::retry`, FOR-FABLE 15). A take is written with the maps too (#7128), so it is
             // prepared again as well.
-            if done
-                .as_ref()
-                .is_err_and(|e| matches!(e.name, "edit.body-stale" | "edit.stale"))
+            if done.as_ref().is_err_and(|e| prepared_again(e.name))
                 && let Some(e) = self.engine.as_mut()
                 && e.retry(r.clone(), now, self.replica.tree())
             {
                 continue;
             }
             let written = done.is_ok();
-            // #7128: a landing refused for the bodies in its way waits for them, said by the world; one refused for
-            // anything else is set down on the clock, as before.
+            // #7128: a landing refused for the bodies in its way waits for them, said by the world; #7584: one still
+            // stale or of an unchecked class past its retries keeps its carriers holding, prepared again from its last
+            // sample; one refused for anything else is set down on the clock, as before.
             if let Err(refused) = &done
-                && refused.unsafe_bodies.is_empty()
                 && r.step == crate::assembly::Step::GenericLanding
+                && set_down_on_the_clock(refused)
                 && let Some(e) = self.engine.as_mut()
             {
                 e.landing_unmapped(r.activity);
@@ -7709,7 +7752,7 @@ impl Clock {
                 words: self.text.marks().0,
                 ran: None,
                 size,
-                to: Some(now + self.tick_us),
+                to: Some(handed_after(now)),
             });
         }
         self.records += written;
@@ -8280,16 +8323,25 @@ fn answer_loop<S: Storage + 'static>(
     }
 }
 
+/// #6893: how far the world has handed its records once the tick at `now` is: every record stamped before `now`. Not
+/// the tick's end: a timer fires in the first tick at or after its due time and its entries keep that time (#3991,
+/// #5730), so the next tick still writes entries stamped in (`now`, `now` + tick]; the sky's and loose things' are
+/// stamped at or after `now` too. Said as the tick's end, a stream cut on it (PublicWriter::reached) found such a
+/// record late for a half second it had already written.
+pub(crate) const fn handed_after(now: Micros) -> Micros {
+    now
+}
+
 /// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
 const PROGRESS_EVERY: Duration = Duration::from_millis(10);
 
-/// The clock's newest tick's end, and [`Config::synced_to`].
+/// How far the clock's newest tick has handed ([`handed_after`]), and [`Config::synced_to`].
 type SyncedProgress = (
     Arc<std::sync::atomic::AtomicI64>,
     Arc<std::sync::atomic::AtomicI64>,
 );
 
-/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// #6893: after a batch (`to`, what its newest tick has handed, its records sent) or a wait with no tick: raises `synced_to` to
 /// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
 /// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
 fn pass_progress(
@@ -9527,7 +9579,7 @@ pub fn start<S: Storage + 'static>(
                         if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
                             c.tick(n, s);
                             thread_ticked
-                                .fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                                .fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                         }) {
                             eprintln!("worldd: {}", e.name());
                             stop = true;
@@ -9560,7 +9612,7 @@ pub fn start<S: Storage + 'static>(
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
                 if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
                     c.tick(n, s);
-                    thread_ticked.fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                    thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                 }) {
                     eprintln!("worldd: {}", e.name());
                     break;
@@ -13704,6 +13756,150 @@ mod state_hash_kept_tests {
                 "tick {tick}"
             );
             assert!(kept.len() <= bodies.len().max(20) + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod commit_verdict_tests {
+    use super::*;
+    use replica::encode::{Value, encode};
+    use replica::ids::{Hash, Purpose, Scope};
+    use replica::kinds::sizes::Size;
+    use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+
+    /// A crew's part as the commit has it (#7584): a guard on the test world for a part that changes nothing, a guard of
+    /// each class of `prepared`, and two bodies standing on the open ground.
+    fn part_maps(prepared: &[Size]) -> (PartMaps, Vec<sim::edit::safety::Who>) {
+        let w = testworld::generate(1, 0).expect("the test world");
+        let imp = import_eden::load(&w.text).expect("the test world loads");
+        let root = imp.nodes["world"];
+        let v = Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/commit-verdict-test/1").to_bytes()),
+            ),
+            (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
+            (3, Value::Bytes(root.scope().0.to_vec())),
+            (4, root.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(Vec::new())),
+            (7, Value::Array(Vec::new())),
+        ]));
+        let header = replica::effects::Header::read(&encode(&v).unwrap()).unwrap();
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(Vec::new())),
+        ])))
+        .unwrap();
+        let part = replica::effects::Part::read(&bytes).expect("a part");
+        let ground = imp.nodes["ground"];
+        let guard =
+            || sim::edit::safety::guard(&imp.tree, &header, Some(ground), &part).expect("a guard");
+        let id = |n| Id::new(Scope([0x75; 16]), n).expect("an id");
+        let who: Vec<sim::edit::safety::Who> = (1..=2)
+            .map(|n| sim::edit::safety::Who {
+                soul: id(n),
+                body: id(100 + n),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: Vec3::new(n as i64 * 3_000_000, 0, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                has: sim::routes::HANDS,
+                crossing: None,
+            })
+            .collect();
+        let maps = PartMaps {
+            maps: None,
+            guard: guard(),
+            class_guards: prepared.iter().map(|s| (*s, guard())).collect(),
+            souls: who.clone(),
+            holders: BTreeSet::new(),
+        };
+        (maps, who)
+    }
+
+    /// #7584: at its commit a crew's part refuses a body whose class has no prepared guard (one it took after the
+    /// check) by name, `edit.class-unchecked`, as an edit's commit does, naming the body and claiming no unsafe body;
+    /// and that refusal is prepared again with the classes as they are, so a landing is never set down unchecked. A body
+    /// of a class with a guard, or of none named (standard), is judged as before.
+    #[test]
+    fn a_body_of_a_class_with_no_guard_is_refused_by_name_and_prepared_again() {
+        let (maps, who) = part_maps(&[Size::Small]);
+        let classes = |size: Size| BTreeMap::from([(who[1].body, size)]);
+        let judged = |c: &BTreeMap<Id, Size>| maps.commit_verdict(&who, c);
+        assert!(judged(&BTreeMap::new()).is_ok(), "all standard");
+        assert!(
+            judged(&classes(Size::Small)).is_ok(),
+            "a small body: its guard"
+        );
+        let e = judged(&classes(Size::Large)).expect_err("a large body: no guard for its class");
+        assert_eq!(e.name, "edit.class-unchecked", "{e}");
+        assert!(
+            e.detail.contains(&replica::world_model::show(who[1].body)),
+            "names the body: {}",
+            e.detail
+        );
+        assert!(e.unsafe_bodies.is_empty(), "no unsafe body is claimed");
+        assert!(
+            prepared_again(e.name),
+            "prepared again, not set down unchecked"
+        );
+        assert!(prepared_again("edit.stale") && prepared_again("edit.body-stale"));
+        assert!(
+            !prepared_again("edit.would-bury"),
+            "an unsafe verdict is not"
+        );
+    }
+
+    /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the
+    /// clock unjudged only for a reason no body check would change; still stale or of an unchecked class, or with bodies
+    /// in its way, its carriers keep holding.
+    #[test]
+    fn a_landing_past_its_retries_is_never_set_down_unjudged_for_a_stale_map_or_an_unchecked_class()
+    {
+        let (maps, who) = part_maps(&[]);
+        let refused = |name: &'static str| {
+            crate::setdown::PartRefusal::from(Refusal {
+                name,
+                detail: String::new(),
+            })
+        };
+        let unchecked = maps
+            .commit_verdict(&who, &BTreeMap::from([(who[0].body, Size::Giant)]))
+            .expect_err("no guard for its class");
+        assert!(
+            !set_down_on_the_clock(&unchecked),
+            "an unchecked class: held"
+        );
+        for name in ["edit.stale", "edit.body-stale"] {
+            assert!(!set_down_on_the_clock(&refused(name)), "{name}: held");
+        }
+        let mut in_the_way = refused("edit.would-bury");
+        in_the_way.unsafe_bodies = vec![replica::edit::Unsafe {
+            name: "edit.would-bury",
+            soul: who[0].soul,
+            node: who[0].body,
+            at: who[0].pose.position,
+            thing: None,
+        }];
+        assert!(
+            !set_down_on_the_clock(&in_the_way),
+            "a body in its way: it waits"
+        );
+        for name in ["part-unwritten", "carry.landing-state", "part.unsafe-check"] {
+            assert!(
+                set_down_on_the_clock(&refused(name)),
+                "{name}: set down on the clock"
+            );
         }
     }
 }

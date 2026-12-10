@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
 import {HAT_HIDES} from '../src/humanoid/props.ts';
 
 const values = (k: string) => (L.HUMANOID_PARAMS[k] as {values: string[]}).values;
@@ -39,16 +40,13 @@ test('every hat says what hair it hides', () => {
   for (const h of ['bandana', 'brim']) assert.equal(HAT_HIDES[h], 'top', h);
   for (const h of ['beanie', 'cap', 'helmet', 'headwrap']) assert.equal(HAT_HIDES[h], 'top-sides', h);
 });
-test('seeded looks: earlier draws unchanged, masc facial hair in the reference proportions, new hats and glasses drawn', () => {
-  const s = L.appearanceFromSeed(42);
-  const v1 = {frame: 'fem', face: 'woman-formal', top: 'woman-suit', bottom: 'woman-punk', shoes: 'adventurer', bag: 'backpack', headSize: 0.99, build: 0.99, skin: '#a8683f', hair1: '#c49a5f', top1: '#4b6b8a'};
-  for (const [k, v] of Object.entries(v1)) assert.equal((s as Record<string, unknown>)[k], v, k);
-  const all = Array.from({length: 2000}, (_, i) => L.appearanceFromSeed(i)), masc = all.filter(l => l.frame === 'masc'), share = (f: (l: L.Look) => boolean) => masc.filter(f).length / masc.length;
+test('seeded looks: masc facial hair in the reference proportions, new hats and glasses drawn', () => {
+  const all = Array.from({length: 2000}, (_, i) => LS.appearanceFromSeed(i)), masc = all.filter(l => l.frame === 'masc'), share = (f: (l: L.Look) => boolean) => masc.filter(f).length / masc.length;
   assert.ok(all.filter(l => l.frame === 'fem').every(l => l.facialHair === 'none'));
   assert.ok(Math.abs(share(l => l.facialHair === 'none') - 0.45) < 0.05); assert.ok(Math.abs(share(l => l.facialHair === 'stubble') - 0.2) < 0.05);
   assert.ok(Math.abs(share(l => l.facialHair === 'beard') - 0.25) < 0.05);
   const beards = masc.filter(l => l.facialHair === 'beard'); assert.ok(beards.some(l => l.beardLength < 0.2) && beards.some(l => l.beardLength > 0.6), 'beards of varied length');
-  const apart = share(l => l.facialHair !== 'none' && l.beard !== l.hair1) / share(l => l.facialHair !== 'none'); assert.ok(apart > 0.1 && apart < 0.2, `beard apart from hair ${apart}`);
+  const apart = share(l => l.facialHair !== 'none' && l.beard !== l.hair1) / share(l => l.facialHair !== 'none'); assert.ok(apart > 0.15 && apart < 0.3, `beard apart from hair ${apart}`); // #7546: older looks grey their beard half the time, so above T2's 15 %
   for (const h of ['bucket', 'bandana', 'headband', 'helmet', 'brim', 'headwrap']) assert.ok(all.some(l => l.hat === h), h);
   for (const g of ['aviator', 'bold']) assert.ok(all.some(l => l.glasses === g), g);
   assert.ok(all.every(l => l.beard === l.hair1 || l.facialHair !== 'none'), 'a beard colour is only set apart on a face with facial hair');

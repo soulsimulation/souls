@@ -3189,6 +3189,191 @@ fn a_stretch_waits_for_what_the_world_has_handed_and_no_two_parts_share_a_span()
     );
 }
 
+/// #6893: a half second the world has handed all of is cut as soon as the stream is told so, not SETTLE_US of clock
+/// later. Cut on the clock (`now - SETTLE_US`), a half second with no record after it waited ~100 ms more than one
+/// cut by its next record, and that swing of a part's lag, on a page's 250 ms poll, gave parts 750 ms apart.
+#[test]
+fn a_half_second_handed_whole_is_cut_without_waiting_for_the_clock() {
+    let h = header();
+    let d = scratch("handed-cut");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let thing = Id::new(Scope([59; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    // The world has handed up to 5.52 s; the clock reads 5.53 s, under SETTLE_US past the half second's end.
+    out.reached(5_520_000);
+    out.idle(real + 5_530_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        2,
+        "the half second [5.0, 5.5) s is cut once the world has handed past its end"
+    );
+    assert!(
+        quiet(&out).is_none_or(|q| q <= 5_520_000),
+        "never called still past what was handed"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
+/// #6893 review: a timer fires in the first tick at or after its due time and its entry keeps that time, so the tick at
+/// 5.50 s writes an entry at 5.499 s. What the tick at 5.45 s said it handed ([`crate::answers::handed_after`]) must
+/// not let the half second [5.0, 5.5) s be cut before that entry is in hand: it goes into its own half second's one
+/// part. (Said as the tick's end, 5.50 s, the half second was cut first and the entry made a second part for its span.)
+#[test]
+fn a_timer_entry_of_the_next_tick_lands_in_its_own_half_seconds_part() {
+    let h = header();
+    let d = scratch("handed-timer");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let thing = Id::new(Scope([59; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    use crate::answers::handed_after;
+    const TICK: i64 = 50_000;
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    // The tick at 5.45 s, nothing in it: what it handed, with the clock a little into the next tick.
+    out.reached(handed_after(5_450_000));
+    out.idle(real + 5_450_000 + TICK + 5_000).unwrap();
+    // The tick at 5.50 s: a timer due at 5.499 s fires in it, its entry at its due time.
+    let b = set(3, 5_499_000, 8);
+    actual.apply_bytes(&b).unwrap();
+    out.push(2, &b).unwrap();
+    out.reached(handed_after(5_500_000));
+    out.idle(real + 5_500_000 + TICK + 5_000).unwrap();
+    let spans: Vec<(i64, i64)> = (1..out.public_player().next())
+        .map(|n| {
+            let sp = StreamPart::read(&fs::read(out.generation_dir().join(n.to_string())).unwrap())
+                .unwrap();
+            (sp.from, sp.to)
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        vec![(5_000_000, 5_500_000)],
+        "one part for [5.0, 5.5) s, the timer's entry in it"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
 /// #6893 review: after a start the world has said nothing yet, and the log's catch-up records are queued. Until it
 /// says how far it handed, an idle cuts nothing and calls nothing still past what the recovered stream holds, so a
 /// half second whose records are still being caught up is not cut early (two parts for one span).

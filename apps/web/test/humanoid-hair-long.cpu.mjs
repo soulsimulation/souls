@@ -10,15 +10,16 @@ const THREE=await import('three');const {GLTFLoader}=await import('three/addons/
 const {createRig}=await import(M+'app/engine-view/people.ts');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const {LONG_STYLES}=await import('../src/humanoid/hair-long.ts');
-const L=await import('../src/humanoid/look.ts');
+const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const manifest=JSON.parse(readFileSync(M+'public/modular/humanoid/kit.json','utf8'));
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const ids=Object.keys(LONG_STYLES),hairEnum=L.HUMANOID_PARAMS.hair.values,BUDGET=3124;
 ok('every recipe style is a hair value after the kit hairstyles',ids.every(id=>hairEnum.indexOf(id)>hairEnum.indexOf('bald'))&&!ids.some(id=>manifest.parts.hair[id]),`${ids.length} styles`);
 ok('each style has a description',ids.every(id=>LONG_STYLES[id].description.length>8));
+// #7546: three in four seeded looks take a recipe style, so about half of fem looks wear a long one (was 15–40 %)
 {const n={masc:0,fem:0},of={masc:0,fem:0},seen=new Set();for(let s=1;s<=3000;s++){const l=L.appearanceFromSeed(s);of[l.frame]++;if(ids.includes(l.hair)){n[l.frame]++;seen.add(l.hair);}}
- const fem=n.fem/of.fem,masc=n.masc/of.masc;ok('seeded looks pick long styles, fem more than masc',fem>0.15&&fem<0.4&&masc>0.02&&masc<0.15&&seen.size===ids.length,`fem ${(fem*100).toFixed(1)} %, masc ${(masc*100).toFixed(1)} %, ${seen.size} styles seen`);}
+ const fem=n.fem/of.fem,masc=n.masc/of.masc;ok('seeded looks pick long styles, fem more than masc',fem>0.35&&fem<0.65&&masc>0.03&&masc<0.15&&seen.size===ids.length,`fem ${(fem*100).toFixed(1)} %, masc ${(masc*100).toFixed(1)} %, ${seen.size} styles seen`);}
 // budget: the style's pieces with part A's cap and fringe (the look against the same look bald) fit the largest kit hairstyle
 const SLOT_HAIR=L.SLOTS.indexOf('hair');let worst=0,where='';const perStyle={};
 for(const frame of ['masc','fem'])for(const id of ids){

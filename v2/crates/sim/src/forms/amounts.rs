@@ -808,7 +808,11 @@ impl Cx<'_> {
                 }
                 fields.extend(inits);
                 // Its kind's timed fields, set now (#6371), where the make writes none itself.
-                self.timed.fill(kind.as_str(), &mut fields, self.now);
+                // A kind the world defines is read from its record as the tree holds it (#6780).
+                self.timed
+                    .fill(kind.as_str(), &mut fields, self.now, &|full| {
+                        replica::kinds::defined::defined_named(self.view.tree, full)
+                    });
                 Ok(vec![(
                     frame.node,
                     Audience::Everyone,

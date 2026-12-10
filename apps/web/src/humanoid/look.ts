@@ -11,11 +11,11 @@ export const HUMANOID_REF = 'core/humanoid@2';
 export const LOOK_KEY_PREFIX = 'humanoid2-';
 
 type EnumField = Extract<Field, {type: 'enum'}>;
-const values = (k: string) => (HUMANOID_PARAMS[k] as EnumField).values;
+export const values = (k: string) => (HUMANOID_PARAMS[k] as EnumField).values;
 /** Kit faces whose head part carries its own headgear (hat, crown, helmet, hood: kit landmark top above 1.84 m). They take
  *  no extra hat or glasses and hide hair as a hat does; seeded looks never pick them. */
 export const HEADGEAR_FACES: ReadonlySet<string> = new Set(['farmer', 'king', 'spacesuit', 'swat', 'worker', 'woman-medieval', 'woman-witch', 'woman-worker']);
-const CLASSIC = {face: ['open', 'pierced', 'soft'], hair: ['short', 'mohawk', 'bob', 'bald']};
+export const CLASSIC = {face: ['open', 'pierced', 'soft'], hair: ['short', 'mohawk', 'bob', 'bald']};
 export const PART_SLOTS = ['face', 'hair', 'top', 'bottom', 'shoes'] as const;
 export const PROP_SLOTS = ['hat', 'glasses', 'bag'] as const;
 /** Looks v2 accessories (facial hair, scarf, gloves, mask, jewellery), drawn by props.ts. */
@@ -42,7 +42,7 @@ const followsHair = (look: Pick<Look, 'beard' | 'hair2' | 'hair1'>, k: typeof FO
 export const HAIR_TONES = ['solid', 'tips', 'roots', 'streaks', 'top'] as const;
 /** Hairstyles from the kit come before `bald` in the def's enum; recipe styles (hair.ts) after it. */
 export const KIT_HAIR: readonly string[] = values('hair').slice(0, values('hair').indexOf('bald') + 1);
-const RECIPE_HAIR: readonly string[] = values('hair').slice(values('hair').indexOf('bald') + 1);
+export const RECIPE_HAIR: readonly string[] = values('hair').slice(values('hair').indexOf('bald') + 1);
 export type Pattern = 'plain' | 'stripes' | 'checks' | 'knit' | 'floral' | 'paisley' | 'tiedye' | 'camo' | 'dots' | 'print' | 'animal';
 export type Look = {
   preset: 'none' | 'casual' | 'punk' | 'woman'; frame: 'masc' | 'fem';
@@ -62,10 +62,10 @@ export const PRESETS = ['casual', 'punk', 'woman'] as const;
 export const SIZE_KEYS = ['headSize', 'height', 'build', 'walkSpeed'] as const;
 type SizeKey = typeof SIZE_KEYS[number];
 const SIZE_STEP: Record<SizeKey, number> = {headSize: 0.005, height: 0.01, build: 0.01, walkSpeed: 0.01};
-const round = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(4);
+export const round = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(4);
 export type Preset = typeof PRESETS[number];
 
-const NO_ACCESSORIES = {hairTexture: 'straight', hairTone: 'solid', overshirt: 'none', facialHair: 'none', beardLength: 0.35, scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1, faceWidth: 1, faceLength: 1, jaw: 1,
+export const NO_ACCESSORIES = {hairTexture: 'straight', hairTone: 'solid', overshirt: 'none', facialHair: 'none', beardLength: 0.35, scarf: 'none', gloves: 'none', mask: 'none', jewellery: 'none', accessory: '#a03a3a', shoulders: 1, chest: 1, hips: 1, weight: 1, faceWidth: 1, faceLength: 1, jaw: 1,
   sleeves: 'auto', hem: 'auto', legs: 'auto', feet: 'shoes', legFit: 'regular', skirt: 'none', bottomPattern: 'plain'} as const;
 /** Legacy looks as explicit params (sRGB hex of the shipped GLBs' baseColorFactor). The viewer uses the kit's
  *  exact linear factors while `preset` is set; these hex values are what an owner edits from. */
@@ -229,105 +229,9 @@ export function rng(seed: number) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 export function seedOf(id: string) { let h = 2166136261; for (const b of new TextEncoder().encode(id)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; } return h; }
-const SKIN = ['#f3d4bc', '#ebc29f', '#dcae86', '#cead86', '#c99a6e', '#b97750', '#a8683f', '#8f5b3f', '#7a4a30', '#64391f', '#4e2c1a', '#3b2216'];
-const HAIR = ['#1d1714', '#2b1d14', '#3d2617', '#4f3320', '#6b4428', '#8a5a33', '#a8743f', '#c49a5f', '#ddc28e', '#8e8a85', '#cfccc6', '#7c2a14'];
-const DYED = ['#7c0f1f', '#2c4f8c', '#2f6b4f', '#b04a8a', '#5b3c8c', '#d07a2a'];
-const EYES = ['#31251c', '#4a3020', '#5e4a2a', '#3e5a3a', '#3f5f7a', '#5a6670'];
-const CLOTH = ['#969083', '#356477', '#bd623c', '#c58a2e', '#7855a8', '#26382e', '#4e8664', '#784f75', '#307589', '#c0a554', '#a03a3a', '#e0d8c8',
-  '#2d3a52', '#6e7b4c', '#d9a6a0', '#3a3a3a', '#f0eee6', '#8c6b4a', '#5f8fb0', '#b5654a', '#4b6b8a', '#9a9a52', '#c9b8d8', '#1f4f4f'];
-const BOTTOMS = ['#333f47', '#26384a', '#303b43', '#45415e', '#3d4d3c', '#4b433b', '#596353', '#9e6238', '#2a2a2e', '#6b5a48', '#8a8f96', '#1f2f45'];
-const SHOES = ['#7d2734', '#242424', '#3f3f3f', '#4c352d', '#2c3538', '#e0d8c8', '#8c6b4a', '#2d3a52', '#a03a3a', '#f0eee6'];
-const SOLES = ['#b4b4b4', '#e8e4dc', '#242424', '#6b5a48'];
-const GEAR = ['#3c5a6e', '#7d5a3a', '#4e6b3c', '#a8743f', '#3a3a3a', '#8c3a3a', '#d0c6a8', '#2d3a52', '#c58a2e', '#5b3c8c'];
-const ACCENT = ['#af8749', '#c5a154', '#adb7bc', '#2a2a2a', '#8c3a3a'];
-/** Share of seeded looks with a recipe hairstyle, and the weights per frame (the second table's styles are appended here). */
-const SEEDED_RECIPE_SHARE = 0.4;
-export const SEEDED_RECIPE_HAIR: {masc: [string, number][]; fem: [string, number][]} = {
-  masc: [['crop', 3], ['buzz', 2], ['receding', 2], ['textured-top', 2.5], ['slick-back', 1.2], ['curly-top', 1.5], ['halo', 0.6], ['afro', 0.8], ['cornrows', 0.5], ['shaved', 1.2], ['side-shave', 0.3],
-    // part B's long styles (hair-long.ts): on masc mostly buns, locs, mullets and shoulder lengths, a few each
-    ['man-bun', 0.6], ['locs', 0.4], ['short-locs', 0.4], ['mullet', 0.4], ['shag', 0.3], ['mid-wavy', 0.3], ['curly-shoulder', 0.3], ['slick-pony', 0.2], ['top-knot', 0.2], ['long-straight', 0.15],
-    // Gene's review: short men's styles with locks (hair.ts)
-    ['spiky', 1], ['tousled', 1.8], ['quiff', 1], ['side-part', 1.2]],
-  fem: [['pixie', 2.5], ['crop', 0.8], ['side-shave', 0.8], ['curly-top', 0.8], ['halo', 1.2], ['afro', 0.8], ['cornrows', 0.6], ['buzz', 0.3],
-    // part B's long styles: most of fem's recipe hair
-    ['long-straight', 1.2], ['long-wavy', 1.2], ['mid-wavy', 1], ['wavy-bob', 0.8], ['chin-bob', 0.8], ['curly-shoulder', 0.8], ['curtain', 0.7], ['ponytail-low', 0.7], ['very-long', 0.5],
-    ['shag', 0.5], ['bob-bangs', 0.5], ['half-up', 0.5], ['messy-bun', 0.5], ['high-bun', 0.4], ['braid', 0.4], ['braids-two', 0.4], ['slick-pony', 0.3], ['locs', 0.4], ['short-locs', 0.3],
-    ['two-buns', 0.2], ['man-bun', 0.15], ['top-knot', 0.15], ['mullet', 0.1], ['tousled', 0.4], ['spiky', 0.15], ['quiff', 0.15], ['side-part', 0.2]],
-};
-const pickW = <T,>(r: () => number, items: readonly (readonly [T, number])[]) => { let x = r() * items.reduce((a, [, w]) => a + w, 0); for (const [v, w] of items) { if ((x -= w) < 0) return v; } return items[items.length - 1][0]; };
-const pick = <T,>(r: () => number, items: readonly T[]) => items[Math.floor(r() * items.length) % items.length];
-const GREYS = ['#8e8a85', '#b5b0a8', '#cfccc6', '#6f6a64'];
-const NEW_HATS = ['bucket', 'bandana', 'headband', 'helmet', 'brim', 'headwrap'] as const, NEW_GLASSES = ['aviator', 'bold'] as const;
-const lighten = (hex: string, k: number) => '#' + [1, 3, 5].map(i => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 18)).toString(16).padStart(2, '0')).join('');
-const darken = (hex: string, k: number) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
-/** A complete, varied, plausible look from a seed (births and `body look --random`). Owner choices override;
- *  the stored params are the truth, never the seed. */
-export function appearanceFromSeed(seed: number): Look {
-  const r = rng(seed);
-  const frame = r() < 0.5 ? 'masc' : 'fem';
-  // faces and hair follow the frame (the women's pack's on fem, the men's on masc; the classic three keep their weight);
-  // faces with built-in headgear (HEADGEAR_FACES) are chosen, never seeded; clothes mix across every character
-  const kitOnly = (k: 'face' | 'hair') => k === 'hair' ? KIT_HAIR : values(k);
-  const fems = (k: 'face' | 'hair') => kitOnly(k).filter(v => v.startsWith('woman-') && !HEADGEAR_FACES.has(v)), mascs = (k: 'face' | 'hair') => kitOnly(k).filter(v => !v.startsWith('woman-') && !CLASSIC[k].includes(v) && v !== 'bald' && !HEADGEAR_FACES.has(v));
-  const hair = pickW(r, frame === 'fem' ? [['bob', 4], ['short', 1.5], ['mohawk', 0.7], ['bald', 0.4], ...fems('hair').map(v => [v, 0.8] as const)] : [['short', 4], ['bob', 0.8], ['mohawk', 1.2], ['bald', 1.2], ...mascs('hair').map(v => [v, 0.8] as const)]);
-  const top = pick(r, values('top')), bottom = pick(r, values('bottom')), shoes = pick(r, values('shoes'));
-  const face = pickW(r, frame === 'fem' ? [['soft', 3], ['open', 0.6], ...fems('face').map(v => [v, 0.8] as const)] : [['open', 3], ['pierced', 1.2], ...mascs('face').map(v => [v, 0.8] as const)]);
-  const hair1 = r() < 0.14 ? pick(r, DYED) : pick(r, HAIR);
-  const top1 = pick(r, CLOTH); let top2 = pick(r, CLOTH); if (top2 === top1) top2 = CLOTH[(CLOTH.indexOf(top1) + 7) % CLOTH.length];
-  const look: Look = {preset: 'none', frame, face, hair, top, bottom, shoes,
-    hat: pickW(r, [['none', 6], ['cap', 1.4], ['beanie', 1.2], ['sunhat', 1]] as const),
-    glasses: pickW(r, [['none', 6.5], ['round', 1.2], ['square', 1.2], ['shades', 1]] as const),
-    bag: pickW(r, [['none', 6], ['backpack', 2], ['satchel', 1.5]] as const),
-    pattern: pickW(r, [['plain', 5.5], ['stripes', 2], ['checks', 1.5], ['knit', 1]] as const),
-    headSize: Math.round((0.98 + r() * 0.04) * 200) / 200,
-    skin: pick(r, SKIN), hair1, beard: hair1, hair2: hair1, brows: darken(hair1, 0.8), eyes: pick(r, EYES), top1, top2, bottom1: pick(r, BOTTOMS), shoes1: pick(r, SHOES), soles: pick(r, SOLES), accent: pick(r, ACCENT), gear: pick(r, GEAR),
-    height: 1.75, build: 1, walkSpeed: 1.35, ...NO_ACCESSORIES};
-  // sizes are drawn last so the seeded parts and colours above stay what they were: a subtle spread of heights
-  // (fem frame a little shorter; 1.65–1.81 m) and builds (0.97–1.03); the walking speed stays today's
-  look.height = round((frame === 'fem' ? 1.70 : 1.76) + (r() + r() - 1) * 0.05, 0.01);
-  look.build = round(0.97 + r() * 0.06, 0.01);
-  // looks v2 accessories are drawn after everything else, so every earlier seeded value is unchanged
-  look.facialHair = frame === 'masc' ? pickW(r, [['none', 7], ['mustache', 0.6], ['goatee', 0.8], ['beard', 1.2]] as const) : 'none';
-  look.scarf = r() < 0.06 ? 'scarf' : 'none'; look.gloves = 'none'; look.mask = 'none';
-  look.jewellery = pickW(r, [['none', 8], ['earrings', frame === 'fem' ? 1.5 : 0.5], ['necklace', 0.6]] as const);
-  if (look.scarf !== 'none') look.accessory = pick(r, CLOTH);
-  // looks T1 sizes, body and face, drawn after everything else: height replaces the subtler draw above (births store their
-  // params, so the seed is never the truth); weight is mostly 0.9–1.15 with thin tails; shoulders, chest and hips follow frame
-  const n = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()), clamp = (k: string, v: number) => { const f = HUMANOID_PARAMS[k] as {min: number; max: number}; return Math.min(f.max, Math.max(f.min, v)); };
-  const masc = frame === 'masc';
-  look.height = round(clamp('height', masc ? 1.77 + 0.07 * n() : 1.65 + 0.065 * n()), 0.01);
-  const w = r() < 0.12 ? 1.05 + 0.15 * n() : 1.02 + 0.06 * n(); look.weight = round(clamp('weight', w), 0.01);
-  const heavy = Math.max(0, look.weight - 1);
-  look.shoulders = round(clamp('shoulders', (masc ? 1.03 : 0.97) + 0.035 * n()), 0.01);
-  look.chest = round(clamp('chest', (masc ? 1.02 : 1.01) + 0.035 * n() + 0.3 * heavy), 0.01);
-  look.hips = round(clamp('hips', (masc ? 0.98 : 1.05) + 0.035 * n() + 0.3 * heavy), 0.01);
-  for (const k of FACE_KEYS) look[k] = round(clamp(k, 1 + (r() * 2 - 1) * 0.06), 0.01);
-  // looks T2, drawn after all of the above (whose values stay what they were): masc facial hair in the proportions of the
-  // reference set (about 45 % bare, 20 % stubble, 25 % full beards of varied length, 10 % the other styles), a beard colour
-  // apart from the hair 15 % of the time (grey or lighter), and the new hats and glasses within the same 'none' odds
-  const styled = pickW(r, [['none', 45], ['stubble', 20], ['beard', 25], ['mustache', 1.5], ['handlebar', 1], ['walrus', 1], ['goatee', 1.5], ['vandyke', 1.5], ['soulpatch', 1], ['chinstrap', 1.2], ['muttonchops', 1.3]] as const);
-  const length = round(r() ** 1.5, 0.05), apart = r() < 0.15, grey = r() < 0.6, lighter = lighten(hair1, 1.35), greyTone = pick(r, GREYS);
-  if (frame === 'masc') { look.facialHair = styled; if (styled === 'beard') look.beardLength = length; if (styled !== 'none' && apart) look.beard = grey ? greyTone : lighter; }
-  const newHat = pick(r, NEW_HATS), newGlasses = pick(r, NEW_GLASSES);
-  if (look.hat !== 'none' && r() < 0.55) look.hat = newHat;
-  if (look.glasses !== 'none' && r() < 0.3) look.glasses = newGlasses;
-  // looks T3: recipe hairstyles join the pools, drawn after every earlier draw (so earlier values stay; only the hair may change)
-  const recipe = r(), recipeStyle = pickW(r, (frame === 'fem' ? SEEDED_RECIPE_HAIR.fem : SEEDED_RECIPE_HAIR.masc).filter(([v]) => RECIPE_HAIR.includes(v)));
-  const texture = pickW(r, [['straight', 60], ['wavy', 20], ['curly', 12], ['coily', 8]] as const);
-  if (recipe < SEEDED_RECIPE_SHARE) { look.hair = recipeStyle; look.hairTexture = texture; }
-  // looks T4 garment shape and patterns, drawn after everything else (every earlier seeded value is unchanged)
-  const fem = frame === 'fem', toPattern = r(), newPattern = pick(r, ['floral', 'paisley', 'tiedye', 'camo', 'dots', 'print', 'animal'] as const);
-  if (look.pattern === 'plain' && toPattern < 0.3) look.pattern = newPattern;
-  look.bottomPattern = r() < 0.12 ? pick(r, ['stripes', 'checks', 'floral', 'camo', 'dots', 'animal'] as const) : 'plain';
-  look.sleeves = pickW(r, [['auto', 6], ['short', 1.5], ['long', 1], ['none', 0.6], ['elbow', 0.4]] as const);
-  look.hem = pickW(r, [['auto', 9], ['crop', fem ? 0.8 : 0.1], ['tunic', 0.4]] as const);
-  look.legs = pickW(r, [['auto', 7], ['shorts', 1.2], ['knee', 0.5]] as const);
-  look.legFit = pickW(r, [['regular', 7], ['slim', 1.2], ['wide', 1]] as const);
-  look.skirt = fem ? pickW(r, [['none', 5], ['mini', 0.6], ['knee', 1], ['midi', 1], ['maxi', 0.5]] as const) : 'none';
-  if (look.skirt !== 'none' && look.legs === 'auto') look.legs = 'shorts'; // bare legs under a skirt
-  look.feet = pickW(r, [['shoes', 12], ['sandals', 1], ['bare', 0.3]] as const);
-  return resolveLook(look);
-}
+
+// The seeded looks (appearanceFromSeed) and an owner's look request are in look-seeded.ts, a chunk of its own the
+// page loads only when it dresses a Soul that has no look (#7620).
 
 // ---------- body records ----------
 
@@ -336,19 +240,6 @@ export const LOOK_MODEL = /^humanoid2-[0-9a-f]{16}$/;
 export function lookBody(params: unknown): {family: 'humanoid'; model: string; params: Partial<Look>} {
   const look = resolveLook(params);
   return {family: 'humanoid', model: lookKey(look), params: compactLook(look)};
-}
-/** An owner's look request applied to a current body (PUT /v1/edge/body {look}): edits, a preset, or random.
- *  `{random: true, seed?}` draws a seeded look; any other keys are params edits over the current look. */
-export function lookRequest(current: unknown, request: unknown, fallbackLook: unknown, randomSeed: () => number): {family: 'humanoid'; model: string; params: Partial<Look>} {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new LookError('look must be an object');
-  const r = request as Record<string, unknown>;
-  if (r.random === true) {
-    const keys = Object.keys(r).filter(k => k !== 'random' && k !== 'seed'); if (keys.length) throw new LookError('random takes only an optional seed');
-    if (r.seed !== undefined && (typeof r.seed !== 'number' || !Number.isInteger(r.seed) || r.seed < 0 || r.seed > 0xffffffff)) throw new LookError('seed must be an integer 0..4294967295');
-    return lookBody(appearanceFromSeed(r.seed === undefined ? randomSeed() : r.seed as number));
-  }
-  const cur = current && typeof current === 'object' && (current as {params?: unknown}).params ? (current as {params: unknown}).params : fallbackLook;
-  return lookBody(editLook(cur, r));
 }
 
 // ---------- legacy migration ----------

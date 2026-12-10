@@ -31,6 +31,15 @@ pub fn register(
     town: &mut Town,
     kinds: &[(String, Json)],
 ) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
+    register_on(town, kinds, sim::ground::START_THREADS)
+}
+
+/// [`register`] on at most `threads` threads: the same places, in the same order, on any number (#7618).
+pub fn register_on(
+    town: &mut Town,
+    kinds: &[(String, Json)],
+    threads: usize,
+) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
     let (mut found, mut all) = import_eden::body_slots(&town.tree, kinds);
     let own = creator_slots(&town.tree, kinds);
     if !own.is_empty() {
@@ -39,37 +48,42 @@ pub fn register(
         found.sort_by_key(|s| (s.thing, s.slot));
     }
     let (buildings, ground) = (town.buildings.clone(), town.ground);
-    let view = town.view();
+    // Each place is judged on its own (the town is only read), so a start judges them on its threads, each with its own
+    // view of the town (`Town::split`), a run of them in order, and keeps their order (#7618: one thread took 1.0 s of
+    // every start for Eden's).
+    let judged = {
+        let threads = sim::ground::fan_out(threads, found.len());
+        let run = found.len().div_ceil(threads).max(1);
+        let split = town.split(threads);
+        let (shared, buildings) = (split.shared, &buildings);
+        std::thread::scope(|sc| {
+            let jobs: Vec<_> = found
+                .chunks(run)
+                .zip(split.scratches.iter_mut())
+                .map(|(part, scratch)| {
+                    sc.spawn(move || {
+                        let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
+                        let view =
+                            shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
+                        part.iter()
+                            .filter_map(|s| judge_place(&view, buildings, ground, s))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect::<Vec<_>>()
+        })
+    };
     let (mut out, mut moved) = (Vec::new(), 0);
     // Seats whose stand point no body can stand on or near, but whose slot has a boarding reach: (index in `out`, the
     // slot, its stand point on the floor), boarded from clear ground below ([`board_from`]).
     let mut boarded = Vec::new();
-    for s in &found {
-        let Some((floor, point, facing)) = view.on_floor(s.thing, s.at) else {
-            continue;
-        };
-        let mut place = PlaceAt {
-            turns: s.turns.clone(),
-            thing: s.thing,
-            place: replica::moves::Place {
-                slot: s.slot,
-                height: s.at.y.max(0),
-                stand: [s.stand.x - s.at.x, s.stand.z - s.at.z],
-            },
-            point,
-            facing,
-            floor,
-            more: s.more.clone(),
-        };
-        // The stand point on the floor, at the floor's height under the seat.
-        let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-        if stand_clear(&view, &buildings, ground, &mut place, point.y - s.at.y) {
-            moved += 1;
-        } else if let Ok(stand) = stand
-            && s.board > 0
-            && view.stand_near(floor, stand, 1, None).is_none()
-        {
-            boarded.push((out.len(), s.board, stand));
+    for (place, was_moved, board) in judged {
+        moved += usize::from(was_moved);
+        if let Some((board, stand)) = board {
+            boarded.push((out.len(), board, stand));
         }
         out.push(place);
     }
@@ -125,16 +139,57 @@ pub fn register(
     (out, things.len(), all, left, moved)
 }
 
+/// A place as [`judge_place`] judges it: the place, whether its stand point was stepped clear, and the boarding reach
+/// and floor stand point of a seat boarded from below.
+type Judged = (PlaceAt, bool, Option<(i64, Vec3)>);
+
+/// One place found on a thing ([`import_eden::body_slots`]) as [`register`] judges it: where it is on its floor, its
+/// stand point stepped clear when it must be (and whether it was), and, for a seat whose stand point no body can stand
+/// on or near but whose slot has a boarding reach, that reach and its stand point on the floor. None off every floor.
+fn judge_place(
+    view: &sim::walk::town::View<'_>,
+    buildings: &[sim::links::Building],
+    ground: Id,
+    s: &import_eden::BodySlot,
+) -> Option<Judged> {
+    let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
+    let mut place = PlaceAt {
+        turns: s.turns.clone(),
+        thing: s.thing,
+        place: replica::moves::Place {
+            slot: s.slot,
+            height: s.at.y.max(0),
+            stand: [s.stand.x - s.at.x, s.stand.z - s.at.z],
+        },
+        point,
+        facing,
+        floor,
+        more: s.more.clone(),
+    };
+    // The stand point on the floor, at the floor's height under the seat.
+    let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
+    if stand_clear(view, buildings, ground, &mut place, point.y - s.at.y) {
+        return Some((place, true, None));
+    }
+    let board = match stand {
+        Ok(stand) if s.board > 0 && view.stand_near(floor, stand, 1, None).is_none() => {
+            Some((s.board, stand))
+        }
+        _ => None,
+    };
+    Some((place, false, board))
+}
+
 /// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by
 /// thing and slot: each hold's offset from the slot's point in the thing's axes, µm, as `sim::slots::Slots::set_holds`
-/// takes them.
-pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>)> {
+/// takes them, and its grips (#7525) as `set_grips` takes them.
+pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>, Vec<Vec3>)> {
     let (mut found, _) = import_eden::body_slots(&town.tree, kinds);
     found.extend(creator_slots(&town.tree, kinds));
     found
         .into_iter()
         .filter(|s| !s.holds.is_empty())
-        .map(|s| (s.thing, s.slot, s.holds))
+        .map(|s| (s.thing, s.slot, s.holds, s.grips))
         .collect()
 }
 
@@ -335,9 +390,20 @@ pub fn ride_trips(
 /// (a bench 950 mm from its table), where a seat's walk would end `no-way` and a body rising would be shut in. The
 /// nearest place ([`sim::spots::within`]) when it is not sealed; else the nearest on a 50 mm grid round `at`.
 pub(crate) fn clear_near(view: &sim::walk::town::View<'_>, floor: Id, at: Vec3) -> Option<Vec3> {
+    let first = view.stand_near(floor, at, skills::form_runner::REACH, None)?;
+    clear_near_from(view, floor, at, first)
+}
+
+/// [`clear_near`] with its first step already taken: `first`, the nearest place to `at` within the reach where a body
+/// may stand (`View::stand_near`), so a caller that has asked for it does not ask again (#7618).
+pub(crate) fn clear_near_from(
+    view: &sim::walk::town::View<'_>,
+    floor: Id,
+    at: Vec3,
+    first: Vec3,
+) -> Option<Vec3> {
     const STEP: i64 = 50_000;
     let reach = skills::form_runner::REACH;
-    let first = view.stand_near(floor, at, reach, None)?;
     if !view.sealed(floor, first) {
         return Some(first);
     }
