@@ -131,6 +131,10 @@ pub const OUT_STEP: i64 = 25_000;
 /// How many times a walk walks out of rooms at rest near one goal (#7557): a crowd that keeps closing round it ends it
 /// short ([`F_SHORT`]) rather than walk it out and back in for good.
 pub const WALKS_OUT: u32 = 4;
+/// How many times in a row a walk on its last leg steps back from the same body at rest, getting no nearer its goal,
+/// before it ends as near as the crowd allows, out of every room at rest (#7557): a step back and a way round from
+/// there that only bring it back to the same place.
+pub const BACKS: u32 = 2;
 /// A walk to its own granted spot (N9) held near it this many ticks in all, its spot not taken, ends as near as the
 /// crowd allows: past a way round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4).
 pub const CROWD_TICKS: u32 = DETOUR_AFTER + DETOUR_TICKS;
@@ -235,6 +239,12 @@ pub struct Route {
     /// The goal it last walked out of a room at rest near, and how many times (#7557): at most [`WALKS_OUT`] each, a
     /// new route to the same goal counted with the old, so it never walks out and back in for good.
     walked_out: Option<(Vec3, u32)>,
+    /// On its last leg: the body at rest it last stepped back from, how near its goal it was then, µm, and how many
+    /// times in a row it stepped back from that body getting no nearer (#7557).
+    backs: Option<(Id, i64, u32)>,
+    /// Its walk out of the rooms at rest ends the walk where it gets out (#7557): a crowd at rest it keeps stepping
+    /// back from.
+    end_out: bool,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
@@ -294,6 +304,8 @@ impl Route {
             cramped: 0,
             out: false,
             walked_out: None,
+            backs: None,
+            end_out: false,
             landed: None,
             crowd: 0,
             kept: 0,
@@ -736,10 +748,10 @@ impl Skill for Route {
         if !ending {
             self.kept_off.clear();
         }
-        let inside = ending
-            && rooms
-                .iter()
-                .any(|(_, q, a)| len([p.x - q.x, p.z - q.z]) < *a);
+        let in_room = rooms
+            .iter()
+            .any(|(_, q, a)| len([p.x - q.x, p.z - q.z]) < *a);
+        let inside = ending && in_room;
         let rest_of = |id: Id| rooms.iter().find(|(i, ..)| *i == id).map(|(.., a)| *a);
         let at_goal = leg.link.is_none()
             && self.leg + 1 == self.legs.len()
@@ -964,6 +976,27 @@ impl Skill for Route {
             }
             // #7557: a walk out of a room at rest that ran out of ticks still inside it: as near as the crowd
             // allows, where it stands (F_SHORT, A2-4).
+            // #7557: a walk out that ends the walk: done once out of every room at rest, at its point, or out of ticks.
+            Some((s, l, left))
+                if self.end_out
+                    && (l != self.leg
+                        || left == 0
+                        || !in_room
+                        || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR) =>
+            {
+                (self.detour, self.exit, self.out, self.end_out) = (None, None, false, false);
+                let _ = host.emit(
+                    vec![Change::Set {
+                        node: body,
+                        field: F_SHORT,
+                        to: Value::Uint(1),
+                        by: None,
+                    }],
+                    None,
+                );
+                walk(host, [0, 0]);
+                return Progress::Done;
+            }
             Some(_) if self.out && inside => {
                 (self.detour, self.exit, self.out) = (None, None, false);
                 let _ = host.emit(
@@ -1390,6 +1423,49 @@ impl Skill for Route {
                         if gives {
                             self.giving = Some((b.id, 0, 0));
                         } else if let Some((s, back, exit)) = way {
+                            // #7557: stepping back again from the same body at rest on its last leg, no nearer its
+                            // goal: the crowd at rest is as near as it gets. It ends here, or walks out of the rooms
+                            // at rest first and ends there.
+                            let last_leg = leg.link.is_none() && self.leg + 1 == self.legs.len();
+                            // Only a body that keeps a room at rest: never a load carried across the way.
+                            let last_leg = last_leg && rest_of(b.id).is_some();
+                            if back && last_leg {
+                                self.backs = match self.backs {
+                                    Some((i, g, k)) if i == b.id && gap + AT_DETOUR >= g => {
+                                        Some((i, g, k + 1))
+                                    }
+                                    _ => Some((b.id, gap, 1)),
+                                };
+                            }
+                            if back && last_leg && self.backs.is_some_and(|(.., k)| k > BACKS) {
+                                let out = if in_room {
+                                    self.room_to_stand(host, p, &near, &rooms)
+                                } else {
+                                    None
+                                };
+                                match out {
+                                    Some(o) => {
+                                        (self.detour, self.exit, self.out, self.end_out) =
+                                            (Some((o, self.leg, DETOUR_TICKS)), None, true, true);
+                                        self.last = Some((p, step, turn));
+                                        walk(host, step);
+                                        return Progress::Going;
+                                    }
+                                    None => {
+                                        let _ = host.emit(
+                                            vec![Change::Set {
+                                                node: body,
+                                                field: F_SHORT,
+                                                to: Value::Uint(1),
+                                                by: None,
+                                            }],
+                                            None,
+                                        );
+                                        walk(host, [0, 0]);
+                                        return Progress::Done;
+                                    }
+                                }
+                            }
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
                             self.exit = exit;
                             self.yielding = None;
