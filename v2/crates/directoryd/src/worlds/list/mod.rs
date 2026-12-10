@@ -416,6 +416,54 @@ impl<S: Store> Worlds<S> {
         Ok(out)
     }
 
+    /// Rule 11 (#5491, #6540): the machine a new world goes to, `None` for this one when there are no host agents.
+    /// With them, the first machine in the list's order that accepts new worlds and has room for one more beside its
+    /// own creates still being placed: this machine by its own slice, another by its host agent's `facts` (a machine
+    /// whose agent does not answer is passed over). Numbers that cannot be read are not checked, as on a laptop. No
+    /// machine with room: `world-limit-machine`, every machine full.
+    fn machine_with_room(&self, rows: &[Json]) -> R<Option<String>> {
+        let full = || Refusal {
+            name: fit::MACHINE_FULL,
+            detail: json!({"limit": fit::MACHINE_FULL_LINE, "retry_after": null}).to_string(),
+        };
+        let placing = |machine: Option<&str>| {
+            rows.iter()
+                .filter(|r| r.get("ready") == Some(&Json::Bool(false)))
+                .filter(|r| {
+                    machine.is_none_or(|m| {
+                        self.hosts.as_ref().is_some_and(|h| {
+                            h.machine(r.get("machine").and_then(Json::as_str)) == m
+                        })
+                    })
+                })
+                .count()
+        };
+        let here = || self.slice.as_deref().and_then(fit::read);
+        let Some(hosts) = &self.hosts else {
+            return match here() {
+                Some(m) if self.fit.check(&m, placing(None)).is_err() => Err(full()),
+                _ => Ok(None),
+            };
+        };
+        for (machine, accepts) in &hosts.machines {
+            if !accepts {
+                continue;
+            }
+            let numbers = if *machine == hosts.here {
+                here()
+            } else {
+                match hosts.call(Some(machine), "facts", &json!({})) {
+                    Ok(facts) => fit::from_facts(&facts["slice"]),
+                    Err(_) => continue,
+                }
+            };
+            if numbers.is_none_or(|m| self.fit.check(&m, placing(Some(machine))).is_ok()) {
+                return Ok(Some(machine.clone()));
+            }
+        }
+        Err(full())
+    }
+
     /// Rule 10 for every unplaced create past [`PLACE_WITHIN`] at `now` (seconds): the creates it ended.
     pub fn end_stale_creates(&self, now: u64) -> R<usize> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -718,19 +766,8 @@ impl<S: Store> Worlds<S> {
                         detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
                     });
                 }
-                // Rule 11: every account's creates still being placed count, and the machine is read now.
-                let pending = rows
-                    .iter()
-                    .filter(|r| r.get("ready") == Some(&Json::Bool(false)))
-                    .count();
-                if let Some(m) = self.slice.as_deref().and_then(fit::read)
-                    && let Err(o) = self.fit.check(&m, pending)
-                {
-                    return Err(Refusal {
-                        name: o.name,
-                        detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
-                    });
-                }
+                // Rule 11: the machine it goes to, the first with room (#6540).
+                let machine = self.machine_with_room(&rows)?;
                 if rows.iter().any(|r| {
                     r.get("label").and_then(Json::as_str) == Some(label)
                         && row_creator(r) != Some(&who)
@@ -746,19 +783,11 @@ impl<S: Store> Worlds<S> {
                     "lineage": to_hex(&lineage), "zone": principal_text(template.zone),
                     "creator": who, "made": now, "ready": false,
                 }});
-                // Where it runs (#6591): the first listed machine marked accepting, written at placement. A row that
-                // names no machine is on this one.
-                if let Some(hosts) = &self.hosts {
-                    let Some(machine) = hosts.accepting() else {
-                        return Err(Refusal {
-                            name: fit::MACHINE_FULL,
-                            detail: json!({"limit": fit::MACHINE_FULL_LINE, "retry_after": null})
-                                .to_string(),
-                        });
-                    };
-                    if machine != hosts.here {
-                        value["row"]["machine"] = json!(machine);
-                    }
+                // Where it runs (#6591), written once, at placement. A row that names no machine is on this one.
+                if let Some(machine) = machine
+                    && self.hosts.as_ref().is_some_and(|h| h.here != machine)
+                {
+                    value["row"]["machine"] = json!(machine);
                 }
                 inner.dir.store.put(
                     &intent_key,

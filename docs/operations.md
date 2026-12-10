@@ -89,7 +89,8 @@ Caddy terminates TLS and sends the canonical root site to production; `souls.gam
 former origin, is an old domain: since 6 Dec 2026 the CDN redirects the whole host to `soul.game` with the same path
 and query (301 for GET and HEAD, 308 otherwise), sign-in included, before the machine sees it (#4972).
 [`deploy/caddy/sim-eden-art.caddy`](../tools/world-launcher/deploy/caddy/sim-eden-art.caddy) stays in the tree as
-history; the release never writes Caddy's configuration. `node v2/tools/ops/front-check.mjs --v2 eden --points
+history. The release writes only the front door's own site files, by `frontdoor-install.sh` (`soul.game`'s and
+`souls.game`'s, with `front_door=install`), never the Caddyfile. `node v2/tools/ops/front-check.mjs --v2 eden --points
 sign-in,domains` checks both from anywhere.
 The canonical worlds are `/w/eden/`, `/w/mars-college-2026/` and `/w/mars-college-2027/`.
 Keep the configured asset-serving rules and old world URL aliases intact. Old identity-provider URLs in history and

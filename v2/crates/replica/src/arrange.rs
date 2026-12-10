@@ -192,8 +192,9 @@ pub fn places(a: &Arrange, most: u64, space: Space) -> Vec<(Vec3, i64)> {
     places_sized(a, most, space, &[])
 }
 
-/// How much more than their room two places of bodies wider than standard ones keep, µm (#7081): a walk ends within
-/// 50 mm of its spot (`skills::route::AT_SPOT`) and a shape turned into its activity's frame rounds each place by a few
+/// How much more than their room two places of bodies wider than standard ones keep, µm (#7081): a walk to a place
+/// ends within 10 mm of its spot (`skills::route::ON_SPOT`), or up to 50 mm (`skills::route::AT_SPOT`) when held
+/// short there, and a shape turned into its activity's frame rounds each place by a few
 /// micrometres, so a member standing that far toward a co-member's place still leaves it its room. The spot tables
 /// refuse a place even a micrometre short of its room, and wide bodies packed close have no room to be stepped aside.
 const ROOM_SPARE: i64 = 50_000;

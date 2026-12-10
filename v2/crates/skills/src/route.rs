@@ -28,7 +28,8 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
+//!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -99,6 +100,11 @@ pub const KEEP: i64 = 400_000;
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
 pub const AT_SPOT: i64 = 50_000;
+/// A walk that takes its place in a shape reaches its granted spot within this, µm (#7475, [`Route::spot_within`]):
+/// its last step, never longer than what is left, lands on the spot unless something holds it, so where a member
+/// stands does not hang on where its steps happened to fall. Within [`AT_SPOT`], two members whose places keep 1.5 m
+/// ended up to 10 cm nearer, by the length of each one's walk.
+pub const ON_SPOT: i64 = 10_000;
 /// Within this of its granted standing spot, µm, no body pushes a walker (N9).
 pub const CALM: i64 = 1_000_000;
 /// A body's own space, µm: its personal radius, until the body def carries one (#4215). No step ends within two of
@@ -186,6 +192,8 @@ pub struct Route {
     yielding: Option<(Id, u32)>,
     /// Standing aside while waiting: where it stood last tick and the side it steps to.
     aside: Option<(Vec3, i64)>,
+    /// Keeping apart while waiting (#7359): last tick's step, which the next never reverses.
+    apart_step: Option<[i64; 2]>,
     /// Ticks in a row a body at rest ahead has held it.
     blocked: u32,
     /// A way round a body at rest ahead (A2-2): the point it walks to first, the leg it was found on, ticks left.
@@ -219,6 +227,9 @@ pub struct Route {
     /// by the stand point), it ends short there ([`F_SHORT`]). A walk to a granted spot ends within [`AT_SPOT`]
     /// whatever this says.
     pub arrive: i64,
+    /// How near its granted spot a walk to one is done, µm: [`AT_SPOT`], or [`ON_SPOT`] for a walk taking its place in
+    /// a shape (#7475). Held short of it by the guard, it ends short as any walk does ([`F_SHORT`]).
+    pub spot_within: i64,
     /// How far from its last leg's end the crowd may end the walk short, µm ([`F_SHORT`], A2-4): [`CROWDED`], or
     /// [`AT_GOAL`] for a form's walk before a step that needs its place within reach (a sit, a move, a hand's
     /// contact, #7261): ended short farther off, that step would be refused out of reach. Held farther off, it stays
@@ -244,6 +255,7 @@ impl Route {
             window: None,
             yielding: None,
             aside: None,
+            apart_step: None,
             blocked: 0,
             detour: None,
             exit: None,
@@ -258,6 +270,7 @@ impl Route {
             landed: None,
             crowd: 0,
             arrive: AT_GOAL,
+            spot_within: AT_SPOT,
             short_within: CROWDED,
         }
     }
@@ -703,6 +716,77 @@ impl Skill for Route {
                             }
                             None => dist(n) <= touch,
                         });
+                // A body at rest that waits for nothing, nearer than the two bodies keep apart at rest (the world's
+                // distance for their sizes, [`Host::apart`], #7359): with no one to stand aside for, the waiter steps
+                // back or aside from the nearest such body toward that distance, so a queue never stands against one not
+                // in it. With no answer from the world it stands, as before.
+                let still = by.is_none().then(|| {
+                    near.iter()
+                        .filter(|n| {
+                            n.velocity.x == 0 && n.velocity.z == 0 && mark_of(host, n.id).is_none()
+                        })
+                        .filter(|n| host.apart(n.id).is_some_and(|a| dist(n) < a))
+                        .min_by_key(|n| (dist(n), n.id))
+                });
+                if let Some(n) = still.flatten() {
+                    self.aside = None;
+                    let o = [p.x - n.position.x, p.z - n.position.z];
+                    let o = if o == [0, 0] {
+                        if body < n.id { [1, 0] } else { [-1, 0] }
+                    } else {
+                        o
+                    };
+                    let l = len(o).max(1);
+                    let half = self.speed / 2;
+                    // Straight back, else square to it either way: a step that keeps the waiter out of the mouth
+                    // (KEEP) and in the queue (QUEUE, or where it is when already past it), brings it nearer to no
+                    // body it is already nearer than their distance apart, and does not reverse last tick's step;
+                    // else it stands.
+                    let side = if body < n.id { 1 } else { -1 };
+                    let ways = [
+                        [o[0], o[1]],
+                        [-o[1] * side, o[0] * side],
+                        [o[1] * side, -o[0] * side],
+                    ];
+                    let most = QUEUE.max(gap);
+                    let step = ways
+                        .iter()
+                        .map(|w| {
+                            guard(
+                                [p.x, p.z],
+                                [w[0] * half / l, w[1] * half / l],
+                                self.tick,
+                                &near,
+                                2 * self.room + SLACK,
+                                None,
+                            )
+                        })
+                        .find(|s| {
+                            let q = [
+                                p.x + s[0] * self.tick / 1_000_000,
+                                p.z + s[1] * self.tick / 1_000_000,
+                            ];
+                            let g = len([leg.to.x - q[0], leg.to.z - q[1]]);
+                            // Never nearer to a body it already stands too near to.
+                            let closes = near.iter().any(|m| {
+                                let (was, will) = (
+                                    len([m.position.x - p.x, m.position.z - p.z]),
+                                    len([m.position.x - q[0], m.position.z - q[1]]),
+                                );
+                                will < was && host.apart(m.id).is_some_and(|a| will < a)
+                            });
+                            // Never back the way it stepped last tick: it stands rather than rock.
+                            let back = self
+                                .apart_step
+                                .is_some_and(|w| w[0] * s[0] + w[1] * s[1] < 0);
+                            *s != [0, 0] && g >= KEEP && g <= most && !closes && !back
+                        })
+                        .unwrap_or([0, 0]);
+                    self.apart_step = (step != [0, 0]).then_some(step);
+                    walk(host, step);
+                    return Progress::Going;
+                }
+                self.apart_step = None;
                 let Some(n) = by else {
                     self.aside = None;
                     walk(host, [0, 0]);
@@ -751,7 +835,20 @@ impl Skill for Route {
                 self.crossing = Some(Crossing::Asked);
                 return Progress::Going;
             }
-            None if gap <= if self.spot { AT_SPOT } else { self.arrive } => {
+            // A walk to its spot asked nearer than AT_SPOT (#7475) is done there too once its last step took it no
+            // nearer (an edge, the mover): as near as it gets.
+            None if gap
+                <= if self.spot {
+                    self.spot_within
+                } else {
+                    self.arrive
+                }
+                || (self.spot
+                    && gap <= AT_SPOT
+                    && self
+                        .last
+                        .is_some_and(|(q, _, _)| len([leg.to.x - q.x, leg.to.z - q.z]) <= gap)) =>
+            {
                 walk(host, [0, 0]);
                 return Progress::Done;
             }
@@ -986,17 +1083,27 @@ impl Skill for Route {
                     n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
                 })
             };
+            let mut counted = false;
             let held = held
                 && (!self.spot || taken() || {
                     self.crowd += 1;
+                    counted = true;
                     self.crowd >= CROWD_TICKS
                 });
-            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20) that the guard holds
-            // within AT_GOAL of its goal for HOLD ticks in all is as near as it gets: a body standing just past or
-            // beside the stand point is not nearer the goal, so the rule above never ends it.
+            // A walk asked to end nearer than AT_GOAL (a form's walk before a move, 0.135 E20), or nearer its spot than
+            // AT_SPOT (one taking its place in a shape, #7475), that the guard holds within that of its goal for HOLD
+            // ticks in all is as near as it gets: a body standing just past or beside the stand point is not nearer
+            // the goal, so the rule above never ends it.
+            let nearer = if self.spot {
+                self.spot_within < AT_SPOT && gap <= AT_SPOT
+            } else {
+                self.arrive < AT_GOAL && gap <= AT_GOAL
+            };
             let held = held
-                || (!self.spot && self.arrive < AT_GOAL && gap <= AT_GOAL && {
-                    self.crowd += 1;
+                || (nearer && {
+                    if !counted {
+                        self.crowd += 1;
+                    }
                     self.crowd >= HOLD
                 });
             if held {
