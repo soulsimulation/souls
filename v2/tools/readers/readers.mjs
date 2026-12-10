@@ -182,10 +182,11 @@ export function summarise(parts, seconds) {
     for (const [k, v] of Object.entries(p.cache)) cache[k] = (cache[k] ?? 0) + v;
     errorSamples.push(...p.errorSamples);
   }
-  const numbers = Object.keys(digests).map(Number);
+  // Keyed by the part's folder and number (`g/<generation>/<n>`, or `<n>`).
+  const keys = Object.keys(digests);
   return {
     ...sum, seconds, errorSamples: errorSamples.slice(0, 5), cache,
-    partsSeen: numbers.length, partsWithTwoDigests: numbers.filter((n) => digests[n].length > 1).length,
+    partsSeen: keys.length, partsWithTwoDigests: keys.filter((k) => digests[k].length > 1).length,
     requestsPerReaderSecond: +((sum.pointerReads + sum.partReads) / sum.readers / seconds).toFixed(2),
     bytesPerReaderSecond: Math.round(sum.bytes / sum.readers / seconds),
     headerBytesPerResponse: Math.round(sum.headerBytes / Math.max(1, sum.responses)),
