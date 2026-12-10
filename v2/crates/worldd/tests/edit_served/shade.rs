@@ -848,6 +848,38 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     );
     assert_eq!(where_is(&w, rails[0]).0, Some(site), "rail 1 in the site");
     assert_eq!(joints_at(&w, rails[0]), 2, "rail_l joins both bents");
+    // #7310: and taken down from its own end places, on its posts' line (no stand-in distance outside it), carried
+    // out west and laid down: nothing set down on the way.
+    done(
+        hands[0].act("activity:leave", c, BTreeMap::new()),
+        "Soul 1 lets go",
+    );
+    done(
+        hands[3].act("activity:leave", c, BTreeMap::new()),
+        "Soul 4 lets go",
+    );
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-850, back)), (3, at(-850, front))],
+        "Souls 1 and 4 at the seated rail's own end places",
+    );
+    let c = crew_of_all(&w, &mut hands, 0, &[3]);
+    done(
+        hands[0].act("part:unseat", c, part(rails[0])),
+        "rail 1 unseated",
+    );
+    for k in [0, 3] {
+        println!("rail crew {k} at {:?}", body_at(&w, w.souls[k]));
+    }
+    walk_all(
+        &mut hands,
+        g,
+        &[(0, at(-2_850, back)), (3, at(-2_850, front))],
+        "rail 1 carried out west",
+    );
+    assert_eq!(where_is(&w, rails[0]).0, Some(c), "rail 1 still rides its crew; set down: {:?}", set_downs(&w));
+    assert!(set_downs(&w).is_empty(), "nothing set down: {:?}", set_downs(&w));
 }
 
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
@@ -1299,13 +1331,22 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         "four at the seated cloth's own places",
     );
     for (k, b) in bodies.iter().enumerate() {
-        println!("at its place to unseat: Soul {} at {:?}", k + 1, body_at(&w, *b));
+        println!(
+            "at its place to unseat: Soul {} at {:?}",
+            k + 1,
+            body_at(&w, *b)
+        );
     }
     let c = crew_of_all(&w, &mut hands, 0, &[1, 2, 3]);
     done(
         hands[0].act("part:unseat", c, part(cloth)),
         "the cloth unseated",
     );
+    for t in 0..6 {
+        std::thread::sleep(Duration::from_millis(1_000));
+        let at = bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>();
+        println!("unseat +{t}s: crew {at:?}, held {:?}", where_is(&w, c).2);
+    }
     for (dx, what) in [(3_500, "out beside the site"), (5_000, "to where it lay")] {
         let goal = at(dx, back);
         hands[0].send(
