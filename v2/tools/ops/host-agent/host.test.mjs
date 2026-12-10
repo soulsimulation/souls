@@ -65,9 +65,9 @@ test('#7507 request: a request whose step throws is answered with that step\'s n
   try {
     const one = 'a'.repeat(64), ask = async () => { const { body } = await f.call('request', { request: one }); await f.agent.idle(); return body; };
     assert.deepEqual(await ask(), { request: one, accepted: true }, 'the first ask has no run behind it yet');
-    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'archive-stop-pending' }, 'the step that stopped the first run');
-    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'placement-command-failed' }, 'a name, never a command\'s output');
-    assert.deepEqual(await ask(), { request: one, accepted: true, refused: 'request-failed-enoent' }, 'a code, never a path');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'archive-stop-pending' }, 'the step that stopped the first run');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'placement-command-failed' }, 'a name, never a command\'s output');
+    assert.deepEqual(await ask(), { request: one, accepted: true, last_refused: 'request-failed-enoent' }, 'a code, never a path');
     assert.deepEqual(await ask(), { request: one, accepted: true }, 'the run that succeeded cleared it');
     assert.deepEqual((await f.call('request', { request: 'b'.repeat(64) })).body, { request: 'b'.repeat(64), accepted: true }, 'another request has its own');
   } finally { await f.close(); }

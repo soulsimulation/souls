@@ -1105,14 +1105,15 @@ fn archive_enqueue_names_the_host_agents_last_refusal() {
         None
     );
     let stopped =
-        host(json!({"request": request, "accepted": true, "refused": "archive-stop-pending"}));
+        host(json!({"request": request, "accepted": true, "last_refused": "archive-stop-pending"}));
     assert_eq!(
         archive::enqueue(Some(&stopped), None, &request)
             .unwrap()
             .as_deref(),
         Some("archive-stop-pending")
     );
-    let odd = host(json!({"request": request, "accepted": true, "refused": "/a path: and words"}));
+    let odd =
+        host(json!({"request": request, "accepted": true, "last_refused": "/a path: and words"}));
     assert_eq!(
         archive::enqueue(Some(&odd), None, &request)
             .unwrap()

@@ -319,7 +319,7 @@ pub(super) fn enqueue(
     hosts
         .call(machine, "request", &serde_json::json!({"request": request}))
         .map(|answer| {
-            answer.get("refused").map(|name| {
+            answer.get("last_refused").map(|name| {
                 name.as_str()
                     .filter(|n| {
                         (2..=64).contains(&n.len())

@@ -3,7 +3,7 @@
 // It does, for one machine, the six things the directory does today on its own disk, and nothing else:
 //
 //   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn; the
-//             answer names the request's last refusal (`refused`) until a run of it succeeds
+//             answer names the request's last refusal (`last_refused`) until a run of it succeeds
 //   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
 //   tokens    write one world's `tokens` and `tokens.souls`, whole, renamed into place, answered after the folder's sync
 //   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
@@ -187,7 +187,8 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
         });
         waiting.set(request, job); chain = job;
       }
-      return last ? { request, accepted: true, refused: last } : { request, accepted: true };
+      // Not `refused`: that key makes the directory's client take the whole call as refused (host.rs `http`).
+      return last ? { request, accepted: true, last_refused: last } : { request, accepted: true };
     },
     // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
     // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.
