@@ -501,6 +501,56 @@ fn a_place_beside_a_body_at_rest_is_granted_from_behind_it_as_from_the_side() {
     );
 }
 
+/// #7491: the walk round is judged on ground and only round the body that keeps the point. A large asker behind a
+/// medium body that keeps the point (its room takes the point in): on open ground the way round is open. In a corridor
+/// 1.6 m wide (walls 0.8 m either side of the body's line) every way round passes the walls, so it is shut, as the
+/// straight rule had it. And a body that alone shuts the straight line but stands 2.5 m short of the point, keeping it
+/// from no one, is not walked round: the way stays shut.
+#[test]
+fn a_walk_round_is_kept_to_ground_and_to_the_body_that_keeps_the_point() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x74; 16]), n).unwrap();
+    let point = Vec3::ZERO;
+    let from = Vec3::new(-4_217_000, 0, 0);
+    let place = Vec3::new(606_218, 0, 350_000);
+    let keeper = [(id(100), Vec3::new(-717_000, 0, 0), Size::Medium)];
+    let open = |_: Vec3| true;
+    let corridor = |p: Vec3| p.z.abs() <= 800_000;
+    assert!(
+        way_shut(&keeper, id(1), Size::Large, from, place),
+        "the straight way is shut"
+    );
+    assert!(
+        !way_in_shut(&keeper, id(1), Size::Large, from, place, &open, Some(point)),
+        "open ground: the way round the keeper is open"
+    );
+    assert!(
+        corridor(place) && corridor(from),
+        "both ends stand in the corridor"
+    );
+    assert!(
+        way_in_shut(
+            &keeper,
+            id(1),
+            Size::Large,
+            from,
+            place,
+            &corridor,
+            Some(point)
+        ),
+        "walls beside the keeper: no way round"
+    );
+    let short = [(id(101), Vec3::new(-2_500_000, 0, 0), Size::Medium)];
+    let past = Vec3::new(606_218, 0, 0);
+    assert!(
+        way_shut(&short, id(1), Size::Large, from, past),
+        "it alone shuts the line"
+    );
+    assert!(
+        way_in_shut(&short, id(1), Size::Large, from, past, &open, Some(point)),
+        "a body that keeps no point is not walked round"
+    );
+}
+
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],
 /// lets the place go (`way-shut`, named to the runner) and is granted one it can walk to from where it stands. Held
 /// for less, or moving, it keeps its place.

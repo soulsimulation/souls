@@ -290,35 +290,46 @@ fn way_in_shut(
         .iter()
         .map(|&(c, n)| Vec3::new(o.x + r * c / 1000, to.y, o.z + r * n / 1000))
         .collect();
-    let on_ground = |a: Vec3, b: Vec3| {
-        let n = flat(a, b) / ROUND_STEP;
+    // Ground along a leg from the ring point `near` towards `far`, every [`ROUND_STEP`], and no farther than [`LANE`]
+    // from the ring: past that the straight rule never judged ground either, and a long leg stays cheap.
+    let on_ground = |near: Vec3, far: Vec3| {
+        let len = flat(near, far);
+        let n = len.min(LANE) / ROUND_STEP;
         (1..=n).all(|i| {
-            let f = |u: i64, v: i64| {
-                u + ((i128::from(v - u) * i128::from(i)) / i128::from(n + 1)) as i64
-            };
-            stands(Vec3::new(f(a.x, b.x), to.y, f(a.z, b.z)))
+            let d = i * ROUND_STEP;
+            let f =
+                |u: i64, v: i64| u + ((i128::from(v - u) * i128::from(d)) / i128::from(len)) as i64;
+            stands(Vec3::new(f(near.x, far.x), to.y, f(near.z, far.z)))
         })
     };
     let ok: Vec<bool> = ring.iter().map(|&p| stands(p)).collect();
-    let open = |a: Vec3, b: Vec3| !way_shut(rest, who, size, a, b) && on_ground(a, b);
+    let open =
+        |near: Vec3, far: Vec3| !way_shut(rest, who, size, near, far) && on_ground(near, far);
     let k = ring.len();
+    // Each judged once: the way out to `to` from each point, and each side from point `i` to point `i + 1`.
     let out: Vec<bool> = (0..k).map(|i| ok[i] && open(ring[i], to)).collect();
-    (0..k).filter(|&i| ok[i] && open(from, ring[i])).all(|i| {
-        [1, k - 1].iter().all(|&turn| {
-            let mut at = i;
-            for _ in 0..k {
-                if out[at] {
-                    return false;
+    let side: Vec<bool> = (0..k)
+        .map(|i| ok[i] && ok[(i + 1) % k] && open(ring[i], ring[(i + 1) % k]))
+        .collect();
+    (0..k)
+        .filter(|&i| ok[i] && !way_shut(rest, who, size, from, ring[i]) && on_ground(ring[i], from))
+        .all(|i| {
+            [1, k - 1].iter().all(|&turn| {
+                let mut at = i;
+                for _ in 0..k {
+                    if out[at] {
+                        return false;
+                    }
+                    let next = (at + turn) % k;
+                    let along = if turn == 1 { side[at] } else { side[next] };
+                    if !along {
+                        return true;
+                    }
+                    at = next;
                 }
-                let next = (at + turn) % k;
-                if !ok[next] || !open(ring[at], ring[next]) {
-                    return true;
-                }
-                at = next;
-            }
-            true
+                true
+            })
         })
-    })
 }
 
 /// Whether a place at `at` on `node` (at `world` in the ground's frame) is walled in for a body of class `size`
@@ -1896,10 +1907,13 @@ impl Spots {
                         };
                         // #7491: a walker just let go for its way in held shut is granted again from where it
                         // stands by the straight way alone, as before: it is not sent round a body again.
+                        // The walk round reads ground at points in the ground's frame: only for a place whose own
+                        // frame is the ground's (the #6950 guard); any other is judged straight, as before.
                         let stands = |x: Vec3| g.stand(t.node, x).is_some();
-                        let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match shut.contains(&a.who) {
-                            true => way_shut(rest, a.who, *size, w, q),
-                            false => way_in_shut(rest, a.who, *size, w, q, &stands, point),
+                        let round = !shut.contains(&a.who) && p.at == p.world;
+                        let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match round {
+                            false => way_shut(rest, a.who, *size, w, q),
+                            true => way_in_shut(rest, a.who, *size, w, q, &stands, point),
                         };
                         match way_from {
                             Some(w) if flat(w, q) <= LANE => way_in(&rest_here, w),
