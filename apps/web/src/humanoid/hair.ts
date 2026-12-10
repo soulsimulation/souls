@@ -278,15 +278,16 @@ function scalpBand(f: HairFit, top: number): THREE.BufferGeometry {
   for (let c = 0; c < cols; c++) for (let i = 0; i < rows; i++) { const a = c * (rows + 1) + i, b = a + rows + 1; idx.push(a, a + 1, b + 1, a, b + 1, b); }
   return hairGeometry(pos, idx, () => [[f.bones.head, 1]], SKIN_SLOT, SKIN_ROLE, 0.6);
 }
-/** The fringe: a sheet from under the cap's front rim down over the forehead to an edge (full: straight above the brows; side:
- *  sweeping low to the body's right; curtain: two flaps from a centre part to the cheekbones). */
+/** The fringe: a sheet from under the cap's front rim down over the forehead to a jagged edge of pointed locks (full: straight
+ *  above the brows; side: sweeping from mid-forehead low to the body's right; curtain: two flaps from a centre part to the
+ *  cheekbones). */
 export function fringePiece(kind: FringeName, thick: number, f: HairFit): THREE.BufferGeometry[] {
   if (f.hat) return [];
   const cols = kind === 'curtain' ? 12 : 10, rows = 4, w = kind === 'full' ? 0.78 : kind === 'side' ? 0.9 : 1.0, ey = f.eyeY;
-  const edge = (u: number) => kind === 'full' ? ey + 0.032 : kind === 'side' ? ey + lerp(0.07, 0.02, smooth((u + 1) / 2)) : ey + lerp(0.075, 0.0, smooth(Math.abs(u)));
+  const edge = (u: number) => kind === 'full' ? ey + 0.032 : kind === 'side' ? ey + lerp(0.052, 0.016, smooth((u + 1) / 2)) : ey + lerp(0.075, 0.0, smooth(Math.abs(u)));
   const pos: number[] = [], idx: number[] = [], wt: number[] = [];
   for (let c = 0; c <= cols; c++) {
-    const u = -1 + 2 * c / cols, phi = u * w, top = f.lineY(phi) + 0.025, bot = edge(u) - (c % 2 ? 0.008 : 0);
+    const u = -1 + 2 * c / cols, phi = u * w, top = f.lineY(phi) + 0.025, bot = edge(u) - (c % 2 ? (kind === 'curtain' ? 0.01 : 0.015) : 0);
     for (let i = 0; i <= rows; i++) {
       const s = i / rows, y = lerp(top, Math.min(bot, top - 0.01), s), off = thick + lerp(0.006, 0.004, s) + 0.004 * Math.sin(Math.PI * s);
       pos.push(...f.wrap(f.dir(f.polarAt(y), phi), off).toArray()); wt.push(1 - 0.6 * s);
