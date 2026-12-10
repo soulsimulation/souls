@@ -1287,7 +1287,7 @@ impl Crew<'_> {
             return Err(r);
         }
         let between = if role.starts_with("the side") {
-            ", the nearest free grip between its ends,"
+            ", its grip between its ends in order along the load,"
         } else {
             ""
         };
