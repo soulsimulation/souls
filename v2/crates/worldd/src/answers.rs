@@ -416,6 +416,9 @@ pub enum Event {
     Undone(Box<(Id, Result<crate::undo::Checked, Refused>)>),
     /// #7688: judging the place classes again after an edit failed on the checker's thread: counted as a fault.
     PlaceClassesFailed(String),
+    /// #7681: the things an edit's place classes judged again changed for: whether no class can now take any place of
+    /// each. The clock makes their no-reach listing again from it (`Acts::places_again`), judging nothing itself.
+    PlacesNoneTake(Vec<(Id, bool)>),
     /// The directory's Souls file as it now reads, and where the answers to the intents it causes go (W11b).
     Directory(Box<(Directory, Reply)>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
@@ -9539,6 +9542,9 @@ pub fn start<S: Storage + 'static>(
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.undone.push(*k);
                     }
+                    Event::PlacesNoneTake(changed) => {
+                        c.forms.places_again(c.replica.tree(), &changed);
+                    }
                     Event::PlaceClassesFailed(why) => {
                         c.faults += 1;
                         eprintln!("worldd: {}: {why}", crate::place_classes::FAULT);
@@ -9902,10 +9908,23 @@ fn edit_checker(
                         let Some(served) = place_classes.as_mut() else {
                             continue;
                         };
+                        // #7681: which things no class could take any place of, before and after.
+                        let before = served.fact.none_take(&now);
                         let judged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             town.on(&copy, ground, false)
                                 .map(|t| served.edited(t, &now, &touched))
                         }));
+                        let changed: Vec<(Id, bool)> = served
+                            .fact
+                            .none_take(&now)
+                            .into_iter()
+                            .filter(|(t, none)| before.get(t) != Some(none))
+                            .collect();
+                        if !changed.is_empty()
+                            && events.send(Event::PlacesNoneTake(changed)).is_err()
+                        {
+                            break;
+                        }
                         let failed = match judged {
                             Ok(Some(Ok(_)) | None) => None,
                             Ok(Some(Err(e))) => Some(format!("not written: {e}")),

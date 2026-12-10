@@ -228,6 +228,17 @@ impl PlaceClasses {
                 .is_some_and(|(_, cannot)| self.classes.iter().all(|c| cannot.contains(c)))
     }
 
+    /// #7681: for each thing of `places`, whether no judged class can take any of its places
+    /// ([`crate::no_reach::NoReach::places_none_take`]).
+    pub fn none_take(&self, places: &[PlaceAt]) -> BTreeMap<Id, bool> {
+        let mut out: BTreeMap<Id, bool> = BTreeMap::new();
+        for p in places {
+            let none = out.entry(p.thing).or_insert(true);
+            *none = *none && self.none_can(p.thing, p.place.slot);
+        }
+        out
+    }
+
     /// How many places some judged class cannot take, and for each class judged how many places it cannot take.
     pub fn counts(&self) -> (usize, Vec<(Size, usize)>) {
         let unable = |size: &Size| {
