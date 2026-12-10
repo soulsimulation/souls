@@ -357,18 +357,21 @@ function catmull(pts: THREE.Vector3[], step: number) {
   const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal'), n = Math.max(3, Math.round(curve.getLength() / step));
   return curve.getSpacedPoints(n);
 }
-/** Octahedron links along the points, alternately leaning left and right (a three-strand braid's lobes), tapered. */
+/** Rounded links along the points, alternately leaning left and right (a three-strand braid's lobes), overlapping, tapered:
+ *  each a six-sided lens (two rings between pointed ends), flatter front to back. */
 function braid(pts: THREE.Vector3[], r: number, vertOf: (p: THREE.Vector3) => V, out: V[][], adjust?: (p: THREE.Vector3, r: number) => void) {
+  const SIDES = 6, PROFILE = [[-0.85, 0], [-0.35, 0.95], [0.4, 0.9], [1, 0]] as const; // (along the lobe in `len`, radius in `rr`)
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i].clone(), t = (i + 1 < pts.length ? pts[i + 1].clone().sub(pts[i]) : pts[i].clone().sub(pts[i - 1])).normalize();
     const taper = i > pts.length - 3 ? 0.65 : 1, rr = r * taper; adjust?.(p, rr);
     const side = new THREE.Vector3().crossVectors(t, Math.abs(t.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize(), up = new THREE.Vector3().crossVectors(side, t);
     // each lobe leans across the braid, alternately left and right, and sits a little toward its lean
-    const lean = i % 2 ? 1 : -1, len = 0.016, tl = t.clone().applyAxisAngle(up, lean * 0.3), s2 = new THREE.Vector3().crossVectors(up, tl).normalize();
+    const lean = i % 2 ? 1 : -1, len = 0.019, tl = t.clone().applyAxisAngle(up, lean * 0.3), s2 = new THREE.Vector3().crossVectors(up, tl).normalize();
     const c = p.clone().addScaledVector(side, lean * rr * 0.12);
-    const ends = [c.clone().addScaledVector(tl, len), c.clone().addScaledVector(tl, -len * 0.8)].map(vertOf);
-    const ring = [s2.clone().multiplyScalar(rr), up.clone().multiplyScalar(rr * 0.75), s2.clone().multiplyScalar(-rr), up.clone().multiplyScalar(-rr * 0.75)].map(d => vertOf(c.clone().add(d)));
-    for (let k = 0; k < 4; k++) { const a = ring[k], b = ring[(k + 1) % 4]; out.push([ends[0], a, b], [ends[1], b, a]); }
+    const rings = PROFILE.map(([a, k]) => { const at = c.clone().addScaledVector(tl, a * len);
+      return k ? Array.from({length: SIDES}, (_, j) => { const ang = (j + 0.5) / SIDES * Math.PI * 2; return vertOf(at.clone().addScaledVector(s2, Math.cos(ang) * rr * k).addScaledVector(up, Math.sin(ang) * rr * k * 0.75)); }) : [vertOf(at)]; });
+    const [tail, a, b, head] = rings;
+    for (let k = 0; k < SIDES; k++) { const k1 = (k + 1) % SIDES; out.push([tail[0], a[k1], a[k]], [a[k], a[k1], b[k1]], [a[k], b[k1], b[k]], [b[k], b[k1], head[0]]); }
   }
 }
 
