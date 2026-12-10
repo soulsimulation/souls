@@ -5,6 +5,7 @@
   "blocks": ["manipulator"],
   "cancels_on": ["claim_taken"],
   "effector": "hand",
+  "uses_held": true,
   "reach_mm": 600,
   "phases": { "start_up_us": 900000, "recovery_us": 1100000 }
 }

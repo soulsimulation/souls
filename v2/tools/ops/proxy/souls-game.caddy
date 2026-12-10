@@ -1,9 +1,11 @@
 # souls.game, the other older name (Engine v2 O19, #2830): everything goes to soul.game with the same path and query,
 # as the CDN does for sim.eden.art. GET and HEAD get 301; other methods get 308, so an old client's POST stays a POST.
 # Installed beside soul-game.caddy as /etc/caddy/sites/souls-game.caddy.
-# Inert until the name's DNS points at this host (not in this task).
+# Inert until the name's DNS points at this host (#4972, the owner's step). X-Souls-Redirect marks each answer as this
+# file's, so front-check.mjs's domains point can tell an answer from here from one given before the name reaches this host.
 https://souls.game {
 	header X-Robots-Tag "noindex"
+	header X-Souls-Redirect "old-domain"
 
 	@read method GET HEAD
 	handle @read {

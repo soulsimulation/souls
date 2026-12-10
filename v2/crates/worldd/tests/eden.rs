@@ -8774,3 +8774,154 @@ fn i7321_a_soul_sits_and_lies_down_on_the_big_tops_round_carpet() {
     act_in(&facts, "277.0,66.0", &ring, "eden:lie_down", "ruglie")
         .expect("lay down on the carpet, done");
 }
+
+/// Every node id a whole sync of the world in `dir` holds, asked on the world's own socket as the gateway asks for
+/// `soul` ([`served_words`]' frames, with the asker's key), or as nobody.
+fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let key = soul.map(|soul| {
+        Value::Bytes(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Uint(1)),
+                (2, soul.to_value()),
+            ])))
+            .unwrap(),
+        )
+    });
+    let mut ask = |mut m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        if let Some(k) = &key {
+            m.insert(wire::ACTOR, k.clone());
+        }
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).unwrap();
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).unwrap();
+        let Value::Map(a) = decode(&frame).unwrap().value else {
+            panic!("a sync answer")
+        };
+        a
+    };
+    let mut copy = Copy::default();
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut d = copy.compare(&ids, hashes);
+    for n in 2.. {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(n)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("the records match their hashes");
+    }
+    copy.finish(d).expect("the sync finishes");
+    copy.reach()
+        .expect("the copy's records")
+        .iter()
+        .filter_map(|h| match decode(copy.record(h)?).ok()?.value {
+            Value::Map(m) => replica::effects::read_id(m.get(&1)?).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 2 opens the upstairs bedroom's wardrobe
+/// (e_032cfe40), so it is the wardrobe's opener, and Soul 1 hides in it by its own form; Soul 1's body stands in the
+/// wardrobe's `inside` place and the doors are shut, every opener's link dropped. Soul 2 syncs a copy that does not
+/// hold Soul 1's body, nor does the public; Soul 1's own copy does. Soul 1 steps out on its own, and Soul 2's copy
+/// holds its body again.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (wardrobe, lineage) = (im.nodes["e_032cfe40"], im.nodes["world"].scope());
+    let (_served, mut hider, dir) = serve(&facts, "178.8,39.2", "i7375", lineage);
+    let mut seeker = join(&dir, 2, lineage);
+    let (hider_soul, seeker_soul) = (
+        Id::new(Scope([0xc1; 16]), 1).unwrap(),
+        Id::new(Scope([0xc1; 16]), 2).unwrap(),
+    );
+    let bodies_before: std::collections::BTreeSet<Id> = last_frames(&dir).into_keys().collect();
+    println!("bodies: {bodies_before:?}");
+    let open = seeker.act("eden:open", Some(wardrobe), BTreeMap::new());
+    println!("open: {open:?}");
+    open.expect("the doors open");
+    // The opener steps away from the doors, to the bed (e_a9988e06) across the room, and leaves them open.
+    let away = seeker.act("eden:walk", Some(im.nodes["e_a9988e06"]), BTreeMap::new());
+    println!("seeker walks away: {away:?}");
+    away.expect("the seeker walks to the bed");
+    let hide = hider.act("eden:hide_in", Some(wardrobe), BTreeMap::new());
+    println!("hide_in: {hide:?}");
+    hide.expect("the Soul hides inside");
+    std::thread::sleep(Duration::from_secs(2));
+    let frames = last_frames(&dir);
+    let inside: Vec<(Id, Option<u64>)> = frames
+        .iter()
+        .filter(|(_, (node, _))| *node == wardrobe)
+        .map(|(b, (_, s))| (*b, *s))
+        .collect();
+    println!("in the wardrobe: {inside:?}");
+    let [(body, Some(_))] = inside.as_slice() else {
+        panic!("one body in a place of the wardrobe: {inside:?}")
+    };
+    let body = *body;
+    let seen_by = |soul| synced_ids(&dir, soul);
+    let (seeker_copy, hider_copy, public) = (
+        seen_by(Some(seeker_soul)),
+        seen_by(Some(hider_soul)),
+        seen_by(None),
+    );
+    println!(
+        "hidden: in the seeker's copy {}, the hider's {}, the public's {}; the wardrobe in the seeker's {}",
+        seeker_copy.contains(&body),
+        hider_copy.contains(&body),
+        public.contains(&body),
+        seeker_copy.contains(&wardrobe)
+    );
+    assert!(
+        seeker_copy.contains(&wardrobe),
+        "the seeker sees the wardrobe"
+    );
+    assert!(
+        !seeker_copy.contains(&body),
+        "the seeker's copy does not hold the hidden body"
+    );
+    assert!(!public.contains(&body), "nor does the public's");
+    assert!(
+        hider_copy.contains(&body),
+        "the hider's own copy holds its body"
+    );
+    // The doors are shut: a close is refused as already shut.
+    let close = hider.act("eden:close", Some(wardrobe), BTreeMap::new());
+    println!("close while hidden: {close:?}");
+    assert!(close.is_err(), "the doors are already shut");
+    let out = hider.act("eden:step_out", Some(wardrobe), BTreeMap::new());
+    println!("step_out: {out:?}");
+    out.expect("the Soul steps out on its own");
+    std::thread::sleep(Duration::from_secs(2));
+    let after = last_frames(&dir);
+    println!("after: {:?}", after.get(&body));
+    assert_ne!(
+        after.get(&body).map(|f| f.0),
+        Some(wardrobe),
+        "out of the wardrobe"
+    );
+    assert!(
+        seen_by(Some(seeker_soul)).contains(&body),
+        "the seeker's copy holds the body again"
+    );
+}

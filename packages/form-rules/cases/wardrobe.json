@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:wardrobe hang_coat (#7234): a Soul holding a garment hangs it on the rail of an open wardrobe, where it stays itself; shut doors, an empty hand or a full rail refuses. A held thing put in a slot, as a wheelbarrow is loaded (garden).",
+ "about": "eden:wardrobe hang_coat (#7234): a Soul holding a garment hangs it on the rail of an open wardrobe, where it stays itself; shut doors, an empty hand or a full rail refuses. A held thing put in a slot, as a wheelbarrow is loaded (garden). Hide inside (#7375): an open wardrobe's empty `inside` takes one Soul and the doors shut behind it; shut doors or someone already inside refuses; stepping out is always accepted.",
  "cases": [
   {
    "name": "hang_coat_every_need_met",
@@ -285,6 +285,163 @@
     "verdict": "no",
     "need": 3,
     "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "hide_in_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "hide_in"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      },
+      "slots": {
+       "inside": []
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "hide_in_shut",
+   "act": {
+    "this": "w1",
+    "form": "hide_in"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {},
+      "slots": {
+       "inside": []
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "open"
+    }
+   }
+  },
+  {
+   "name": "hide_in_taken",
+   "act": {
+    "this": "w1",
+    "form": "hide_in"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      },
+      "slots": {
+       "inside": [
+        "b2"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "step_out_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "step_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {},
+      "slots": {
+       "inside": [
+        "b1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public",
+     "linked:opener"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
    }
   }
  ]
