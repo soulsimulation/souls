@@ -1226,6 +1226,7 @@ fn toward(p: Vec3, to: Vec3, by: i64) -> Vec3 {
 /// it. On main it stood its ground and the crosser landed about 26 mm from it.
 #[test]
 fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
+    use sim::walk::World;
     let (t0, nodes) = town();
     let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
     let (low, high) = (spots(&t0, f0)[0], spots(&t0, f1)[0]);
