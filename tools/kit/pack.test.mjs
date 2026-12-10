@@ -55,7 +55,7 @@ test('the pack names the library, the programs and the shared files in kit.json,
   for (const p of PROGRAMS) assert.ok(names.includes(`bin/${hostPlatform()}/${p}`), p);
   for (const f of ['lib/replica.js', 'lib/replica_bg.wasm', 'share/packages/ground/src/index.ts', 'share/v2/tools/origin/origin.mjs',
     'share/v2/tools/teardown/stop.mjs', 'share/v2/client/served/serve.mjs', 'share/tools/god-skill/recipes/furnish/house.json',
-    'share/tools/entry/format.mjs', 'share/tools/entry/activity.mjs']) {
+    'share/tools/entry/format.mjs', 'share/tools/entry/activity.mjs', 'share/v2/tools/ops/host-agent/host.mjs']) {
     assert.ok(names.includes(f), f);
   }
   assert.ok(!names.some(n => /\.test\./.test(n)), 'no test files');
