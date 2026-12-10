@@ -42,8 +42,10 @@
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
-//!   change or a birth) walks at its own speed in a straight line to the nearest legal point, collision off: a
-//!   `walk-out` record that names it when it starts, `walked-out` when it stands on the ground again. The controller
+//!   change or a birth) walks at its own speed in a straight line to the nearest legal point, collision off
+//!   ([`Unstick::out_to`], #7145: never into ground sealed off from the main ground, never within a body's room of
+//!   another body or of where one is going, by a line that leaves only the cut it stands in; with none within
+//!   [`OUT_REACH`] it waits, refused [`NO_ROOM`]): a `walk-out` record that names it when it starts, `walked-out` when it stands on the ground again. The controller
 //!   carries it, by the world's own rule ([`crate::controller::Controller::carry`]), and its walk stands meanwhile.
 //!   Nothing teleports: no tick moves it further than its speed allows.
 //! - **Through the host** (T9c #3127). The walk is a skill (`skills::route`) run by the [`Runner`]; the ladder reaches
@@ -623,6 +625,17 @@ pub fn in_water(pieces: &[Piece], bodies: &[(Id, Mask, Vec3)]) -> Vec<Finding> {
         .collect()
 }
 
+/// How far from where it stands a walk-out looks for a point clear of other bodies, µm ([`Unstick::out_to`]).
+pub const OUT_REACH: i64 = 5_000_000;
+
+/// A walk-out's refusal when no point near is clear of other bodies, out of every pocket, by a clean line (#7145): the
+/// body waits where it is, held, and is asked again ([`OUT_AGAIN`] later).
+pub const NO_ROOM: &str = "no-room";
+
+/// How long a walk-out refused [`NO_ROOM`] waits before it is asked again, µs: the others move on in that time, and
+/// the search is not run each tick.
+pub const OUT_AGAIN: Micros = 1_000_000;
+
 /// What the ladder reads of the world beyond walking's.
 pub trait Unstick: World {
     /// When the owner of link `link` last let someone in or turned it, µs, if it takes it in turns.
@@ -636,6 +649,15 @@ pub trait Unstick: World {
     fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
         let _ = body;
         self.nearest(node, at)
+    }
+    /// Where body `body`, found off the ground on `node` at `at`, walks out to (the last rung, #7145): the nearest point
+    /// its own size class may stand on that is not ground sealed off from the main ground, at least each pair's least
+    /// distance from every point of `taken` (another body, or where one is going: the point and that distance, µm),
+    /// and whose straight line from `at` leaves only what holds the body ([`leaves_only`]). None when no such point
+    /// is near. A world with no pockets and no plan of its ground answers its nearest point when that is clear.
+    fn out_to(&self, body: Id, node: Id, at: Vec3, taken: &[(Vec3, i64)]) -> Option<Vec3> {
+        self.nearest_for(body, node, at)
+            .filter(|&p| clear_of(p, taken))
     }
     /// Whether `at` is legal on `node`: its own nearest legal point. A world may answer it faster, never otherwise.
     fn legal(&self, node: Id, at: Vec3) -> bool {
@@ -938,6 +960,37 @@ fn len(a: Vec3, b: Vec3) -> i64 {
     (d(a.x, b.x) + d(a.z, b.z)).isqrt() as i64
 }
 
+/// Whether `p` is at least each pair's least distance from every point of `taken` (the point and that distance, µm).
+pub fn clear_of(p: Vec3, taken: &[(Vec3, i64)]) -> bool {
+    taken.iter().all(|&(t, apart)| len(t, p) >= apart)
+}
+
+/// How far apart, µm, [`leaves_only`] reads the ground along a walk-out's line: under half a body's width, so no
+/// ground a body may stand on lies between two reads unseen.
+const OUT_READ: i64 = 50_000;
+
+/// Whether the straight line from `from` to `to` leaves only what holds a body at `from` (#7145): once on ground it
+/// may stand on (`stands`), it stays on such ground to `to`, so a walk-out never crosses that ground into another
+/// thing's boxes or a wall. Read every [`OUT_READ`] along the line, and at `to`.
+pub fn leaves_only(from: Vec3, to: Vec3, stands: &dyn Fn(Vec3) -> bool) -> bool {
+    let whole = len(from, to);
+    let n = whole / OUT_READ + 1;
+    let mut on = false;
+    for k in 1..=n {
+        let p = Vec3::new(
+            from.x + (i128::from(to.x - from.x) * i128::from(k) / i128::from(n)) as i64,
+            to.y,
+            from.z + (i128::from(to.z - from.z) * i128::from(k) / i128::from(n)) as i64,
+        );
+        let here = stands(p);
+        if on && !here {
+            return false;
+        }
+        on |= here;
+    }
+    true
+}
+
 impl Ladder {
     pub fn new() -> Ladder {
         Ladder::default()
@@ -1199,8 +1252,10 @@ impl Ladder {
         }
     }
 
-    /// The last rung: body `who`, found on illegal ground, walks to the nearest legal point. Refused when it is on
-    /// legal ground already (`on-ground`), crossing a link (`crossing`), or its node has no ground (`no-ground`).
+    /// The last rung: body `who`, found on illegal ground, walks to the nearest legal point ([`Unstick::out_to`]): never
+    /// into ground sealed off from the main ground, never within a body's room of another body or of where one is
+    /// going (#7145). Refused when it is on legal ground already (`on-ground`), crossing a link (`crossing`), its node
+    /// has no ground (`no-ground`), or no such point is near ([`NO_ROOM`]: it waits, and may be asked again).
     pub fn walk_out(
         &mut self,
         runner: &mut Runner,
@@ -1224,9 +1279,42 @@ impl Ladder {
         }
         let node = node_of(&b);
         let from = b.pose.position;
-        let to = world
+        let near = world
             .nearest_for(who, node, from)
             .ok_or_else(|| refuse("no-ground"))?;
+        if near == from {
+            return Err(refuse("on-ground"));
+        }
+        // Never to where another body stands or is going (#7145): each other body on the node by where it stands, or
+        // where the world is carrying it (a walk-out or a step aside under way), each pair by its least distance. A
+        // body still on ground no body may stand on (inside a thing's boxes, waiting to walk out) stands nowhere a
+        // walk-out could go and is not counted; one walked out and landed is, wherever it is listed. Only bodies
+        // within the search's reach are read.
+        let size = size_of(runner, who);
+        let c = &runner.controller;
+        let reach = OUT_REACH + size.apart_mm(Size::Large) * 1000;
+        let taken: Vec<(Vec3, i64)> = c
+            .bodies()
+            .filter(|o| o.id != who)
+            .filter_map(|o| match c.lands_at(o.id) {
+                Some((n, at)) => (n == node).then_some((at, o.id)),
+                None => (node_of(o) == node
+                    && len(o.pose.position, from) <= reach
+                    && world.legal(node, o.pose.position))
+                .then_some((o.pose.position, o.id)),
+            })
+            .map(|(at, o)| (at, size.apart_mm(size_of(runner, o)) * 1000))
+            .chain(
+                self.aside
+                    .iter()
+                    .filter(|&&(n, _, _)| n == node)
+                    .map(|&(_, at, z)| (at, size.apart_mm(z) * 1000)),
+            )
+            .collect();
+        // None clear, out of every pocket, by a clean line: it waits, by name, and is asked again.
+        let to = world
+            .out_to(who, node, from, &taken)
+            .ok_or_else(|| refuse(NO_ROOM))?;
         if to == from {
             return Err(refuse("on-ground"));
         }
