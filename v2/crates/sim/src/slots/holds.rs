@@ -129,7 +129,7 @@ pub fn eased_time(len: i64, from_at: Micros, by: Micros, d: i64) -> Micros {
 }
 
 /// The line of holds and its contacts for a body brought along it from `from` to its point `k` (a hold, or `holds.len()`:
-/// the place) and held there (#7478): its feet start on the highest hold at its height or below (none below the
+/// the place; none: held where it is) and held there (#7478): its feet start on the highest hold at its height or below (none below the
 /// lowest), a leg takes each hold it passes, the legs in turn, and both stand on `k` when it is there; each hand holds
 /// the highest hold within [`ARM_OVER_FEET`] of the feet that no other hand holds, changing as the feet pass each hold.
 /// `at(d)` is when the body is `d` µm along its way.
@@ -139,7 +139,7 @@ pub fn holding(
     holds: &[Vec3],
     place: Vec3,
     from: Vec3,
-    k: usize,
+    k: Option<usize>,
     legs: &[Name],
     hands: &[Name],
     start: Micros,
@@ -148,10 +148,10 @@ pub fn holding(
     let n = holds.len();
     let mut line = holds.to_vec();
     line.push(place);
-    let to = line[k.min(n)];
+    let to = k.map_or(from, |k| line[k.min(n)]);
     let (lo, hi) = (from.y.min(to.y), from.y.max(to.y));
     let mut passing: Vec<usize> = (0..n)
-        .filter(|&j| j != k && holds[j].y > lo + ON_HOLD && holds[j].y < hi - ON_HOLD)
+        .filter(|&j| Some(j) != k && holds[j].y > lo + ON_HOLD && holds[j].y < hi - ON_HOLD)
         .collect();
     if to.y < from.y {
         passing.reverse();
@@ -206,7 +206,7 @@ pub fn holding(
     }
     let t = when[when.len() - 1];
     for leg in legs {
-        take(t, leg, Some(k.min(n)));
+        take(t, leg, k.map_or(feet, |k| Some(k.min(n))));
     }
     let now = grip(to.y);
     for (i, h) in hands.iter().enumerate() {

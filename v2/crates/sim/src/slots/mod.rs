@@ -2153,7 +2153,7 @@ impl Slots {
         let p = c.body(body)?.pose;
         let key = self.line_at(p.frame.node, p.position)?;
         let at = self.places.get(&key)?.clone();
-        Some(match self.foot(c, floors, &at, body) {
+        Some(match self.foot(c, floors, &at, body, p.position) {
             Ok(to) => self
                 .climb_down(c, &at, body, p.position, to, now)
                 .map(|(line, land)| OnHolds::Down(line, land)),
@@ -2161,6 +2161,14 @@ impl Slots {
                 .hold_on_holds(c, &at, body, p.position, now)
                 .map(|(line, on)| OnHolds::Waits(line, on, why)),
         })
+    }
+
+    /// Whether `body` is still held where [`Slots::hold_on_holds`] left it (#7478): the world's glide that holds it
+    /// there is its own, not one it has begun since.
+    pub fn held_on_line(&self, c: &Controller, body: Id) -> bool {
+        self.on_line
+            .get(&body)
+            .is_some_and(|&(_, f, p)| c.lands_at(body) == Some((f, p)))
     }
 
     /// Whether the foot of the line of holds `body` is on is clear for it to come down to now (#7478): what
@@ -2175,11 +2183,12 @@ impl Slots {
         else {
             return false;
         };
-        self.foot(c, floors, at, body).is_ok()
+        self.foot(c, floors, at, body, p.position).is_ok()
     }
 
-    /// Where `body` stands at the foot of `at`'s line of holds (#7478): its place's rise point ([`rise_point`]) with no
-    /// other body standing or landing within the pair's least distance of it ([`Slots::clear_of`]). With none, why by name:
+    /// Where `body`, at `from`, stands at the foot of `at`'s line of holds (#7478): its place's rise point
+    /// ([`rise_point`]) with no other body standing or landing within the pair's least distance of it, nor of its way
+    /// down to it (each hold below it, then across to the rise point; [`Slots::clear_of`]). With none, why by name:
     /// `holds-foot-taken` when only other bodies keep it, else `holds-foot-blocked` (no floor there to stand on: a
     /// thing set down at the foot since).
     fn foot(
@@ -2188,6 +2197,7 @@ impl Slots {
         floors: &dyn Floors,
         at: &PlaceAt,
         body: Id,
+        from: Vec3,
     ) -> Result<Vec3, &'static str> {
         const TAKEN: &str = "holds-foot-taken";
         const BLOCKED: &str = "holds-foot-blocked";
@@ -2196,16 +2206,48 @@ impl Slots {
             .for_build(build)
             .and_then(|f| f.get(&at.floor))
             .ok_or(BLOCKED)?;
-        let taken = |q: Vec3| !self.clear_of(c, at.floor, body, q);
+        let stand = at.stand().map_err(|_| BLOCKED)?;
+        let reach = i64::try_from(
+            (i128::from(stand.x - from.x).pow(2) + i128::from(stand.z - from.z).pow(2)).isqrt(),
+        )
+        .unwrap_or(i64::MAX)
+        .saturating_add(rise_bound(build));
+        let others = Self::others_near(c, at.floor, body, stand, reach);
+        let taken = |q: Vec3| !Self::clear_of(&others, q);
         let frame = Frame {
             node: at.floor,
             slot: None,
         };
+        // Its way down: each hold below it, then on to where it lands, every 50 mm, each clear of every other body.
+        let line = self.hold_points(at);
+        let below: Vec<Vec3> = line
+            .iter()
+            .rev()
+            .filter(|h| h.y < from.y - holds::ON_HOLD)
+            .copied()
+            .collect();
+        let way_clear = |to: Vec3| {
+            let mut pts = below.clone();
+            pts.push(to);
+            pts.iter().all(|&h| Self::clear_of(&others, h))
+                && pts.windows(2).all(|w| {
+                    let (a, b) = (w[0], w[1]);
+                    let len = (i128::from(b.x - a.x).pow(2) + i128::from(b.z - a.z).pow(2)).isqrt();
+                    let n = i64::try_from(len / 50_000).unwrap_or(0).clamp(1, 1_000);
+                    (1..n).all(|i| {
+                        let q = Vec3::new(a.x + (b.x - a.x) * i / n, 0, a.z + (b.z - a.z) * i / n);
+                        Self::clear_of(&others, q)
+                    })
+                })
+        };
         match rise_point(floor, at, body, build, &taken) {
-            Ok(Some(found)) => floor
-                .place_built(body, frame, found, at.facing, build)
-                .map(|m| m.pose.position)
-                .map_err(|_| BLOCKED),
+            Ok(Some(found)) => {
+                let to = floor
+                    .place_built(body, frame, found, at.facing, build)
+                    .map(|m| m.pose.position)
+                    .map_err(|_| BLOCKED)?;
+                if way_clear(to) { Ok(to) } else { Err(TAKEN) }
+            }
             _ if matches!(rise_point(floor, at, body, build, &|_| false), Ok(Some(_))) => {
                 Err(TAKEN)
             }
@@ -2234,16 +2276,29 @@ impl Slots {
         let place_free = self.holders_in(at.thing, at.place.slot).is_empty();
         let mut all = line.clone();
         all.push(at.point);
+        let reach = all
+            .iter()
+            .map(|q| {
+                i64::try_from(
+                    (i128::from(q.x - from.x).pow(2) + i128::from(q.z - from.z).pow(2)).isqrt(),
+                )
+                .unwrap_or(i64::MAX)
+            })
+            .max()
+            .unwrap_or(0);
+        let others = Self::others_near(c, at.floor, body, from, reach);
+        // With no point of the line clear, it holds where it is: never moved nearer another body.
         let k = (0..all.len())
             .filter(|&j| j < line.len() || place_free)
-            .find(|&j| self.clear_of(c, at.floor, body, all[j]))
-            .unwrap_or(0);
-        let to = all[k];
+            .find(|&j| Self::clear_of(&others, all[j]));
+        let to = k.map_or(from, |k| all[k]);
         let (lo, hi) = (from.y.min(to.y), from.y.max(to.y));
         let mut via: Vec<Vec3> = line
             .iter()
             .enumerate()
-            .filter(|&(j, h)| j != k && h.y > lo + holds::ON_HOLD && h.y < hi - holds::ON_HOLD)
+            .filter(|&(j, h)| {
+                Some(j) != k && h.y > lo + holds::ON_HOLD && h.y < hi - holds::ON_HOLD
+            })
             .map(|(_, h)| *h)
             .collect();
         if to.y < from.y {
@@ -2289,24 +2344,39 @@ impl Slots {
         Ok((contacts, to))
     }
 
-    /// Whether every body but `body` on floor `node`, standing or landing, is at least the pair's least distance apart
-    /// (`Size::apart_mm`) from `p` across the floor (#7478): `body` may stand or hold on there without standing in it.
-    fn clear_of(&self, c: &Controller, node: Id, body: Id, p: Vec3) -> bool {
+    /// The bodies but `body` on floor `node`, standing or landing, within `r` µm of `p` across the floor, each with
+    /// the least distance the pair keeps (`Size::apart_mm`), µm (#7478): gathered once for every point a check tries.
+    fn others_near(c: &Controller, node: Id, body: Id, p: Vec3, r: i64) -> Vec<([i64; 2], i64)> {
         let size = c.build(body).map_or(Size::Standard, |b| b.size);
-        let apart =
-            |o: Id| i128::from(size.apart_mm(c.build(o).map_or(Size::Standard, |b| b.size)) * 1000);
-        let off = |q: Vec3| i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2);
-        c.near()
-            .bodies_within(node, [p.x, p.z], size.apart_mm(Size::Giant) * 1000)
+        let apart = |o: Id| size.apart_mm(c.build(o).map_or(Size::Standard, |b| b.size)) * 1000;
+        let r = r + size.apart_mm(Size::Giant) * 1000;
+        let near = |q: Vec3| {
+            i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2) <= i128::from(r).pow(2)
+        };
+        let mut out: Vec<([i64; 2], i64)> = c
+            .near()
+            .bodies_within(node, [p.x, p.z], r)
             .iter()
             .filter(|&&(o, _)| o != body)
-            .all(|&(o, _)| {
+            .filter_map(|&(o, _)| {
                 c.body(o)
-                    .is_none_or(|b| off(b.pose.position) >= apart(o).pow(2))
+                    .map(|b| ([b.pose.position.x, b.pose.position.z], apart(o)))
             })
-            && c.landings()
-                .filter(|&(o, n, _)| o != body && n == node)
-                .all(|(o, _, q)| off(q) >= apart(o).pow(2))
+            .collect();
+        out.extend(
+            c.landings()
+                .filter(|&(o, n, q)| o != body && n == node && near(q))
+                .map(|(o, _, q)| ([q.x, q.z], apart(o))),
+        );
+        out
+    }
+
+    /// Whether `p` is at least each of `others`' least distance from it across the floor ([`Slots::others_near`]).
+    fn clear_of(others: &[([i64; 2], i64)], p: Vec3) -> bool {
+        others.iter().all(|&(q, apart)| {
+            i128::from(q[0] - p.x).pow(2) + i128::from(q[1] - p.z).pow(2)
+                >= i128::from(apart).pow(2)
+        })
     }
 
     /// A climb up `holds` into place `spot` of seat `at` (#7373): the way from where `body` stands through each hold's

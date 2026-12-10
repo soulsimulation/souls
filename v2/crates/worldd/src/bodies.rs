@@ -1744,7 +1744,8 @@ impl Bodies {
     fn down_when_clear(&mut self, now: Micros) {
         for body in self.on_holds.clone() {
             let c = &self.runner.controller;
-            if c.body(body).is_none() {
+            // Gone, or moved off the hold some other way since: no longer the restart's to bring down.
+            if c.body(body).is_none() || !self.slots.held_on_line(c, body) {
                 self.on_holds.remove(&body);
                 continue;
             }

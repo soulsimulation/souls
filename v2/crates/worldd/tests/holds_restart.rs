@@ -543,3 +543,35 @@ fn a_restart_with_the_foot_blocked_holds_on_the_line_and_names_why() {
         "still held, waiting for the foot"
     );
 }
+
+/// #7478: killed half way up with another body standing under the ladder, nearer every hold and the place than the
+/// pair's least distance: no point of the line is clear of it, so the restart never moves the climber nearer it. It
+/// holds where it is, named, its contacts published, until the foot is clear.
+#[test]
+fn a_restart_with_no_point_of_the_line_clear_holds_where_it_is() {
+    let (placed, at) = killed_mid_climb(false, 45);
+    let (logged, _) = placed[&body()];
+    let base = open();
+    let under = Vec3::new(base.x, 0, base.z + 400_000);
+    let (mut b, _) = world_with(&placed, at, base, Quat::IDENTITY, &[(other(), under)]);
+    let mut now = at + TICK;
+    b.step(now);
+    let said = restarted(&mut b);
+    println!("restart said {said:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, "holds-foot-taken", "named");
+    assert!(
+        matches!(&said[0].1, Some(Value::Map(_))),
+        "the line and its contacts"
+    );
+    for _ in 0..40 {
+        now += TICK;
+        b.step(now);
+        let p = b.runner.controller.body(body()).unwrap().pose.position;
+        assert!(
+            across(p, logged.position) <= 1_000 && (p.y - logged.position.y).abs() <= 1_000,
+            "held where it was: {p:?}"
+        );
+    }
+    assert!(b.on_holds.contains(&body()));
+}
