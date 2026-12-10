@@ -122,7 +122,7 @@ prove interrupted pending operations or crash replay.
    its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
    the deadline it got on arrival), and its receipt or refusal follows by its own deadline. A walk's also carries
    `6: µs expected`, its route at its gait with none of the deadline's margin (#6621), each stretch of it a crowd
-   has lately walked slowly on (on the node it starts on) counted at that crowd's measured pace (#7352): the time to tell an agent. A
+   has lately walked slowly on counted at that crowd's measured pace (#7352): the time to tell an agent. A
    bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
    that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:

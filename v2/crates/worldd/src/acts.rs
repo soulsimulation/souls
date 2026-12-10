@@ -229,17 +229,31 @@ impl Pace {
     }
 }
 
-/// #7352: the way a walk's legs take it on the node it starts on, from where it stands: its legs' ends up to and with
-/// the first crossing, all in that node's frame. Past a crossing the legs are another node's, and are not measured.
-fn way_on_start(from: Vec3, legs: &[sim::walk::Leg]) -> Vec<Vec3> {
-    let mut way = vec![from];
+/// #7352: the way a walk's legs take it, from where it stands on `node`, cut where a crossing takes it to another
+/// node: each piece the node it is on and its points in that node's frame (a leg's end is in the frame of the node the
+/// body stands on as it walks it). A crossing that joins a node to itself (a gate between two stretches of ground)
+/// keeps the piece whole; one `node_across` cannot name ends the way there.
+fn ways(
+    node: Id,
+    from: Vec3,
+    legs: &[sim::walk::Leg],
+    node_across: impl Fn(Id, Id) -> Option<Id>,
+) -> Vec<(Id, Vec<Vec3>)> {
+    let (mut out, mut node, mut way) = (Vec::new(), node, vec![from]);
     for leg in legs {
         way.push(leg.to);
-        if leg.link.is_some() {
-            break;
+        let Some(link) = leg.link else { continue };
+        match node_across(link, node) {
+            Some(next) if next == node => {}
+            Some(next) => {
+                out.push((node, std::mem::take(&mut way)));
+                node = next;
+            }
+            None => break,
         }
     }
-    way
+    out.push((node, way));
+    out
 }
 
 /// A gateway walk's time once its route is planned: the route at its gait's `speed` (µm a second), plus half again for
@@ -323,9 +337,22 @@ impl Walk {
                 .controller
                 .body(self.body)
                 .map(|m| (m.pose.frame.node, m.pose.position));
-            // #7352: the stretch on the node it starts on is walked at the crowd's pace there; the rest at its gait.
+            // #7352: each stretch of its way is walked at the crowd's measured pace there.
+            let doors = &b.town.doors;
+            let across = |link: Id, from: Id| {
+                doors.link(link).map(|l| {
+                    if l.nodes[0] == from {
+                        l.nodes[1]
+                    } else {
+                        l.nodes[0]
+                    }
+                })
+            };
             let added = match (from, b.runner.route_legs(self.body, self.order)) {
-                (Some((node, p)), Some(legs)) => pace.adds(node, &way_on_start(p, legs)),
+                (Some((node, p)), Some(legs)) => ways(node, p, legs, across)
+                    .iter()
+                    .map(|(n, w)| pace.adds(*n, w))
+                    .fold(0u64, u64::saturating_add),
                 _ => 0,
             };
             planned = Some(Planned {
@@ -4891,14 +4918,28 @@ mod gateway_walk_tests {
         let mut stuck = Pace::default();
         stuck.add((0..=100).map(|x| step(0, ground, at(x, 0), 0)), 0);
         assert_eq!(stuck.adds(ground, &way), 100_000);
-        // The way on the start node ends at its first crossing.
+        // A way is cut where a crossing takes it to another node, kept whole across a gate on the same node, and ends
+        // at a crossing nobody can name.
         let leg = |x, link| sim::walk::Leg { to: at(x, 0), link };
+        let (gate, door, gone) = (id(10), id(11), id(12));
+        let across = |link: Id, from: Id| match link {
+            l if l == gate => Some(from),
+            l if l == door => Some(if from == ground { floor } else { ground }),
+            _ => None,
+        };
+        let legs = [
+            leg(10, Some(gate)),
+            leg(20, Some(door)),
+            leg(1, None),
+            leg(2, Some(gone)),
+            leg(9, None),
+        ];
         assert_eq!(
-            way_on_start(
-                at(0, 0),
-                &[leg(10, None), leg(20, Some(floor)), leg(1, None)]
-            ),
-            vec![at(0, 0), at(10, 0), at(20, 0)]
+            ways(ground, at(0, 0), &legs, across),
+            vec![
+                (ground, vec![at(0, 0), at(10, 0), at(20, 0)]),
+                (floor, vec![at(1, 0), at(2, 0)])
+            ]
         );
     }
 
