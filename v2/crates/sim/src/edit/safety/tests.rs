@@ -444,6 +444,21 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         );
         assert_eq!(v, vec![], "field {field}");
     }
+    // A tint (#7607): how a thing looks, on all three, is safe too.
+    let red = Value::Array(vec![Value::Array(vec![
+        Value::Text(replica::encode::Name::new(replica::tint::WHOLE).unwrap()),
+        Value::Uint(0xff0000),
+    ])]);
+    let (_, v) = w.check(
+        creator(),
+        vec![
+            set(chair, replica::tint::F_TINT, &red),
+            set(counter, replica::tint::F_TINT, &red),
+            set(held, replica::tint::F_TINT, &red),
+        ],
+        &all,
+    );
+    assert_eq!(v, vec![], "a tint");
     let shape = Value::Array(vec![Value::Array(
         solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
     )]);
