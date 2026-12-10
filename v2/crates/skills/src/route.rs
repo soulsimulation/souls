@@ -1018,14 +1018,15 @@ impl Skill for Route {
                     && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED))
         };
         let squeeze = self.room + SLACK;
-        // #7557: near its goal, where a held walk ends as near as the crowd allows and rests, a body that waits for
-        // nothing keeps the distance the two keep apart at rest (the world's, [`Host::apart`]), not two personal rooms:
-        // the walk is held, and ends, outside that body's room, never inside it; two that come to it at once, each.
-        let ends_here = goal.is_some() && gap <= self.short_within.max(BESIDE);
+        // #7557: where a held walk ends as near as the crowd allows and rests (within [`BESIDE`] of the point it would
+        // stop at beside a body, that body's distance apart beyond, as the world measures it: [`Host::apart`]), a body
+        // that waits for nothing keeps that distance, not two personal rooms: the walk is held, and ends, outside that
+        // body's room, never inside it; two that come there at once, each. Farther from its goal it passes between
+        // bodies as before.
         let apart = |n: &Near| {
-            (ends_here && mark_of(host, n.id).is_none())
-                .then(|| host.apart(n.id))
-                .flatten()
+            goal.and(mark_of(host, n.id).is_none().then_some(()))
+                .and_then(|_| host.apart(n.id))
+                .filter(|a| gap <= BESIDE + a + SLACK)
                 .map_or(room, |a| room.max(a + SLACK))
         };
         let step = guard_by(
