@@ -341,9 +341,9 @@ pub struct Track {
     pub to: Id,
     /// Where on `to` it stands (that node's frame) when the line is in another frame; else the line's last point.
     pub arrive: Option<Vec3>,
-    /// Whether the carry waits at its end while another body stands where it lands (#4215): for at most
-    /// [`LANDING_WAIT`] ticks, or, for a link's crossing (taken in turns, #6263, or not, #7549), held as
-    /// [`Controller::hold_along`] says instead.
+    /// Whether the carry waits at its end, for at most [`LANDING_WAIT`] ticks, while another body stands where it
+    /// lands (#4215): a link not taken in turns, whose far end nobody keeps clear, and one taken in turns (#6263), which
+    /// [`Controller::hold_along`] holds for good instead.
     pub hold: bool,
 }
 
@@ -1885,7 +1885,7 @@ impl Controller {
         }
         // A carry about to land waits at its track's end while another body stands where it would land, for at most
         // LANDING_WAIT ticks (#4215): never one body set down on another while it can be helped, never held for good.
-        // A link's crossing (`along`: taken in turns, #6263, or not, #7549) is held instead while a body stands or another carry lands within
+        // A carry taken in turns (`along`, #6263) is held instead while a body stands or another carry lands within
         // LANDING_ROOM; at its end it lands on a free spot along the link's end if any. After HOLD_MAX ticks held,
         // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
         let mut hold: BTreeSet<Id> = BTreeSet::new();

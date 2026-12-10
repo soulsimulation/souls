@@ -673,15 +673,11 @@ pub fn carry_past(
                     )
                 }
             }
-            // Any other link (#7549): held at its end while a body stands or another carry lands where it lands, as one
-            // taken in turns is, landing on a free spot along the end if there is one; never set down on a body at rest.
             Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
-                let along = along_end(links, &b, link, &t);
                 let lands = links.lands_on(body);
                 let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
-                    .and_then(|()| controller.hold_along(body, along));
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
                 // Where it lands, for a crossing taken in turns asked after it this tick.
                 if let Some(landed) = landings.as_mut()
                     && let Some((n, p)) = controller.lands_at(body)
