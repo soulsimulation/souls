@@ -32,8 +32,8 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::world_model::Audience;
 use sim::edit::safety::{
-    CLASS_UNCHECKED, Known, Unchecked, Who, check_on_classes, guard_for, guard_kept, guard_kept_classes,
-    judge_by_class,
+    CLASS_UNCHECKED, Known, Unchecked, Who, check_on_classes, guard_for, guard_kept,
+    guard_kept_classes, judge_by_class,
 };
 use sim::routes::ALL;
 use sim::walk::town::Town;
@@ -415,7 +415,10 @@ fn a_body_that_changed_class_since_the_check_is_never_judged_on_another_classes_
     let at_check = BTreeMap::new();
     let (standard, by_class, checked) =
         check_on_classes(&t.tree, &header, &p, &who, &known, &at_check).expect("checked");
-    assert!(by_class.is_empty(), "SETUP: every body standard at the check");
+    assert!(
+        by_class.is_empty(),
+        "SETUP: every body standard at the check"
+    );
     assert_eq!(
         judge_by_class(&standard, &by_class, &at_check, &who),
         Ok(checked),

@@ -1556,7 +1556,9 @@ fn step_asides<T>(
                 );
             lines
                 .chain(points)
-                .map(|(o, a, b)| off_segment(to, a, b) - i128::from((mine + (feed.radius)(o)) * 1000))
+                .map(|(o, a, b)| {
+                    off_segment(to, a, b) - i128::from((mine + (feed.radius)(o)) * 1000)
+                })
                 .min()
                 .unwrap_or(i128::MAX)
         };

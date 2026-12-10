@@ -1032,7 +1032,12 @@ fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64)
     (0..=n).all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         let (x, z) = (at(a.x, b.x), at(a.z, b.z));
-        let q = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
+        let q = [
+            [x - r, z - r],
+            [x + r, z - r],
+            [x + r, z + r],
+            [x - r, z + r],
+        ];
         fx.hit(&q).is_none()
     })
 }
@@ -4541,7 +4546,9 @@ impl Engine {
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
-            s.due(tr, &self.activities, &mut self.mint, now, &|b| class_radius(c, b));
+            s.due(tr, &self.activities, &mut self.mint, now, &|b| {
+                class_radius(c, b)
+            });
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
@@ -9069,7 +9076,10 @@ mod fed_tests {
         let walks = |off: i64, size: Size| walks_beside(&post(off), a, b, size.radius_mm());
         assert!(walks(240, Size::Small), "a small body passes 240 mm off");
         assert!(!walks(240, Size::Standard), "a standard body does not");
-        assert!(walks(300, Size::Standard), "300 mm off, a standard body passes");
+        assert!(
+            walks(300, Size::Standard),
+            "300 mm off, a standard body passes"
+        );
         assert!(!walks(300, Size::Large), "a large one does not");
     }
 

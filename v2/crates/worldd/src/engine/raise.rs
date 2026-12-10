@@ -39,8 +39,8 @@ use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, class_radius, face_holds, hold_standing, param_id, param_point, refusal,
-    regrip, stands, way_is_ground,
+    Act, Engine, R, Verb, apart, class_radius, face_holds, hold_standing, param_id, param_point,
+    refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
