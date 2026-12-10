@@ -256,6 +256,10 @@ impl<G: Reach> Reach for Over<'_, G> {
     fn side(&self, body: Id, target: Id, point: &Name) -> Option<crate::moves::Side> {
         self.geo.side(body, target, point)
     }
+
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
+        self.geo.round(body, target, point)
+    }
 }
 
 /// How far apart `a` and `b` are across the floor, as a glide between them is timed: the larger of the x and z gaps, µm.
