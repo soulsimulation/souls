@@ -1394,12 +1394,9 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// motion samples. Main at b52cb68619 writes the previous pin
 /// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference. Re-pinned by #6185: a
 /// walker on the same floor sees a seated body at its place's point, not at its slot frame's origin; with only that line
-/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference. Re-pinned by #7491: a
-/// place whose straight way in one body at rest alone shuts is granted when the walk round that body is open (here
-/// Souls sent past one another on the open ground, 1,749 motion samples); with `way_in_shut` made the straight rule
-/// alone, this branch writes the previous pin (dc9412ca...), so the walk round is the whole difference.
+/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "3bac9a4b8b20839b028875b8c879a59bd2bf1755ea03b6884d01e7abc47af18f";
+    "dc9412cab431360602d31e4f1d0ccb50503dba6b3a2e9e7aa2a5ad886f948804";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

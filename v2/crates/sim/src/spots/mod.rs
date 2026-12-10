@@ -247,7 +247,8 @@ fn way_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: Vec3
 }
 
 /// Whether a body of class `size` at `from` has no way in to `to` (the ground's frame; #6040, #7491). Its straight
-/// way in ([`way_shut`]) is open, or shut by one body at rest alone and a walk round that body is open: from `from`
+/// way in ([`way_shut`]) is open, or shut by one body at rest alone, the one that keeps the target's `point` (its room
+/// takes the point in), and a walk round that body is open: from `from`
 /// straight to a point of the ring round it, along the ring's sides one way, and from a point of it straight to `to`,
 /// each leg keeping both radii and [`WAY_SLACK`] from every body at rest as [`way_shut`] judges it. The ring has a
 /// point at each of [`WAYS`], far enough out that each side between two keeps the room too. The walk round keeps to
@@ -262,6 +263,7 @@ fn way_in_shut(
     from: Vec3,
     to: Vec3,
     stands: &dyn Fn(Vec3) -> bool,
+    point: Option<Vec3>,
 ) -> bool {
     if !way_shut(rest, who, size, from, to) {
         return false;
@@ -272,6 +274,14 @@ fn way_in_shut(
     let (Some(&(_, o, s)), None) = (shutting.next(), shutting.next()) else {
         return true;
     };
+    // Only the body that keeps the target's point: one whose room (both radii) takes the point in.
+    let keeps = point.is_some_and(|p| {
+        (p.y - o.y).abs() < LEVEL
+            && flat(p, o) < (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK
+    });
+    if !keeps {
+        return true;
+    }
     let room = (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK;
     // Each side between two of the ring's points comes within R × cos(11.25°) (0.981, over 0.975 for the table's
     // rounding) of its middle: R keeps `room` along every side.
@@ -1777,6 +1787,8 @@ impl Spots {
             // into a place (#6040).
             let walls = !self.crews.contains(&a.who) && !self.places_of.contains_key(&a.who);
             let way_from = g.start(a.node, a.from).map(|(_, w)| w).filter(|_| walls);
+            // #7491: the target's point on the ground, whose keeper a way in may walk round.
+            let point = g.start(t.node, t.point()).map(|(_, w)| w);
             // Only bodies at rest within reach of this table's places (and the asker's way in) can wall one in: both
             // checks below refuse a body farther than its reach outside that box, so the rest are left out once per
             // ask instead of once per place.
@@ -1887,7 +1899,7 @@ impl Spots {
                         let stands = |x: Vec3| g.stand(t.node, x).is_some();
                         let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match shut.contains(&a.who) {
                             true => way_shut(rest, a.who, *size, w, q),
-                            false => way_in_shut(rest, a.who, *size, w, q, &stands),
+                            false => way_in_shut(rest, a.who, *size, w, q, &stands, point),
                         };
                         match way_from {
                             Some(w) if flat(w, q) <= LANE => way_in(&rest_here, w),
