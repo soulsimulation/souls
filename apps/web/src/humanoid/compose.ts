@@ -101,7 +101,7 @@ const SHAPE: Record<'chest' | 'hips' | 'thin', Record<string, [number, 'trunk' |
  *  INNER: the share of fill on the side facing the body (an arm's underside in the T bind pose, a thigh's inside), so heavy
  *  arms and thighs grow outward and forward instead of into the trunk and each other. */
 const LIMB_FILL: Record<string, readonly [number, number, number]> = {UpperArm: [0.42, 1.3, 0.25], LowerArm: [0.26, 0.8, 0.2], UpperLeg: [0.2, 1.3, 0.2], LowerLeg: [0.15, 0.8, 0.2]};
-const INNER = 0.5, FADE = 0.55;
+const INNER = 0.5, FADE = 0.55, THIGH_IN = 0.8, THIGH_OUT = 0.6;
 /** Weight above 1 bows the arm out from a wider trunk (m per unit of weight, at the elbow; nothing at the shoulder joint or the
  *  wrist, so the hand stays where the pose puts it): the T bind pose's +y is the arm's outer side when it hangs. */
 const ARM_BOW = 0.12;
@@ -115,6 +115,8 @@ const TRUNK_BONES: Record<string, number> = {Body: 1, Hips: 1, Abdomen: 1, Torso
 /** The thighs take the field's forward part only, so cloth draped from the belly (a skirt, a long hem) and the front of the
  *  upper thigh come forward with the belly instead of leaving a shelf at the waistband. */
 const TRUNK_FRONT_BONES: Record<string, number> = {UpperLegL: 0.8, UpperLegR: 0.8};
+/** How far below the hip joint (m) a heavy thigh still comes forward with the belly. */
+const THIGH_FRONT = 0.14;
 function fieldAt(t: number): readonly [number, number, number] {
   const K = TRUNK_FIELD; if (t <= K[0][0]) return [K[0][1], K[0][2], K[0][3]]; if (t >= K[K.length - 1][0]) { const e = K[K.length - 1]; return [e[1], e[2], e[3]]; }
   let i = 0; while (t > K[i + 1][0]) i++; const a = K[i], b = K[i + 1], u = (t - a[0]) / (b[0] - a[0]), s = u * u * (3 - 2 * u);
@@ -128,9 +130,12 @@ export function limbFill(bone: string, weight: number): number {
 const smooth01 = (v: number) => { const c = Math.min(1, Math.max(0, v)); return c * c * (3 - 2 * c); };
 /** A shin's fill along it (0 ankle, 1 knee): 0.2 at the ankle, full at the calf, 0.55 at the knee (the thigh's there). */
 const shinTaper = (u: number) => u < 0.65 ? 0.2 + 0.8 * smooth01(u / 0.65) : 1 - 0.45 * smooth01((u - 0.65) / 0.35);
+/** Weight above 1 moves each knee out by this much per unit (full thighs hold them apart). */
+const KNEE_APART = 0.025;
 /** The trunk field moves a point at most this far out from the spine's line (x, front, back): cloth hanging past the body (a
- *  skirt's flare, a hem) moves with the body under it, not further. */
-const TRUNK_REACH = [0.18, 0.16, 0.14] as const;
+ *  skirt's flare, a hem) moves with the body under it, not further. In front the move eases off toward the reach (tanh), so
+ *  a hem hanging forward of the belly from the bust moves about as far as the belly under it, not into a shelf. */
+const TRUNK_REACH = [0.18, 0.12, 0.14] as const;
 const LIMB_REACH = 0.08; // a limb fills as one at most this thick: cloth draped past it (a hem over a shoe) moves no further
 const ARM_CHAIN = /^(Shoulder|UpperArm|LowerArm|Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)([LR])$/;
 const SHOULDER_SHIFT = 0.3; // m per unit of `shoulders` (1.12 moves each arm out 3.6 cm)
@@ -150,9 +155,13 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
   const axisZ = (y: number) => { if (y <= spine[0][0]) return spine[0][1]; for (let k = 1; k < spine.length; k++) if (y <= spine[k][0]) { const u = (y - spine[k - 1][0]) / (spine[k][0] - spine[k - 1][0]); return spine[k - 1][1] + u * (spine[k][1] - spine[k - 1][1]); } return spine[spine.length - 1][1]; };
   // shoulders: arm chain bones carry the full shift, the shoulder (blade) bone half of it
   const arm = rig.names.map(n => { const m = n.match(ARM_CHAIN); return m ? {side: m[2] === 'L' ? 1 : -1, w: m[1] === 'Shoulder' ? 0.5 : 1} : null; }), dx = (look.shoulders - 1) * SHOULDER_SHIFT;
-  // hips also spread the thighs: full at the hip joint, nothing at the knee (feet stay where the gait puts them) and
+  // hips also spread the thighs: full at the hip joint, falling off as the square toward the knee (the outline curves at
+  // the hip rather than bowing the thigh), nothing at the knee (feet stay where the gait puts them) and
   // nothing 10 cm above the hip joint (a top's hem still covers the trousers' waist)
-  const legs = (['L', 'R'] as const).map(sd => ({side: sd === 'L' ? 1 : -1, up: rig.names.indexOf('UpperLeg' + sd), hip: rig.joints[rig.names.indexOf('UpperLeg' + sd)]?.y ?? 0.9, knee: rig.joints[rig.names.indexOf('LowerLeg' + sd)]?.y ?? 0.5})), hx = (look.hips - 1) * 0.22;
+  const legs = (['L', 'R'] as const).map(sd => ({side: sd === 'L' ? 1 : -1, up: rig.names.indexOf('UpperLeg' + sd), low: rig.names.indexOf('LowerLeg' + sd), hip: rig.joints[rig.names.indexOf('UpperLeg' + sd)]?.y ?? 0.9, knee: rig.joints[rig.names.indexOf('LowerLeg' + sd)]?.y ?? 0.5, ankle: at('Foot' + sd)?.y ?? 0.08})), hx = (look.hips - 1) * 0.22;
+  // full thighs hold the knees apart: past weight 1 each knee moves out (KNEE_APART per unit), fading to nothing at the
+  // ankle and at the hip joint, so the feet stay where the gait puts them and a heavy body does not stand knock-kneed
+  const kx = Math.max(0, look.weight - 1) * KNEE_APART + Math.max(0, hx) * 0.15;
   const bow = rig.names.map((n, i) => /^(Upper|Lower)Arm[LR]$/.test(n) ? 1 : 0), sx0 = at('UpperArmL')?.x ?? 0.15, sx1 = at('WristL')?.x ?? 0.57;
   const p = new THREE.Vector3(), d = new THREE.Vector3(), off = new THREE.Vector3(); let moved = false;
   for (let i = 0; i < P.count; i++) {
@@ -160,13 +169,17 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
     if (heavy) { let m = 0; for (let c = 0; c < 4; c++) m += W.getComponent(i, c) * bow[J.getComponent(i, c)];
       if (m > 0) { const u = (Math.abs(p.x) - sx0) / (sx1 - sx0);
         d.y += m * heavy * ARM_BOW * smooth01(u / 0.45) * smooth01((1 - u) / 0.35); } }
-    if (hx) for (const l of legs) for (let c = 0; c < 4; c++) if (J.getComponent(i, c) === l.up) { const t = p.y > l.hip ? Math.max(0, 1 - (p.y - l.hip) / 0.1) : Math.min(1, Math.max(0, (p.y - l.knee) / (l.hip - l.knee))); d.x += l.side * W.getComponent(i, c) * hx * t; }
+    if (hx) for (const l of legs) for (let c = 0; c < 4; c++) if (J.getComponent(i, c) === l.up) { const t = p.y > l.hip ? Math.max(0, 1 - (p.y - l.hip) / 0.1) : Math.min(1, Math.max(0, (p.y - l.knee) / (l.hip - l.knee))) ** 2; d.x += l.side * W.getComponent(i, c) * hx * t; }
+    if (kx) for (const l of legs) for (let c = 0; c < 4; c++) { const j = J.getComponent(i, c); if (j !== l.up && j !== l.low) continue;
+      const t = p.y >= l.knee ? smooth01((l.hip - p.y) / (l.hip - l.knee)) : smooth01((p.y - l.ankle) / (l.knee - l.ankle)); d.x += l.side * W.getComponent(i, c) * kx * t; }
     for (const s of specs) for (let c = 0; c < 4; c++) {
       const w = W.getComponent(i, c), b = w > 0 ? s.bones[J.getComponent(i, c)] : null; if (!b) continue;
       off.subVectors(p, b.at);
       if (b.dir) { off.addScaledVector(b.dir, -off.dot(b.dir)); if (off.length() > LIMB_REACH) off.setLength(LIMB_REACH); } else off.y = 0;
       // fill on the body's side is damped: an arm's underside (T pose), a thigh's inside
-      if (b.arm && off.y < 0) off.y *= INNER; if (b.side && off.x * b.side < 0) off.x *= INNER;
+      // a thigh's fill: the inside damped (INNER), the outside by THIGH_OUT, so a full thigh grows forward, back and in
+      // toward the other (they meet) more than out to the side, and the outline runs from the hip to the knee without bowing
+      if (b.arm && off.y < 0) off.y *= INNER; if (b.side && off.x * b.side < 0) off.x *= b.thigh ? THIGH_IN : INNER; else if (b.thigh && off.x * b.side > 0) off.x *= THIGH_OUT;
       // a shin fills at the calf, hardly at the ankle (a trouser cuff stays near the shoe) and less at the knee; a thigh fills
       // less toward the knee, so knee and calf meet without a lump
       const taper = b.shin ? shinTaper((p.y - b.shin.ankle) / (b.shin.knee - b.shin.ankle))
@@ -174,8 +187,11 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
       d.addScaledVector(off, w * b.g * s.k * taper);
     }
     if (heavy) { let m = 0, mf = 0; for (let c = 0; c < 4; c++) { const w = W.getComponent(i, c), j = J.getComponent(i, c); m += w * member[j]; mf += w * front[j]; }
+      // a thigh comes forward with the belly over its top only (THIGH_FRONT below the hip joint), so a heavy thigh is not
+      // pushed into a bowling pin that narrows to the knee
+      if (mf > 0) mf *= smooth01((p.y - (hipY - THIGH_FRONT)) / THIGH_FRONT);
       if (m + mf > 0) { const [sx, sf, sb] = fieldAt((p.y - hipY) / (neckY - hipY)), oz = p.z - axisZ(p.y);
-        d.x += m * heavy * sx * Math.sign(p.x) * Math.min(Math.abs(p.x), TRUNK_REACH[0]); d.z += oz > 0 ? (m + mf) * heavy * sf * Math.min(oz, TRUNK_REACH[1]) : m * heavy * sb * Math.max(oz, -TRUNK_REACH[2]); } }
+        d.x += m * heavy * sx * Math.sign(p.x) * Math.min(Math.abs(p.x), TRUNK_REACH[0]); d.z += oz > 0 ? (m + mf) * heavy * sf * TRUNK_REACH[1] * Math.tanh(oz / TRUNK_REACH[1]) : m * heavy * sb * Math.max(oz, -TRUNK_REACH[2]); } }
     if (dx) for (let c = 0; c < 4; c++) { const w = W.getComponent(i, c), a = w > 0 ? arm[J.getComponent(i, c)] : null; if (a) d.x += a.side * a.w * w * dx; }
     if (d.x || d.y || d.z) { moved = true; P.setXYZ(i, p.x + d.x, p.y + d.y, p.z + d.z); }
   }
@@ -294,7 +310,7 @@ export class HumanoidKit {
       const fit: HeadFit = {cz: (lh ?? lf).cz!, rx: Math.max(lf.rx!, lh?.rx ?? 0), rz: Math.max(lf.rz!, lh?.rz ?? 0), top: Math.max(lf.top!, lh?.top ?? 0), eye: lf.eye!, eyeX: lf.eyeX!, templeX: lf.templeX ?? lf.rx!};
       // a face with its own headgear takes no extra hat or glasses (HEADGEAR_FACES); glasses need the face's eye line
       const gear = HEADGEAR_FACES.has(look.face);
-      const pieces = gear ? [] : [...hatPieces(look.hat as Look['hat'], fit, fr.index.head), ...(lf.eye ? glassesPieces(look.glasses as Look['glasses'], fit, fr.index.head) : [])].map(skinned);
+      const pieces = gear ? [] : [...hatPieces(look.hat as Look['hat'], fit, fr.index.head), ...(lf.eye ? glassesPieces(look.glasses as Look['glasses'], fit, fr.index.head, face) : [])].map(skinned);
       // looks v2: facial hair, mask and the scarf's wrap are layers over the face part's own skin; earrings are props
       const layers: THREE.BufferGeometry[] = [], covered = COVERED_FACES.has(look.face) || !lf.eye;
       if (!covered) layers.push(...facialHairLayers(look.facialHair, face, fit, fr.index.head, look.beardLength));
