@@ -73,7 +73,8 @@ on a local copy and on the live world (`src/creator/named.mjs` in soul). Its ops
   file's own name for the thing. It is kept as the thing's first alias (field 101), so a second run finds it and
   sends nothing (`already`). `in` is a template name, `<building>/<thing>` or `<building>/<room>`, `ground` (the
   open ground) or the `name` of a place earlier in the file. `at` is metres in that parent's frame; on `ground`,
-  `y` is the height over the ground there. `on` (instead of `in`) takes the parent's first free slot that admits the
+  `y` is the height over the ground there; in a thing, with no `slot`, a point inside one of its boxes is raised to rest
+  on that box's top (a toast `in` a table stands on it, #7503). `on` (instead of `in`) takes the parent's first free slot that admits the
   kind, as `place --on` does, and `slot` names one. `yaw` is radians about +y. `title` is the name Souls see it by.
 - **`remove`** `{"op": "remove", "node": "<name>"}` removes the thing and everything in it. If nothing has that name
   any more, the op is `already`. A thing a Soul owns (an owner mark, field 143, on it or in it) is refused before

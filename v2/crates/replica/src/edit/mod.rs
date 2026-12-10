@@ -312,6 +312,37 @@ struct New {
 }
 
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
+/// The lowest of `node`'s slots (its slot rows, field 13: `[n, x, y, z, yaw, capacity]` mm in its frame) that admits
+/// `kind` and stands above `y` (µm): the top a thing of `kind` put in it at `y` with no slot would stand under (#7503).
+fn top_slot(
+    copy: &Replica,
+    node: Id,
+    (of, child): (Option<&Kind>, Option<&Kind>),
+    kind: &str,
+    y: i64,
+) -> Option<(u64, i64)> {
+    let (of, owner) = (of?, &child?.owner);
+    let n = copy.tree().handle(node).and_then(|h| copy.tree().node(h))?;
+    let Value::Array(rows) = n.fields().get(&crate::select::F_SLOTS)? else {
+        return None;
+    };
+    rows.iter()
+        .filter_map(|r| {
+            let Value::Array(r) = r else { return None };
+            let int = |v: Option<&Value>| match v? {
+                Value::Uint(u) => i64::try_from(*u).ok(),
+                Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+                _ => None,
+            };
+            let (n, at) = (
+                u64::try_from(int(r.first())?).ok()?,
+                int(r.get(2))?.checked_mul(1000)?,
+            );
+            (at > y && takes(of.slots.get(&n)?, plain(kind), owner)).then_some((n, at))
+        })
+        .min_by_key(|(_, at)| *at)
+}
+
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
         return refuse(
@@ -518,6 +549,26 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 // A definition sits at the root, which `define` checked; nothing else admits one.
                 if !defined::is_definition(k) {
                     admits(&pk, k, at.slot)?;
+                }
+                // #7503: a thing put in another thing that takes it on its top (a slot of it that admits this kind, its
+                // point above the place's), naming neither a slot nor a support, would stand under that top (a toast
+                // at a table's origin): refused, naming the place on it.
+                if at.slot.is_none()
+                    && at.support == Support::None
+                    && let Ref::Node(p) = parent
+                    && let Some((n, y)) =
+                        top_slot(copy, *p, (kinds.get(&pk), kinds.get(k)), k, at.position.y)
+                {
+                    return refuse(
+                        here,
+                        "edit.under-its-top",
+                        format!(
+                            "{} takes {} on its top (slot {n}, {} mm up): place it on it, or name the slot",
+                            plain(&pk),
+                            plain(k),
+                            y / 1000
+                        ),
+                    );
                 }
                 for (f, v) in initial_fields {
                     if let Err(why) = crate::who_may::check_mark(*f, v) {

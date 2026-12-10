@@ -212,18 +212,34 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
         .collect()
 }
 
-/// The top of `node`'s highest box (its solids) over the point `(x, z)` of its own frame, µm in that frame: where a
-/// thing put in it with no slot and no support rests (#7503, a creator's place in a table). None when no box of it is
-/// under the point (the ground, a floor, a place).
-pub fn top_over(tree: &Tree, node: Id, x: i64, z: i64) -> Option<i64> {
+/// Where a thing put in `node` at `p` (its own frame, µm) with no slot and no support rests (#7503, a creator's place in
+/// a table): raised out of each of the node's boxes (its solids) whose footprint holds the point and whose height span
+/// holds its height, to that box's top, again while it stands in another (boxes stacked). None when it stands in none:
+/// a box wholly above it (a lintel, a stair over it, a shelf board) is left alone, and the ground, a floor or a place
+/// has none.
+pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
     let h = tree.handle(node)?;
-    boxes(tree, h)
+    let over: Vec<[i64; 2]> = boxes(tree, h)
         .into_iter()
         .filter(|(bx, half, _)| {
-            into(bx, Vec3::new(x, 0, z)).is_ok_and(|p| p.x.abs() <= half[0] && p.z.abs() <= half[1])
+            into(bx, Vec3::new(p.x, 0, p.z))
+                .is_ok_and(|q| q.x.abs() <= half[0] && q.z.abs() <= half[1])
         })
-        .map(|(_, _, ys)| ys[1])
-        .max()
+        .map(|(_, _, ys)| ys)
+        .collect();
+    let mut y = p.y;
+    for _ in 0..over.len() {
+        let Some(top) = over
+            .iter()
+            .filter(|ys| ys[0] <= y && y < ys[1])
+            .map(|ys| ys[1])
+            .max()
+        else {
+            break;
+        };
+        y = top;
+    }
+    (y > p.y).then_some(y)
 }
 
 fn then(a: &Xform, b: &Xform) -> R<Xform> {

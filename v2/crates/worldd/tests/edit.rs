@@ -2303,3 +2303,61 @@ fn a5006_a_building_placed_live_brings_its_rooms_and_doorways_in_one_edit() {
     assert!(none.is_empty());
     assert_eq!(copy_edit.ops.len(), 1, "a copy's place gains nothing");
 }
+
+/// #7503: a thing put in another thing that takes it on its top (a slot of it that admits the thing, its point above
+/// the place's), naming neither a slot nor a support, would stand under that top: it is refused by name, naming the
+/// slot. Above that top, or in the slot, it is placed. A crate taking a key on a slot 760 mm up (its slot row), and
+/// the key also one of the things a crate may hold loose.
+#[test]
+fn a7503_a_thing_put_under_its_parents_top_is_refused_naming_the_place_on_it() {
+    let mut w = W::new();
+    let h = w.header.clone();
+    let crate_kind = kind(&h, "souls:crate").as_str().to_owned();
+    w.world
+        .kinds
+        .get_mut(&crate_kind)
+        .expect("the crate's kind")
+        .children
+        .insert("souls:key".to_owned());
+    let top = Value::Array(vec![Value::Array(
+        [1u64, 0, 760, 0, 0, 24]
+            .into_iter()
+            .map(Value::Uint)
+            .collect(),
+    )]);
+    let made = w
+        .edit(
+            w.creator(),
+            w.live.version(),
+            vec![
+                place(0, &kind(&h, "souls:room"), Ref::Node(w.root), spot(0, None)),
+                Op::Place {
+                    name: 1,
+                    kind: kind(&h, "souls:crate"),
+                    parent: Ref::New(0),
+                    at: spot(2, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(13, top)]),
+                },
+            ],
+        )
+        .expect("committed");
+    let cr = made.names[&1];
+    let key = |at: Spot| vec![place(0, &kind(&h, "souls:key"), Ref::Node(cr), at)];
+    let under = w
+        .edit(w.creator(), w.live.version(), key(spot(0, None)))
+        .expect_err("refused");
+    assert_eq!(
+        (under.op, under.name),
+        (Some(0), "edit.under-its-top"),
+        "{under:?}"
+    );
+    assert!(under.detail.contains("slot 1, 760 mm up"), "{under:?}");
+    let mut above = spot(0, None);
+    above.position.y = 800_000;
+    w.edit(w.creator(), w.live.version(), key(above))
+        .expect("above its top: placed");
+    w.edit(w.creator(), w.live.version(), key(spot(0, Some(1))))
+        .expect("in its slot: placed");
+    w.close();
+}
