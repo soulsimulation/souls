@@ -105,6 +105,6 @@ test('looks v2 body shape: the widest of shoulders/chest/hips/weight widens the 
   const widest = humanoidDims(look({ height: 1.85, build: 1.1, shoulders: 1.12, chest: 1.15, hips: 1.15, weight: 1.25 }));
   assert.equal(widest.radius, HUMAN_RADIUS, 'the widest body collides as today\'s (its door test: humanoid-door.test.ts)');
   assert.equal(humanoidProfile(look({ weight: 1.2 })).speed, HUMAN_PROFILE.speed, 'shape is not speed');
-  assert.match(String(bodyProblem(look({ weight: 1.6 }))), /weight/, 'out-of-range shape is refused');
+  assert.match(String(bodyProblem(look({ weight: 1.7 }))), /weight/, 'out-of-range shape is refused');
   assert.equal(bodyProblem(look({ weight: 1.2, shoulders: 1.1 })), null);
 });

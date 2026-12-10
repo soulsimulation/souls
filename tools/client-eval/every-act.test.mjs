@@ -80,3 +80,9 @@ test('finish: a running act is read to its end from its receipt', async () => {
   assert.deepEqual([lasting.ongoing, judge(lasting).result], [true, 'done']);
   assert.equal((await finish({ cli: async () => ({ receipt: { answers: [] } }) }, running, { ms: 0 })).hang, true);
 });
+
+test('#7569: a round blocked with words is a refusal by a stated rule; without words it stays a defect', () => {
+  const blocked = (detail) => ({ phase: 'refused', code: 'round-blocked', receipt: { answers: [{ answer: 'refused', reason: 'round-blocked', ...(detail ? { detail } : {}) }] } });
+  assert.deepEqual(judge(blocked('in the way: street bin 9824, 0.30 m away; stopped at (1.20, 3.40) m')).result, 'refused');
+  assert.equal(judge(blocked(null)).why, 'no-usable-reason');
+});

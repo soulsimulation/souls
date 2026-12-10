@@ -3442,7 +3442,8 @@ fn c30_served_subscription_socket_replays_ownership_and_private_words() {
     let d = d.canonicalize().unwrap(); // Keep the Unix socket path below the platform's byte limit.
     let (dir, a, root, _) = seeded(&d);
     let b = Id::new(a.scope(), 2).unwrap();
-    let socket = d.join("s");
+    // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
+    let socket = world_child::socket_dir(&format!("c30-{}", std::process::id())).join("s");
     let act = |s: &mut UnixStream, who, seq, verb: &str, target: Option<Id>, parameters| {
         let intent = Intent {
             actor: Actor::Soul(who),

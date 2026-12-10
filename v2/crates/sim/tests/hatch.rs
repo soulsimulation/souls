@@ -1,11 +1,13 @@
 //! The code hatch in the world process (Engine v2 F8, #2823). The kit's chess table binds its move form's hatch through
-//! the form runner, and a chess-move check (`hatch/chess-move`, built by its `build.sh`) runs on 1,000 generated cases
+//! the form runner, and the chess-move check shipped beside it (`content/kinds/games/chess_move.wasm`, built from
+//! `hatch/chess-move` by its `build.sh`; #7333) runs on 1,000 generated cases
 //! in `replica`'s interpreter. The cases and the world's answers are written for the daemon's and the page's runs of
 //! the same WASM build (soul's `src/hatch` in its CI, `v2/web/src/hatch` run by v2/tools/ci.sh), which must give the
 //! same verdicts at the same counted steps. Over its budget a hatch ends `hatch-over-budget`; a module with a float
 //! instruction or an import is refused at load; a fault is contained in its call. A hatch may answer several fields
 //! (#3713): an echo module's words come back as the chess table's own values, enums by name, and a word that does not
-//! fit its field is refused by name. Prints the hatch uses in the kit.
+//! fit its field is refused by name; the shipped check writes the position after a legal move. Prints the hatch uses in the
+//! kit.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value};
 use skills::form_runner::{bind_hatch, hatch_no, hatch_words, run_hatch};
 
-const CHESS: &[u8] = include_bytes!("hatch/chess-move.wasm");
+const CHESS: &[u8] = include_bytes!("../../../../content/kinds/games/chess_move.wasm");
 const SEED: u64 = 2823;
 const CASES: usize = 1000;
 /// A budget every case exceeds, for A2.
@@ -37,28 +39,17 @@ fn kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")
 }
 
-/// The kit's chess table with the chess-move check as its moves' hatch, under the check's hash. The kit's own moves
-/// carry no hatch until the table lays out a board and the check writes the pieces (#7322, #7333): this is the hatch
-/// they had, and will have again.
+/// The kit's chess table as shipped (#7333): its moves name the module shipped beside it by the hash of its bytes.
 fn chess_table() -> Value {
     let text =
         fs::read_to_string(kit().join("games/chess_table.json")).expect("the kit's chess table");
-    let steps = r#""steps": [{"step": "move", "move": "slide", "at": "board"}],"#;
-    assert_eq!(text.matches(steps).count(), 2, "the kit's two moves");
-    let hatch = format!(
-        r#"{steps} "hatch": {{ "module": "prov-{}", "reads": [{{"field": "pieces"}}, {{"field": "turn"}},
-        {{"field": "en_passant"}}, {{"field": "castling"}}, {{"arg": "from"}}, {{"arg": "to"}}, {{"arg": "promotion"}}],
-        "steps_most": 20000, "answers": "verdict", "why": "why_chess" }},"#,
-        hex(&named(CHESS))
+    assert_eq!(
+        text.matches(&format!("prov-{}", hex(&named(CHESS))))
+            .count(),
+        2,
+        "both moves name the shipped module by its hash"
     );
-    let why =
-        r#""why_chess": "Whether a chess move is legal depends on every piece.", "howto_play":"#;
-    json::parse(
-        &text
-            .replace(steps, &hatch)
-            .replacen(r#""howto_play":"#, why, 1),
-    )
-    .unwrap()
+    json::parse(&text).unwrap()
 }
 
 struct Rng(u64);
@@ -182,6 +173,7 @@ fn a1_a2_the_chess_check_through_the_form_runner_and_its_table_for_the_daemon_an
     for (mv, want) in known {
         let v = run_hatch(&hatch, &module, &entry, &case(&start(), 0, 64, 15, mv)).unwrap();
         assert_eq!(v.yes, want, "{mv:?}");
+        assert_eq!(v.sets.len(), if want { 3 } else { 0 }, "{mv:?}");
     }
 
     let mut r = Rng(SEED);
@@ -330,8 +322,11 @@ fn a4_the_hatch_uses_in_the_kit_are_counted() {
         }
     }
     uses.sort();
-    // None until the chess table checks its moves again (#7322, #7333): counted, not required.
+    // The chess table's two moves (#7333).
     assert!(kinds > 0 && forms > 0);
+    for chess in ["eden:chess_table.move_black", "eden:chess_table.move_white"] {
+        assert!(uses.iter().any(|u| u == chess), "{chess} in {uses:?}");
+    }
     println!(
         "hatch uses in the kit: {} of {forms} forms in {kinds} kinds: {}",
         uses.len(),
@@ -435,14 +430,50 @@ fn a_hatch_answers_several_fields_checked_against_their_definitions() {
         refused(&[pieces], &[turn], &values[..1]),
         Err("hatch-answer-malformed")
     );
-    // The chess check has no output: as a fields hatch it is refused by name, and a no answers no fields.
+    // The shipped check answers the position after a legal move (#7333): e2e4 moves the pawn, e3 is the en passant
+    // square, castling is kept; a king's move clears its side's castling; a no answers no fields.
     let chess = Loaded::load(CHESS, &named(CHESS)).unwrap();
-    let mut move_white = bind_hatch(&entry, "move_white").unwrap().unwrap();
-    move_white.answers = Answers::Fields(vec![turn]);
-    let ok = case(&start(), 0, 64, 15, (12, 28, 0));
+    let move_white = bind_hatch(&entry, "move_white").unwrap().unwrap();
     assert_eq!(
-        run_hatch(&move_white, &chess, &entry, &ok).map_err(|r| r.name),
-        Err("hatch-module-shape")
+        move_white.answers,
+        Answers::Fields(vec![pieces, en_passant, castling])
+    );
+    let record = |s: u64, p: u64| V::Map([(1, V::Uint(s)), (2, V::Uint(p))].into());
+    let e2e4 = run_hatch(
+        &move_white,
+        &chess,
+        &entry,
+        &case(&start(), 0, 64, 15, (12, 28, 0)),
+    )
+    .unwrap();
+    let mut after: Vec<(u64, u64)> = start().into_iter().filter(|(s, _)| *s != 12).collect();
+    after.push((28, 1));
+    after.sort();
+    assert_eq!(
+        e2e4.sets,
+        vec![
+            (
+                pieces,
+                V::Array(after.iter().map(|&(s, p)| record(s, p)).collect())
+            ),
+            (en_passant, V::Uint(20)),
+            (castling, V::Uint(15)),
+        ]
+    );
+    let open: Vec<(u64, u64)> = start()
+        .into_iter()
+        .filter(|(s, _)| *s != 12 && *s != 5 && *s != 6)
+        .collect();
+    let ke1e2 = run_hatch(
+        &move_white,
+        &chess,
+        &entry,
+        &case(&open, 0, 64, 15, (4, 12, 0)),
+    )
+    .unwrap();
+    assert_eq!(
+        ke1e2.sets[1..],
+        [(en_passant, V::Uint(64)), (castling, V::Uint(12))]
     );
     let no = run_hatch(
         &move_white,
@@ -452,16 +483,6 @@ fn a_hatch_answers_several_fields_checked_against_their_definitions() {
     );
     assert_eq!(no.map(|v| (v.yes, v.sets.len())), Ok((false, 0)));
 
-    // The entry's form names the fields it answers.
-    let text = entry.to_json().replacen(
-        "\"answers\":\"verdict\"",
-        "\"answers\":{\"fields\":[\"pieces\",\"turn\"]}",
-        1,
-    );
-    let bound = bind_hatch(&json::parse(&text).unwrap(), "move_white")
-        .unwrap()
-        .unwrap();
-    assert_eq!(bound.answers, Answers::Fields(vec![pieces, turn]));
     println!(
         "fields: echo of {} bytes answered pieces, turn and castling as their values in {} steps; \
          misfits refused hatch-answer-malformed",

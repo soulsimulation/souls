@@ -2,11 +2,13 @@
   "format": "souls-entry/1",
   "kind": "eden:ladder",
   "owner": "thing",
-  "points": {"grip": {"role": "grip", "at_mm": [0, 1000, 200]}},
+  "points": {"grip": {"role": "grip", "at_mm": [0, 1000, 200]}, "foot": {"role": "stand", "at_mm": [0, 0, 650], "yaw_mdeg": 180000}},
+  "slots": {"top": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 1990, 0], "stand": "foot", "holds_mm": [[0, 370, 287], [0, 770, 215], [0, 1170, 144], [0, 1570, 72]]}},
   "geometry": {"bounds_mm": [568, 1994, 859]},
+  "forms": {"climb": {"who": "anyone", "starts": "act", "takes": {"place": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "slot_free", "slot": {"arg": "place"}}], "steps": [{"step": "walk_to", "point": {"arg": "place"}}, {"step": "sit", "slot": {"arg": "place"}}], "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "place"}, "event": "climbed_up"}]}},
   "motion": {"how": "two_hands"},
   "loose": {"ever": true},
   "looks": {"model": "look:ladder", "shape": {"round": 12, "shapes": [{"kind": "cyl", "at": [-225, 975, 175], "r": 30, "h": 1982, "segments": 5, "tint": "wood", "pitch": 10256, "yaw": 171887}, {"kind": "cyl", "at": [225, 975, 175], "r": 30, "h": 1982, "segments": 5, "tint": "wood", "pitch": 10256, "yaw": -171887}, {"kind": "cyl", "at": [-210, 950, -235], "r": 25, "h": 1948, "segments": 5, "tint": "wood", "pitch": 12777, "yaw": 2636}, {"kind": "cyl", "at": [210, 950, -235], "r": 25, "h": 1948, "segments": 5, "tint": "wood", "pitch": 12777, "yaw": -2636}, {"kind": "box", "at": [0, 350, 287], "size": [440, 40, 100], "round": 0, "tint": "step"}, {"kind": "box", "at": [0, 750, 215], "size": [440, 40, 100], "round": 0, "tint": "step"}, {"kind": "box", "at": [0, 1150, 144], "size": [440, 40, 100], "round": 0, "tint": "step"}, {"kind": "box", "at": [0, 1550, 72], "size": [440, 40, 100], "round": 0, "tint": "step"}, {"kind": "extrude", "at": [0, 1952, 0], "polygon": [[-238, -88], [238, -88], [238, 88], [-238, 88]], "h": 36, "tint": "step"}], "palette": {"wood": "#c49a63", "step": "#a47a4c"}, "tags": ["work", "ladder", "tools"]}},
-  "text": {"card": "A two-metre wooden step ladder: carry it in both hands and set it down.", "tools": "tools", "stepladder": "stepladder"},
-  "card": {"text": "card", "category": "tools", "synonyms": ["stepladder"]}
+  "text": {"card": "A two-metre step ladder: carry it in both hands, set it down, climb to its top.", "tools": "tools", "stepladder": "stepladder", "top_step": "top step"},
+  "card": {"text": "card", "category": "tools", "synonyms": ["stepladder"], "parts": [{"name": "top_step", "at": "top"}]}
 }

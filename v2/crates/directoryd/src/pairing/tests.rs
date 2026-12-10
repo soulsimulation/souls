@@ -3762,3 +3762,95 @@ fn t6591_a2_a_revoke_whose_host_agent_refuses_or_does_not_answer_is_refused_by_n
     );
     assert!(read().contains(&token_line(&souls[2])));
 }
+
+/// #7561: a new Soul's request may carry a look. Kept, it is the Soul's at the approval and the Souls file tells the
+/// world (`look <grant> <params hex>`), before the daemon is handed its token. A look that is not one (not an object,
+/// or past `souls::LOOK_MOST` bytes) is named in the request's answer, and the pairing goes on to its token with no
+/// look. A request for a Soul already made cannot carry one.
+#[test]
+fn t7561_a_pairing_carries_a_look_and_a_refused_look_never_fails_it() {
+    use crate::accounts::serve::{App, now, run};
+    use serde_json::json;
+    use std::sync::Arc;
+    let (pairing, tokens) = store();
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+    let p = app.pairing.as_ref().unwrap();
+    let souls_file =
+        || std::fs::read_to_string(tokens.with_file_name("tokens.txt.souls")).unwrap_or_default();
+    // Asks for a new Soul with `look`, approves it and polls its token: the answer to the ask, and the Soul.
+    let pair = |n: u8, look: serde_json::Value| {
+        let secret = to_hex(&[n; 32]);
+        let ask = json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "laptop", "label": "agent",
+                         "new": true, "look": look});
+        let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
+        assert_eq!(status, 200, "{asked}");
+        let soul = p
+            .approve("acct_owner", asked["code"].as_str().unwrap(), now())
+            .expect("approved");
+        let Poll::Token { grant, .. } = p.poll(&secret, now() + INTERVAL + 1) else {
+            panic!("a token for {n}")
+        };
+        assert_eq!(grant, soul);
+        (asked, soul)
+    };
+    let params = r##"{"height":1.82,"hair":{"style":"bob","color":"#3a2a1a"},"top":{"style":"tee","color":"teal"}}"##;
+    // as the params' text, and as an object
+    let (asked, fern) = pair(1, json!(params));
+    assert_eq!(asked["look"], "kept", "{asked}");
+    assert!(
+        souls_file().contains(&format!("look {fern} {}", to_hex(params.as_bytes()))),
+        "{}",
+        souls_file()
+    );
+    let (asked, moss) = pair(2, serde_json::from_str(params).unwrap());
+    assert_eq!(asked["look"], "kept", "{asked}");
+    assert!(
+        souls_file().contains(&format!("look {moss} ")),
+        "{}",
+        souls_file()
+    );
+    // refused by name; the Soul is still paired, and has no look
+    let long = json!({ "hair": "x".repeat(souls::LOOK_MOST) });
+    for (n, look, why) in [
+        (3, json!(["not", "an", "object"]), "look-malformed"),
+        (4, json!("{not json"), "look-malformed"),
+        (5, long, "look-too-long"),
+    ] {
+        let (asked, soul) = pair(n, look);
+        assert_eq!(asked["look_refused"], why, "{asked}");
+        assert!(asked.get("look").is_none(), "{asked}");
+        assert!(
+            !souls_file().contains(&format!("look {soul} ")),
+            "{}",
+            souls_file()
+        );
+    }
+    // a request for a Soul already made carries none
+    let secret = to_hex(&[6; 32]);
+    let ask = json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "laptop", "label": "agent",
+                     "soul": fern, "look": params});
+    let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
+    assert_eq!(status, 200, "{asked}");
+    assert_eq!(asked["look_refused"], "look-new-souls-only", "{asked}");
+    // a retired Soul's look leaves the file
+    p.retire("acct_owner", &moss, now()).expect("retired");
+    assert!(
+        !souls_file().contains(&format!("look {moss} ")),
+        "{}",
+        souls_file()
+    );
+}

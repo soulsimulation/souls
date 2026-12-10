@@ -79,9 +79,14 @@ fn part(t: &Town, changes: Vec<Change>) -> Part {
 
 /// [`part`], the effect on `node`.
 fn part_on(t: &Town, node: Id, changes: Vec<Change>) -> Part {
+    part_at(t, t.doors.next, node, changes)
+}
+
+/// [`part_on`], numbered `sequence`.
+fn part_at(t: &Town, sequence: u64, node: Id, changes: Vec<Change>) -> Part {
     let e = Effect {
         envelope: Envelope {
-            sequence: t.doors.next,
+            sequence,
             at: 0,
             cause: Cause::Intent(Id::new(Scope([7; 16]), 9_000).unwrap()),
             actor: Actor::Creator(Id::new(Scope([7; 16]), 9_001).unwrap()),
@@ -1910,5 +1915,59 @@ fn a_box_set_before_a_front_door_reads_its_building_and_the_gates_again_and_equa
     assert!(
         gates > 0,
         "a box before a front door moves a link between its building and the gates in some class"
+    );
+}
+
+/// #7581: a creator's word set on a node the town does not hold (as a thing a Soul came to hold after the town was
+/// built sits in a body the town never had) commits without the node being projected into the town: a thing's words
+/// move, support and seat nothing, so their set never judges where the node sits by the parent-admits-child rule.
+/// Here the node is a room straight on the open ground, which the world's rules do not admit there.
+#[test]
+fn i7581_a_word_set_on_a_node_the_town_lacks_is_not_projected() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (_, _, room) = building_kinds(&t);
+    let node = new_id(&t, 1);
+    let mut base = t.tree.frozen();
+    let header = t.doors.header.clone();
+    let made = part(
+        &t,
+        vec![Change::Create {
+            node,
+            kind: room,
+            pose: on_ground(&t, Vec3::ZERO),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    base.apply(&header, &made)
+        .expect("the canonical tree holds it");
+    assert!(t.tree.handle(node).is_none(), "the town does not hold it");
+    let named = |field| Change::Set {
+        node,
+        field,
+        to: Value::Map(BTreeMap::from([(21, node.to_value())])),
+        by: None,
+    };
+    let words = part_at(
+        &t,
+        t.doors.next + 1,
+        node,
+        replica::fields::WORDS.iter().map(|&f| named(f)).collect(),
+    );
+    let r = Town::rebuild_on(
+        &mut base,
+        &header,
+        t.ground,
+        &t.versions,
+        &t.basis(),
+        &words,
+    )
+    .expect("the rebuild");
+    t.install(r, &words)
+        .unwrap_or_else(|e| panic!("the word set is refused: {}: {}", e.name, e.detail));
+    assert!(
+        t.tree.handle(node).is_none(),
+        "nothing was projected for words"
     );
 }

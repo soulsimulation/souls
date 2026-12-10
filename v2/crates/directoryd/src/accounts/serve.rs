@@ -49,7 +49,7 @@ use super::{correlate, principal_text};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -96,10 +96,11 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
 }
 
 /// [`run`], and with `private` (#6539) a second listener on this machine's listed address, which answers only a
-/// listed machine: any other source is answered `403 {"refused":"not-a-listed-machine"}`, nothing of it read.
+/// listed machine: any other source is answered `403 {"refused":"not-a-listed-machine"}`, nothing of it read. An address
+/// not up yet at start is bound once it is (#7520, [`listen::when_up`]); `listener` serves meanwhile.
 pub fn run_on(
     listener: TcpListener,
-    private: Option<(TcpListener, std::path::PathBuf)>,
+    private: Option<(listen::Private, std::path::PathBuf)>,
     app: Arc<App>,
 ) {
     if configure_current_authority(&app).is_err() {
@@ -112,15 +113,36 @@ pub fn run_on(
         eprintln!("directoryd: degraded: feedback sweep not started: {e}");
     }
     if let Some((at, machines)) = private {
-        let app = app.clone();
         let listed: Listed = Arc::new(move |peer| crate::machines::listed(&machines, peer));
+        serve_private(at, listed, &app, TcpListener::bind);
+    }
+    serve(listener, &app, SERVING_MOST);
+}
+
+/// The private listener (#6539), served on a thread of its own once `bind` binds its address (#7520): at once when it
+/// is up at start, else when it comes up. Its wait is said on the directory's log; nothing ends meanwhile.
+fn serve_private<B>(at: listen::Private, listed: Listed, app: &Arc<App>, bind: B)
+where
+    B: Fn(std::net::SocketAddr) -> std::io::Result<TcpListener> + Send + 'static,
+{
+    let (log, app) = (app.clone(), app.clone());
+    let say = move |line: &str| {
+        let _ = log
+            .log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write_all(format!("directoryd: {line}\n").as_bytes());
+    };
+    listen::when_up_with(at, bind, say, move |l: TcpListener| {
+        if let Ok(at) = l.local_addr() {
+            println!("listening on {at} for the listed machines");
+        }
         if let Err(e) = std::thread::Builder::new()
-            .spawn(move || serve_from(at, &app, SERVING_MOST, Some(listed)))
+            .spawn(move || serve_from(l, &app, SERVING_MOST, Some(listed)))
         {
             eprintln!("directoryd: degraded: the private listener not started: {e}");
         }
-    }
-    serve(listener, &app, SERVING_MOST);
+    });
 }
 
 /// One connection answered now; the count goes down when its thread ends, on any path (a panic too).
@@ -197,16 +219,10 @@ fn serve_from(listener: TcpListener, app: &Arc<App>, most: usize, listed: Option
 /// at once from the accept loop and closed, as [`busy`]'s is: nothing of it is read and no thread is started, so a
 /// scan or a slow sender holds nothing. Logged once a minute at most, with an address, which is no person's.
 fn not_listed(mut stream: TcpStream, app: &App) {
-    // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log.
-    static SAID: AtomicU64 = AtomicU64::new(0);
-    static REFUSED: AtomicU64 = AtomicU64::new(0);
-    let refused = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
-    let said = SAID.load(Ordering::Relaxed);
-    if now() >= said + 60
-        && SAID
-            .compare_exchange(said, now(), Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-    {
+    // One line a minute at most, with the last address refused, so a scan of the network cannot fill the log (the
+    // gateway's rule too, `listen::Refused`).
+    static REFUSED: listen::Refused = listen::Refused::new();
+    if let Some(refused) = REFUSED.count(now()) {
         let peer = stream
             .peer_addr()
             .map_or_else(|_| "unknown".to_string(), |p| p.ip().to_string());
@@ -807,12 +823,8 @@ fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
     let mut worlds = match &app.worlds {
         None => super::prayers::creator_worlds(grant, &[])?,
         Some(worlds) => worlds
-            .creators()
-            .ok()?
-            .into_iter()
-            .filter(|(_, owner)| owner == &principal)
-            .map(|(lineage, _)| lineage)
-            .collect(),
+            .created_by(super::principal_from_text(&principal)?)
+            .ok()?,
     };
     if app.worlds.is_none() || !worlds.is_empty() {
         worlds.push(principal);
@@ -998,13 +1010,36 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
         return refuse(404, "no-view-key");
     };
     let owned = match app.store.grants(&a.account) {
-        Ok(g) if !g.is_empty() => g
-            .into_iter()
-            .filter(|(grant, _)| {
-                !grant.starts_with("creator-")
-                    || creator_worlds_of(grant, app).is_some_and(|worlds| !worlds.is_empty())
-            })
-            .collect::<Vec<_>>(),
+        Ok(g) if !g.is_empty() => {
+            // #7591: the list is read once for all of the account's creator grants, not once a grant.
+            let creator = |grant: &str| {
+                super::prayers::addressed(grant).and_then(|p| super::principal_from_text(&p))
+            };
+            let creators: Vec<_> = g
+                .iter()
+                .filter(|(grant, _)| grant.starts_with("creator-"))
+                .filter_map(|(grant, _)| creator(grant))
+                .collect();
+            let created = app
+                .worlds
+                .as_ref()
+                .filter(|_| !creators.is_empty())
+                .map(|w| w.created_by_each(&creators));
+            g.into_iter()
+                .filter(|(grant, _)| {
+                    !grant.starts_with("creator-")
+                        || match &created {
+                            // A creator whose worlds cannot be read loses its own grant here, no other.
+                            Some(Ok(each)) => creator(grant)
+                                .and_then(|c| each.get(&c))
+                                .is_some_and(|worlds| worlds.as_ref().is_ok_and(|w| !w.is_empty())),
+                            Some(Err(_)) => false,
+                            None => creator_worlds_of(grant, app)
+                                .is_some_and(|worlds| !worlds.is_empty()),
+                        }
+                })
+                .collect::<Vec<_>>()
+        }
         Ok(_) => Vec::new(),
         Err(_) => return refuse(500, "store"),
     };
@@ -1751,6 +1786,297 @@ mod w16_current_account_tests {
 }
 
 #[cfg(test)]
+mod view_token_reads_tests {
+    use super::*;
+    use crate::directory::store::{Memory, Object, R, Store as ObjectStore, When};
+    use crate::worlds::{create::NameRecord, list::Worlds};
+    use replica::{
+        encode::{Name, to_hex},
+        ids::{Id, Scope},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The directory's bucket as the page meets it: each read takes the bucket's measured median (0.14 s, s3.rs's
+    /// `HEDGE` note), and is counted.
+    struct Bucket {
+        objects: Memory,
+        reads: AtomicUsize,
+        /// Reads of the list's own object (#7591).
+        lists: AtomicUsize,
+    }
+
+    const READ: Duration = Duration::from_millis(140);
+
+    impl ObjectStore for Bucket {
+        fn get(&self, key: &str) -> R<Option<Object>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if key == crate::worlds::list::KEY {
+                self.lists.fetch_add(1, Ordering::SeqCst);
+            }
+            std::thread::sleep(READ);
+            self.objects.get(key)
+        }
+        fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+            self.objects.put(key, bytes, when)
+        }
+        fn delete(&self, key: &str) -> R<()> {
+            self.objects.delete(key)
+        }
+    }
+
+    /// #7586: a view token for a creator reads the list and that creator's own worlds, never every world's record: 40
+    /// other creators' worlds on the list cost its exchange nothing.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // The exchange's time on a bucket of the measured speed is wall time.
+    fn i7586_a_view_token_reads_the_list_and_the_creators_own_worlds_alone() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let creator = super::super::view::grant_text("creator", a.principal);
+        accounts.own(&a.account, &creator, None).unwrap();
+        let mut rows = Vec::new();
+        for n in 0..41u8 {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                // The last world is the account's; the 40 before it another creator's each.
+                creator: if n == 40 {
+                    a.principal
+                } else {
+                    Id::new(Scope([n; 16]), 0).unwrap()
+                },
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let started = Instant::now();
+        let (status, body, _) = route(&request, &app);
+        let took = started.elapsed();
+        eprintln!(
+            "#7586 view token: {} bucket reads, {:.2} s",
+            bucket.reads.load(Ordering::SeqCst),
+            took.as_secs_f64()
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"], json!([{"grant": creator, "follow": null}]));
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            2,
+            "the list, and the account's one world's record"
+        );
+    }
+
+    /// #7591 review: one creator's world whose ownership cannot be read (no name record: a torn or bad row) drops that
+    /// creator's grant from the view token alone; the other creator keeps its grant.
+    #[test]
+    fn i7591_a_bad_row_drops_only_its_own_creators_grant() {
+        let objects = Memory::default();
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let (good, bad) = (
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        );
+        for g in [&good, &bad] {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let record = NameRecord {
+            name: "world-1".into(),
+            lineage: [1; 16],
+            zone: Id::new(Scope([1; 16]), 1).unwrap(),
+            creator: a.principal,
+            source: [8; 16],
+        };
+        objects
+            .put(
+                &NameRecord::key(&record.name),
+                &record.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        // The other creator's world is on the list with no name record: its ownership cannot be read.
+        let rows = json!([
+            {"name": record.name, "lineage": to_hex(&record.lineage), "zone": principal_text(record.zone),
+             "creator": principal_text(a.principal)},
+            {"name": "world-2", "lineage": to_hex(&[2; 16]),
+             "zone": principal_text(Id::new(Scope([2; 16]), 1).unwrap()), "creator": principal_text(other)},
+        ]);
+        objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = Box::leak(Box::new(objects));
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["owned"],
+            json!([{"grant": good, "follow": null}]),
+            "the good creator keeps its grant; the bad row's creator alone loses its"
+        );
+    }
+
+    /// #7591: a view token for an account with two creator grants reads the list once, and each grant's own world's
+    /// record: never the list once a grant.
+    #[test]
+    fn i7591_a_view_token_for_two_creator_grants_reads_the_list_once() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let other = Id::new(Scope([9; 16]), 0).unwrap();
+        let grants = [
+            super::super::view::grant_text("creator", a.principal),
+            super::super::view::grant_text("creator", other),
+        ];
+        for g in &grants {
+            accounts.own(&a.account, g, None).unwrap();
+        }
+        let mut rows = Vec::new();
+        for (n, creator) in [(1u8, a.principal), (2, other)] {
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: [n; 16],
+                zone: Id::new(Scope([n; 16]), 1).unwrap(),
+                creator,
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(
+                json!({"name": record.name, "lineage": to_hex(&record.lineage),
+                "zone": principal_text(record.zone), "creator": principal_text(record.creator)}),
+            );
+        }
+        bucket
+            .objects
+            .put(
+                crate::worlds::list::KEY,
+                &serde_json::to_vec(&json!({ "worlds": rows })).unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let (status, body, _) = route(&request, &app);
+        assert_eq!(status, 200);
+        assert_eq!(body["owned"].as_array().map(Vec::len), Some(2), "{body}");
+        assert_eq!(bucket.lists.load(Ordering::SeqCst), 1, "the list, once");
+        assert_eq!(
+            bucket.reads.load(Ordering::SeqCst),
+            3,
+            "the list, and each grant's one world's record"
+        );
+    }
+}
+
+#[cfg(test)]
 mod serving_tests {
     use super::*;
 
@@ -1808,6 +2134,76 @@ mod serving_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(next.starts_with("HTTP/1.1 404"), "{next}");
+    }
+
+    /// #7520: the directory started with a private address that comes up only after a delay (its first binds fail as
+    /// an address not up yet) serves its own listener at once and the private one once the address exists; nothing
+    /// ends meanwhile, and the wait is said on its log.
+    #[test]
+    fn t7520_a_private_address_that_comes_up_late_is_served_once_it_is() {
+        let own = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let own_at = own.local_addr().unwrap();
+        // a free port of loopback stands in for the machine's listed address
+        let at = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let t = tries.clone();
+        let bind = move |a: std::net::SocketAddr| {
+            if t.fetch_add(1, Ordering::SeqCst) < 4 {
+                Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable))
+            } else {
+                TcpListener::bind(a)
+            }
+        };
+        let private = listen::first_with(at, &bind).unwrap();
+        assert!(matches!(private, listen::Private::Later(_)), "{private:?}");
+        let log = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut a = app();
+        a.log = Mutex::new(Box::new(Shared(log.clone())));
+        let app = Arc::new(a);
+        serve_private(private, Arc::new(|peer| peer.is_loopback()), &app, bind);
+        let served = app.clone();
+        std::thread::spawn(move || serve(own, &served, 4));
+        // its own listener answers at once, while the private address is not bound yet
+        let mut c = TcpStream::connect(own_at).unwrap();
+        ask(&mut c);
+        assert!(answer(c).starts_with("HTTP/1.1 404"));
+        assert!(TcpStream::connect(at).is_err(), "not bound yet");
+        // once the address is up, the private listener answers a listed machine
+        let mut up = None;
+        for _ in 0..100 {
+            if let Ok(c) = TcpStream::connect(at) {
+                up = Some(c);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut c = up.expect("the private listener once its address is up");
+        write!(c, "GET /v1/worlds HTTP/1.1\r\ncontent-length: 0\r\n\r\n").unwrap();
+        assert!(
+            answer(c).contains("not-on-this-address"),
+            "the private listener's rule"
+        );
+        assert_eq!(tries.load(Ordering::SeqCst), 5);
+        let said = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains("is not up yet") && said.contains("is up after 5 tries"),
+            "{said}"
+        );
+    }
+
+    /// A log both the test and the directory hold.
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+    impl Write for Shared {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     /// #6539: on the private listener a source the machines list does not name is answered `403` at once and closed,

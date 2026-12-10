@@ -135,8 +135,9 @@ pub enum Refusal {
     /// `child-not-admitted`: the parent's kind (or the named slot of it) does not admit the child's kind.
     NotAdmitted {
         node: Id,
-        kind: String,
-        parent_kind: String,
+        kind: Box<str>,
+        parent: Id,
+        parent_kind: Box<str>,
         slot: Option<u64>,
     },
     /// `link-end-missing`: an end that is neither a node of this world nor a Soul it knows.
@@ -198,18 +199,18 @@ impl fmt::Display for Refusal {
             Refusal::NotAdmitted {
                 node,
                 kind,
+                parent,
                 parent_kind,
                 slot,
             } => {
                 let (kind, parent_kind) = (plain(kind), plain(parent_kind));
-                match slot {
-                    Some(s) => write!(
-                        f,
-                        "{parent_kind} slot {s} does not admit {kind} ({})",
-                        show(*node)
-                    ),
-                    None => write!(f, "{parent_kind} does not admit {kind} ({})", show(*node)),
-                }
+                let place = slot.map_or(String::new(), |s| format!(" slot {s}"));
+                write!(
+                    f,
+                    "{parent_kind} ({}){place} does not admit {kind} ({})",
+                    show(*parent),
+                    show(*node)
+                )
             }
             Refusal::EndMissing { link, end } => {
                 write!(f, "link {}'s end {} is not here", show(*link), show(*end))
@@ -458,8 +459,9 @@ fn admitted(draft: &Draft, nodes: &BTreeMap<Id, Node>, n: &Node) -> Result<(), R
     } else {
         Err(Refusal::NotAdmitted {
             node: n.id,
-            kind: n.kind.clone(),
-            parent_kind: p.kind.clone(),
+            kind: n.kind.as_str().into(),
+            parent: p.id,
+            parent_kind: p.kind.as_str().into(),
             slot: n.slot,
         })
     }
