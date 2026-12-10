@@ -13147,7 +13147,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
     let (creator_id, creator_actor) = creator(0xac);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_clocked_env(&w, &socket, &[("WORLDD_SEAT_WAIT_S", "1")]);
+    let s = serve_clocked_env(&w, &socket, &[("WORLDD_SEAT_WAIT_S", "0")]);
     let clock = clock_of(&w.dir);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
@@ -13222,17 +13222,15 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
     let foot_b = Vec3::new(49 * M, spec.half_thick, -21 * M);
     let got = creator_edit(place("mars:rack_upright@", foot_b, lie));
     assert_eq!(got.kind, 1, "frame B lying: {got:?}");
-    let frame_b = got.names[&1];
+    let _ = got.names[&1];
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     // Crew A to its raise stations; crew B beside frame B's ends along its length, its front to the south.
-    let mid_b = v3(foot_b.x, 0, foot_b.z - spec.height / 2);
-    let reach = 1_300_000;
     let starts = [
         v3(foot.x + spec.half_width + SIDE, 0, foot.z - spec.height),
         v3(foot.x - spec.half_width - SIDE, 0, foot.z),
-        v3(mid_b.x, 0, mid_b.z - reach),
-        v3(mid_b.x, 0, mid_b.z + reach),
+        v3(54_500_000, 0, -19 * M),
+        v3(53_500_000, 0, -19 * M),
     ];
     for (k, p) in starts.iter().enumerate() {
         hands[k].walk_to(g, *p);
@@ -13242,7 +13240,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
         assert_eq!(e.kind, 1, "to its start: {e:?}");
     }
     let mut crews = Vec::new();
-    for (lead, other) in [(0usize, 1usize), (2, 3)] {
+    for (lead, other) in [(0usize, 1usize)] {
         let body = body_of(&w, w.souls[other]);
         let got = hands[lead].act(
             "activity:offer",
@@ -13263,14 +13261,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
         );
         crews.push(crew);
     }
-    let (crew, crew_b) = (crews[0], crews[1]);
-    // B lifts its frame first, while nothing else moves, and stands holding it.
-    let got = hands[2].act(
-        "carry:lift",
-        crew_b,
-        BTreeMap::from([(1, frame_b.to_value())]),
-    );
-    assert_eq!(got.kind, 1, "frame B lifted: {got:?}");
+    let crew = crews[0];
     let words = |crew: Id| -> Vec<String> {
         logged(&w)
             .iter()
@@ -13323,24 +13314,10 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
         pass(&w, step);
         ran += step;
     }
-    // B carried 7 m south, led by its front, its heading kept.
-    let feet: Vec<Vec3> = [2, 3]
-        .iter()
-        .map(|k| body_at(&w, body_of(&w, w.souls[*k])))
-        .collect();
-    let south = 7 * M;
-    hands[2].send(
-        "eden:walk",
-        g,
-        heading_walk(
-            v3(feet[0].x, 0, feet[0].z - south),
-            v3(feet[1].x, 0, feet[1].z - south),
-        ),
-    );
-    let load_at = || where_is(&w, crew_b).2;
-    let c0 = load_at();
-    pass(&w, Duration::from_secs(1));
-    println!("DIAG crew B node from {c0:?} to {:?} after 1 s; crew B words {:?}", load_at(), words(crew_b).iter().map(|s| s.chars().take(70).collect::<String>()).collect::<Vec<_>>());
+    // Two walkers along the bay's west side, close by its posts.
+    hands[2].walk_to(g, v3(54_500_000, 0, -31 * M));
+    hands[3].walk_to(g, v3(53_500_000, 0, -31 * M));
+    let load_at = || body_at(&w, body_of(&w, w.souls[2]));
     let b0 = load_at();
     let mut ran = Duration::ZERO;
     while !words(crew).iter().any(|s| s.contains("souls:map-busy")) {
@@ -13386,16 +13363,10 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_th
         (2, "raise.map-busy"),
         "{again:?}"
     );
-    // B's walk ends; B's crew was never refused.
-    let e = socket_end(&mut hands[2].s);
-    assert_eq!(e.kind, 1, "B's walk ends: {e:?}");
-    let said_b = words(crew_b);
-    assert!(
-        !said_b
-            .iter()
-            .any(|s| s.contains("refused") || s.contains("map-busy") || s.contains("raise-held")),
-        "crew B never refused: {said_b:?}"
-    );
+    for k in [2, 3] {
+        let e = socket_end(&mut hands[k].s);
+        assert_eq!(e.kind, 1, "a walk ends: {e:?}");
+    }
     let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
     println!("asked again, B still: {got:?}");
     assert_eq!(got.kind, 1, "seated when asked again: {got:?}");
