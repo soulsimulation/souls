@@ -508,6 +508,15 @@ pub struct Engine {
     judges: bool,
     /// How many times in a row each crew's landing came back unjudged (#7353), up to [`PROBE_TRIES`].
     unjudged: BTreeMap<Id, u32>,
+    /// The carries kept by a break-off while their landing is judged or after it was refused, nobody outside the crew
+    /// under the load (#7408): a walk of the crew carries such a one on, held.
+    kept_judged: BTreeSet<Id>,
+    /// The crews whose load's landing was last refused by its guard (#7408), until one is judged clear: a last
+    /// member's leave never brings such a load straight down, however old the refusal.
+    refused: BTreeSet<Id>,
+    /// What each break-off kept while its landing is judged says with its set-down once it goes down (#7408: who was
+    /// off its place, what the load met).
+    kept_more: BTreeMap<Id, BTreeMap<u64, Value>>,
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
@@ -1503,6 +1512,9 @@ impl Engine {
             no_ground: BTreeSet::new(),
             judges: false,
             unjudged: BTreeMap::new(),
+            kept_judged: BTreeSet::new(),
+            refused: BTreeSet::new(),
+            kept_more: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
             outs: BTreeMap::new(),
@@ -2231,7 +2243,7 @@ impl Engine {
                 // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it;
                 // and (#7353) while its landing is judged, the load held.
                 if (self.carries.get(&activity).is_some_and(Carry::lowering)
-                    || self.probe_out(activity))
+                    || self.judging(activity, now))
                     && self
                         .activities
                         .members(activity)
@@ -2263,7 +2275,7 @@ impl Engine {
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
-                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), false)?;
+                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
                 // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).
                 let lone = self
                     .activities
@@ -3185,10 +3197,9 @@ impl Engine {
     ) -> Option<Carry> {
         let in_way = self.release_onto(c, &carry, here.map(|h| h.0));
         let (activity, load) = (carry.activity, carry.board);
-        // #7353: a carry no walk leads (found after a restart, a part brought back) never comes down where its landing
-        // would be refused (a Soul it would cut off): judged off the clock first, kept held meanwhile. A led one stops
-        // with its walk, as before, and its landing is judged by its own guard as it lands.
-        if in_way.is_empty() && !self.led.contains_key(&activity) {
+        // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
+        // clock first, kept held meanwhile.
+        if in_way.is_empty() {
             let now = by.0;
             let ground = carry.ground;
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
@@ -3201,10 +3212,8 @@ impl Engine {
             }
             self.carries.insert(activity, carry);
             self.kept.insert(activity, (why, here));
+            self.kept_judged.insert(activity);
             return None;
-        }
-        if in_way.is_empty() {
-            return Some(carry);
         }
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
@@ -3469,18 +3478,20 @@ impl Engine {
             .is_some_and(|m| m.len() == 1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, judged) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
-            // down as before when no body outside the crew is under it.
-            None if last && self.probe_out(activity) => match self.carries.remove(&activity) {
-                Some(k) if self.release_onto(c, &k, here.map(|h| h.0)).is_empty() => {
-                    self.kept.remove(&activity);
-                    Some(k)
+            // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
+            None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
+                match self.carries.remove(&activity) {
+                    Some(k) if self.release_onto(c, &k, here.map(|h| h.0)).is_empty() => {
+                        self.kept.remove(&activity);
+                        Some(k)
+                    }
+                    Some(k) => {
+                        self.carries.insert(activity, k);
+                        None
+                    }
+                    None => None,
                 }
-                Some(k) => {
-                    self.carries.insert(activity, k);
-                    None
-                }
-                None => None,
-            },
+            }
             kept => kept,
         };
         let Some(mut carry) = kept else {
@@ -3499,6 +3510,17 @@ impl Engine {
                 self.activities.next = tree.next();
                 let_go(&mut self.activities, tree, activity, w);
                 self.unhold(activity);
+            }
+            // #7408: kept while its landing is judged, as after a lowering: the front's own leave lets it walk on; a
+            // partner's stops the front's walk with the carry.
+            match self.led.get(&activity).map(|l| l.front) {
+                Some(front) if front == body => {
+                    self.led.remove(&activity);
+                }
+                Some(_) => {
+                    self.broke.insert(activity, why);
+                }
+                None => {}
             }
             return Ok(());
         };
@@ -3889,6 +3911,10 @@ impl Engine {
             self.waiting_said.retain(|a, _| carries.contains_key(a));
             self.no_ground.retain(|a| carries.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
+            self.refused.retain(|a| carries.contains_key(a));
+            let kept = &self.kept;
+            self.kept_judged.retain(|a| kept.contains_key(a));
+            self.kept_more.retain(|a, _| kept.contains_key(a));
             // #7353: an ended carry's verdicts go; one still out is kept, so its answer finds it (one out at a time, in
             // the order sent).
             self.probes.retain(|a, p| {
@@ -3969,6 +3995,25 @@ impl Engine {
                         false => self.gone_down(c, tr, carry, kept_here, why, world, true),
                     };
                     let Some(mut carry) = kept else {
+                        // #7408: a led carry kept while its landing is judged stops its walk now, said as it would be.
+                        if keep
+                            && self.led.contains_key(&a)
+                            && self.kept_judged.contains(&a)
+                            && let (Some((o, t)), Some(k)) = (offs.remove(&a), self.carries.get(&a))
+                        {
+                            self.broke.insert(a, why);
+                            let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
+                            let next = format!(
+                                "set down at {},{} m if clear; next: part take {} {}",
+                                metres(rest.x),
+                                metres(rest.z),
+                                show(a),
+                                show(k.board)
+                            );
+                            self.broke_said
+                                .insert(a, format!("{}; {next}", off_words(&o, t)));
+                            self.kept_more.insert(a, off_fields(&o, t));
+                        }
                         continue;
                     };
                     let off = offs.remove(&a);
@@ -4033,7 +4078,8 @@ impl Engine {
                     continue;
                 };
                 let load = carry.board;
-                match self.broke_off_with(&mut carry, tr, now, here, why, None, BTreeMap::new()) {
+                let more = self.kept_more.remove(&a).unwrap_or_default();
+                match self.broke_off_with(&mut carry, tr, now, here, why, None, more) {
                     Ok(()) => {
                         if carry.lowering() {
                             self.carries.insert(a, carry);
@@ -4152,9 +4198,6 @@ impl Engine {
                 // #7259: never onto a body outside the crew: kept held while one stands there.
                 let world = (now, Actor::World, Cause::World);
                 let why = "souls:carry-blocked";
-                let Some(mut carry) = self.kept_over(c, tr, carry, None, why, world) else {
-                    continue;
-                };
                 // #5533: what the load meets, and a way a metre or two aside that is clear, for its leader.
                 let lead = self
                     .led
@@ -4177,6 +4220,24 @@ impl Engine {
                         blocked_by(tr, (g, s), &carry, w, lead.as_ref(), goal)
                     }
                     _ => (None, Vec::new()),
+                };
+                let Some(mut carry) = self.kept_over(c, tr, carry, None, why, world) else {
+                    // #7408: a led carry kept while its landing is judged stops its walk now, said as it would be.
+                    if self.led.contains_key(&a)
+                        && self.kept_judged.contains(&a)
+                        && let Some(k) = self.carries.get(&a)
+                    {
+                        self.broke.insert(a, why);
+                        let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
+                        // The refusal's detail is at its length already: its words are the break-off's own; a refused
+                        // landing is said on the crew (`souls:set-down-waiting`, `edit.would-cut-off`).
+                        let words = blocked_words(k, thing, &said, rest, &aside);
+                        self.broke_said.insert(a, words);
+                        let more = thing
+                            .map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
+                        self.kept_more.insert(a, more);
+                    }
+                    continue;
                 };
                 let more =
                     thing.map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -6662,6 +6723,37 @@ impl Engine {
         self
     }
 
+    /// Whether crew `activity`'s carry broke off while a walk led it and is kept while its landing is judged (#7408):
+    /// the walk stops now, with the break-off's reason.
+    fn stopping(&self, activity: Id) -> bool {
+        self.broke.contains_key(&activity) && self.kept.contains_key(&activity)
+    }
+
+    /// Whether crew `activity`'s load is about to go down (#7408): its landing judged off the clock now, or kept as it
+    /// was and judged clear within [`PROBE_KEPT`] of `now` (it goes down on the next tick). A last member's leave waits
+    /// for it, as for a lowering.
+    fn judging(&self, activity: Id, now: Micros) -> bool {
+        self.probe_out(activity)
+            || (self.kept.contains_key(&activity)
+                && self
+                    .probes
+                    .get(&activity)
+                    .and_then(|p| p.last())
+                    .is_some_and(|p| matches!(p.answer, Some((t, Ok(()))) if now - t < PROBE_KEPT)))
+    }
+
+    /// Whether any crew's landing is being judged off the clock (#7408): the world is not still meanwhile, so its
+    /// answer is read before it sleeps.
+    pub fn landing_judged(&self) -> bool {
+        self.carries.keys().any(|a| self.probe_out(*a))
+    }
+
+    /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave
+    /// never brings it straight down then; it is left where it is held.
+    fn landing_refused(&self, activity: Id) -> bool {
+        self.refused.contains(&activity)
+    }
+
     /// Whether crew `activity`'s landing is being judged off the clock (#7353): a probe of it out, its answer not back.
     fn probe_out(&self, activity: Id) -> bool {
         self.probes
@@ -6681,6 +6773,10 @@ impl Engine {
             match answer {
                 Some(a) => {
                     self.unjudged.remove(&r.activity);
+                    match &a {
+                        Ok(()) => self.refused.remove(&r.activity),
+                        Err(_) => self.refused.insert(r.activity),
+                    };
                     if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
                         p.answer = Some((now, a));
                     }
@@ -7543,6 +7639,12 @@ impl Engine {
             self.carries.get(a).is_some_and(|c| !c.lowering()) && self.member(*a, body)
         });
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
+            // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
+            // rests where it would cut a Soul off, and the crew can always move on.
+            if self.kept_judged.remove(&a) {
+                self.kept.remove(&a);
+                self.waiting_said.remove(&a);
+            }
             let turn = self.turn_of(a, body, goal, heading);
             let from = self.off(&*c, a, Some(body)).map_or(0, |o| o.over);
             self.led.insert(
@@ -8133,7 +8235,7 @@ impl Engine {
         let over: Vec<Id> = self
             .led
             .keys()
-            .filter(|a| self.carries.get(a).is_none_or(|c| c.lowering()))
+            .filter(|a| self.carries.get(a).is_none_or(|c| c.lowering()) || self.stopping(**a))
             .copied()
             .collect();
         let mut out = Vec::new();

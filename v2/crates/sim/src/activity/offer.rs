@@ -26,7 +26,7 @@
 //!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
 //!   the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is left in it.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
-//!   its own client (R9, `v2/client/src/reflex/consent.mjs`), which sends the same accept. With that client stopped
+//!   its own client (R9, soul's `src/reflex/consent.mjs`), which sends the same accept. With that client stopped
 //!   nothing answers, and the offer lapses. The engine holds no setting that fires when an offer arrives (TRUNK T10).
 //!
 //! - **A give** (0.133 R4, the smallest part of E24 #2793) is an offer that names a thing the asker holds: accepting

@@ -1,5 +1,5 @@
 // A shot's camera on the page worlds serve (#5022's finding): the client's `shoot`, and a creator's `look`
-// (v2/client/src/shoot/shoot.mjs), load a world's page with `?shot=1` and wait for `globalThis.v2.capture.ready()`, then
+// (soul's src/shoot/shoot.mjs), load a world's page with `?shot=1` and wait for `globalThis.v2.capture.ready()`, then
 // put the camera on a named Soul, place or thing with `aim` and take the picture. The v2 page sets that hook
 // (v2/web/src/capture/capture.ts); this is the same hook for the old page (LiveWorld) on a world the new engine runs.
 // The names are the client's copy's: a place's public name (field 4), else a thing's own name, else its kind and counter

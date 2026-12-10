@@ -1076,6 +1076,21 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
             }
         })
         .collect();
+    // #7412: a thing's kind taken at the world's revision is listed by both pins, so a creator's copy, which keys the
+    // text's kind lines by this build's pins, checks a place in a thing that holds the world's pin as the world does
+    // (`replica::world_model::take_revisions`). Activities have their boot lines above.
+    for (ours, theirs) in renames {
+        if built
+            .rules
+            .kinds
+            .get(theirs)
+            .is_some_and(|k| k.owner != "activity")
+        {
+            built
+                .kinds_text
+                .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
+        }
+    }
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -4549,10 +4564,11 @@ fn serve(args: &[String]) -> R<()> {
     drop(found);
     cfg.served = Some(feed.clone());
     worldd::views::served::listen(feed, &socket.with_extension("views")).map_err(refusal)?;
-    // O20's shipper for the world's own stores (its words, uploads and removal list), keyed by its lineage as O12's
-    // restore reads them back (O20b, #3523); with no bucket set it says so once and ships nothing.
+    // O20's shipper for the world's own stores (its words, uploads and removal list, its tokens, the gateway's uploads
+    // and its store generation label: #6752), keyed by its lineage as O12's restore reads them back (O20b, #3523);
+    // with no bucket set it says so once and ships nothing.
     let lineage = to_hex(&built.header.lineage.0);
-    let stores = directoryd::backup::owned_by("worldd", &[&lineage]).map_err(refusal)?;
+    let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
@@ -7975,6 +7991,47 @@ mod header_tests {
         let (mut b, _, _) = with_two_halls(built());
         adopt(&mut b, world, &BTreeMap::new());
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
+    /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
+    #[test]
+    fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
+        let mut b = built();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| b.rules.kinds.get(k).is_some_and(|r| r.owner == "thing"))
+            .expect("a thing kind");
+        let theirs = pin(plain(&ours), 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
+        adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
+        let line = format!("# souls-kind-taken {theirs} {ours}");
+        assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
+        // The cause: the text's kind lines alone give the copy no kind of the world's pin.
+        let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
+        replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+        assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
     }
 
     #[test]

@@ -16,7 +16,7 @@
 //   --mars-web  the people's character set the old page draws (default mars/viewer/dist/client, `pnpm build:viewer`)
 //   The old page is this checkout's apps/web/dist (`pnpm --filter web build`); caddy and node on PATH.
 //
-// 2. A freshly paired agent (the served client, v2/client/src/cli/souls.mjs, paired at /pair and approved in a real
+// 2. A freshly paired agent (the served client, the pinned release's src/cli/souls.mjs, paired at /pair and approved in a real
 //    browser by the local test person) walks, sits, lies, takes, carries, puts down, says and gestures; each must show
 //    on the old page (its v2 reader's own view, window.__soulsV2) within 2 s of the command. One uncut clip of the page.
 // 3. `--agents` seeded Souls driven for `--seconds` by the driver (loads.mjs mix-<n>-even-every4, --trace): from its
@@ -30,6 +30,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
@@ -254,7 +255,8 @@ if (ONLY.has('2') && gl.software) row(2, 'line 2 needs a hardware GL renderer', 
 else if (ONLY.has('2')) {
   // The agent's own home, named with SOULS_HOME: an empty .souls is not a home, and the client would walk up from here
   // to the nearest real one (a person's own Souls, when the checkout sits in their folder).
-  const cliIn = (home) => (...a) => { try { return JSON.parse(execFileSync(process.execPath, [join(repo, 'v2/client/src/cli/souls.mjs'), ...a], { cwd: home, encoding: 'utf8', env: { ...process.env, SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: PKG }, timeout: 30_000 }).trim().split('\n').at(-1)); } catch (e) { const out = String(e.stdout ?? '').trim().split('\n').at(-1); try { return JSON.parse(out); } catch { return { ok: false, detail: String(out || e.message).slice(0, 300) }; } } };
+  const CLIENT = (await pinnedClient()).cli;   // the client people are served (v2/client/release.json; #7364)
+  const cliIn = (home) => (...a) => { try { return JSON.parse(execFileSync(process.execPath, [CLIENT, ...a], { cwd: home, encoding: 'utf8', env: { ...process.env, SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: PKG }, timeout: 30_000 }).trim().split('\n').at(-1)); } catch (e) { const out = String(e.stdout ?? '').trim().split('\n').at(-1); try { return JSON.parse(out); } catch { return { ok: false, detail: String(out || e.message).slice(0, 300) }; } } };
   /** A fresh agent in its own home, paired at /pair and approved in the card: its client and its Soul's page id. */
   const pairAgent = async (name) => {
     const home = join(OUT, name); mkdirSync(join(home, '.souls'), { recursive: true });

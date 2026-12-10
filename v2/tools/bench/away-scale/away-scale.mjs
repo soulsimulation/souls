@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // #5888: Away at 5, 20 and 50 Souls in one home, under even and uneven owner load (docs/architecture/scaling.md), on a
 // local fake-mind world: `worldd gateway-link` (one room of N bodies), `directoryd` with its mailbox and `gatewayd
-// --mailbox`, as v2/client/src/cli/listen.test.mjs runs them. No model and no OS job: away is switched on through the
+// --mailbox`, as the client's own cli/listen.test.mjs runs them. No model and no OS job: away is switched on through the
 // client's own setMode, the dispatcher is run once a tick in a process of its own (dispatch-once.mjs, as the job's
 // launcher would), and the harness is stub-harness.mjs, which reads each claimed Soul's brief, confirms and acks its
 // wakes, and exits.
@@ -30,10 +30,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SHAPES, schedule } from '../../../../tools/bench/capacity/profiles/shapes.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CLIENT = join(repo, 'v2/client/src/cli/souls.mjs');
+/** The client people are served (v2/client/release.json; #7364), fetched by hash and unpacked once, when an arm runs. */
+let CLIENT;
 const BODY_SCOPE = '2b'.repeat(16); // the toggles world's ids (worldd checkers/toggles.rs): root 0, room 1, body i at 2 + 2i
 
 /** Written before the first run (#5888): what one daemon per Soul should cost, so a reader sees expected against
@@ -249,9 +251,11 @@ async function main(argv) {
   for (const b of ['worldd', 'gatewayd', 'directoryd']) if (!existsSync(join(o.bin, b))) throw new Error(`--bin has no ${b}`);
   if (!existsSync(join(o.pkg, 'replica.js'))) throw new Error('--pkg has no replica.js');
   process.env.SOULS_REPLICA_PKG = o.pkg;
+  const client = await pinnedClient();
+  CLIENT = client.cli;
   const lib = {
-    client: await import('../../../client/src/daemon/client.mjs'), home: await import('../../../client/src/home/home.mjs'),
-    dispatcher: await import('../../../client/src/away/dispatcher.mjs'), stop: await import('../../teardown/stop.mjs'),
+    client: await client.module('daemon/client.mjs'), home: await client.module('home/home.mjs'),
+    dispatcher: await client.module('away/dispatcher.mjs'), stop: await import('../../teardown/stop.mjs'),
   };
   mkdirSync(o.out, { recursive: true });
   const results = [];

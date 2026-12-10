@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, setupMissing, mintTicket } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, setupMissing, mintTicket, askProvider, approveAt } from './look.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -42,4 +42,42 @@ test('a sign-in token is asked of the provider for the test person; a refusal ne
   assert.deepEqual(JSON.parse(asked[0].init.body), { user_id: 'user_1', expires_in_seconds: 600 });
   const no = async () => ({ ok: false, status: 422, json: async () => ({ errors: [{ code: 'resource_not_found' }] }) });
   await assert.rejects(mintTicket({ secret: 'sk_test_secret', user: 'nobody', request: no }), (e) => /422 resource_not_found/.test(e.message) && !e.message.includes('sk_test'));
+});
+
+/** A page as the look drives it, whose provider's script loads only once a sign-in is asked (#2516). `dialog`: the page
+ *  shows its own dialog first, and only its Sign in asks. */
+function fakePage({ dialog = false, loads = true } = {}) {
+  const w = { Clerk: undefined, closed: 0, clicks: [] };
+  const ask = () => { if (loads) w.Clerk = { loaded: true, closeSignIn: () => { w.closed++; } }; };
+  const loc = (sel) => ({
+    first: () => loc(sel),
+    count: async () => (sel.includes('dialog') && dialog ? 1 : 0),
+    click: async () => { w.clicks.push(sel); if (sel === '.account-sign-in' ? !dialog : dialog) ask(); },
+  });
+  const page = { locator: loc, evaluate: async (fn) => { const was = globalThis.window; globalThis.window = w; try { return fn(); } finally { globalThis.window = was; } } };
+  return { page, w };
+}
+
+test('the ticket sign-in asks for the provider\'s script as a person does, then closes its form', async () => {
+  // a visitor's page never loads the script: waiting for it alone failed the 0.160 look
+  const plain = fakePage();
+  assert.equal(plain.w.Clerk, undefined);
+  assert.equal(await askProvider(plain.page, 2000), true);
+  assert.deepEqual(plain.w.clicks, ['.account-sign-in']);
+  assert.equal(plain.w.closed, 1, 'its sign-in form is closed, so the ticket signs in');
+  const dialog = fakePage({ dialog: true });
+  assert.equal(await askProvider(dialog.page, 2000), true, 'through the page\'s own dialog');
+  assert.equal(dialog.w.clicks.length, 2);
+  const never = fakePage({ loads: false });
+  assert.equal(await askProvider(never.page, 600), false);
+});
+
+test('the Approve pressed is the shown one of the look\'s own pending card, never another request\'s', () => {
+  const button = (code, { shown = true, disabled = false, state = 'pending' } = {}) => ({ dataset: { pairApprove: code }, disabled,
+    getClientRects: () => (shown ? [{}] : []), closest: (sel) => (sel.includes(state) ? {} : null) });
+  const doc = (...bs) => ({ querySelectorAll: () => bs });
+  assert.deepEqual(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { shown: false }), button('AAAA-BBBB'))), { i: 1, of: 2 });
+  assert.equal(approveAt('AAAA-BBBB', doc(button('CCCC-DDDD'))), null, 'an earlier run\'s card is not the look\'s');
+  assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { state: 'arriving' }))), null);
+  assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { disabled: true }))), null);
 });

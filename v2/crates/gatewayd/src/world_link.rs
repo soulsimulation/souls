@@ -164,7 +164,7 @@ pub const KEPT_MOST: usize = 256 << 10;
 pub const KEPT_EACH: usize = 256;
 /// The most one agent's sync requests (R5b) waiting for the world's answer may hold at once, bytes (O8, #2805): each
 /// request's own and [`KEPT_EACH`], until the world answers it or goes away. A client's daemon keeps up to 16 records
-/// requests out (N12, `SYNC_WINDOW` in `v2/client/src/daemon`, about 2.6 KB charged each), and a public name or two
+/// requests out (N12, `SYNC_WINDOW` in soul's `src/daemon`, about 2.6 KB charged each), and a public name or two
 /// beside them; 64 KiB is about 200 of the smallest requests. A client that
 /// asks faster than the world's sync thread answers is refused [`SLOW_DOWN`] at once, under its own number, and the
 /// request never reaches the world: unbounded, a flood of them held the gateway's queue to the world and its memory,
@@ -177,7 +177,7 @@ pub const SYNCS_MOST: usize = 64 << 10;
 pub const SYNC_TURN: usize = 2;
 /// How long a sync request is kept for the world's answer, µs, sent or waiting its turn: past it, it is answered
 /// [`SYNC_TIMED_OUT`] and its place goes to its agent's next, so one the world never answers never holds the agent's
-/// later ones. A client's daemon gives a request up after the same 10 s (`SYNC_WITHIN`, `v2/client/src/daemon`).
+/// later ones. A client's daemon gives a request up after the same 10 s (`SYNC_WITHIN`, soul's `src/daemon`).
 pub const SYNC_DEADLINE: u64 = 10_000_000;
 /// The gateway's answer to a sync request kept past [`SYNC_DEADLINE`].
 pub const SYNC_TIMED_OUT: &str = "sync.timed-out";

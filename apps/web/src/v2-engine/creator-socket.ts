@@ -108,7 +108,7 @@ export function readFrame(v: unknown): Frame {
   return { t: 'other' };
 }
 
-/** E6's weather on the world node (`replica::sky`; v2/client/src/creator/world.mjs `weatherOps`): kind, cloud, rain and
+/** E6's weather on the world node (`replica::sky`; soul's src/creator/world.mjs `weatherOps`): kind, cloud, rain and
  *  wind 0 to 100, and its end. The panel's Rain and Haze are rain and fog, for an hour of world time. */
 const SKY = { WEATHER_UNTIL: 65, STRIKE: 69, WEATHER: 75, CLOUD: 76, RAIN: 77, WIND: 78 };
 const KINDS = { rain: [90, 60, 30], fog: [60, 0, 5], storm: [100, 90, 80] } as const;
