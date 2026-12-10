@@ -23,13 +23,19 @@ test('the beard colour follows hair1 unless set, and then old looks keep their k
   assert.equal(L.resolveLook({beardLength: 0.333}).beardLength, 0.33);
   for (const bad of [{beardLength: 1.5}, {beard: 'chartreuse'}, {hat: 'tophat'}, {glasses: 'monocle'}]) assert.throws(() => L.checkLook(bad), L.LookError);
 });
-test('the beard has its own palette slot; stubble is the skin about halfway to the beard colour', () => {
+test('the beard has its own palette slot; stubble is a shadow on the skin, as dark as the beard is against it', () => {
   const at = (p: Float32Array, s: L.Slot) => [...p.slice(L.SLOTS.indexOf(s) * 3, L.SLOTS.indexOf(s) * 3 + 3)];
   assert.equal(L.SLOTS.indexOf('beard'), 16); assert.deepEqual(L.SLOTS.slice(0, 16), [...L.KIT_SLOTS]);
   const p = L.paletteOf(L.resolveLook({facialHair: 'beard', hair1: '#000000', beard: '#ffffff', accessory: '#000000'})).palette;
   assert.deepEqual(at(p, 'beard'), [1, 1, 1]); assert.deepEqual(at(p, 'hair'), [0, 0, 0]); assert.deepEqual(at(p, 'spare'), [0, 0, 0], 'the accessory keeps its slot');
-  const s = L.paletteOf(L.resolveLook({facialHair: 'stubble', skin: '#000000', beard: '#ffffff'})).palette;
-  assert.deepEqual(at(s, 'beard'), [0.52, 0.52, 0.52].map(v => Math.fround(v)));
+  // a black beard on white skin: about half the skin's light; a beard as light as the skin: no shadow at all
+  const s = L.paletteOf(L.resolveLook({facialHair: 'stubble', skin: '#ffffff', beard: '#000000'})).palette;
+  assert.deepEqual(at(s, 'beard').map(v => +v.toFixed(4)), [0.4224, 0.4224, 0.4224]);
+  const same = L.paletteOf(L.resolveLook({facialHair: 'stubble', skin: '#ffffff', beard: '#ffffff'})).palette;
+  assert.deepEqual(at(same, 'beard').map(v => +v.toFixed(4)), [1, 1, 1]);
+  // a ginger beard on mid skin keeps the skin's hue: never a tinted mask
+  const g = L.paletteOf(L.resolveLook({facialHair: 'stubble', skin: '#c99a6e', beard: '#a0522d'})).palette, sk = at(g, 'skin'), bd = at(g, 'beard');
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(bd[i] / bd[1] - sk[i] / sk[1]) < 0.25, `channel ${i}`);
   // a classic preset's beard that follows the hair takes the kit's exact hair colour
   const legacy = L.paletteOf(L.resolveLook({preset: 'casual', facialHair: 'beard'}), {hair: [0.1, 0.2, 0.3]}).palette;
   assert.deepEqual(at(legacy, 'beard').map(v => +v.toFixed(5)), [0.1, 0.2, 0.3]);
