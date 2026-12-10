@@ -2,7 +2,7 @@
 //   node --test tools/camera-reel/reel.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
+import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl, parseHand } from './reel.mjs';
 import { parseRange } from './sheet.mjs';
 import { faultsOf, watchFaults } from './take.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
@@ -125,4 +125,10 @@ test('a take\'s drawn frame rate: the median and the slowest twentieth, inside t
   slow.push([1900 + 400, 1]);
   assert.deepEqual(drawnFps(slow), { frames: 21, medianFps: 10, p5Fps: 2.5 });
   assert.deepEqual(drawnFps([[5, 1]]), { frames: 1, medianFps: null, p5Fps: null });
+});
+
+test('#5389: --hand is the viewer’s drags and wheel turns at fixed times, in time order', () => {
+  assert.deepEqual(parseHand('20:wheel:600; 8:drag:-160,0'), [{ at: 8, kind: 'drag', by: [-160, 0] }, { at: 20, kind: 'wheel', by: 600 }]);
+  assert.deepEqual(parseHand(''), []);
+  for (const bad of ['8:drag:10', '8:wheel:1,2', 'x:drag:1,1', '8:pinch:3']) assert.throws(() => parseHand(bad), /--hand/);
 });
