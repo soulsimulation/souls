@@ -1,27 +1,48 @@
 //! #7637: a form's walk the world ends `walk.blocked` (C21's stall watch, in `Acts::tick`) inside another body's room
-//! steps back out of it. Here the first Soul asks to sit in the sofa's first seat while the second Soul walks to that
-//! seat's stand point from the west, as far off: the two meet there walking, each in the other's way, and neither is
-//! stepped aside (the second is in a walk of its own). The first Soul's walk stalls and is ended `walk.blocked` in
-//! passing room of the second; it then steps back out of the second Soul's room, at walking speed, written once as a
-//! step aside on it. On main it stayed in passing room, with no step.
+//! steps back out of it. Here the first Soul asks to sit in the sofa 5 m west of it, but a wall of Souls staying by
+//! their own orders stands across its way 0.6 m west of it, and the second Soul, staying too, stands out of the wall
+//! 0.4 m from it: inside its room. Nobody on its line may be stepped aside, so its walk stalls and is ended
+//! `walk.blocked`; it then steps back out of the second Soul's room, east, at walking speed, written once as a step
+//! aside on it. On main it stayed where it stood, inside that room.
 use super::*;
 
-/// The sofa's first seat's stand point (`front_1`).
-fn front_1() -> Vec3 {
-    Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 740_000)
+/// The first Soul's start, and the second Soul's place 0.4 m west of it.
+fn start() -> Vec3 {
+    at1()
+}
+fn second() -> Vec3 {
+    Vec3::new(start().x - 400_000, 0, start().z)
 }
 
-/// The two Souls 3 m from the stand point: the first south of it, the second west.
-fn either_side() -> Result<Bodies, replica::effects::Refusal> {
+/// The two Souls, and the wall: eight more Souls 0.6 m west of the first, 0.45 m apart north to south across its way,
+/// all staying by their own orders, as the second is.
+fn walled() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
-    bodies_on(
-        town,
-        ground,
-        [
-            (ground, Vec3::new(front_1().x, 0, front_1().z + 3_000_000)),
-            (ground, Vec3::new(front_1().x - 3_000_000, 0, front_1().z)),
-        ],
-    )
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut wall = Vec::new();
+    for (k, dz) in [
+        -1_800_000, -1_350_000, -900_000, -450_000, 450_000, 900_000, 1_350_000, 1_800_000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let who = id(60 + k as u64);
+        let at = Vec3::new(start().x - 600_000, 0, start().z + dz);
+        wall.push((
+            who,
+            town.surfaces[&ground].place(who, frame, at, Quat::IDENTITY)?,
+        ));
+    }
+    let mut b = bodies_on(town, ground, [(ground, start()), (ground, second())])?;
+    for (who, placed) in wall {
+        b.add_body(humanoid(), placed)?;
+        b.runner.staying.insert(who);
+    }
+    b.runner.staying.insert(w2());
+    Ok(b)
 }
 
 #[test]
@@ -29,28 +50,17 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
     let apart = replica::kinds::sizes::Size::Standard
         .apart_mm(replica::kinds::sizes::Size::Standard)
         * 1000;
-    let run = lockstep_with(either_side);
+    let run = lockstep_with(walled);
     let (tx, rx) = std::sync::mpsc::channel();
-    let (walk, _walked) = std::sync::mpsc::channel();
-    for (bytes, reply) in [
-        (
-            intent_bytes(w1(), 1, "test:sit_first", Some(sofa()), BTreeMap::new()),
-            tx,
-        ),
-        (
-            intent_bytes(w2(), 1, "test:walk", Some(ground()), point(front_1())),
-            walk,
-        ),
-    ] {
-        run.world
-            .events
-            .send(answers::Event::ArrivalAt {
-                tick: 1,
-                bytes,
-                reply,
-            })
-            .unwrap();
-    }
+    let bytes = intent_bytes(w1(), 1, "test:sit_first", Some(sofa()), BTreeMap::new());
+    run.world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 1,
+            bytes,
+            reply: tx,
+        })
+        .unwrap();
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
@@ -98,6 +108,7 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
     }
     run.stop();
     let (a, b) = (a.expect("the first Soul"), b.expect("the second Soul"));
+    assert!(gap(b, second()) < 50_000, "the second Soul stayed");
     let d = gap(a, b);
     println!(
         "#7637 sit {sat:?}; the two {d} um apart; step asides at {asides:?}; most a row {most} um"
@@ -105,7 +116,7 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
     assert_eq!(
         sat,
         Err(worldd::acts::BLOCKED.to_owned()),
-        "the walk, met by the other on its way, ends blocked"
+        "the walk, its way walled off, ends blocked"
     );
     assert!(
         gap(b, front_1()) < 50_000,
