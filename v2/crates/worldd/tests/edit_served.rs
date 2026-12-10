@@ -4437,13 +4437,13 @@ fn plant(w: &Seeded, nodes: &[Id], field: u64, to: Value) {
 }
 
 /// #7728: an activity whose saved node does not read at a restart is never dropped with its members still linked to
-/// it (a holder the engine no longer knows). Crews A and B hold the two frames in the bay, crew C has put beam 1 in
-/// (joined to both) and carries beam 2; the world stops, and a store from another build leaves each crew's node
-/// unreadable (its expiry bytes, where a number is read). At the restart each is named (`not-an-activity`) and its members are taken
-/// out as the world takes them out of a withdrawn kind's activity: crew C's carry breaks off and beam 2 is set down;
-/// in crews A and B the first holder lets go with its share kept and the last keeps holding (`souls:hold-kept`), since
-/// letting go would leave beam 1 hanging; crew C, emptied, ends, told `souls:activity-unreadable`. Nothing moves in the
-/// bay.
+/// it (a holder the engine no longer knows). Crews A and B hold the two frames in the bay (each stands only while held:
+/// nothing braces it yet) and crew C carries beam 2; the world stops, and a store from another build leaves each crew's
+/// node unreadable (its expiry bytes, where a number is read). At the restart each is named (`not-an-activity`) and its
+/// members are taken out as the world takes them out of a withdrawn kind's activity: crew C's carry breaks off and
+/// beam 2 is set down; in crews A and B the first holder lets go with its share kept and the last keeps holding
+/// (`souls:hold-kept`), since letting go would leave its frame standing held by nobody; crew C, emptied, ends, told
+/// `souls:activity-unreadable`. Nothing moves in the bay.
 #[test]
 fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely() {
     let d = scratch("unreadable");
@@ -4563,22 +4563,10 @@ fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely
         Some(rack_waits(&slots, &["upright_a", "upright_b"])),
         "waits with both frames in"
     );
-    let b1 = im.nodes["yard-beam-1"];
     let b2 = im.nodes["yard-beam-2"];
-    let (p, q) = beam_ends(where_is(&w, b1).2);
-    both(&mut hands, (4, 5), p, q, "crew C to beam 1");
-    let crew_c = crew(&mut hands, (4, 5));
-    assert_eq!(
-        hands[4].act("part:take", crew_c, part(b1)).kind,
-        1,
-        "beam 1 taken"
-    );
-    let (p, q) = beam_ends(slot_at("beam_low_l"));
-    both(&mut hands, (4, 5), p, q, "beam 1 to the bay");
-    let got = hands[4].act("part:put", crew_c, into("beam_low_l"));
-    assert_eq!(got.kind, 1, "beam 1 in: {got:?}");
     let (p, q) = beam_ends(where_is(&w, b2).2);
     both(&mut hands, (4, 5), p, q, "crew C to beam 2");
+    let crew_c = crew(&mut hands, (4, 5));
     assert_eq!(
         hands[4].act("part:take", crew_c, part(b2)).kind,
         1,
@@ -4652,8 +4640,8 @@ fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely
     let left: usize = w.souls.iter().map(|s| linked(body_of(&w, *s))).sum();
     assert_eq!(left, 0, "no body is left a member of crew C");
     assert_eq!(
-        (where_is(&w, fa).0, where_is(&w, fb).0, where_is(&w, b1).0),
-        (Some(bay), Some(bay), Some(bay)),
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(bay)),
         "nothing moved in the bay"
     );
 }
