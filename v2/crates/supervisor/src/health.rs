@@ -5,15 +5,16 @@
 //!   wake) or `<ms> stop` (any other planned stop, no failure). The launcher writes `start`, the unit's
 //!   `ExecStartPost` `ready` and its `ExecStopPost` the end. The last [`KEEP`] lines are kept.
 //! - **The health record** (`health/<world>.json`), judged from it at each event by [`judge`]: `running`, `starting`,
-//!   `restarting`, `asleep`, `stopped`, or `restart-loop` for a world started [`LOOP_STARTS`] times in
-//!   [`LOOP_WINDOW_MS`] that is not serving, with its count, its last exit and its next try.
+//!   `restarting`, `asleep`, `stopped`, `held` (the launcher refused it for good, #7783: its last exit says why, and
+//!   no restart follows), or `restart-loop` for a world started [`LOOP_STARTS`] times in [`LOOP_WINDOW_MS`] that is
+//!   not serving, with its count, its last exit and its next try.
 
 use std::path::{Path, PathBuf};
 
 use crate::sleep::EXIT_ASLEEP;
 use crate::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_PIN_MISSING, RESTART_MAX_MS, RESTART_SEC_MS,
-    RESTART_STEPS,
+    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, RESTART_MAX_MS,
+    RESTART_SEC_MS, RESTART_STEPS,
 };
 
 /// Starts within [`LOOP_WINDOW_MS`] that make a world not serving a `restart-loop`.
@@ -30,6 +31,8 @@ pub enum Event {
     Stop,
     /// Gone to sleep (exit [`EXIT_ASLEEP`]): no failure, and not a start.
     Asleep,
+    /// Refused for good by the launcher (exit [`EXIT_HELD`], #7783): not restarted; the exit before it says why.
+    Held,
 }
 
 /// What the health record says of one world.
@@ -82,6 +85,7 @@ pub fn judge(events: &[(i64, Event)], now: i64) -> Health {
         Some(Event::Ready) => "running",
         Some(Event::Stop) => "stopped",
         Some(Event::Asleep) => "asleep",
+        Some(Event::Held) => "held",
         _ if count >= LOOP_STARTS => "restart-loop",
         Some(Event::Exit(_)) => "restarting",
         _ => "starting",
@@ -103,6 +107,7 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
     }
     let named = match (code, status.parse::<i32>().ok()) {
         ("exited", Some(EXIT_PIN_MISSING)) => "pin.missing",
+        ("exited", Some(EXIT_HELD)) => "held",
         ("exited", Some(EXIT_BUILD_MISSING)) => "build.missing",
         ("exited", Some(EXIT_BUILD_MISMATCH)) => "build.mismatch",
         ("exited", Some(86)) => "tick-stalled",
@@ -117,6 +122,9 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
 pub fn ended(result: &str, code: &str, status: &str) -> Event {
     if code == "exited" && status.parse() == Ok(EXIT_ASLEEP) {
         return Event::Asleep;
+    }
+    if code == "exited" && status.parse() == Ok(EXIT_HELD) {
+        return Event::Held;
     }
     exit_name(result, code, status).map_or(Event::Stop, Event::Exit)
 }
@@ -141,6 +149,7 @@ pub fn read(root: &Path, world: &str) -> Vec<(i64, Event)> {
                 ("ready", _) => Event::Ready,
                 ("stop", _) => Event::Stop,
                 ("asleep", _) => Event::Asleep,
+                ("held", _) => Event::Held,
                 ("exit", Some(what)) => Event::Exit(what.to_owned()),
                 _ => return None,
             };
@@ -162,6 +171,7 @@ pub fn record(root: &Path, world: &str, now: i64, event: Event) -> std::io::Resu
             Event::Ready => format!("{t} ready\n"),
             Event::Stop => format!("{t} stop\n"),
             Event::Asleep => format!("{t} asleep\n"),
+            Event::Held => format!("{t} held\n"),
             Event::Exit(what) => format!("{t} exit {}\n", what.replace('\n', " ")),
         };
         text.push_str(&line);
@@ -305,6 +315,29 @@ mod tests {
             record(&root, "w", 30, Event::Start).unwrap().state,
             "starting"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #7783: a launch refused for good writes its reason, then the unit's exit 76 is `held`: judged `held` with that
+    /// reason as its last exit and no next try, never `restart-loop` however many starts came before it.
+    #[test]
+    fn exit_76_is_held_with_its_reason() {
+        assert_eq!(ended("exit-code", "exited", "76"), Event::Held);
+        let root = std::env::temp_dir().join(format!("supervisor-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for k in 0..LOOP_STARTS as i64 {
+            record(&root, "w", k * 100, Event::Start).unwrap();
+            record(&root, "w", k * 100 + 10, Event::Exit("pin.missing (exited 77)".into())).unwrap();
+        }
+        record(&root, "w", 1_000, Event::Start).unwrap();
+        record(&root, "w", 1_010, Event::Exit("held: pin.missing: record-missing: w/x".into())).unwrap();
+        let h = record(&root, "w", 1_020, Event::Held).unwrap();
+        assert_eq!(h.state, "held");
+        assert_eq!(h.last_exit.as_deref(), Some("held: pin.missing: record-missing: w/x"));
+        assert_eq!(h.next_try, None, "no restart follows");
+        assert_eq!(read(&root, "w").last(), Some(&(1_020, Event::Held)));
+        let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();
+        assert!(json.contains("\"state\":\"held\""), "{json}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

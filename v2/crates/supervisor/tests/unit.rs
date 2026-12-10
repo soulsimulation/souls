@@ -54,6 +54,18 @@ fn a5_no_start_limit_and_no_processor_quota() {
     assert_eq!(get("CPUWeight").len(), 1);
 }
 
+/// #7783: the unit restarts on no exit the launcher gives for good (`EXIT_HELD`), nor on a sleep (75).
+#[test]
+fn a_launch_refused_for_good_is_not_restarted() {
+    let held = supervisor::EXIT_HELD.to_string();
+    let prevent: Vec<&str> = get("RestartPreventExitStatus")
+        .iter()
+        .flat_map(|v| v.split_whitespace())
+        .collect();
+    assert!(prevent.contains(&"75"), "a sleep is not restarted: {prevent:?}");
+    assert!(prevent.contains(&held.as_str()), "a launch refused for good is not restarted: {prevent:?}");
+}
+
 #[test]
 fn a5_restart_delays_match_the_health_record() {
     assert_eq!(get("RestartSec"), [format!("{RESTART_SEC_MS}ms").as_str()]);
