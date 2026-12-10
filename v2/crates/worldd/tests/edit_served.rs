@@ -7701,7 +7701,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_as
     )
     .unwrap();
     // Frame A lying on its face, its length along -z from its foot at upright_a. Frame B lying on its face in the same
-    // square, its length along +x from its foot at (48.6, -20.5) m: its carriers' way round its middle (1.3 m from it)
+    // square, its length along -x from its foot at (51, -20.5) m: its carriers' way round its middle (1.3 m from it)
     // stays in the square and clear of A's crew.
     let half = 759_250_125;
     let face_up = Quat::new(half, -half, 0, 0).unwrap();
@@ -7710,7 +7710,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_as
     assert_eq!(got.kind, 1, "frame A lying: {got:?}");
     let frame = got.names[&1];
     let along_x = Quat::from_yaw_mdeg(90_000).unwrap().then(face_up).unwrap();
-    let foot_b = Vec3::new(48_600_000, spec.half_thick, -20_500_000);
+    let foot_b = Vec3::new(51 * M, spec.half_thick, -20_500_000);
     let got = creator_edit(place("mars:rack_upright@", foot_b, along_x));
     assert_eq!(got.kind, 1, "frame B lying: {got:?}");
     let frame_b = got.names[&1];
@@ -7721,9 +7721,10 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_as
             .unwrap();
         x.rot.rotate(Vec3::new(0, M, 0)).unwrap()
     };
-    assert!(len_b.x > 990_000, "frame B's length along +x: {len_b:?}");
-    let mid_b = v3(foot_b.x + spec.height / 2, 0, foot_b.z);
+    assert!(len_b.x < -990_000, "frame B's length along -x: {len_b:?}");
+    let mid_b = v3(foot_b.x - spec.height / 2, 0, foot_b.z);
     let reach = 1_300_000;
+    assert!(mid_b.x - reach > 48 * M, "B's carriers in the bay's square");
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let stations = [
@@ -7834,10 +7835,7 @@ fn a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_as
         let got = hands[3].act(
             "carry:turn",
             crew_b,
-            BTreeMap::from([(
-                3,
-                Value::Array(vec![int(-1_000_000), int(0), int(20_000)]),
-            )]),
+            BTreeMap::from([(3, Value::Array(vec![int(-1_000_000), int(0), int(20_000)]))]),
         );
         if got.reason != "carry-turn-walking" || ran > Duration::from_secs(5) {
             break got;
