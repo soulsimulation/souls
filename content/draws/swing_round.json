@@ -2,6 +2,6 @@
   "pose": "point",
   "whole_body": false,
   "loop": false,
-  "seated_ok": false,
+  "seated_ok": true,
   "pair": false
 }

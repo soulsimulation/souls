@@ -29,7 +29,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "slump": {"activity":"slump","pose":"slump","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "stargaze": {"activity":"stargaze","pose":"stargaze","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "stretch": {"activity":"stretch","pose":"stretch","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
-  "swing_round": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":false,"pair":false,"hold":false},
+  "swing_round": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "tell_story": {"activity":"tell-story","pose":"tell-story","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "touch": {"activity":"touch","pose":"touch","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "wave": {"activity":"wave","pose":"wave","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
