@@ -1108,25 +1108,20 @@ impl Geometry for Here<'_> {
         let me = self.controller.body(body)?;
         match q {
             Ask::Distance { .. } => None,
-            Ask::Toward { to, .. } => self.toward(me, *to).map_err(|e| {
-                if std::env::var_os("PROBE_6718").is_some() {
-                    eprintln!("probe toward {body:?} on {:?} at {:?} to {to:?}: {e:?}", me.pose.frame.node, me.pose.position);
-                }
-                e
-            }).ok().map(|[x, z]| {
+            Ask::Toward { to, .. } => self.toward(me, *to).ok().map(|[x, z]| {
                 Answer::Point(Vec3::new(
                     x,
                     if [x, z] == [to.x, to.z] { to.y } else { 0 },
                     z,
                 ))
             }),
-            Ask::Near { radius } => {
-                let n = near(self.controller, self.carried, body, *radius, &self.town.across());
-                if std::env::var("PROBE_6718").ok().is_some_and(|v| v == format!("{}", body.counter())) {
-                    eprintln!("probe near {body:?} on {:?} at {:?}: {:?}", me.pose.frame.node, me.pose.position, n.iter().map(|x| (x.id.counter(), x.position, x.velocity)).collect::<Vec<_>>());
-                }
-                Some(Answer::Near(n))
-            }
+            Ask::Near { radius } => Some(Answer::Near(near(
+                self.controller,
+                self.carried,
+                body,
+                *radius,
+                &self.town.across(),
+            ))),
         }
     }
 
