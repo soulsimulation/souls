@@ -196,8 +196,8 @@ impl Run {
 
     /// Stops the world, then the writer once it has read every tick: its stream's directory.
     fn end(self, before_flush: impl FnOnce(&Store, &[Said])) -> (Vec<u8>, PathBuf) {
-        self.world.stop();
         self.hold_writer(false);
+        self.world.stop();
         let log = self.log.0.lock().unwrap().bytes.clone();
         before_flush(&self.store, &said(&log));
         self.stop.store(true, Ordering::Relaxed);

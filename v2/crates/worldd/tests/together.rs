@@ -613,12 +613,7 @@ fn tree_rules() -> TreeRules {
     }
 }
 
-/// The world as built: three walkers on the ground.
-fn world() -> Replica {
-    world_of(4)
-}
-
-/// [`world`] with Souls 1 to `souls` (#6481 A2).
+/// The world as built: Souls 1 to `souls`, walkers on the ground.
 fn world_of(souls: u64) -> Replica {
     let g = ground();
     let h = header(g);
