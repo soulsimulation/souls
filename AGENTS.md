@@ -110,7 +110,8 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   engine only. Never add a separate after-the-fact walk fix.
 - **SEATDEF:** seat heights come from the kind's model geometry (`v2/crates/replica/src/moves.rs`). A changed
   definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
-  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`).
+  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`); a place
+  reached by a line of holds (`holds_mm`, `v2/crates/sim/src/slots/holds.rs`) by its lowest hold's height.
 
 ## Scaling
 

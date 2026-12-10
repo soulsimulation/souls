@@ -125,7 +125,8 @@ pub fn eased_time(len: i64, from_at: Micros, by: Micros, d: i64) -> Micros {
 /// top; `place` the place's point (the line's last); `body` where the body is when the climb begins (its feet on the
 /// floor at the foot going up, on the place going down) and `end` where it ends; `up` which way. `at(d)` is when the
 /// body is `d` µm along its way from `body` through the holds to `end` (up) or from `place` down through them to
-/// `end` (down). `stands` whether it stands on the place at the top (a lie or a sit lets go of the holds there).
+/// `end` (down). `stands` whether it stands on the place at the top (a lie or a sit lets go of the holds there); read
+/// on the way up only, since every limb lets go at the foot.
 #[allow(clippy::too_many_arguments)]
 pub fn contacts(
     on: Id,
@@ -152,20 +153,28 @@ pub fn contacts(
             hold,
         });
     };
-    // The highest hold a hand reaches from feet at height `y`, but `not`.
-    let reach = |y: i64, not: Option<usize>| -> Option<usize> {
+    // The highest hold a hand reaches from feet at height `y` that no other hand holds (`others`).
+    let reach = |y: i64, others: &[Option<usize>]| -> Option<usize> {
         (0..n)
             .rev()
-            .find(|&k| holds[k].y <= y.saturating_add(ARM_OVER_FEET) && Some(k) != not)
+            .find(|&k| holds[k].y <= y.saturating_add(ARM_OVER_FEET) && !others.contains(&Some(k)))
+    };
+    // What the hands other than hand `i` hold.
+    let others = |held: &[Option<usize>], i: usize| -> Vec<Option<usize>> {
+        held.iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, h)| *h)
+            .collect()
     };
     // Each hand's hold now.
     let mut held: Vec<Option<usize>> = vec![None; hands.len()];
     let grip = |held: &mut Vec<Option<usize>>, y: i64| {
-        // The first hand the highest reachable hold, the next the one below it, and so on.
-        let mut not = None;
-        for h in held.iter_mut() {
-            *h = reach(y, not).or(not);
-            not = *h;
+        // The first hand the highest reachable hold, the next the one below it, and so on; a hand with none left
+        // shares the lowest held.
+        for i in 0..held.len() {
+            let taken: Vec<Option<usize>> = held[..i].to_vec();
+            held[i] = reach(y, &taken).or_else(|| taken.last().copied().flatten());
         }
     };
     let to_u32 = |k: usize| u32::try_from(k).ok();
@@ -184,15 +193,13 @@ pub fn contacts(
             if let Some(leg) = legs.get(k % legs.len().max(1)) {
                 take(t, leg, to_u32(k));
             }
-            // The lower hand moves up to the highest hold it reaches that the other does not hold, when that is higher.
-            if let Some(i) = (0..held.len()).min_by_key(|&i| held[i].map_or(-1, |k| k as i64)) {
-                let other = (0..held.len()).find(|&j| j != i).and_then(|j| held[j]);
-                if let Some(to) = reach(holds[k].y, other)
-                    && held[i].is_none_or(|c| to > c)
-                {
-                    held[i] = Some(to);
-                    take(t, &hands[i], to_u32(to));
-                }
+            // The lowest hand moves up to the highest hold it reaches that no other holds, when that is higher.
+            if let Some(i) = (0..held.len()).min_by_key(|&i| held[i].map_or(-1, |k| k as i64))
+                && let Some(to) = reach(holds[k].y, &others(&held, i))
+                && held[i].is_none_or(|c| to > c)
+            {
+                held[i] = Some(to);
+                take(t, &hands[i], to_u32(to));
             }
         }
         let t = when[when.len() - 1];
@@ -222,16 +229,15 @@ pub fn contacts(
             if let Some(leg) = legs.get(step % legs.len().max(1)) {
                 take(t, leg, to_u32(k));
             }
-            // A hand whose hold is now out of reach above the feet moves down to the highest hold it reaches that the
-            // other does not hold.
+            // A hand whose hold is now out of reach above the feet moves down to the highest hold it reaches that no
+            // other holds.
             for i in 0..held.len() {
                 let out =
                     held[i].is_some_and(|c| holds[c].y > holds[k].y.saturating_add(ARM_OVER_FEET));
                 if !out {
                     continue;
                 }
-                let other = (0..held.len()).find(|&j| j != i).and_then(|j| held[j]);
-                if let Some(to) = reach(holds[k].y, other) {
+                if let Some(to) = reach(holds[k].y, &others(&held, i)) {
                     held[i] = Some(to);
                     take(t, &hands[i], to_u32(to));
                 }

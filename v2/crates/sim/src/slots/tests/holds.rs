@@ -402,3 +402,60 @@ fn a_climb_cut_part_way_up_comes_back_down_the_holds() {
     assert_eq!(p.position, start, "back where it began");
     assert_eq!(w.slots.holder(w.chair), None);
 }
+
+/// A body at the top whose legs a later claim takes (a walk) is handed out of its place down the holds, never set at
+/// its stand point at once; the cancelled move's record, which the world writes again, carries the line and the
+/// landing, and the thing stays in use until it lands.
+#[test]
+fn a_body_whose_legs_a_walk_takes_at_the_top_climbs_down_and_says_so() {
+    let mut w = line_world(TOP, &STEPS);
+    let b = w.bodies[0];
+    let n = get_on(&mut w, "souls:rise");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    while t <= contact {
+        tick_on(&mut w, b, t);
+        t += 50_000;
+    }
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    let _walk = w.c.claim(b, &walk_shape()).expect("a walk takes the legs");
+    let mut cancelled = None;
+    while let Some(timer) = w.due.fire(i64::MAX) {
+        let w = &mut w;
+        if let Some((crate::moves::Fired::Cancelled(r), _)) = w.slots.fire(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &timer,
+        ) {
+            cancelled = Some(r);
+        }
+    }
+    let r = cancelled.expect("the move is cancelled by the walk's claim");
+    let line = r
+        .holds
+        .expect("the cancelled record carries the climb down");
+    let land = r.land.expect("and where it lands");
+    assert_eq!(taken(&line, "souls:leg-left").last(), Some(&None));
+    assert!(w.c.carried(b), "carried down the holds");
+    assert_eq!(w.slots.climbing_on(&w.c, w.chair), Some(b));
+    let (pts, top) = line_of(&w);
+    let mut way = vec![top];
+    way.extend(pts.iter().rev().copied());
+    way.push(land.position);
+    while w.c.carried(b) {
+        assert!(t < 20_000_000, "down within the climb's time");
+        assert!(w.c.step(&w.floors, 50_000, t + 50_000).refused.is_empty());
+        let q = w.c.body(b).expect("a body").pose.position;
+        assert!(
+            off_line(&way, q) <= 2,
+            "at {t} µs, {q:?}: off the line of holds"
+        );
+        t += 50_000;
+    }
+    assert_eq!(w.c.body(b).expect("a body").pose.position, land.position);
+    assert_eq!(w.slots.climbing_on(&w.c, w.chair), None);
+}

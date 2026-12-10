@@ -223,11 +223,15 @@ impl Projection {
         Ok(Self(deltas, refresh))
     }
 
-    /// Rechecked on the commit tick, before any replica or slot mutation.
-    pub fn check(&self, slots: &Slots) -> Result<(), Refused> {
+    /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
+    /// line of holds of (#7373: `c`'s carry not yet landed), is in use.
+    pub fn check(&self, slots: &Slots, c: &sim::controller::Controller) -> Result<(), Refused> {
         for (thing, ..) in &self.0 {
             if let Ref::Node(id) = thing
-                && slots.holder(*id).is_some()
+                && slots
+                    .holder(*id)
+                    .or_else(|| slots.climbing_on(c, *id))
+                    .is_some()
             {
                 return Err(Refused {
                     op: None,

@@ -1660,10 +1660,13 @@ impl Slots {
             None => at,
         };
         let reach = self.reach_of(r.body);
-        // A place with a line of holds is climbed to (#7373): its lowest hold is what the body reaches from the floor.
+        // A place with a line of holds is climbed to from its floor (#7373): its lowest hold is what the body reaches
+        // from there. From anywhere else (another frame) it is handed in as any place is, and its own height counts.
         let held_line = self.holds_of(r.thing, slot).to_vec();
+        let climb = Self::hold_climb(c, at, spot, r.body, &held_line)?;
         let height = held_line
             .iter()
+            .filter(|_| climb.is_some())
             .map(|h| at.place.height.saturating_add(h.y))
             .min()
             .unwrap_or(at.place.height);
@@ -1721,7 +1724,6 @@ impl Slots {
         let rise = Self::raised(c, at, spot, r.body, r.stance);
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
-        let climb = Self::hold_climb(c, at, spot, r.body, &held_line)?;
         let paced = climb
             .as_ref()
             .map(|(pts, _)| holds::up_time(pts))
@@ -2743,6 +2745,15 @@ impl Slots {
             }
             _ => None,
         };
+        // A body whose legs another claim took is handed out of its place down its line of holds (#7373,
+        // [`Slots::give_way`]): the cancelled record, which the world writes again, carries the line and its landing.
+        let mut fired = fired;
+        if let Fired::Cancelled(r) = &mut fired
+            && let Some((line, land)) = self.down.remove(&body)
+        {
+            r.holds = Some(line);
+            r.land = Some(land);
+        }
         Some((fired, handed))
     }
 
@@ -3083,6 +3094,9 @@ impl Slots {
                     on: at.floor,
                     position: placed.pose.position,
                 };
+                // Only bodies still on their way down are kept: one that landed or was moved since is off the line.
+                self.on_line
+                    .retain(|b, (_, f, p)| c.lands_at(*b) == Some((*f, *p)));
                 self.on_line
                     .insert(body, (at.thing, at.floor, placed.pose.position));
                 self.down.insert(body, (stood_line, land));

@@ -788,7 +788,7 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                         "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
                     ));
                 }
-                if (k > 0 && p[1] <= below) || p[1] - below > HOLD_STEP_MOST_MM {
+                if p[1] <= below || p[1] - below > HOLD_STEP_MOST_MM {
                     return bad(format!(
                         "row {k} is {} mm above what is below it; each hold rises, at most {HOLD_STEP_MOST_MM} mm",
                         p[1] - below
@@ -1730,6 +1730,10 @@ mod tests {
             (
                 "[[0, 350, 290], [0, 350, 215], [0, 1150, 145]]",
                 "two holds level",
+            ),
+            (
+                "[[0, 0, 290], [0, 500, 215], [0, 1000, 145]]",
+                "a hold on the floor",
             ),
             (
                 "[[0, 350, 290], [0, 750, 451], [0, 1150, 145]]",
