@@ -1,7 +1,8 @@
 // #1438: the release handover between release.yml and the GPU workstation (ship/handover.mjs, ship/eyes.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -141,6 +142,31 @@ test('eyes end to end (stand-in tools): ready, then the checks after released, t
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(posted(f), ['pending release/eyes run=77.1 ready', 'success release/eyes run=77.1 pass']);
   assert.deepEqual(d.tools().trim().split('\n'), [`probe we-${SHA.slice(0, 12)}`, 'probe released', 'walk.mjs', 'walk.mjs', 'checks walks', 'poster.mjs', 'checks poster', 'stall.mjs', 'checks stall']);
+  assert.doesNotMatch(r.stdout, /not the candidate/);
+  const res = JSON.parse(readFileSync(join(f.t, 'out/eyes-result.json'), 'utf8'));
+  assert.equal(res.measured, res.candidate); assert.equal(res.note, undefined);
+});
+
+test('#7655: a run that does not switch labels its verdicts with the live build they measured, never as the candidate\'s', async () => {
+  const live = 'we-' + 'b'.repeat(12), f = fakeGh([st(CONTEXT.ship, 'pending', 'run=77.1 mode=no-switch waiting-for-eyes')], RUN, st(CONTEXT.ship, 'success', 'run=77.1 released')), d = fakeDeploy(f.t);
+  const server = createServer((q, a) => { a.setHeader('content-type', 'application/json'); a.end(JSON.stringify(q.url === '/__sim/healthz' ? { build: live } : {})); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const r = await new Promise((yes) => {
+    const p = spawn(process.execPath, [EYES, '--sha', SHA, '--origin', origin, '--cli', join(f.t, 'god'), '--out', join(f.t, 'out'), '--repo', 'o/r', '--poll-s', '0.1'],
+      { env: { ...process.env, PATH: `${join(f.t, 'bin')}:${process.env.PATH}`, EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, FAKE_FAIL_CHECK: 'stall' } });
+    let out = ''; p.stdout.on('data', (x) => (out += x)); p.stderr.on('data', (x) => (out += x)); p.on('close', (status) => yes({ status, out }));
+  });
+  server.close();
+  assert.equal(r.status, 1, r.out);
+  assert.match(d.tools(), new RegExp(`^probe ${live}$`, 'm'), 'the probe expects the build that stays live');
+  const note = `measured live ${live}, not the candidate we-${SHA.slice(0, 12)}`;
+  assert.deepEqual(posted(f), ['pending release/eyes run=77.1 ready', `failure release/eyes run=77.1 fail: live ${live} not the candidate: stall-verdict`]);
+  assert.match(r.out, new RegExp(`stall-check\\.txt: .*\\(${note}\\)`));
+  assert.match(r.out, new RegExp(`FAIL: stall-verdict \\(${note}\\)`));
+  assert.equal(readFileSync(join(f.t, 'out/stall-check.txt'), 'utf8').split('\n')[0], note);
+  const res = JSON.parse(readFileSync(join(f.t, 'out/eyes-result.json'), 'utf8'));
+  assert.deepEqual([res.measured, res.candidate, res.note, res.status], [live, `we-${SHA.slice(0, 12)}`, note, 'fail']);
 });
 
 test('a pinned-sha release (release.yml -f sha): the run is at main\'s head and names the sha in its title; eyes takes it, and refuses a title naming another sha', () => {

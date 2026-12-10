@@ -164,6 +164,11 @@ writeFileSync(join(PDIR, 'released'), ''); say('released; the probe watches 60 s
 }
 
 // 4. the checks: ship.sh's commands, checks.mjs's bars
+// #7655: the build they measure. After a switch the probe held the live build to the candidate; when nothing switches it is
+// the build that stays live, so a rehearsal's verdicts are that build's, said as such, never read as the candidate's.
+const candidate = checksOnly ? null : `we-${sha.slice(0, 12)}`;
+const notCandidate = candidate && expect !== candidate ? `measured live ${expect}, not the candidate ${candidate}` : null;
+if (notCandidate) say(`the checks measure live ${expect}: this run does not switch, so its verdicts are not the candidate's`);
 const failed = [], post = [];
 if (!checksOnly) {
 const rc = await probeExit; post.push(`probe ${rc}`);
@@ -188,8 +193,14 @@ await live('stall-capture', 'stall.log', N, [join(SHIPD, 'stall.mjs'), origin + 
 await live('stall-verdict', 'stall-check.txt', N, [join(SHIPD, 'checks.mjs'), 'stall', join(OUT, 'stall.log'), '4']);
 
 // 5. the verdict
-writeFileSync(join(OUT, 'POSTLIVE.txt'), post.join('\n') + '\n');
-writeFileSync(join(OUT, 'eyes-result.json'), JSON.stringify({ at: new Date().toISOString(), run, sha, mode, expect, status: failed.length ? 'fail' : 'pass', failed }) + '\n');
-for (const f of ['walks-check.txt', 'poster-check.txt', 'stall-check.txt']) if (existsSync(join(OUT, f))) say(`${f}: ${readFileSync(join(OUT, f), 'utf8').trim().split('\n').pop()}`);
-if (failed.length) { await finish('failure', 'fail', failed.join(' ')); say(`FAIL: ${failed.join(' ')} (${OUT}/POSTLIVE.txt)`); process.exit(1); }
-await finish('success', 'pass'); say(`PASS: ${checksOnly ? '' : 'probe, '}walks, poster and stall`); process.exit(0);
+const measured = notCandidate ? ` (${notCandidate})` : '';
+writeFileSync(join(OUT, 'POSTLIVE.txt'), (notCandidate ? `${notCandidate}\n` : '') + post.join('\n') + '\n');
+writeFileSync(join(OUT, 'eyes-result.json'), JSON.stringify({ at: new Date().toISOString(), run, sha, mode, expect, candidate, measured: checksOnly ? null : expect, ...(notCandidate ? { note: notCandidate } : {}), status: failed.length ? 'fail' : 'pass', failed }) + '\n');
+for (const f of ['walks-check.txt', 'poster-check.txt', 'stall-check.txt']) if (existsSync(join(OUT, f))) {
+  const text = readFileSync(join(OUT, f), 'utf8');
+  // the verdict file names the build it measured on its first line, so a copy read alone (the run's summary) says it too
+  if (notCandidate) writeFileSync(join(OUT, f), `${notCandidate}\n${text}`);
+  say(`${f}: ${text.trim().split('\n').pop()}${measured}`);
+}
+if (failed.length) { await finish('failure', 'fail', (notCandidate ? `live ${expect} not the candidate: ` : '') + failed.join(' ')); say(`FAIL: ${failed.join(' ')}${measured} (${OUT}/POSTLIVE.txt)`); process.exit(1); }
+await finish('success', 'pass'); say(`PASS: ${checksOnly ? '' : 'probe, '}walks, poster and stall${measured}`); process.exit(0);
