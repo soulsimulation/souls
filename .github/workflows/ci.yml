@@ -320,7 +320,7 @@ jobs:
           # does worldd-nightly's step-out, which runs the pinned release's carry code.
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
           # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
-          # `history`) read the pinned client too, not v2/client/src.
+          # `history`) read the pinned client too.
           GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |

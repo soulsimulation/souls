@@ -3943,7 +3943,7 @@ impl Clock {
             };
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots)?;
+                    places.check(&b.slots, &b.runner.controller)?;
                 }
                 let current = self
                     .bodies

@@ -125,6 +125,19 @@ pub fn register(
     (out, things.len(), all, left, moved)
 }
 
+/// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by
+/// thing and slot: each hold's offset from the slot's point in the thing's axes, µm, as `sim::slots::Slots::set_holds`
+/// takes them.
+pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>)> {
+    let (mut found, _) = import_eden::body_slots(&town.tree, kinds);
+    found.extend(creator_slots(&town.tree, kinds));
+    found
+        .into_iter()
+        .filter(|s| !s.holds.is_empty())
+        .map(|s| (s.thing, s.slot, s.holds))
+        .collect()
+}
+
 /// The body slots of the things of a creator's kind (#6877): those whose entry is none of `kinds` and whose kind is
 /// defined in `tree` (`souls:kind`), each read from its own revision's record, as a god edit's places are
 /// (`edit_places::Projection::prepare`), so a god's chair has its seat again after a restart.

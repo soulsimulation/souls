@@ -267,6 +267,20 @@ pub(crate) fn turn_free(c: &mut sim::controller::Controller, body: Id, facing: Q
     }
 }
 
+/// What a restart did with a body ([`crate::unstick::restarted`]): the body, how, by name, the node it is on now, where
+/// the log had it, where it is placed or lands, and the line of holds it comes down, if any (#7373).
+type Restarted = (
+    Id,
+    &'static str,
+    Id,
+    Vec3,
+    Vec3,
+    Option<replica::moves::HoldLine>,
+);
+
+/// How a restart names a body it found on a line of holds and carries down them (#7373).
+pub const RESUME_HOLDS: &str = "resume-holds";
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     pub runner: Runner,
@@ -368,7 +382,10 @@ pub struct Bodies {
     /// Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
-    restarts: Vec<(Id, &'static str, Id, Vec3, Vec3)>,
+    restarts: Vec<Restarted>,
+    /// The bodies a restart holds on a line of holds while its foot is taken or blocked (#7478), each brought down as
+    /// soon as the foot is clear ([`Bodies::down_when_clear`]).
+    pub on_holds: BTreeSet<Id>,
     /// The bodies found sunk after the last tick (#5916, [`sim::walk::town::BODY_SUNK`]): each named once when it
     /// becomes so, and counted in health ([`crate::measures::SUNK`]).
     sunk: BTreeSet<Id>,
@@ -670,6 +687,7 @@ impl Bodies {
             ),
             wind_log: Vec::new(),
             resumed: Vec::new(),
+            on_holds: BTreeSet::new(),
             restarts: Vec::new(),
             sunk: BTreeSet::new(),
             held_off: Vec::new(),
@@ -1287,7 +1305,7 @@ impl Bodies {
             to.z
         );
         self.resumed.push((body, how));
-        self.restarts.push((body, how, node, from, to));
+        self.restarts.push((body, how, node, from, to, None));
     }
 
     /// `moved`, a body a restart places on `floor` (not yet added), moved to the nearest point of that floor at least
@@ -1667,6 +1685,102 @@ impl Bodies {
     pub fn begin(&mut self, now: Micros) {
         self.runner.now = now;
         self.reseat_held(now);
+        self.down_the_holds(now);
+    }
+
+    /// Restart (#7373), with world time `now`: each body the restart carries on from where the log had it that is on a
+    /// place's line of holds (killed part-way up or down it) is carried down the holds below it to the foot instead,
+    /// never straight down through the thing, and its restart entry carries the line and each limb's contact on the
+    /// way (`resume-holds`), so the page draws it on the holds. Here, not as each body is added, since a start adds
+    /// the places and their lines after the bodies.
+    fn down_the_holds(&mut self, now: Micros) {
+        for r in &mut self.restarts {
+            let (body, how, node, _, to, holds) = r;
+            if !self.runner.controller.carried(*body) {
+                continue;
+            }
+            let named = match self.slots.resume_on_holds(
+                &mut self.runner.controller,
+                &self.town,
+                *body,
+                now,
+            ) {
+                Some(Ok(sim::slots::OnHolds::Down(line, land))) => {
+                    *node = land.on;
+                    *to = land.position;
+                    *holds = Some(line);
+                    RESUME_HOLDS
+                }
+                // #7478: its foot taken or blocked: held on the lowest hold, by name, until it is clear.
+                Some(Ok(sim::slots::OnHolds::Waits(line, on, why))) => {
+                    *to = on;
+                    *holds = Some(line);
+                    self.on_holds.insert(*body);
+                    why
+                }
+                Some(Err(e)) => {
+                    eprintln!(
+                        "worldd: restart: {} on a line of holds, carried on as it was: {}",
+                        replica::world_model::show(*body),
+                        e.name
+                    );
+                    continue;
+                }
+                None => continue,
+            };
+            eprintln!(
+                "worldd: restart: {} is on a line of holds: {named}",
+                replica::world_model::show(*body)
+            );
+            *how = named;
+            if let Some(said) = self.resumed.iter_mut().rev().find(|(b, _)| b == body) {
+                said.1 = named;
+            }
+        }
+    }
+
+    /// Each body a restart holds on a line of holds (#7478) whose foot is clear at `now` is carried down the holds to
+    /// it, and says so with the line and its contacts (`resume-holds`, written with the next step's entries).
+    fn down_when_clear(&mut self, now: Micros) {
+        for body in self.on_holds.clone() {
+            let c = &self.runner.controller;
+            // Gone, or moved off the hold some other way since: no longer the restart's to bring down.
+            if c.body(body).is_none() || !self.slots.held_on_line(c, body) {
+                self.on_holds.remove(&body);
+                continue;
+            }
+            if !self.slots.foot_clear(c, &self.town, body) {
+                continue;
+            }
+            let Some(from) = c.body(body).map(|b| b.pose.position) else {
+                continue;
+            };
+            self.on_holds.remove(&body);
+            match self
+                .slots
+                .resume_on_holds(&mut self.runner.controller, &self.town, body, now)
+            {
+                Some(Ok(sim::slots::OnHolds::Down(line, land))) => {
+                    self.restarts.push((
+                        body,
+                        RESUME_HOLDS,
+                        land.on,
+                        from,
+                        land.position,
+                        Some(line),
+                    ));
+                }
+                Some(Ok(sim::slots::OnHolds::Waits(..))) => {
+                    self.on_holds.insert(body);
+                }
+                Some(Err(e)) => eprintln!(
+                    "worldd: {} held on a line of holds, not brought down: {}",
+                    replica::world_model::show(body),
+                    e.name
+                ),
+                None => {}
+            }
+        }
     }
 
     /// Ask each candidate slot with its own identity. Both contacts use the stand point across x/z (C17/C19),
@@ -2554,13 +2668,23 @@ impl Bodies {
         let mut out = std::mem::take(&mut self.ended);
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
-        for (body, how, node, from, to) in std::mem::take(&mut self.restarts) {
-            self.wind_log
-                .push(crate::unstick::restarted(at, body, how, node, from, to));
+        for (body, how, node, from, to, holds) in std::mem::take(&mut self.restarts) {
+            self.wind_log.push(crate::unstick::restarted(
+                at,
+                body,
+                how,
+                node,
+                from,
+                to,
+                holds.as_ref(),
+            ));
         }
         while self.runner.now + self.runner.tick <= now {
             // The planner's answers to the last tick's wants (K18b): this tick reads them.
             self.take();
+            if !self.on_holds.is_empty() {
+                self.down_when_clear(self.runner.now);
+            }
             // The tick's order (K18, #3160): due timers first, at the tick's start, then the skills through the
             // host and the controller.
             let at = self.runner.now;

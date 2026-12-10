@@ -107,3 +107,15 @@ test('#6479: a facing names a point of the entry itself, never an inherited name
   const inherited = copy(floor); inherited.slots.in_the_audience.arrange.facing = 'constructor';
   refused(inherited, 'slots.in_the_audience.arrange.facing', 'point');
 });
+
+test('#7373: a body slot may be reached by a line of holds, rising from the floor to its point at most 600 mm a step', () => {
+  const bunk = load('content/kinds/rest/bunk.json');
+  const ok = copy(bunk); ok.slots.upper.holds_mm = [[805, 300, 450], [805, 700, 450], [805, 1100, 450]];
+  assert.deepEqual(F.validateEntry(ok), []);
+  for (const holds of [[], [[805, 700, 450]], [[805, 300, 450], [805, 300, 460], [805, 900, 450]], [[805, 300, 450], [805, 700, 450]], [[805, 300.5, 450]]]) {
+    const bad = copy(bunk); bad.slots.upper.holds_mm = holds;
+    refused(bad, 'slots.upper.holds_mm', 'line of holds');
+  }
+  const thing = copy(bunk); const [name] = Object.keys(thing.slots).filter(n => thing.slots[n].admits === 'thing');
+  if (name) { thing.slots[name].holds_mm = [[0, 300, 0]]; refused(thing, `slots.${name}.holds_mm`, "a body's slot only"); }
+});

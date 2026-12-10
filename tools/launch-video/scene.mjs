@@ -28,7 +28,7 @@
 //    it starts. Fake minds, loopback, everything under <out>/; it is thrown away afterwards (--keep leaves it up).
 // 2. The Souls: each is paired as tools/playtest/arena/new-engine/seat.mjs pairs one, and joins.
 // 3. `setup` runs before the take (walk them where the scene opens); then the take starts and each beat runs at its
-//    second, one command of the new client's thin command (`v2/client/src/cli/souls.mjs`) per Soul, exactly as an agent
+//    second, one command of the new client's thin command (soul's `src/cli/souls.mjs`) per Soul, exactly as an agent
 //    would. No model runs, and nothing reaches into the world another way.
 // 4. The take: capture.mjs records the canvas and the game's sound, uncut and at real speed, from the scene's camera:
 //    `{"follow": "<soul>"}`, `{"fixed": {position, target, fov}}`, or `{"path": [{at, position, target, fov}, …]}`

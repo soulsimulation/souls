@@ -1,7 +1,7 @@
 //! E8's checks (#2779): a hug offered to one Soul and high fives offered to a room each start when accepted in time
 //! (A1); a refused dance and a lapse each reach the asker as a named outcome (A2); with no accept sent (the Soul's
 //! client, which holds its standing consent, stopped) the offer lapses (A3; the consent rule itself is the client's,
-//! `v2/client/src/reflex/consent.test.mjs`); an offer to a hall of 300 is one effect (A4). `cargo test -p sim offers
+//! soul's `src/reflex/consent.test.mjs`); an offer to a hall of 300 is one effect (A4). `cargo test -p sim offers
 //! -- --nocapture` prints each run.
 
 use std::collections::BTreeSet;

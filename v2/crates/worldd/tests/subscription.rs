@@ -628,6 +628,95 @@ fn a_hide_into_a_closed_container_reaches_its_actor_alone() {
     assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
 }
 
+#[test]
+/// #7375: the world's hand-off of a Soul's body into a closed thing's place (a Soul hiding inside it) is sent to that
+/// body's own Soul, whose copy keeps its body, and never to a Soul standing by.
+fn a_body_handed_into_a_closed_place_reaches_its_own_soul_alone() {
+    use replica::effects::TransferRec;
+    use replica::rules::json::parse;
+    use worldd::closed::Closed;
+    const PLACE: &str =
+        "test:box@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb3";
+    let entry =
+        parse(r#"{"kind": "test:box", "closed": {"audience": {"rule": "creator"}, "fields": []}}"#)
+            .unwrap();
+    let (room, place, hider, seeker, hider_soul, seeker_soul) =
+        (id(1), id(2), id(10), id(11), id(20), id(21));
+    let mut w = w();
+    let mut hub = Hub::new();
+    hub.closed(&Closed::of(&[("test:box".to_owned(), entry)]));
+    let own = |w: &mut W, link: Id, body: Id, soul: Id| {
+        w.entry(
+            body,
+            Change::Link {
+                link,
+                ty: Name::new("souls:body-of").unwrap(),
+                ends: [body, soul],
+                owner: End::First,
+                audience: Audience::Everyone,
+            },
+        )
+    };
+    let e = vec![
+        w.body(hider, room, 0),
+        w.body(seeker, room, 500_000),
+        w.entry(
+            room,
+            Change::Create {
+                node: place,
+                kind: Name::new(PLACE).unwrap(),
+                pose: pose(room, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+        own(&mut w, id(30), hider, hider_soul),
+        own(&mut w, id(31), seeker, seeker_soul),
+    ];
+    hub.tick(&w.part(e)).unwrap();
+    let sub = |hub: &mut Hub, body: Id, soul: Id| {
+        hub.subscribe_as(
+            Request {
+                scopes: vec![Scope::Follow(body)],
+                level: Level::Full,
+                budget: 64_000,
+            },
+            BTreeSet::from([soul]),
+        )
+        .unwrap()
+    };
+    let (sa, sb) = (
+        sub(&mut hub, hider, hider_soul),
+        sub(&mut hub, seeker, seeker_soul),
+    );
+    let e = vec![w.walk(hider, room, 100_000), w.walk(seeker, room, 400_000)];
+    hub.tick(&w.part(e)).unwrap();
+    assert!(
+        hub.interest(sb).unwrap().contains(&hider),
+        "the seeker stands by the hider"
+    );
+    hub.drain(sa);
+    hub.drain(sb);
+    // The world's entry: the hider's body handed into the place's slot.
+    let mut hide = w.entry(hider, Change::Remove { node: id(99) });
+    hide.body = Body::Transfer(TransferRec::Leave {
+        transfer: id(50),
+        node: hider,
+        lineage: IdScope([7; 16]),
+        zone: room,
+        pose: seated(place, 2),
+    });
+    hub.tick(&w.part(vec![hide])).unwrap();
+    let entries = |hub: &mut Hub, s| {
+        hub.drain(s)
+            .into_iter()
+            .filter(|o| o.kind == Kind::Entry)
+            .count()
+    };
+    assert_eq!(entries(&mut hub, sa), 1, "the hider's own Soul is sent it");
+    assert_eq!(entries(&mut hub, sb), 0, "the Soul standing by is not");
+}
+
 /// 0.134 I3: a move's end, as the world writes it (on the zone, no changes, its event's field 1 the body that moved), is
 /// that body's entry: a Soul following its own body near it is sent it at `sampled`, so it hears another Soul arrive.
 #[test]
