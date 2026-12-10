@@ -734,6 +734,73 @@
       }
     },
     {
+      "name": "bookcase_read_a_book_at_the_shelves",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:bookcase"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "read"
+          },
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "neat",
+                "n": 29,
+                "to": 0
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:read",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:bookcase",
+          "fields": {
+            "neat": 0
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        }
+      }
+    },
+    {
       "name": "chest_open_close_lock_unlock",
       "state": {
         "actor": "b1",
