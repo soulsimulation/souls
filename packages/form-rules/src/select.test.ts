@@ -47,3 +47,21 @@ test('a thing selector here: what the actor holds counts, a thing past 20 m and 
   assert.equal(selectThing(sel({ kind: 'test:x', order: 'furthest' }), 'kit', st), 'held', 'the far one is out of reach');
 });
 
+
+test('#7395: a here set is never what the body stands on, and a thing in a slot finds the thing that holds it (as worldd)', () => {
+  const st = {
+    actor: 'me',
+    nodes: {
+      root: { children: ['ground'], at_mm: [0, 0, 0] },
+      ground: { kind: 'test:ground', children: ['me', 'bench', 'stool'], at_mm: [0, 0, 0] },
+      me: { hands: {}, at_mm: [0, 0, 0] },
+      bench: { kind: 'test:dye_bench', children: ['cloth'], at_mm: [3000, 0, 0] },
+      cloth: { kind: 'test:cloth', at_mm: [3000, 800, 0] },
+      stool: { kind: 'test:stool', at_mm: [6000, 0, 0] },
+    },
+  };
+  // the body's own sit-down spot, born at the ground's origin: the nearest thing, never the ground or the root at 0 mm
+  assert.equal(selectThing(sel({}), 'me', st), 'bench');
+  // a cloth in the bench's slot: its nearest thing here is that bench
+  assert.equal(selectThing(sel({ anchor: 'this' }), 'cloth', st), 'bench');
+});

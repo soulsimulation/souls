@@ -178,8 +178,9 @@ export function facialHairGrid(kind: string, face: THREE.BufferGeometry, fit: He
       s = {phiMax: e, cols: 3, hole: X(0.024), top: () => mT, bottom: a => a <= c + 1e-6 ? 'neck' : droop(a, c, e, mouth - 0.004, mouth - 0.01), under: 0.3, thick: 0.006, taper: 0.7}; break; }
     case 'chinstrap':
       s = {phiMax: BEARD, cols: 8, top: a => a < 0.8 ? lerp(m.chinY + 0.014, m.chinY + 0.032, smooth(a / 0.8)) : lerp(m.chinY + 0.032, side, smooth((a - 0.8) / (BEARD - 0.8))), bottom: () => 'neck', under: 0.7, thick: 0.006, taper: 0.85}; break;
-    case 'muttonchops':
-      s = {phiMin: 0.6, phiMax: BEARD, cols: 5, top: a => lerp(ey - 0.05, side, smooth((a - 0.6) / 0.35)), bottom: a => lerp(mouth - 0.012, m.chinY + 0.012, smooth((a - 0.6) / 0.5)), thick: 0.007, taper: 0.6}; break;
+    case 'muttonchops': { // from the sideburns forward over the cheeks to just past the mouth's corners (seen from the front), the chin bare
+      const a0 = X(0.034), u = (a: number, w: number) => smooth((a - a0) / w);
+      s = {phiMin: a0, phiMax: BEARD, cols: 6, top: a => lerp(mT - 0.004, side, u(a, 0.55)), bottom: a => lerp(mouth - 0.014, m.chinY + 0.012, u(a, 0.6)), thick: 0.007, taper: 0.6}; break; }
   }
   return s ? gridHair(m, s, headBone) : null;
 }

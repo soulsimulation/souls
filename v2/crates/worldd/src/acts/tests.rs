@@ -1267,6 +1267,133 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     );
 }
 
+#[test]
+/// #7395: a `here` set is the things around the anchor, never what it stands in. A body at the ground's origin (where a
+/// world's arrival puts it) once had the world's root and the ground, each at 0 mm from it, as its nearest thing, so a
+/// form walking to it (the body's `sit_down`) walked to the root's origin, on no floor, and was refused `no-way`; and a
+/// named place or room (a node with an outline or a line) stands at its parent's origin, not where it is.
+fn a_here_set_is_never_what_the_body_stands_in_nor_a_place() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let ground = imported.nodes["ground"];
+    let root = tree.node(tree.root()).unwrap().id();
+    let at = world_at(tree, ground).expect("the ground's origin");
+    // The act's node stands on the ground (a body there, as the body's own forms are asked of it).
+    let on_ground = tree
+        .children(tree.handle(ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|&h| tree.node(h))
+        .find(|n| n.place().is_some() && replica::arrival::middle(n.fields()).is_none())
+        .expect("a thing on the ground")
+        .id();
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let here = Json::Obj(vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("here".into())),
+        ("anchor".into(), Json::Str("me".into())),
+        ("order".into(), Json::Str("nearest".into())),
+        ("rank".into(), Json::Int(1)),
+    ]);
+    let (ranked, _) = ranked_things(
+        tree,
+        &Json::Null,
+        &OnceLock::new(),
+        &here,
+        on_ground,
+        nobody,
+        Some(at),
+    )
+    .expect("a selector read");
+    let ids: Vec<Id> = ranked.iter().map(|(_, id)| *id).collect();
+    assert!(
+        !ids.contains(&root) && !ids.contains(&ground),
+        "never the root or the ground the body stands on: {ids:?}"
+    );
+    let placed: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let n = tree.node(tree.handle(id).unwrap()).unwrap();
+            replica::arrival::middle(n.fields()).is_some()
+        })
+        .collect();
+    assert!(placed.is_empty(), "never a named place or room: {placed:?}");
+}
+
+#[test]
+/// #7395 (its read): what a `here` set leaves out is the floor the act's node stands on and what is above it, never a
+/// thing whose slot holds the node. A cloth in a dye bench's slot finds that bench, as a dye form's `in: here, anchor:
+/// this` asks; the bench is not a rack.
+fn a_thing_in_a_slot_finds_the_thing_that_holds_it() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let mut facts = replica::rules::json::parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = |r: &str, name: &str, n: u64| {
+        replica::rules::json::parse(&format!(
+            r#"{{"ref":"{r}","hash":"{n:064x}","name":"{name}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#
+        ))
+        .unwrap()
+    };
+    let (x, z) = (5_000, -6_000);
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", Json::Arr(a)) => {
+                a.push(kind("test-dye-bench@1", "test:dye_bench", 0x7395_0001));
+                a.push(kind("test-cloth@1", "test:cloth", 0x7395_0002));
+            }
+            ("things", Json::Arr(a)) => {
+                a.push(replica::rules::json::parse(&format!(
+                    r#"{{"id":"dye_bench","def":"test-dye-bench@1","ref":"test-dye-bench@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"dye bench","slots":[{{"n":0,"at":[0,800,0],"yaw":0}}]}}"#
+                )).unwrap());
+                a.push(replica::rules::json::parse(&format!(
+                    r#"{{"id":"cloth","def":"test-cloth@1","ref":"test-cloth@1","parent":"dye_bench","slot":{{"n":0}},"pose":[0,800,0,0],"world":[{x},800,{z},0],"scale_ppm":1000000,"name":"cloth"}}"#
+                )).unwrap());
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let tree = &imported.tree;
+    let (bench, cloth) = (imported.nodes["dye_bench"], imported.nodes["cloth"]);
+    assert_eq!(
+        tree.node(tree.handle(cloth).unwrap()).unwrap().parent(),
+        Some(bench),
+        "the bench holds the cloth"
+    );
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let here = Json::Obj(vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("here".into())),
+        ("anchor".into(), Json::Str("this".into())),
+        ("order".into(), Json::Str("nearest".into())),
+        ("rank".into(), Json::Int(1)),
+    ]);
+    let (ranked, _) = ranked_things(
+        tree,
+        &Json::Null,
+        &OnceLock::new(),
+        &here,
+        cloth,
+        nobody,
+        None,
+    )
+    .expect("a selector read");
+    assert_eq!(
+        ranked.first().map(|(_, id)| *id),
+        Some(bench),
+        "the cloth's nearest thing is the bench that holds it: {ranked:?}"
+    );
+    let ground = imported.nodes["ground"];
+    assert!(
+        !ranked.iter().any(|(_, id)| *id == ground),
+        "never the ground it stands on"
+    );
+}
+
 /// A move's reach counts height: a thing's point straight above a body, on the floor over the one it stands on, is out
 /// of reach however near across x and z (a flush through the ceiling), and so is one a storey below a body on the floor
 /// above; each from its own floor is in reach. On the open ground, a point 4 m straight overhead is out of reach and
@@ -1946,6 +2073,26 @@ fn ranked_by_scan(
             .copied()
             .collect()
     };
+    // Here: never what the body or the act's node stands in, nor a named place or room (#7395).
+    let mut holders = std::collections::BTreeSet::new();
+    if here {
+        // the floor each stands on (its frame: a thing whose slot holds the act's node is no frame and stays) and
+        // every node above that frame, to the root
+        for from in [body, node] {
+            let Ok((frame, _)) = replica::select::standing(tree, from) else {
+                continue;
+            };
+            let mut up = Some(frame);
+            for _ in 0..64 {
+                let Some(p) = up else { break };
+                holders.insert(p);
+                up = parent(p);
+            }
+        }
+    }
+    let a_thing = |n: &replica::tree::NodeRef<'_>| {
+        !here || (!holders.contains(&n.id()) && replica::arrival::middle(n.fields()).is_none())
+    };
     // Here: the same building or ground as the act's node, when both say; never inside a closed container.
     let frame = replica::select::standing(tree, node).ok().map(|f| f.0);
     let same_place = |id: Id| match (frame, replica::select::standing(tree, id)) {
@@ -1986,7 +2133,7 @@ fn ranked_by_scan(
         .filter_map(|h| tree.node(h))
         .filter(|n| n.id() != node && n.id() != body)
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
-        .filter(|n| of_kind(n))
+        .filter(|n| of_kind(n) && a_thing(n))
         .filter_map(|n| {
             let p = world_at(tree, n.id());
             if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
@@ -2099,9 +2246,12 @@ fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
         "{compared} lists compared, {found} not empty, from {} nodes",
         nodes.len()
     );
-    assert!(
-        found * 2 >= compared,
-        "most lists find something: {found} of {compared}"
+    // Pinned (#7395): the lists compared and those not empty. The reference scan reads the same rule, so a share
+    // proves nothing; these counts move only when the synthetic world or the rule does.
+    assert_eq!(
+        (compared, found),
+        (576, 160),
+        "lists compared and not empty"
     );
 }
 
