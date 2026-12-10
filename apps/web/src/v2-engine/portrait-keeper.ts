@@ -2,7 +2,10 @@
 // kept by the directory (`POST /v1/account/souls/portrait`, v2/crates/directoryd/src/pairing/route.rs), so the home's
 // My Souls shows the same face without a world (tools/world-launcher/my-souls.mjs `directorySouls`). A portrait is sent
 // when it differs from the one the directory listed, once per drawing; a stand-in's (the body not loaded yet) never.
-import { soulAvatars } from '../SoulAvatars.ts';
+// #7598: every listed Soul this page draws, whichever world the directory names for it (a Soul brought over from today's
+// engine is listed under its old world's name) and whether or not an avatar of it shows: the page asks for each one's
+// portrait itself, so the owner's visit to any world a Soul is in is enough.
+import { soulAvatars, wantPortrait } from '../SoulAvatars.ts';
 
 /** One of the person's Souls on this world as the directory listed it: the page's id, its grant, its kept portrait. */
 export type KeptPortrait = { id: string; grant: string; portrait: string | null };
@@ -11,11 +14,12 @@ export type SendPortrait = (grant: string, portrait: string) => Promise<boolean>
 
 const PNG = /^data:image\/png;base64,([A-Za-z0-9+/]+=*)$/;
 
-/** The rows of `/v1/account/souls` for `world`, with their kept portraits; other worlds' Souls are left out. */
-export function keptPortraits(body: unknown, world: string, soulIdOf: (grant: string) => string): KeptPortrait[] {
+/** The Soul rows of `/v1/account/souls`, with their kept portraits. Only a Soul this page draws is ever sent, so the
+ *  world each row names is not asked: an imported Soul's names its old world. */
+export function keptPortraits(body: unknown, soulIdOf: (grant: string) => string): KeptPortrait[] {
   const rows = (body as { souls?: unknown } | null)?.souls;
   if (!Array.isArray(rows)) return [];
-  return rows.flatMap((r) => r && typeof r === 'object' && typeof r.soul === 'string' && r.soul.startsWith('soul-') && r.world === world
+  return rows.flatMap((r) => r && typeof r === 'object' && typeof r.soul === 'string' && r.soul.startsWith('soul-')
     ? [{ id: soulIdOf(r.soul), grant: r.soul as string, portrait: typeof r.portrait === 'string' ? r.portrait : null }] : []);
 }
 
@@ -37,6 +41,8 @@ export function portraitsToSend(rows: readonly KeptPortrait[], drawn: (id: strin
 
 let rows: readonly KeptPortrait[] = [];
 let send: SendPortrait | null = null;
+/** The portraits this keeper asked the world to draw (`wantPortrait`), each with its release. */
+const wanted = new Map<string, () => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 const sent = new Map<string, string>();
 /** A body's portrait is drawn again as its parts load: the last one of a few seconds is the one sent. */
@@ -60,5 +66,9 @@ const later = () => { if (!timer) timer = setTimeout(flush, SETTLE_MS); };
 export function keepPortraits(listed: readonly KeptPortrait[], post: SendPortrait): void {
   if (!send) soulAvatars.events.addEventListener('change', later);
   rows = listed; send = post;
+  // the world draws a portrait only while one is wanted (LiveWorld.tsx): want each listed Soul's, whatever is shown
+  const ids = new Set(listed.map((r) => r.id));
+  for (const [id, release] of wanted) if (!ids.has(id)) { release(); wanted.delete(id); }
+  for (const id of ids) if (!wanted.has(id)) wanted.set(id, wantPortrait(id));
   later();
 }

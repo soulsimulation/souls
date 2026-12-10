@@ -3578,6 +3578,84 @@ fn n7074_the_owners_page_keeps_its_souls_portrait_and_the_list_carries_it() {
     );
 }
 
+#[test]
+fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
+    // soul.game's My Souls showed letters: its Souls came over from today's engine (X11) and are listed by
+    // `mine_with_imports`, but the portrait route only knew paired Souls (`unknown-soul`), and the list never read one
+    use crate::accounts::b64url;
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    let app = App {
+        store: crate::accounts::store::Store::open(&accounts).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            route::route(&app, "POST", path, None, body.to_string().as_bytes(), None)
+                .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let ada = app
+        .store
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let grant = format!("soul-{}-0", "b7".repeat(16));
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
+        let soul = format!("{}:0", "b7".repeat(16));
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+            params![soul],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+            params![soul, ada],
+        )
+        .unwrap();
+    }
+    let listed = || post("/v1/account/souls", json!({"test_person": "Ada"})).1["souls"][0].clone();
+    assert_eq!(listed()["soul"], json!(grant), "listed though never paired");
+    assert_eq!(listed()["portrait"], Value::Null);
+    let keep = |who: &str| {
+        post(
+            "/v1/account/souls/portrait",
+            json!({"test_person": who, "soul": grant, "portrait": b64url(&png(96, None))}),
+        )
+    };
+    assert_eq!(keep("Bea").0, 404, "only its owner's page keeps it");
+    assert_eq!(keep("Ada"), (200, json!({"ok": true, "soul": grant})));
+    let url = listed()["portrait"].clone();
+    assert!(
+        url.as_str()
+            .is_some_and(|u| u.starts_with("data:image/png;base64,")),
+        "{url}"
+    );
+    let p = app.pairing.as_ref().unwrap();
+    assert!(
+        p.mine(&ada).unwrap().is_empty(),
+        "keeping a portrait registers nothing"
+    );
+    assert!(!tokens.exists(), "nor writes an authority file");
+
+    // once paired, the same portrait is its list's
+    p.register(&grant, &ada).unwrap();
+    assert_eq!(listed()["portrait"], url);
+    p.retire(&ada, &grant, T0).unwrap();
+    assert_eq!(keep("Ada").0, 400, "a retired Soul keeps none");
+}
+
 /// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
 /// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
 /// files, and the stand-in.

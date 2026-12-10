@@ -479,7 +479,7 @@ pub fn route(
                 }
                 "/v1/account/souls/portrait" => {
                     match text(&b, "portrait").and_then(|t| from_b64url(&t)) {
-                        Some(file) => p.set_portrait(&account, &soul, &file),
+                        Some(file) => p.set_portrait(&app.store, &account, &soul, &file),
                         None => Err("portrait".into()),
                     }
                 }

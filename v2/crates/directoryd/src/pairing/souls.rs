@@ -7,7 +7,8 @@
 //!   [`PICTURE_BYTES`] and [`PICTURE_SIDE`] px, kept stripped of metadata.
 //! - **A portrait** (#7074) is the face the owner's world page draws from the Soul's body when it has no picture. The
 //!   page sends it, signed in, through the same gate; it is kept apart from the picture, so the owner's own photo
-//!   always wins and clearing the picture leaves it. The home's My Souls shows the picture, else the portrait.
+//!   always wins and clearing the picture leaves it. The home's My Souls shows the picture, else the portrait. A Soul
+//!   X11 brought over and not yet paired keeps one too (#7598): it is listed, and its page draws it like any other.
 //! - **A retire** is asked by the agent (with its token) or the page, and done only by the owner's signed-in POST
 //!   with `confirm`: the token's hash leaves the store and the gateway's tokens file, the Soul leaves the list, and a
 //!   pairing of it is refused `soul-retired`. An agent's ask changes nothing else.
@@ -578,6 +579,7 @@ impl Pairing {
             if self.retired(&grant)? {
                 continue;
             }
+            let portrait = self.portrait_of(&grant)?;
             rows.push(Mine {
                 soul: grant,
                 world: Some(world),
@@ -585,7 +587,7 @@ impl Pairing {
                 description: Some(description),
                 device: None,
                 picture: None,
-                portrait: None,
+                portrait,
                 retire_asked: false,
             });
         }
@@ -820,34 +822,70 @@ impl Pairing {
     /// `account` sets its Soul's picture: G6's check with a portrait's limits, then the hold point. The stripped
     /// bytes are kept; a held or rejected file is refused and nothing is kept.
     pub fn set_picture(&self, account: &str, grant: &str, file: &[u8]) -> Result<(), String> {
+        self.owned(account, grant).map_err(str::to_string)?;
         self.keep_image(
             "INSERT OR REPLACE INTO soul_pictures_v1(grant_text, format, hash, bytes) VALUES (?1, ?2, ?3, ?4)",
-            account,
             grant,
             file,
         )
     }
 
     /// `account` keeps the portrait its world page drew of its Soul (#7074), through the same check and hold point as a
-    /// picture, in its own table: the owner's picture still wins on the list.
-    pub fn set_portrait(&self, account: &str, grant: &str, file: &[u8]) -> Result<(), String> {
+    /// picture, in its own table: the owner's picture still wins on the list. A Soul X11 brought over for `account`
+    /// (`imported`) and not paired since is its own too (#7598): the list shows it, so its portrait is kept the same
+    /// way, and keeping one registers nothing.
+    pub fn set_portrait(
+        &self,
+        imported: &crate::accounts::store::Store,
+        account: &str,
+        grant: &str,
+        file: &[u8],
+    ) -> Result<(), String> {
+        match self.owned(account, grant) {
+            Err("unknown-soul") if self.imported_mine(imported, account, grant)? => {}
+            owned => owned.map_err(str::to_string)?,
+        }
         self.keep_image(
             "INSERT OR REPLACE INTO soul_portraits_v1(grant_text, format, hash, bytes) VALUES (?1, ?2, ?3, ?4)",
-            account,
             grant,
             file,
         )
     }
 
-    /// An owned Soul's image, checked with a portrait's limits and passed by the hold point, kept by `insert`.
-    fn keep_image(
+    /// Whether `grant` is a Soul X11 brought over for `account` that is not retired (an unpaired one is listed by
+    /// [`Pairing::mine_with_imports`]).
+    fn imported_mine(
         &self,
-        insert: &str,
+        imported: &crate::accounts::store::Store,
         account: &str,
         grant: &str,
-        file: &[u8],
-    ) -> Result<(), String> {
-        self.owned(account, grant).map_err(str::to_string)?;
+    ) -> Result<bool, &'static str> {
+        let listed = imported
+            .imported_souls(account)
+            .map_err(|_| "store")?
+            .iter()
+            .any(|row| row.0 == grant);
+        Ok(listed && is_soul_grant(grant) && !self.retired(grant)?)
+    }
+
+    /// The portrait kept for `grant` (#7074), as its format and bytes.
+    fn portrait_of(&self, grant: &str) -> Result<Option<(String, Vec<u8>)>, &'static str> {
+        store(
+            self.db
+                .lock()
+                .expect("the store")
+                .query_row(
+                    "SELECT format, bytes FROM soul_portraits_v1 WHERE grant_text = ?1",
+                    params![grant],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional(),
+        )
+    }
+
+    /// A Soul's image, checked with a portrait's limits and passed by the hold point, kept by `insert`. The caller
+    /// has checked the Soul is the account's.
+    fn keep_image(&self, insert: &str, grant: &str, file: &[u8]) -> Result<(), String> {
         let limits = assets::check::Limits {
             bytes: PICTURE_BYTES,
             image_bytes: PICTURE_BYTES,
