@@ -671,6 +671,10 @@ export function decide(input: Input): Verdict {
     const check = n && typeof n.need === 'string' && has(checks, n.need) ? checks[n.need] : undefined;
     if (!check) return bad(i, 'unknown_need', { need: n?.need ?? null });
     const out = check(n, i);
+    // A need that reads the thing its selector found none of is refused by that, as the world refuses it before any need
+    // (`thing.none-selected`, #7638), not as an argument missing.
+    const missing = out.ok === false && out.no.reason === 'bad_input' ? (out.no.detail as { what?: unknown; arg?: unknown } | undefined) : undefined;
+    if (noneSelected !== null && missing?.what === 'argument_missing' && missing.arg === noneSelected) return { verdict: 'no', reason: 'none_selected', need: -1, detail: { node: act.this, arg: noneSelected }, fix: null, read };
     // A need that names its words returns them with its refusal, by key; bad input is the data's fault, not the need's.
     if (out.ok === false) return typeof n.says === 'string' && out.no.verdict === 'no' && out.no.reason !== 'bad_input' ? { ...out.no, says: n.says } : out.no;
     if (out.ok === 'unknown' && !unknown) unknown = out.unknown;

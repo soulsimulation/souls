@@ -129,7 +129,7 @@
     "put_in": {
       "who": "anyone",
       "starts": "act",
-      "takes": { "thing": { "type": "thing", "select": {"of": "things", "in": "held", "anchor": "me", "order": "nearest", "rank": 1} }, "place": { "type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1} } },
+      "takes": { "thing": { "type": "thing", "select": {"of": "things", "kind": ["eden:wrapper", "eden:litter"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1} }, "place": { "type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1} } },
       "needs": [{ "need": "held_by_actor", "thing": { "arg": "thing" } }, { "need": "slot_free", "slot": { "arg": "place" } }],
       "steps": [{ "step": "walk_to", "point": "stand" }, { "step": "put", "slot": { "arg": "place" } }],
       "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": { "arg": "place" }, "event": "binned" }]

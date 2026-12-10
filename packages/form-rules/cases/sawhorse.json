@@ -100,6 +100,67 @@
    }
   },
   {
+   "name": "put_on_holding_nothing_left_out",
+   "act": {
+    "this": "s1",
+    "form": "put_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "s1",
+       "b1",
+       "x2"
+      ]
+     },
+     "s1": {
+      "kind": "eden:sawhorse",
+      "at_mm": [
+       600,
+       0,
+       0
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "at_mm": [
+       0,
+       0,
+       0
+      ]
+     },
+     "x2": {
+      "kind": "eden:wooden_blank",
+      "at_mm": [
+       100,
+       0,
+       0
+      ]
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "none_selected",
+    "need": -1,
+    "detail": {
+     "node": "s1",
+     "arg": "thing"
+    },
+    "fix": null
+   }
+  },
+  {
    "name": "put_on_not_held",
    "act": {
     "this": "s1",

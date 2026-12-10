@@ -435,6 +435,14 @@ fn entries() -> Json {
           "needs": [{ "need": "state", "field": "ringing", "is": true }],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
         "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
+        "stow": { "who": "anyone", "takes": { "item": { "type": "thing", "select": { "of": "things", "in": "held",
+            "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }],
+          "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
+        "stow_listed": { "who": "anyone", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "kind": ["test:none", "test:vessel"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }],
+          "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
         "overstock": { "who": "anyone", "steps": [],
@@ -1892,6 +1900,8 @@ mod form_walk_bodies;
 mod form_walk_marks;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
+#[path = "acts/held_select.rs"]
+mod held_select;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
 #[path = "acts/make_way_one.rs"]
