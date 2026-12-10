@@ -2174,12 +2174,17 @@ impl Controller {
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
             let mut o = Gave::default();
+            let Some(joined) = &joined else {
+                for (id, s) in run.iter_mut() {
+                    step_body(*id, s, &mut o);
+                }
+                return o;
+            };
             for (id, s) in run.iter_mut() {
-                let own = joined.as_ref().and_then(|j| {
-                    j.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .remove(id)
-                });
+                let own = joined
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(id);
                 match own {
                     Some(own) => o.join(own),
                     None => step_body(*id, s, &mut o),
