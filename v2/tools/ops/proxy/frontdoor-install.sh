@@ -30,8 +30,9 @@
 # Then the older names (#4972): each file of OLD_NAMES beside this one (souls-game.caddy) is its own site for one old
 # name (its first `https://<name> {` line), installed as sites/<file>. Byte for byte the live one: nothing to do.
 # Refused, nothing changed, when another file Caddy imports (the Caddyfile, sites/*.caddy) already has a site for that
-# name: it names that file, which the owner edits (`caddy validate` would refuse the second site). Otherwise it keeps
-# the file it replaces, writes, validates and reloads, then asks the name through this host's Caddy: a GET is a 301 or
+# name: it names that file, which the owner edits (two sites for one name: Caddy refuses one address twice and merges
+# the others, the first file's rules winning). Otherwise it keeps the file it replaces as <file>.before-last-install
+# beside soul.game's undo point (outside sites/), writes, validates and reloads, then asks the name through this host's Caddy: a GET is a 301 or
 # 308 and a POST a 308 to soul.game with the same path, marked X-Souls-Redirect; on a failure the file before is put
 # back (or the new one removed) and Caddy reloaded. `check` says whether the install would refuse. The last line is
 # OK, unchanged, or what failed and whether anything changed.
@@ -60,7 +61,9 @@ WORLD="${WORLD:-}"
 ROOT_UID="${ROOT_UID:-0}"
 OLD_NAMES="${OLD_NAMES-souls-game.caddy}"
 OLD_FRONT="${OLD_FRONT:-}"
-OLD_TRIES="${OLD_TRIES:-15}"
+# How long the older names' checks wait for Caddy to answer a name it may still be getting a certificate for: 45 tries
+# 2 s apart, 90 s (an ACME order usually takes seconds; a miss puts the file back, and the next release tries again)
+OLD_TRIES="${OLD_TRIES:-45}"
 PUBLIC="${PUBLIC:-https://soul.game}"   # where the older names send everything
 export PREVIOUS
 
@@ -136,7 +139,7 @@ old_checks() {
 # old_name <file>: installs it as sites/<file> (check: says whether it would). 0 with old_msg what was done (changed=1
 # when it wrote or would write); 1 with old_msg what failed and whether anything changed.
 old_name() {
-  local base=$1 src=$here/$1 dst=$ETC/sites/$1 name others had=0 bad
+  local base=$1 src=$here/$1 dst=$ETC/sites/$1 keep=$ETC/$1.before-last-install name others had=0 bad
   name="$(old_host "$src")"
   [ -n "$name" ] || { old_msg="$src names no https:// site; nothing changed for it"; return 1; }
   if cmp -s "$src" "$dst"; then old_msg="$name: $dst is already this release's"; return 0; fi
@@ -147,22 +150,36 @@ old_name() {
   fi
   changed=1
   if [ "$mode" = check ]; then old_msg="$name: $1 would be installed as $dst"; return 0; fi
-  [ -f "$dst" ] && { cp -a "$dst" "$work/old-$1"; had=1; }
-  put_back() { if [ "$had" = 1 ]; then cp -a "$work/old-$base" "$dst"; else rm -f "$dst"; fi; }
-  cp "$src" "$dst" && chmod 644 "$dst" || { put_back; old_msg="$dst could not be written; nothing changed for it"; return 1; }
+  # the file it replaces, kept beside soul.game's undo point, outside sites/ (Caddy never imports it), so a run cut
+  # short still leaves it to put back
+  if [ -f "$dst" ]; then
+    cp -a "$dst" "$keep" && cmp -s "$dst" "$keep" || { old_msg="could not keep $dst as $keep; nothing changed for $name"; return 1; }
+    had=1
+  else
+    rm -f "$keep"
+  fi
+  # put_back: the file before back at $dst (or none there, as before); fails when it could not be
+  put_back() { if [ "$had" = 1 ]; then cp -a "$keep" "$dst" && cmp -s "$keep" "$dst"; else rm -f "$dst" && [ ! -e "$dst" ]; fi; }
+  # back <what failed> <what happens with Caddy>: old_msg, true about the file
+  back() {
+    if put_back; then old_msg="$1: $dst is what it was before this run, $2; nothing changed for $name"
+    else old_msg="$1, and $dst could not be put back ($([ "$had" = 1 ] && echo "the file before is $keep" || echo "there was none before")): Caddy serves the new file on its next reload; fix it: sudo $([ "$had" = 1 ] && echo "cp -a $keep $dst" || echo "rm -f $dst")"; fi
+  }
+  if ! { cp "$src" "$dst" && chmod 644 "$dst"; }; then back "$dst could not be written" "Caddy not reloaded"; return 1; fi
   if ! "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile >/dev/null 2>&1; then
     "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile 2>&1 | tail -3
-    put_back; old_msg="caddy validate refused $dst (above): put back, Caddy not reloaded; nothing changed for $name"; return 1
+    back "caddy validate refused $dst (above)" "Caddy not reloaded"; return 1
   fi
-  if ! $RELOAD; then put_back; old_msg="Caddy's reload with $dst failed: put back, Caddy still serves the file before; nothing changed for $name"; return 1; fi
-  say "$name: $dst installed, Caddy reloaded; asking it through this host's Caddy …"
+  if ! $RELOAD; then back "Caddy's reload with $dst failed" "Caddy still serves the file before"; return 1; fi
+  say "$name: $dst installed, Caddy reloaded; asking it through this host's Caddy for up to $((OLD_TRIES * 2)) s …"
   bad="$(old_checks "$name")"
-  [ -z "$bad" ] && { old_msg="$name redirects to $PUBLIC through this host's Caddy ($1 installed as $dst)"; return 0; }
-  put_back
-  if "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile >/dev/null 2>&1 && $RELOAD; then
+  [ -z "$bad" ] && { old_msg="$name redirects to $PUBLIC through this host's Caddy ($1 installed as $dst; the file before, if any, is $keep)"; return 0; }
+  if ! put_back; then
+    old_msg="$name: $bad, and $dst could not be put back: Caddy serves it; sudo $([ "$had" = 1 ] && echo "cp -a $keep $dst" || echo "rm -f $dst") && sudo caddy validate --config $ETC/Caddyfile && sudo $RELOAD"
+  elif "$CADDY" validate --config "$ETC/Caddyfile" --adapter caddyfile >/dev/null 2>&1 && $RELOAD; then
     old_msg="$name: $bad; it was undone: $dst is what it was before this run and Caddy reloaded"
   else
-    old_msg="$name: $bad; $dst is what it was before this run, but Caddy did not reload it: sudo caddy validate --config $ETC/Caddyfile && sudo $RELOAD"
+    old_msg="$name: $bad; $dst is what it was before this run, but Caddy did not reload it and still serves the new file: sudo caddy validate --config $ETC/Caddyfile && sudo $RELOAD"
   fi
   return 1
 }
@@ -296,7 +313,11 @@ fi
 # 7. the older names
 old=""; changed=0
 for f in $OLD_NAMES; do
-  old_name "$f" || { say "FAILED: $old_msg; soul.game: $main"; exit 1; }
+  if ! old_name "$f"; then
+    if [ "$same" = 0 ] && [ "$mode" = install ]; then say "FAILED: $old_msg; soul.game's file did land, installed and checked: $main"
+    else say "FAILED: $old_msg; soul.game: $main"; fi
+    exit 1
+  fi
   old="$old; $old_msg"
 done
 if [ "$same" = 1 ] && [ "$changed" = 0 ]; then

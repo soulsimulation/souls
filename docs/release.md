@@ -118,7 +118,8 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
      place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
      The install refuses, changing nothing for souls.game, while another file Caddy imports has a site for the name,
      and names that file: the owner takes that site out, and the next such release installs it. Until then `domains`
-     fails.
+     gives the warning `domains.not-ours` (souls.game's answers are not our file's), not a problem, so `ship` still
+     runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
