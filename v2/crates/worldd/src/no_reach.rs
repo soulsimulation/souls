@@ -78,28 +78,52 @@ impl NoReach {
                 walks.push((n.id(), form, point, at));
             }
         }
-        let view = town.view();
         let reach = skills::form_runner::REACH;
-        let mut uses = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
-        for (thing, form, point, at) in walks {
-            if !seen.insert((thing, form.clone())) {
-                continue;
-            }
-            let why = match view.on_floor(thing, at) {
+        walks.retain(|(thing, form, ..)| seen.insert((*thing, form.clone())));
+        // Each walk is judged on its own (the town is only read), so a start judges them on its threads, each with its
+        // own view of the town (`Town::split`), a run of them in order, and keeps the walks' order (#7618: on one
+        // thread Eden's 11,700 took 2.7 s of every start).
+        let judge = |view: &sim::walk::town::View<'_>,
+                     (thing, form, point, at): &(Id, String, String, Vec3)| {
+            let why = match view.on_floor(*thing, *at) {
                 None => Some(NO_PLACE),
                 Some((floor, p, _)) => match view.stand_near(floor, p, reach, None) {
                     None => Some(NO_PLACE),
-                    Some(_) if crate::places::clear_near(&view, floor, p).is_none() => {
+                    Some(first)
+                        if crate::places::clear_near_from(view, floor, p, first).is_none() =>
+                    {
                         Some(NOT_REACHED)
                     }
                     Some(_) => None,
                 },
             };
-            if let Some(why) = why {
-                uses.push((thing, form, point, why));
-            }
-        }
+            why.map(|why| (*thing, form.clone(), point.clone(), why))
+        };
+        let threads = sim::ground::fan_out(sim::ground::START_THREADS, walks.len());
+        let run = walks.len().div_ceil(threads).max(1);
+        let split = town.split(threads);
+        let shared = split.shared;
+        let uses: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = walks
+                .chunks(run)
+                .zip(split.scratches.iter_mut())
+                .map(|(part, scratch)| {
+                    let judge = &judge;
+                    s.spawn(move || {
+                        let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
+                        let view =
+                            shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
+                        part.iter()
+                            .filter_map(|w| judge(&view, w))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        });
         let mut out = NoReach::default();
         for (thing, form, point, why) in uses {
             out.insert(&town.tree, thing, &form, &point, why);
