@@ -4549,10 +4549,11 @@ fn serve(args: &[String]) -> R<()> {
     drop(found);
     cfg.served = Some(feed.clone());
     worldd::views::served::listen(feed, &socket.with_extension("views")).map_err(refusal)?;
-    // O20's shipper for the world's own stores (its words, uploads and removal list), keyed by its lineage as O12's
-    // restore reads them back (O20b, #3523); with no bucket set it says so once and ships nothing.
+    // O20's shipper for the world's own stores (its words, uploads and removal list, its tokens, the gateway's uploads
+    // and its store generation label: #6752), keyed by its lineage as O12's restore reads them back (O20b, #3523);
+    // with no bucket set it says so once and ships nothing.
     let lineage = to_hex(&built.header.lineage.0);
-    let stores = directoryd::backup::owned_by("worldd", &[&lineage]).map_err(refusal)?;
+    let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
