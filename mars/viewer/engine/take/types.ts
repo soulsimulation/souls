@@ -117,8 +117,8 @@ export const TRACK_TOL = { pos: 4, ang: 8 } as const;
  * Their changes are keyframes: between two consecutive keyframes of one entity that are both non-null and of the
  * same shape (the same hands present) the value is linear in the tick; otherwise it holds until the next keyframe.
  * null (hands free / not walking) and shape changes are exact at their tick. TakeRecorder keeps a keyframe only
- * where that interpolation would miss a recorded tick by more than the tolerance (`thinChanges`). #5979: `inSeat` (the
+ * where that interpolation would miss a recorded tick by more than the tolerance (`thinChanges`). #5979: `inSlot` (the
  * v2 page's takes: 1 while the world holds the body in a seat, 0 or 1 at its keyframes) is blended over the one tick in
  * which the world moves the body into or out of the seat, as the track is.
  */
-export const INTERP_FIELDS: Record<string, number> = { hands: 5, speed: 1, inSeat: 0 };
+export const INTERP_FIELDS: Record<string, number> = { hands: 5, speed: 1, inSlot: 0 };
