@@ -520,9 +520,9 @@ pub struct Engine {
     /// The walks that name a loaded crew (#5373, walk parameter [`CREW_WALK`]), by intent, until each starts: such a
     /// walk leads its crew ([`Engine::walked`]), or is already done while another member's leads it.
     marked: BTreeMap<Id, Id>,
-    /// How far beyond its place each end of a crew stands for each marked walk about to start, µm (#7181,
-    /// [`Engine::crew_walk_goal`]), until the walk leads its crew ([`Led::out`]).
-    outs: BTreeMap<Id, i64>,
+    /// How far beyond its place each end of a crew stands as each marked walk about to start begins, and by its end,
+    /// µm (#7181, #7576, [`Engine::crew_walk_goal`]), until the walk leads its crew ([`Led::out_from`], [`Led::out`]).
+    outs: BTreeMap<Id, (i64, i64)>,
     /// The crews whose node holds a goal (#5373, `sim::activity::carry::F_GOAL`), and whether each has held its load
     /// since: the goal is set to `[]` once a part is seated in its slot, or once the load it held is set down.
     goals: BTreeMap<Id, bool>,
@@ -551,6 +551,9 @@ pub struct Led {
     /// How far beyond its place in the carry each end stands on this walk, µm (#7181, [`Engine::crew_walk_goal`]): zero
     /// unless an end's straight way to its place where the walk ends is ground it may not stand on.
     pub out: i64,
+    /// How far beyond its place each end stood as this walk began, µm (#7576): each end's place eases from there to
+    /// [`Led::out`] by the share of the way walked.
+    pub out_from: i64,
 }
 
 /// A carrier keeping its place in a led carry (moving-group rule 3): the carry, its front, the carrier's body and
@@ -7553,11 +7556,13 @@ impl Engine {
             let d = on_plan(lead, heading);
             Vec3::new(goal.x - d[0], at.y, goal.z - d[1])
         };
-        let place_of = |k: usize, e: &crate::assembly::Carrier| -> Option<Vec3> {
-            let own = crew_place(carry, k, e.body, 0)?;
+        // Each member's place where the walk ends, its ends `out` beyond theirs.
+        let place_at = |k: usize, e: &crate::assembly::Carrier, out: i64| -> Option<Vec3> {
+            let own = crew_place(carry, k, e.body, out)?;
             let d = on_plan([own[0] - lead[0], own[1] - lead[1]], heading);
             Some(Vec3::new(goal.x + d[0], e.feet.y, goal.z + d[1]))
         };
+        let place_of = |k: usize, e: &crate::assembly::Carrier| place_at(k, e, 0);
         let holds = holds_on(live, a)?;
         let carriers = self.reaches_of(live, c, slots, a, &holds);
         let ends = [members.first()?.body, members.get(1)?.body]
@@ -7591,14 +7596,46 @@ impl Engine {
             let p = crate::assembly::step_beyond(&moved, (to, turn), place, &far)?;
             Some((apart(place, p), p))
         };
+        // #7576: how far beyond their places the ends stand as the walk begins (a walk before took them beyond): half
+        // what their span exceeds the carry's own; under a step, none.
+        let stands = (apart(front.feet, back.feet) - carry.span) / 2;
+        let from = if stands < STEP_EVEN { 0 } else { stands };
         let (mut f, mut k) = (beyond(0, &front, 0)?, beyond(1, &back, 0)?);
         if (f.0, k.0) == (0, 0) {
-            return None;
+            if from == 0 {
+                return None;
+            }
+            // Ends that start beyond come back in to their places only on a straight way that is ground: the keepers
+            // ease each end from where it stands to its place at the goal by the share of the way walked, a straight
+            // line behind a leader walking straight. Else each keeps the least offset, at most where it stands, whose
+            // way is: beside what it passes, as far beyond as it already is, until a later walk from open ground.
+            let clear = |out: i64| {
+                [(0, &front), (1, &back)].into_iter().all(|(n, e)| {
+                    place_at(n, e, out).is_some_and(|p| way_is_ground(c, town, node, e.body, e.feet, p))
+                })
+            };
+            let out = [0, from / 2, from]
+                .into_iter()
+                .find(|o| clear(*o))
+                .unwrap_or(from);
+            self.outs.insert(intent, (from, out));
+            if out == 0 {
+                return None;
+            }
+            // The walker's own goal: its place, that far beyond, when it is an end.
+            let (n, e) = if body == front.body {
+                (0, &front)
+            } else if body == back.body {
+                (1, &back)
+            } else {
+                return None;
+            };
+            return place_at(n, e, out).map(|p| Vec3::new(p.x, goal.y, p.z));
         }
         // The farther of the two, for both: each is tried again from it until they agree.
         for _ in 0..4 {
             if (f.0 - k.0).abs() <= STEP_EVEN {
-                self.outs.insert(intent, f.0.max(k.0));
+                self.outs.insert(intent, (from, f.0.max(k.0)));
                 let own = if body == front.body { f.1 } else { k.1 };
                 return (body == front.body || body == back.body)
                     .then_some(Vec3::new(own.x, goal.y, own.z));
@@ -7710,7 +7747,8 @@ impl Engine {
                     goal: goal
                         .filter(|(n, _)| self.carries.get(&a).is_some_and(|c| c.ground == *n))
                         .map(|(_, g)| g),
-                    out: self.outs.remove(&intent).unwrap_or_default(),
+                    out: self.outs.get(&intent).map_or(0, |o| o.1),
+                    out_from: self.outs.remove(&intent).map_or(0, |o| o.0),
                 },
             );
             return;
@@ -8062,7 +8100,8 @@ impl Engine {
                     .find(|(_, m)| m.body == led.front)
                     .and_then(|(k, m)| from_middle(k, m.body, out))
             };
-            let (Some(lead), Some(lead0)) = (lead(led.out), lead(0)) else {
+            // #7576: each place eases from where the ends stood as the walk began ([`Led::out_from`]).
+            let (Some(lead), Some(lead0)) = (lead(led.out), lead(led.out_from)) else {
                 continue;
             };
             for (k, m) in members.iter().enumerate() {
@@ -8070,7 +8109,7 @@ impl Engine {
                     continue;
                 }
                 let (Some(at), Some(at0)) =
-                    (from_middle(k, m.body, led.out), from_middle(k, m.body, 0))
+                    (from_middle(k, m.body, led.out), from_middle(k, m.body, led.out_from))
                 else {
                     continue;
                 };
@@ -8735,7 +8774,11 @@ fn led_span(carry: &Carry, led: &Led) -> i64 {
 /// The span a led carry's ends keep now, standing `now` apart, µm: their span at the lift or take, or as far beyond as
 /// the walk takes them ([`led_span`]), whichever is nearest (#7181: they go beyond by the share of the way walked).
 fn span_now(carry: &Carry, led: Option<&Led>, now: i64) -> i64 {
-    led.map_or(carry.span, |l| now.clamp(carry.span, led_span(carry, l)))
+    led.map_or(carry.span, |l| {
+        // #7576: from as far beyond as the ends stood as the walk began, in or out.
+        let (a, b) = (carry.span + 2 * l.out_from, led_span(carry, l));
+        now.clamp(a.min(b), a.max(b))
+    })
 }
 
 /// [`goal_ends`]'s carriers' ends as the ends of the held outline there (#6152, `Carry::held_ends`): about the node its
