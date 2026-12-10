@@ -2608,8 +2608,9 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
 ///   anchor across x and z, what the body holds included, in the same building or on the same ground as the act's
 ///   node when both say (#3715: the kettle fills at the nearest sink in its own building), and never one inside a
 ///   closed container, nor what the body or the act's node stands in, nor a named place or room (#7395); `parent`
-///   those of the act's node's parent. Never the act's node, the actor's body, a body (a
-///   node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or entry.
+///   those of the act's node's parent; `held` what the body holds (#7638). Never the act's node, the actor's body, a
+///   body (a node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or
+///   entry, or of one of a list of them.
 /// - **The order**: by squared distance in the zone's frame (x, y and z) from the `anchor` (`me` the body, `this`
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
 ///   one, by id.
@@ -2656,6 +2657,8 @@ fn ranked_things(
         // Every node of the tree, narrowed below by reach, building and closed containers.
         Some("here") => Vec::new(),
         Some("parent") => parent(node).into_iter().collect(),
+        // What the body holds (#7638): the things in its hands, its children.
+        Some("held") => vec![body],
         _ => return Err(()),
     };
     let anchor = match select.get("anchor").and_then(Json::str) {
@@ -2673,7 +2676,12 @@ fn ranked_things(
         Some(Json::Str(l)) if l == "last" => None,
         _ => return Err(()),
     };
-    let kind = select.get("kind").and_then(Json::str);
+    // `kind`: one kind, or any of a list (#7638).
+    let wanted: Option<Vec<&str>> = match select.get("kind") {
+        None => None,
+        Some(Json::Arr(l)) => Some(l.iter().filter_map(Json::str).collect()),
+        Some(k) => Some(k.str().into_iter().collect()),
+    };
     let is_body = |id: Id| {
         tree.links_at(id)
             .iter()
@@ -2753,7 +2761,10 @@ fn ranked_things(
         true
     };
     let of_kind = |n: &replica::tree::NodeRef<'_>| {
-        kind.is_none_or(|k| plain(n.kind()) == k || entry_of(n).split('@').next() == Some(k))
+        wanted.as_ref().is_none_or(|ks| {
+            ks.iter()
+                .any(|k| plain(n.kind()) == *k || entry_of(n).split('@').next() == Some(*k))
+        })
     };
     // Every test is pure, so their order changes only the work. The reach is asked before the frame and container
     // walks (an even load at 1,000 Souls held the clock for seconds walking every node's frame, many form starts a
