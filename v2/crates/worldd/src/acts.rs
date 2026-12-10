@@ -2607,7 +2607,8 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
 /// - **The set** (`in`): `this` the children of the act's node; `here` every thing within [`HERE_REACH_MM`] of the
 ///   anchor across x and z, what the body holds included, in the same building or on the same ground as the act's
 ///   node when both say (#3715: the kettle fills at the nearest sink in its own building), and never one inside a
-///   closed container; `parent` those of the act's node's parent. Never the act's node, the actor's body, a body (a
+///   closed container, nor what the body or the act's node stands in, nor a named place or room (#7395); `parent`
+///   those of the act's node's parent. Never the act's node, the actor's body, a body (a
 ///   node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or entry.
 /// - **The order**: by squared distance in the zone's frame (x, y and z) from the `anchor` (`me` the body, `this`
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
@@ -2704,6 +2705,28 @@ fn ranked_things(
             .copied()
             .collect()
     };
+    // Here: never what the body or the act's node stands in (#7395: the root and the ground, at 0 mm from a body born at
+    // the ground's origin, were its nearest things), nor a named place or room (an outline or a line: it stands at its
+    // parent's origin, not where it is).
+    let mut holders = BTreeSet::new();
+    if here {
+        // the floor each stands on (its frame: a thing whose slot holds the act's node is no frame and stays) and
+        // every node above that frame, to the root
+        for from in [body, node] {
+            let Ok((frame, _)) = replica::select::standing(tree, from) else {
+                continue;
+            };
+            let mut up = Some(frame);
+            for _ in 0..64 {
+                let Some(p) = up else { break };
+                holders.insert(p);
+                up = parent(p);
+            }
+        }
+    }
+    let a_thing = |n: &replica::tree::NodeRef<'_>| {
+        !here || (!holders.contains(&n.id()) && replica::arrival::middle(n.fields()).is_none())
+    };
     // Here: the same building or ground as the act's node, when both say; never inside a closed container.
     let frame = replica::select::standing(tree, node).ok().map(|f| f.0);
     let same_place = |id: Id| match (frame, replica::select::standing(tree, id)) {
@@ -2740,7 +2763,7 @@ fn ranked_things(
         .filter_map(|h| tree.node(h))
         .filter(|n| n.id() != node && n.id() != body)
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
-        .filter(|n| of_kind(n))
+        .filter(|n| of_kind(n) && a_thing(n))
         .filter_map(|n| {
             let p = world_at(tree, n.id());
             if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
@@ -4353,6 +4376,8 @@ impl Acts {
                 .collect()
         });
         let mut stalled = Vec::new();
+        // Each walk ended blocked: the body and its leg's end (#7637).
+        let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
             for body in walking {
@@ -4369,9 +4394,10 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 let step = forms.at(body).unwrap_or(0);
                 if !made_way.contains(&(body, step)) {
-                    stalled.push((body, step, node, here));
+                    stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
+                    stopped.push((body, to));
                 }
             }
             let mut fired = Vec::new();
@@ -4382,7 +4408,7 @@ impl Acts {
             }
             fired
         });
-        for (body, step, node, here) in stalled {
+        for (body, step, node, here, to) in stalled {
             self.made_way.insert((body, step));
             let aside = bodies
                 .as_deref_mut()
@@ -4408,6 +4434,17 @@ impl Acts {
             });
             if let Some(why) = ended {
                 blocked.push((body, why));
+                stopped.push((body, to));
+            }
+        }
+        // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
+        // recorded by the ladder as a step aside, as a timed-out walk's is.
+        if let Some(b) = bodies.as_deref_mut() {
+            for (body, to) in stopped {
+                let Some(y) = b.runner.controller.body(body).map(|m| m.pose.position.y) else {
+                    continue;
+                };
+                let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]));
             }
         }
         // A body with no run any more keeps no step aside.

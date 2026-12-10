@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { WorldDirector, HOLD_LIMIT, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
+
+// #7667, #7704: while Souls together (tier 1) are live on screen, neither the ride's share of the air, a scheduled town
+// view (#6511) nor the floor's turn-away (#6506) cuts in: each waits for their end or HOLD_LIMIT, then has its turn. Before, both cut in about 6 s into a live
+// event and the camera came back to the same Souls (an early return).
+const L: Landmark[] = [{ id: 'commons', label: 'Commons', p: [35, 20, 35], target: [8, 1, 0] }, { id: 'market', label: 'Market', p: [83, 12, 42], target: [70, 1, 29] }, { id: 'farm', label: 'Farm', p: [-40, 15, 10], target: [-30, 1, 0] }];
+const body = (id: string, x: number, z: number, activity = 'idle') => ({ id, p: [x, 0, z], activity });
+/** Pairs doing something together in turn, 40 s each, a new one every 30 s (so one is nearly always live). */
+const EVENTS = Array.from({ length: 14 }, (_, i) => ({ id: `e${i}`, from: i * 30, to: i * 30 + 40, members: [['a', 'b'], ['c', 'd'], ['e', 'f']][i % 3] }));
+const at: Record<string, [number, number]> = { a: [70, 30], b: [71, 30], c: [-30, 0], d: [-29, 1], e: [10, 60], f: [11, 61] };
+type Scene = (t: number) => { input: Omit<DirectorInput, 'stories'>; activities: StoryActivity[] };
+function scene(ride: boolean): Scene {
+  return (t) => {
+    const on = EVENTS.filter((e) => e.from <= t && t < e.to), busy = new Set(on.flatMap((e) => e.members));
+    const bodies: DirectorInput['bodies'] = Object.entries(at).map(([id, [x, z]]) => body(id, x, z, busy.has(id) ? 'dance' : 'idle'));
+    if (ride) bodies.push({ ...body('r', 10 * Math.cos(t / 30), 10 * Math.sin(t / 30), 'ride'), riding: true });
+    return { input: { bodies, speaking: new Map(), now: t, landmarks: L }, activities: on.map((e) => ({ id: e.id, started: true, members: e.members.map((m) => ({ body: m })) })) };
+  };
+}
+function film(d: WorldDirector, s: Scene, to: number) {
+  let before: Story[] | null = null; const out: { t: number; c: DirectorChoice | null }[] = [];
+  for (let t = 0; t < to; t += 0.25) {
+    const { input, activities } = s(t);
+    before = stories({ activities, bodies: input.bodies, speaking: input.speaking, now: t, before });
+    out.push({ t, c: d.choose({ ...input, stories: before }) });
+  }
+  return out;
+}
+const souls = (c: DirectorChoice | null) => (c?.kind === 'subjects' ? c.members : []);
+/** Each cut while their event was still on and they had been on screen under HOLD_LIMIT,
+ *  after which the camera came back to them (a return of the same Souls, as the reel's scorer counts one). */
+function cutsIn(shot: { t: number; c: DirectorChoice | null }[], into: (c: DirectorChoice) => boolean) {
+  const bad: string[] = []; let since = 0;
+  for (let i = 1; i < shot.length; i++) {
+    const was = shot[i - 1].c, now = shot[i].c;
+    if (was?.key !== now?.key) {
+      const event = was?.kind === 'subjects' && was.tier === 1 ? EVENTS.find((e) => was.key === `activity:${e.id}`) : undefined;
+      const next = shot.slice(i).find((x) => x.c?.key !== now?.key)?.c ?? null;
+      if (now && into(now) && event && shot[i].t < event.to && shot[i].t - since < HOLD_LIMIT && souls(next).join() === souls(was).join()) bad.push(`${now.key}@${shot[i].t} into ${was!.key} (on ${shot[i].t - since} s), back to ${next!.key}`);
+      since = shot[i].t;
+    }
+  }
+  return bad;
+}
+
+test('#7667: a scheduled town view does not cut into Souls together live on screen before HOLD_LIMIT; it waits, then has its turn', () => {
+  for (const seed of [1, 5, 9]) {
+    const shot = film(new WorldDirector(seed, { cast: true, stories: true }), scene(false), 400).filter((x) => x.t >= 10);
+    assert.deepEqual(cutsIn(shot, (c) => c.kind === 'landmark'), [], `seed ${seed}`);
+    assert.ok(shot.some((x) => x.c?.kind === 'landmark'), `seed ${seed}: views still have their turn`);
+  }
+});
+
+test('#7667: the ride does not cut into Souls together live on screen before HOLD_LIMIT; it waits, then has its turn', () => {
+  for (const seed of [1, 5, 9]) {
+    const shot = film(new WorldDirector(seed, { cast: true, stories: true }), scene(true), 400).filter((x) => x.t >= 10);
+    assert.deepEqual(cutsIn(shot, (c) => c.kind === 'subjects' && c.focus === 'r'), [], `seed ${seed}`);
+    assert.ok(shot.some((x) => x.c?.kind === 'subjects' && x.c.focus === 'r'), `seed ${seed}: the ride still has its turn`);
+  }
+});
+
+test('#7704: the floor\'s turn-away does not cut into Souls together live on screen before HOLD_LIMIT; it waits, then turns away', () => {
+  for (const seed of [1, 5, 9]) {
+    const shot = film(new WorldDirector(seed, { cast: true, stories: true }), scene(false), 400).filter((x) => x.t >= 10);
+    // (a lone Soul: only the floor's turn away from Souls together leads there in this scene)
+    assert.deepEqual(cutsIn(shot, (c) => c.kind === 'subjects' && c.key.startsWith('soul:')), [], `seed ${seed}`);
+    assert.ok(shot.some((x) => x.c?.kind === 'subjects' && x.c.key.startsWith('soul:')), `seed ${seed}: the floor still turns away`);
+  }
+});

@@ -263,6 +263,8 @@ const lin = (hex: string): [number, number, number] => [1, 3, 5].map(i => { cons
 const LEGACY_SKIN_SHADE = [0.486888 / 0.617207, 0.33064 / 0.417885, 0.189617 / 0.238398]; // Skin_Darker / Skin (presets.mjs rule)
 const PATTERN_ID = {plain: 0, stripes: 1, checks: 2, knit: 3, floral: 4, paisley: 5, tiedye: 6, camo: 7, dots: 8, print: 9, animal: 10} as const;
 /** Linear RGB per palette slot (16 × 3) and the pattern id: the top's pattern plus 16 × the bottom's (material.ts). `legacy` = the kit's exact factors for a preset. */
+/** Stubble: how much a beard black against the skin darkens it, and the share of the beard's own colour. */
+const STUBBLE_SHADE = 0.52, STUBBLE_HUE = 0.12;
 export function paletteOf(look: Look, legacy?: Partial<Record<Slot, readonly number[]>>): {palette: Float32Array; pattern: number} {
   const c: Record<Slot, readonly number[]> = {
     skin: lin(look.skin), skinShade: lin(look.skin).map((v, i) => v * LEGACY_SKIN_SHADE[i]), hair: lin(look.hair1), hairShade: lin(look.hair1).map(v => v * 0.62),
@@ -270,8 +272,14 @@ export function paletteOf(look: Look, legacy?: Partial<Record<Slot, readonly num
     accent: lin(look.accent), gear: lin(look.gear), gearDark: lin(look.gear).map(v => v * 0.35), lens: lin('#16191d'), spare: lin(look.accessory), // 'spare' (unused by every kit part) carries the accessory colour
     beard: lin(look.beard), hair2: lin(look.hair2)};
   if (look.preset !== 'none' && legacy) { for (const [k, v] of Object.entries(legacy)) if (v) c[k as Slot] = v; if (look.beard === look.hair1) c.beard = c.hair; if (look.hair2 === look.hair1) c.hair2 = c.hair; }
-  // stubble is skin showing through short hair: a light shadow, the skin mixed about halfway toward the beard colour
-  if (look.facialHair === 'stubble') c.beard = c.skin.map((v, i) => v * 0.48 + c.beard[i] * 0.52);
+  // stubble is skin showing through short hair: a shadow on the skin, as much darker as the beard is darker than the skin
+  // (a black beard: about half the skin's light), with only a touch of the beard's own hue, so a grey or ginger beard's
+  // stubble reads as a shadow, not a tinted mask
+  if (look.facialHair === 'stubble') {
+    const lum = (v: readonly number[]) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    const shade = 1 - STUBBLE_SHADE * (1 - Math.min(1, lum(c.beard) / Math.max(1e-6, lum(c.skin))));
+    c.beard = c.skin.map((v, i) => v * shade * (1 - STUBBLE_HUE) + c.beard[i] * STUBBLE_HUE);
+  }
   const palette = new Float32Array(SLOTS.length * 3);
   SLOTS.forEach((s, i) => palette.set(c[s], i * 3));
   return {palette, pattern: PATTERN_ID[look.pattern] + 16 * PATTERN_ID[look.bottomPattern ?? 'plain']};
