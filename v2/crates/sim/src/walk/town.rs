@@ -6097,7 +6097,7 @@ mod probe_7512 {
                 for b in bs {
                     for l in b.links.iter().filter(|l| l.id == id) {
                         println!(
-                            "#7512 link {}: kind {}, owner {} (kind {:?}), nodes {:?}, width {}, ends {:?}, line {:?}, blocked {:?}",
+                            "#7512 link {}: kind {:?}, owner {} (kind {:?}), nodes {:?}, width {}, ends {:?}, line {:?}, blocked {:?}",
                             show(id),
                             l.kind,
                             show(l.owner),
