@@ -11,6 +11,7 @@ use super::*;
 use crate::directory::store::{Memory, Object};
 
 /// A store that counts its reads.
+#[derive(Clone, Copy)]
 struct Counted<'a> {
     inner: &'a Memory,
     gets: &'a AtomicUsize,
@@ -1924,4 +1925,91 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
         let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
     }
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// #7591: a request that reads a world's record (its creator's own list, with its unlisted world) holds no lock while it
+/// reads: a second request for the list is answered while the first's record read is still waiting on the store.
+#[test]
+fn i7591_a_list_is_answered_while_another_request_waits_on_a_record_read() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Condvar, Mutex as Lock, mpsc};
+    use std::time::Duration;
+    /// A store whose record reads, once armed, wait until the gate opens; the list's own object is read at once.
+    #[derive(Clone, Copy)]
+    struct Gated<'a> {
+        inner: &'a Memory,
+        armed: &'a AtomicBool,
+        waiting: &'a AtomicBool,
+        gate: &'a (Lock<bool>, Condvar),
+    }
+    impl Store for Gated<'_> {
+        fn get(&self, key: &str) -> R<Option<Object>> {
+            if key != KEY && self.armed.load(Ordering::SeqCst) {
+                self.waiting.store(true, Ordering::SeqCst);
+                let (open, opened) = self.gate;
+                let held = open.lock().unwrap();
+                let _held = opened
+                    .wait_timeout_while(held, Duration::from_secs(20), |o| !*o)
+                    .unwrap();
+            }
+            self.inner.get(key)
+        }
+        fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+            self.inner.put(key, bytes, when)
+        }
+        fn delete(&self, key: &str) -> R<()> {
+            self.inner.delete(key)
+        }
+    }
+    let (memory, gets) = (Memory::default(), AtomicUsize::new(0));
+    let made = worlds(&memory, &gets, Arc::new(AtomicUsize::new(0)));
+    made.create(&ask("lock", "mine", "Mine"), person(1), 0, 10 * DAY)
+        .expect("made");
+    made.settings("mine", person(1), Some(true), None, None)
+        .expect("off the list");
+    let (armed, waiting, gate) = (
+        AtomicBool::new(true),
+        AtomicBool::new(false),
+        (Lock::new(false), Condvar::new()),
+    );
+    let w = Worlds::new(
+        Directory::new(
+            Gated {
+                inner: &memory,
+                armed: &armed,
+                waiting: &waiting,
+                gate: &gate,
+            },
+            Name::new("m2").expect("a name"),
+        ),
+        BTreeMap::new(),
+        Box::new(|_| Ok(())),
+    );
+    std::thread::scope(|s| {
+        let first = s.spawn(|| w.list_for(Some(person(1))));
+        let mut spins = 0;
+        while !waiting.load(Ordering::SeqCst) {
+            spins += 1;
+            assert!(spins < 2_000, "the first request reads its world's record");
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (done, answered) = mpsc::channel();
+        let w = &w;
+        s.spawn(move || {
+            let _ = done.send(w.list_for(None).map(|l| l["worlds"].clone()));
+        });
+        let second = answered.recv_timeout(Duration::from_secs(3));
+        // Open the gate whatever the second did, so the first ends.
+        armed.store(false, Ordering::SeqCst);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        assert_eq!(
+            second.map(|l| l.expect("the list")).ok(),
+            Some(json!([])),
+            "the list is answered while the other request waits on its record read"
+        );
+        let own = first.join().unwrap().expect("her list");
+        assert_eq!(own["worlds"][0]["name"], "mine");
+    });
 }

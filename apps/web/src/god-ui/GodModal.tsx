@@ -48,7 +48,7 @@ function Head({ title = 'God Mode', right, back }: { title?: string; right?: Rea
 }
 
 /** The owner's God Mode: one view, or the Forsake danger zone over it. */
-export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, forsake, paired, edits, ownTools = false }: { banner?: ReactNode; connectUrl: string | null; grant?: string | null; tools: ReactNode; prayers?: ReactNode; more?: ReactNode; forsake: ReactNode | null; paired: boolean; edits?: ReactNode; ownTools?: boolean }) {
+export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, forsake, paired, edits, ownTools = false, loading = false }: { banner?: ReactNode; connectUrl: string | null; grant?: string | null; tools: ReactNode; prayers?: ReactNode; more?: ReactNode; forsake: ReactNode | null; paired: boolean; edits?: ReactNode; ownTools?: boolean; loading?: boolean }) {
   const { section, inbox } = useGod();
   const connected = !!inbox?.connected;
   if (section === 'forsake' && forsake) return <Frame label="Forsake world" wide>
@@ -68,8 +68,11 @@ export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, fors
     <Head right={pill} />
     <div className="gm-scroll" data-god-panel="1" data-section="agent" data-gateway={live ? undefined : '1'}>
       {banner}
+      {/* #7516: opened before the world has answered, at once: what is still loading, in place; #7517: a returning owner's
+          panel says it is checking, and the line waits until the inbox has said */}
+      {loading && gate !== 'checking' && <p className="gm-loading" data-god-loading="1" role="status">Loading God Mode for this world…</p>}
       {gate === 'checking' && <Checking />}
-      {gate && gate !== 'checking' && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={gate} />}
+      {!loading && gate && gate !== 'checking' && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={gate} />}
       {!live && ownTools && <div className="gm-tools" data-god-tools="1">{tools}</div>}
       {live && <GodConsole paired={paired} tools={tools} prayers={prayers} />}
       {live && more}

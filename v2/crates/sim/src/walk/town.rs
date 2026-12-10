@@ -2061,6 +2061,13 @@ impl Town {
             .map(|n| n.id())
     }
 
+    /// Whether setting `field` on `node` of `tree` sets a thing's words ([`replica::fields::sets_words`]).
+    fn words(tree: &Tree, node: Id, field: u64) -> bool {
+        tree.handle(node)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| replica::fields::sets_words(n.fields(), field))
+    }
+
     /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
     /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
     /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
@@ -2069,6 +2076,14 @@ impl Town {
         use replica::pose::{HandOff, Pose};
         let mut refs = BTreeSet::new();
         for effect in &part.effects {
+            // #7581: a thing's words move, support and seat nothing: an effect that only sets them needs no projection.
+            if let Body::Changes(cs) = &effect.body
+                && cs.iter().all(|c| {
+                    matches!(&c.change, Change::Set { node, field, .. } if Self::words(tree, *node, *field))
+                })
+            {
+                continue;
+            }
             refs.insert(effect.envelope.node);
             match &effect.body {
                 Body::Changes(cs) => {
@@ -2081,6 +2096,8 @@ impl Town {
                                 if let Some(d) = Self::definition_of(tree, kind) {
                                     refs.insert(d);
                                 }
+                            }
+                            Change::Set { node, field, .. } if Self::words(tree, *node, *field) => {
                             }
                             Change::Remove { node } | Change::Set { node, .. } => {
                                 refs.insert(*node);
@@ -2238,6 +2255,33 @@ impl Town {
             })
             .cloned()
             .collect();
+        // #7581: a word set on a node the town neither holds nor is given is not the town's: it is left out, so it
+        // never projects the node or judges where it sits.
+        let given: BTreeSet<Id> = effects
+            .iter()
+            .chain(&p.effects)
+            .flat_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => cs.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Create { node, .. } => Some(*node),
+                _ => None,
+            })
+            .collect();
+        let has = |n: &Id| self.tree.handle(*n).is_some() || given.contains(n);
+        for e in &mut p.effects {
+            if let replica::effects::Body::Changes(cs) = &mut e.body {
+                cs.retain(|c| match &c.change {
+                    replica::effects::Change::Set { node, field, .. } => {
+                        has(node) || !replica::fields::WORDS.contains(field)
+                    }
+                    _ => true,
+                });
+            }
+        }
+        p.effects
+            .retain(|e| !matches!(&e.body, replica::effects::Body::Changes(cs) if cs.is_empty()));
         effects.append(&mut p.effects);
         p.effects = effects;
         for (k, e) in p.effects.iter_mut().enumerate() {

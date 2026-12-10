@@ -257,6 +257,10 @@ struct Inner<S: Store> {
 /// The list and create, over one directory.
 pub struct Worlds<S: Store> {
     inner: Mutex<Inner<S>>,
+    /// The directory's store, read without the list's lock (#7591): a read that answers a request (the list, a
+    /// creator's worlds, a world's owner) writes nothing, and the list's rows and records carry their own versions, so it
+    /// never waits behind another request's reads, nor holds one up.
+    reads: S,
     handoffs: Mutex<()>,
     /// The cached copy of [`KEY`]: its version and rows (rule 1).
     cache: Mutex<Option<(String, Vec<Json>)>>,
@@ -315,8 +319,12 @@ impl<S: Store> Worlds<S> {
         dir: Directory<S>,
         templates: BTreeMap<String, Template>,
         starter: Starter,
-    ) -> Worlds<S> {
+    ) -> Worlds<S>
+    where
+        S: Clone,
+    {
         Worlds {
+            reads: dir.store.clone(),
             inner: Mutex::new(Inner { dir }),
             handoffs: Mutex::new(()),
             cache: Mutex::new(None),
@@ -402,40 +410,59 @@ impl<S: Store> Worlds<S> {
     /// The lineages (hex) of the worlds whose current creator is `creator`, unlisted and fenced ones too: the worlds a
     /// creator grant's prayers and view token cover (G11, #3335). A world with a handoff pending has no creator.
     pub fn created_by(&self, creator: Id) -> R<Vec<String>> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(Self::rows_created_by(&inner, creator)?
-            .iter()
-            .filter_map(|r| r.get("lineage")?.as_str().map(str::to_owned))
-            .collect())
+        self.created_by_each(&[creator])?
+            .remove(&creator)
+            .unwrap_or(Ok(Vec::new()))
     }
 
-    /// The rows of the worlds `creator` made and still holds, unlisted ones too, as the list shows a row, archived and
-    /// archiving ones left out (#7589: the release checks' clean-up finds the worlds they made by it).
-    pub fn mine(&self, creator: Id) -> R<Json> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut rows = Self::rows_created_by(&inner, creator)?;
-        rows.retain(|r| archive::active(r).is_ok());
-        for row in &mut rows {
-            handoff::public_row(row);
-        }
-        Ok(json!({ "worlds": rows }))
-    }
-
-    /// The list's rows whose current creator is `creator`. Only a row that names `creator` and has no handoff pending
-    /// can have it as its current creator, so only those rows' name records are read (#7586: one bucket read a world
-    /// on the list made a view token take seconds).
-    fn rows_created_by(inner: &Inner<S>, creator: Id) -> R<Vec<Json>> {
-        let (_, rows) = read_rows(&inner.dir.store)?;
-        let mut out = Vec::new();
-        for row in rows.into_iter().filter(|r| {
-            r.get(handoff::PENDING).is_none()
-                && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
-        }) {
-            if handoff::ownership(&inner.dir.store, &row)?.creator == Some(creator) {
-                out.push(row);
+    /// [`Worlds::created_by`] for each of `creators`, from one read of the list (#7591: a view token for an account
+    /// with several creator grants read it once a grant), outside the list's lock. A world whose ownership cannot be
+    /// read (a torn or bad row) is that creator's refusal alone: every other creator's worlds are still answered.
+    pub fn created_by_each(&self, creators: &[Id]) -> R<BTreeMap<Id, R<Vec<String>>>> {
+        let (_, rows) = read_rows(&self.reads)?;
+        let mut out: BTreeMap<Id, R<Vec<String>>> =
+            creators.iter().map(|c| (*c, Ok(Vec::new()))).collect();
+        // Only a row that names one of them and has no handoff pending can have it as its current creator, so only
+        // those rows' name records are read (#7586: one bucket read a world on the list made a view token take
+        // seconds).
+        for row in rows.iter().filter(|r| r.get(handoff::PENDING).is_none()) {
+            let Some(creator) = row_creator(row).and_then(crate::accounts::principal_from_text)
+            else {
+                continue;
+            };
+            let Some(Ok(worlds)) = out.get_mut(&creator) else {
+                continue;
+            };
+            match handoff::ownership(&self.reads, row) {
+                Ok(owner) if owner.creator == Some(creator) => worlds.push(to_hex(&owner.lineage)),
+                Ok(_) => {}
+                Err(e) => {
+                    out.insert(creator, Err(e));
+                }
             }
         }
         Ok(out)
+    }
+
+    /// The rows of the worlds `creator` made and still holds, unlisted ones too, as the list shows a row, archived and
+    /// archiving ones left out (#7589: the release checks' clean-up finds the worlds they made by it). Read outside
+    /// the list's lock, as [`Worlds::created_by_each`] is (#7591); only the rows that name `creator` and have no
+    /// handoff pending have their name records read (#7586).
+    pub fn mine(&self, creator: Id) -> R<Json> {
+        let (_, rows) = read_rows(&self.reads)?;
+        let mut out = Vec::new();
+        for mut row in rows.into_iter().filter(|r| {
+            r.get(handoff::PENDING).is_none()
+                && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
+        }) {
+            if handoff::ownership(&self.reads, &row)?.creator == Some(creator)
+                && archive::active(&row).is_ok()
+            {
+                handoff::public_row(&mut row);
+                out.push(row);
+            }
+        }
+        Ok(json!({ "worlds": out }))
     }
 
     /// Rule 11 (#5491, #6540): the machine a new world goes to, `None` for this one when there are no host agents.
@@ -639,9 +666,9 @@ impl<S: Store> Worlds<S> {
     /// The list as `viewer` sees it (#3698): the public list, and with a signed-in viewer also the unlisted worlds
     /// that viewer created, each still marked `unlisted`. Nobody else's unlisted world is in it.
     pub fn list_for(&self, viewer: Option<Id>) -> R<Json> {
-        // Locks are taken in one order, the directory then the cached copy.
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, rows) = read_rows(&inner.dir.store)?;
+        // #7591: the list and its records are read outside the list's lock; it is taken below only for this machine's
+        // cached directory, which no store read waits on.
+        let (_, rows) = read_rows(&self.reads)?;
         let mut kept = Vec::with_capacity(rows.len());
         for r in rows {
             if archive::active(&r).is_err() {
@@ -651,14 +678,15 @@ impl<S: Store> Worlds<S> {
             let shown = r.get("unlisted") != Some(&Json::Bool(true))
                 || viewer.is_some_and(|v| {
                     row_creator(&r).and_then(crate::accounts::principal_from_text) == Some(v)
-                        && handoff::ownership(&inner.dir.store, &r)
-                            .is_ok_and(|o| o.creator == Some(v))
+                        && handoff::ownership(&self.reads, &r).is_ok_and(|o| o.creator == Some(v))
                 });
             if shown {
                 kept.push(r);
             }
         }
         let mut rows = kept;
+        // Locks are taken in one order, the directory then the cached copy.
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         for row in &mut rows {
             handoff::public_row(row);
             let awake = (|| {
