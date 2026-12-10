@@ -1442,6 +1442,7 @@
     {"name": "circle", "tier": 1, "souls": ["b", "c", "f"], "from": 165, "to": 200},
     {"name": "solo", "tier": 2, "souls": ["e"], "from": 205, "to": 225}
    ],
+   "record": {"start": "takeoff", "lead_s": 3},
    "setup": [
     {"who": "a", "cmd": ["act", "walk:-17,-6", "gait=run", "--wait"]},
     {"who": "b", "cmd": ["act", "walk:13.5,12.2", "gait=run", "--wait"]},
@@ -1451,10 +1452,10 @@
     {"who": "f", "cmd": ["act", "walk:38,-23", "gait=run", "--wait"]},
     {"who": "d", "cmd": ["converse", "start", "$e", "Hello."]},
     {"who": "e", "cmd": ["wait", "15"], "capture": {"conv": "conversation"}},
-    {"who": "e", "cmd": ["converse", "accept", "{conv}"]}
+    {"who": "e", "cmd": ["converse", "accept", "{conv}"]},
+    {"who": "a", "cmd": ["act", "ride:@balloon", "--wait"], "event": "ride"}
    ],
    "steps": [
-    {"t": 0, "who": "a", "cmd": ["act", "ride:@balloon"], "event": "ride"},
     {"t": 0, "who": "b", "cmd": ["act", "play_white:@table"]},
     {"t": 3, "who": "c", "cmd": ["act", "play_black:@table"]},
     {"t": 15, "who": "b", "cmd": ["act", "begin:@table"], "event": "chess"},

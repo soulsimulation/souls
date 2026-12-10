@@ -1212,3 +1212,366 @@ fn c6911_walled_in_walkers_at_one_end_never_hold_the_other_for_long() {
         "the walled-in never move"
     );
 }
+
+/// Where `body` stands in the world's frame: a building's floor is in its building's frame, the open ground in the
+/// world's (#7549: a body's moves are compared across a crossing from one frame to another).
+fn in_world(t: &Town, body: Id, c: &Runner) -> Option<Vec3> {
+    let b = c.controller.body(body)?;
+    let (n, p) = (sim::walk::node_of(b), b.pose.position);
+    match t.buildings.iter().find(|g| g.floors.contains_key(&n)) {
+        Some(g) => g.place.point(p).ok(),
+        None => Some(p),
+    }
+}
+
+/// The longest of a body's moves in a tick, in the world's frame, one tick to the next (#7549: a crossing's last tick is a
+/// step to where it stands, never a jump).
+#[derive(Default)]
+struct Steps {
+    last: Option<Vec3>,
+    longest: i64,
+    at: u32,
+}
+
+impl Steps {
+    fn see(&mut self, k: u32, now: Option<Vec3>) {
+        if let (Some(p), Some(q)) = (self.last, now) {
+            let d = dist(p, q);
+            if d > self.longest {
+                (self.longest, self.at) = (d, k);
+            }
+        }
+        self.last = now;
+    }
+}
+
+/// #7549: a crossing does not leave a body set down on one at rest. With no turns on the stair, a first walker crosses to
+/// the stair's landing and stays there at rest; a second, sent to the same point, asks to cross from the stair's foot
+/// while the first is carried, the world's never-stuck ladder keeping both walks as Eden runs them. The stair's end is
+/// too narrow for another spot beside the landing, so after LANDING_WAIT the second lands on its track's end and is
+/// stepped out of the body's room within `STEP_OUT` ticks, in steps no longer than a walk's (never a jump), and rests
+/// out of it. On main it was set down on the body and rested there, 0 mm apart.
+#[test]
+fn c7549_a_crossing_onto_a_body_at_rest_is_stepped_out_of_its_room() {
+    const STEP_OUT: u32 = 60; // 3 s
+    let (t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the stair")
+        .clone();
+    let (first, second) = (id(1), id(2));
+    let (a, goal) = (spots(&t0, f0)[0], spots(&t0, f1)[20]);
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let quiet = || {
+        let (mut t, _) = town();
+        t.turns = None;
+        t
+    };
+    // Where the stair takes the first walker from, and where it lands it, with nobody in the way.
+    let (foot, landing) = {
+        let mut t = quiet();
+        let mut c = Runner::new(TICK);
+        let w = stand(&t, first, f0, a);
+        walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+        (0..2_000)
+            .find_map(|_| {
+                let at = c.controller.body(first).expect("the walker").pose.position;
+                c.tick(&mut t).expect("a tick");
+                (c.controller.carrying(first) == Some(l.id))
+                    .then(|| c.controller.lands_at(first).map(|p| (at, p)))
+                    .flatten()
+            })
+            .expect("the walker crosses the stair")
+    };
+    let mut t = quiet();
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    // The first walks to the landing itself and rests there.
+    let w = stand(&t, first, f0, a);
+    let legs = walk(&mut c, &mut t, w, SPEED, f1, landing.1).expect("a plan");
+    ladder.add(first, first, SPEED, f1, landing.1, legs);
+    let room = sim::host::LANDING_ROOM;
+    let apart = |c: &Runner| {
+        let (p, q) = (
+            c.controller.body(first).expect("the first"),
+            c.controller.body(second).expect("the second"),
+        );
+        (sim::walk::node_of(p) == sim::walk::node_of(q))
+            .then(|| flat(p.pose.position, q.pose.position))
+    };
+    let (mut carried, mut asked, mut landed, mut out, mut longest) = (0, None, None, None, 0i64);
+    let mut steps = Steps::default();
+    for k in 0..4_000u32 {
+        // Half a second into the first's crossing, the second stands at the stair's foot and asks to go upstairs.
+        if asked.is_none() && c.controller.carrying(first).is_some() {
+            carried += 1;
+            if carried == 10 {
+                let w = stand(&t, second, f0, foot);
+                let legs = walk(&mut c, &mut t, w, SPEED, f1, landing.1).expect("a plan");
+                ladder.add(second, second, SPEED, f1, landing.1, legs);
+                asked = Some(k);
+                steps.see(k, in_world(&t, second, &c));
+            }
+        }
+        let was = asked.and(c.controller.carrying(second));
+        let before = asked
+            .and_then(|_| c.controller.body(second))
+            .map(|b| (sim::walk::node_of(b), b.pose.position));
+        ladder
+            .step(&mut c, &mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        let now = asked.and(c.controller.carrying(second));
+        if asked.is_some() {
+            steps.see(k, in_world(&t, second, &c));
+        }
+        if was.is_some() && now.is_none() {
+            landed = Some((k, apart(&c)));
+        }
+        // Once it stands, each tick's move is a step, never a jump.
+        if let (Some((n, p)), None, Some(b)) = (before, now, c.controller.body(second))
+            && was.is_none()
+            && n == sim::walk::node_of(b)
+        {
+            longest = longest.max(flat(p, b.pose.position));
+        }
+        if let Some((at, _)) = landed
+            && out.is_none()
+            && apart(&c).is_some_and(|d| d >= room)
+        {
+            out = Some(k - at);
+        }
+        if landed.is_some_and(|(at, _)| k >= at + 400) {
+            break;
+        }
+    }
+    let end = apart(&c);
+    println!(
+        "#7549: the second asked at tick {asked:?}; landed at {:?} mm from the body at rest, stepped out of its room {:?} \
+         ticks later; its longest step standing {} mm; at rest {:?} mm from it 20 s after landing; its walk {:?}",
+        landed.map(|(k, d)| (k, d.map(|d| d / 1000))),
+        out,
+        longest / 1000,
+        end.map(|d| d / 1000),
+        c.ended.get(&second)
+    );
+    assert!(landed.is_some(), "the second crosses");
+    assert!(
+        out.is_some_and(|n| n <= STEP_OUT),
+        "stepped out of the body's room within {STEP_OUT} ticks of landing"
+    );
+    assert!(
+        longest <= 2 * SPEED * TICK / 1_000_000,
+        "moved in steps, never a jump: {longest} µm in a tick"
+    );
+    assert!(
+        steps.longest <= 2 * SPEED * TICK / 1_000_000,
+        "from its ask on, every tick's move a step, its crossing's last too: {} µm at tick {}",
+        steps.longest,
+        steps.at
+    );
+    assert!(
+        end.is_some_and(|d| d >= room),
+        "it rests out of the body's room"
+    );
+}
+
+/// #7549, review: with crossings of an ordinary link waiting at their start while another lands where they would, a crowd
+/// at one stair crosses one after another. Six walkers sent up the building's stair at once (no turns), the world's
+/// never-stuck ladder keeping every walk as Eden runs it: all six arrive, and none ends `goal-unreachable` at the ladder's
+/// END while it waits its turn at the foot.
+#[test]
+fn c7549_six_sent_up_one_ordinary_stair_at_once_all_arrive() {
+    let (mut t, nodes) = town();
+    t.turns = None;
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let (down, up) = (spots(&t, f0), spots(&t, f1));
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    let who: Vec<Id> = (1..=6).map(id).collect();
+    for (k, &w) in who.iter().enumerate() {
+        let body = stand(&t, w, f0, down[k]);
+        let goal = up[20 + k];
+        let legs = walk(&mut c, &mut t, body, SPEED, f1, goal)
+            .unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+        ladder.add(w, w, SPEED, f1, goal, legs);
+    }
+    let mut ticks = 0;
+    while !ladder.done(&c) && ticks < 6_000 {
+        ladder
+            .step(&mut c, &mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        ticks += 1;
+    }
+    let ends: Vec<_> = who
+        .iter()
+        .map(|w| (show(*w), c.ended.get(w).cloned()))
+        .collect();
+    println!(
+        "#7549: six up one ordinary stair at once: done in {} s; {ends:?}",
+        ticks * TICK / 1_000_000
+    );
+    for w in &who {
+        assert!(
+            arrived(&c, *w).is_some(),
+            "{} arrives, not {:?}",
+            show(*w),
+            c.ended.get(w)
+        );
+    }
+}
+
+/// #7549, review: the free-spot path. With no turns, a first walker comes in from the ground through the town's widest
+/// doorway (the hall's, wide as those of `a2_4`'s) and rests where the crossing landed it; a second, sent to the same
+/// point, asks to cross while the first is carried. A body stands where its crossing lands, and the doorway's end has
+/// room beside it, so it lands on a free spot along the end at once, out of the first's room (both radii; #7708: a spot
+/// only `LANDING_ROOM` off was inside it), never held, never carried back. Its landing is a point of its own on the
+/// hall's floor (`Track::arrive`): on main no spot along such an end was offered, so it was held `LANDING_WAIT`, set
+/// down on the first and stepped out.
+#[test]
+fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
+    use sim::links::turns::narrow;
+    let (t0, _) = town();
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.door.is_some() && !narrow(l) && l.ends.iter().all(Option::is_some))
+        .max_by_key(|l| l.width)
+        .expect("a wide doorway")
+        .clone();
+    let ground = t0.ground;
+    let (out, inn) = {
+        let e: Vec<_> = l.ends.iter().flatten().collect();
+        if e[0].floor == ground {
+            (*e[0], *e[1])
+        } else {
+            (*e[1], *e[0])
+        }
+    };
+    let f0 = inn.floor;
+    let (first, second) = (id(1), id(2));
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let quiet = || {
+        let (mut t, _) = town();
+        t.turns = None;
+        t
+    };
+    // `by` µm square to an end's segment from its middle, to one side (`s`) or the other, in its floor's frame.
+    let off = |e: &sim::links::End, s: i64, by: i64| {
+        let (m, dx, dz) = (e.middle(), e.b.x - e.a.x, e.b.z - e.a.z);
+        let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+        Vec3::new(m.x - s * dz * by / len, m.y, m.z + s * dx * by / len)
+    };
+    // A point 1.5 m out from the doorway on the ground and one 2 m in; where the doorway takes the first walker from, and
+    // where it lands it, with nobody in the way.
+    let (a, foot, landing) = [(1i64, 1i64), (1, -1), (-1, 1), (-1, -1)]
+        .into_iter()
+        .find_map(|(so, si)| {
+            let mut t = quiet();
+            let mut c = Runner::new(TICK);
+            let place = |t: &Town, n: Id, p: Vec3| {
+                t.surfaces[&n]
+                    .place(
+                        first,
+                        Frame {
+                            node: n,
+                            slot: None,
+                        },
+                        p,
+                        Quat::IDENTITY,
+                    )
+                    .ok()
+            };
+            let w = place(&t, ground, off(&out, so, 1_500_000))?;
+            let goal = place(&t, f0, off(&inn, si, 2_000_000))?.pose.position;
+            let a = w.pose.position;
+            walk(&mut c, &mut t, w, SPEED, f0, goal).ok()?;
+            (0..2_000).find_map(|_| {
+                let at = c.controller.body(first).expect("the walker").pose.position;
+                c.tick(&mut t).ok()?;
+                (c.controller.carrying(first) == Some(l.id))
+                    .then(|| c.controller.lands_at(first).map(|p| (a, at, p)))
+                    .flatten()
+            })
+        })
+        .expect("the walker crosses the doorway");
+    let mut t = quiet();
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    let w = stand(&t, first, ground, a);
+    let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
+    ladder.add(first, first, SPEED, f0, landing.1, legs);
+    let room = 2 * sim::ground::HUMAN_RADIUS * 1000;
+    let apart = |c: &Runner| {
+        let (p, q) = (
+            c.controller.body(first).expect("the first"),
+            c.controller.body(second).expect("the second"),
+        );
+        (sim::walk::node_of(p) == sim::walk::node_of(q))
+            .then(|| flat(p.pose.position, q.pose.position))
+    };
+    let (mut carried, mut asked, mut landed) = (0, None, None);
+    let (mut held, mut again, mut moved) = (false, false, 0i64);
+    let mut steps = Steps::default();
+    for k in 0..4_000u32 {
+        if asked.is_none() && c.controller.carrying(first).is_some() {
+            carried += 1;
+            if carried == 10 {
+                let w = stand(&t, second, ground, foot);
+                let legs = walk(&mut c, &mut t, w, SPEED, f0, landing.1).expect("a plan");
+                ladder.add(second, second, SPEED, f0, landing.1, legs);
+                asked = Some(k);
+                steps.see(k, in_world(&t, second, &c));
+            }
+        }
+        let was = asked.and(c.controller.carrying(second));
+        let before = landed
+            .and_then(|_| c.controller.body(second))
+            .map(|b| b.pose.position);
+        ladder
+            .step(&mut c, &mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        held |= asked.is_some() && c.controller.held(second);
+        if asked.is_some() {
+            steps.see(k, in_world(&t, second, &c));
+        }
+        let now = asked.and(c.controller.carrying(second));
+        if landed.is_some() && now.is_some() {
+            again = true;
+        }
+        if let (Some(p), Some(b)) = (before, c.controller.body(second)) {
+            moved = moved.max(flat(p, b.pose.position));
+        }
+        if was.is_some() && now.is_none() && landed.is_none() {
+            landed = Some((k, apart(&c)));
+        }
+        if landed.is_some_and(|(at, _)| k >= at + 60) {
+            break;
+        }
+    }
+    println!(
+        "#7549 wide doorway: the second asked at tick {asked:?}; landed at {:?} mm from the body at rest; held {held}; \
+         carried again {again}; its longest move a tick in the 3 s after landing {} mm; from its ask on {} mm at tick {}",
+        landed.map(|(k, d)| (k, d.map(|d| d / 1000))),
+        moved / 1000,
+        steps.longest / 1000,
+        steps.at
+    );
+    assert!(landed.is_some(), "the second crosses");
+    assert!(
+        landed.is_some_and(|(_, d)| d.is_some_and(|d| d >= room)),
+        "it lands out of the body at rest's room, {room} µm or more from it"
+    );
+    assert!(!held, "never held");
+    assert!(!again, "never carried back");
+    assert!(
+        steps.longest <= 2 * SPEED * TICK / 1_000_000,
+        "from its ask on, every tick's move a step, its crossing's last too: {} µm at tick {}",
+        steps.longest,
+        steps.at
+    );
+}

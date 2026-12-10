@@ -300,3 +300,17 @@ test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry
   const yes = copy(carry); yes.roles.side.turns = true;
   refused(yes, 'roles.side.turns', 'false, or left out');
 });
+
+test('#7615: a how-to step may give its act\'s counts and choices; anything else is refused at its path', () => {
+  const chess = JSON.parse(readFileSync(root + 'content/kinds/games/chess_table.json', 'utf8'));
+  assert.deepEqual(F.validateEntry(chess), []);
+  const bad = (args) => {
+    const e = structuredClone(chess);
+    e.howtos.play.steps[3].args = args;
+    return F.validateEntry(e).map((x) => x.path);
+  };
+  assert.deepEqual(bad({ from: 12, to: 28, promotion: 0 }), []);
+  assert.deepEqual(bad({ from: -1, to: 28, promotion: 0 }), ['howtos.play.steps.3.args.from']);
+  assert.deepEqual(bad({ square: 3 }), ['howtos.play.steps.3.args.square']);
+  assert.deepEqual(bad([12]), ['howtos.play.steps.3.args']);
+});

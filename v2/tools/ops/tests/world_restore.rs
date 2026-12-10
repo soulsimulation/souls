@@ -553,6 +553,41 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         "the drill copy wrote nothing to the store"
     );
 
+    // A2b: the archive's reach cannot be read (its head is not one): the restore is refused by that name, and the
+    // folder it had begun is taken away.
+    let heads: Vec<PathBuf> = files(&bucket_dir)
+        .into_keys()
+        .filter(|p| p.ends_with("archive/head"))
+        .collect();
+    assert!(!heads.is_empty(), "the archive's head is in the store");
+    let kept: Vec<Vec<u8>> = heads
+        .iter()
+        .map(|h| std::fs::read(bucket_dir.join(h)).unwrap())
+        .collect();
+    for h in &heads {
+        std::fs::write(bucket_dir.join(h), [1u8]).unwrap();
+    }
+    let e = d.join("e");
+    let out = Command::new(&ops)
+        .args(["world-restore", &instance, "--to"])
+        .arg(&e)
+        .arg("--from")
+        .arg(&support)
+        .args(["--store", &spec])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .envs(backup.iter().map(|(k, v)| (*k, v.as_str())))
+        .output()
+        .expect("ops runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    println!("{}A2b: {said}", String::from_utf8_lossy(&out.stdout));
+    assert!(!out.status.success(), "refused");
+    assert!(said.contains("ops: archive-bad: "), "{said}");
+    assert!(!e.exists(), "the refused restore's folder is taken away");
+    for (h, b) in heads.iter().zip(&kept) {
+        std::fs::write(bucket_dir.join(h), b).unwrap();
+    }
+
     // A3: restored again and started with the store: it takes the next epoch, and the lost writer is refused.
     let c = d.join("c");
     restore(&ops, &instance, &c, &support, &spec, &backup);
@@ -598,5 +633,18 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         w.seen.join("\n")
     );
     w.kill();
+
+    // A4 (#7660): lost again seconds after A3's takeover (its first checkpoint at its first record, before its first
+    // piece), the world is restored again, with every record the store holds.
+    let (_, end_again, _) = shipped(&bucket, root);
+    assert!(end_again > 0, "records shipped");
+    let f = d.join("f");
+    let said = restore(&ops, &instance, &f, &support, &spec, &backup);
+    println!("A4: {said}");
+    assert!(
+        said.lines()
+            .any(|l| l.starts_with("world-restore: ") && l.contains(&format!(" to {end_again}, "))),
+        "the restored log ends at the store's last shipped record, {end_again}: {said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }

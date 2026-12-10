@@ -71,7 +71,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
 
-use crate::controller::{Controller, Driver, Line, Part, Track};
+use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
@@ -150,6 +150,16 @@ pub trait Links {
     /// How far either side of the middle of `link`'s ends `body` may stand with its whole collision radius inside the
     /// link, µm (the narrower end's half span), if the world knows it (#6263: how far along its end a crossing may land).
     fn end_room(&self, _body: Id, _link: Id) -> Option<i64> {
+        None
+    }
+    /// `link`'s end on `node`, as its segment's two ends in that node's frame, if the world knows it (#7549: the spots
+    /// along the end a crossing that lands at a point of its own, `Track::arrive`, may land on instead).
+    fn end_on(&self, _link: Id, _node: Id) -> Option<(Vec3, Vec3)> {
+        None
+    }
+    /// `at` on `to`'s floor (that node's frame) in the frame a crossing from `here` follows its line in, if the world
+    /// knows both frames (#7549: where a crossing's line ends for a spot it lands on instead).
+    fn line_point(&self, _here: Id, _to: Id, _at: Vec3) -> Option<Vec3> {
         None
     }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
@@ -643,12 +653,10 @@ pub fn carry_past(
                     || match along
                         .iter()
                         .copied()
-                        .find(|&q| landing_free(controller, landed, body, t.to, q))
+                        .find(|q| landing_free(controller, landed, body, t.to, q.stand))
                     {
                         Some(q) => {
-                            if let Some(e) = t.line.last_mut() {
-                                *e = q;
-                            }
+                            t.land_on(q);
                             true
                         }
                         None => false,
@@ -673,11 +681,15 @@ pub fn carry_past(
                     )
                 }
             }
+            // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
+            // where it lands ([`Controller::land_along`]).
             Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
                 let lands = links.lands_on(body);
+                let ends = along_end(links, &b, link, &t);
                 let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                    .and_then(|()| controller.land_along(body, ends));
                 // Where it lands, for a crossing taken in turns asked after it this tick.
                 if let Some(landed) = landings.as_mut()
                     && let Some((n, p)) = controller.lands_at(body)
@@ -722,27 +734,42 @@ fn landing_free(
             .all(|&(o, n, p)| o == body || n != node || apart(p))
 }
 
-/// The other spots along `link`'s far end that `track` could land `body` on (#6263), nearest the end's middle first,
+/// The other spots along `link`'s far end that `track` could land `body` on (#6263, and #7549 for any link), nearest the end's middle first,
 /// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
-fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
-    let (Some(half), None, [.., from, last]) =
-        (links.end_room(body.id, link), track.arrive, &track.line[..])
-    else {
+fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<EndSpot> {
+    let Some(half) = links.end_room(body.id, link) else {
         return Vec::new();
     };
-    let (dx, dz) = (last.x - from.x, last.z - from.z);
+    // Where it lands, and the way along the end there: square to the track's last stretch, or, for a crossing that lands
+    // at a point of its own on another floor (#7549), along that floor's end of the link, in that floor's frame; each
+    // spot is then also given in the line's frame, so the line ends where the body stands.
+    let (last, dx, dz) = match (track.arrive, &track.line[..]) {
+        (None, [.., from, last]) => (*last, -(last.z - from.z), last.x - from.x),
+        (Some(at), _) => match links.end_on(link, track.to) {
+            Some((a, b)) => (at, b.x - a.x, b.z - a.z),
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
     if len == 0 {
         return Vec::new();
     }
+    let here = crate::walk::node_of(body);
     (1..)
         .map(|k| k * LANDING_ROOM)
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
-        .map(|off| Vec3::new(last.x - dz * off / len, last.y, last.z + dx * off / len))
+        .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
         .filter(|&q| links.stands(body.id, track.to, q))
+        .filter_map(|q| match track.arrive {
+            None => Some(EndSpot { stand: q, line: q }),
+            Some(_) => links
+                .line_point(here, track.to, q)
+                .map(|line| EndSpot { stand: q, line }),
+        })
         .collect()
 }
 
@@ -772,6 +799,9 @@ pub struct Runner {
     pub granted: BTreeMap<Id, Vec3>,
     /// The walks granted an overflow point round a crowded target, until they end (A2-5).
     pub overflow: BTreeSet<Id>,
+    /// The bodies held in a place (a seat, a bed) since their spot was granted (#7640): off that spot, never settled
+    /// on it again until a new one is granted.
+    left_spot: BTreeSet<Id>,
     /// The actual planner's route metrics, bound to the body and its current order (C29).
     route_metrics: BTreeMap<Id, (Id, crate::walk::town::RouteMetrics)>,
     /// The last tick's refusals, each of one body (the tick went on for the others), in the order they came; each
@@ -1416,6 +1446,7 @@ impl Runner {
             asks: BTreeMap::new(),
             granted: BTreeMap::new(),
             overflow: BTreeSet::new(),
+            left_spot: BTreeSet::new(),
             route_metrics: BTreeMap::new(),
             refused: Vec::new(),
             said: Vec::new(),
@@ -1522,9 +1553,29 @@ impl Runner {
         .then_some(*metrics)
     }
 
+    /// A body whose walk has ended and that is now held in a place (a seat, a bed) has left the standing spot that walk
+    /// was granted (#7640): it is not settled on it again, seated or risen, until a new spot is granted. Its spot is
+    /// kept as the spot tables hold it. Else, risen from that place, it would count as settled on a spot it no longer
+    /// stands on, and a walk to its own spot nearby would keep no room from it at rest (`skills::route`'s room at rest
+    /// leaves out a body settled on its spot), ending done inside that room.
+    fn leave_spots_for_places(&mut self) {
+        let (granted, left) = (&self.granted, &mut self.left_spot);
+        left.retain(|b| granted.contains_key(b));
+        for b in granted.keys() {
+            if self
+                .controller
+                .body(*b)
+                .is_some_and(|m| matches!(m.pose.support, replica::pose::Support::Slot))
+            {
+                left.insert(*b);
+            }
+        }
+    }
+
     /// Whether `body` stands on the standing spot it was granted: its walk there arrived, and it still holds it.
     pub fn settled(&self, body: Id) -> bool {
         self.granted.contains_key(&body)
+            && !self.left_spot.contains(&body)
             && matches!(self.ended.get(&body), Some((_, Progress::Done)))
     }
 
@@ -1868,6 +1919,19 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` takes part in anything with other bodies now, as the world last said: a member of a live
+    /// activity ([`Runner::activity_memberships`]), in a crew ([`Runner::crews`]), holding another body
+    /// ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]).
+    pub fn takes_part(&self, body: Id) -> bool {
+        self.in_crew(body)
+            || self
+                .activity_memberships
+                .get(&body)
+                .is_some_and(|a| !a.is_empty())
+            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+            || self.carried.iter().any(|l| l.carriers.contains(&body))
+    }
+
     /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
     pub fn thing_of(&self, body: Id) -> Option<Id> {
         let (_, order) = self.asks.get(&body)?;
@@ -1982,6 +2046,7 @@ impl Runner {
         town.water.grounds = self.controller.grounds();
         wants.classes.clone_from(&town.body_classes);
         self.reground(town);
+        self.leave_spots_for_places();
         let at = self.now + self.tick;
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
@@ -2037,6 +2102,7 @@ impl Runner {
                     Some((o, Ok((p, legs, metrics)))) if *o == order => {
                         self.route_metrics.insert(who, (order, *metrics));
                         self.granted.insert(who, p.at);
+                        self.left_spot.remove(&who);
                         if p.overflow {
                             self.overflow.insert(who);
                         }
@@ -2065,6 +2131,7 @@ impl Runner {
                     Ok((legs, metrics)) => {
                         self.route_metrics.insert(who, (order, metrics));
                         self.granted.insert(who, p.at);
+                        self.left_spot.remove(&who);
                         if p.overflow {
                             self.overflow.insert(who);
                         }

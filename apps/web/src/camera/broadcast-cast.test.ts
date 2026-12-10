@@ -123,3 +123,13 @@ test('a ride back in the draw after its cap is the ride already shown, not a fre
     for (let i = 1; i < rides.length; i++) assert.ok(rides[i].t0 - rides[i - 1].t1 >= RETURN - 1, `seed ${seed}: back after ${rides[i].t0 - rides[i - 1].t1} s: ${told}`);
   }
 });
+
+test('a fresh framing of the Souls on screen restarts the hold count, as a cut does (#6883)', () => {
+  // the programme's fresh beat within a scene is a glide (#5771), not a cut: before, the talk was cut away from at
+  // HOLD_LIMIT and, Souls together, came straight back
+  const talk = (t: number): DirectorInput => ({ bodies: [body('a', 0, 0, 'idle'), body('b', 1, 0, 'idle'), body('w', 40, 0.9 * t, 'walk')],
+    speaking: new Map([['a', { thread: 't', at: t - 1 }], ['b', { thread: 't', at: t - 2 }]]), now: t, landmarks: L });
+  const d = new WorldDirector(2, { cast: true }), kept: string[] = [];
+  for (let t = 0; t < 120; t += 0.25) { if (t % 20 === 0) d.noteFresh(t); kept.push(d.choose(talk(t))?.key ?? 'none'); }
+  assert.ok(kept.slice(80).every((k) => k.startsWith('conversation:')), [...new Set(kept)].join());
+});

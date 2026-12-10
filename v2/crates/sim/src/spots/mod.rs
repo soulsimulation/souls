@@ -109,14 +109,16 @@ pub const OVERFLOW_EACH: usize = 4;
 pub const SWEEP_EVERY: Micros = 60_000_000;
 /// Bodies this far apart in height stand on different levels: neither keeps the other from a place, µm.
 const LEVEL: i64 = 1_000_000;
-/// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's straight way to it
-/// keeps both radii and [`WAY_SLACK`] from every body at rest ([`way_shut`]); farther, only if bodies at rest have not
-/// walled it in ([`walled`]) and the asker's straight way to it keeps as clear of the bodies at rest round the
-/// target, those among its table's places (#6776: a body beside a far asker shuts nothing, the line there is not yet
-/// the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive, whatever
+/// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's way in to it keeps
+/// both radii and [`WAY_SLACK`] from every body at rest ([`way_in_shut`]: straight, or round the one body that alone
+/// shuts the straight way, #7491); farther, only if bodies at rest have not walled it in ([`walled`]) and the asker's
+/// way in to it keeps as clear of the bodies at rest round the target, those among its table's places (#6776: a body
+/// beside a far asker shuts nothing, the line there is not yet the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive, whatever
 /// order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a walk
 /// granted again from outside a crowd is given a place at its edge, never one across it.
 pub const LANE: i64 = 6_000_000;
+/// How often a walk round a body ([`way_in_shut`]) is looked at along its legs for ground to stand on, µm.
+const ROUND_STEP: i64 = 250_000;
 /// Kept on top of both radii along a way out of a place, µm: the walk's own slack (`skills::route::SLACK`) and a margin.
 pub const WAY_SLACK: i64 = 20_000;
 /// The room a crew's member holding a claim keeps where it stands from the places of walkers in no crew, µm (#6940):
@@ -244,6 +246,92 @@ fn way_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: Vec3
             && i128::from(o.x - from.x) * ex + i128::from(o.z - from.z) * ez > 0
             && to_segment(o, from, to) < room
     })
+}
+
+/// Whether a body of class `size` at `from` has no way in to `to` (the ground's frame; #6040, #7491). Its straight
+/// way in ([`way_shut`]) is open, or shut by one body at rest alone, the one that keeps the target's `point` (its room
+/// takes the point in), and a walk round that body is open: from `from`
+/// straight to a point of the ring round it, along the ring's sides one way, and from a point of it straight to `to`,
+/// each leg keeping both radii and [`WAY_SLACK`] from every body at rest as [`way_shut`] judges it. The ring has a
+/// point at each of [`WAYS`], far enough out that each side between two keeps the room too. The walk round keeps to
+/// ground: every point of the ring it uses, and a point every [`ROUND_STEP`] along each of its legs, `stands` (the
+/// asker's class may stand there), so a walk round through a wall or furniture is not open. A body beside a place
+/// keeps it from no one who can walk round it, from any side; a place deep in a crowd, whose straight way in crosses
+/// more than one body, still goes only to those whose straight way in is clear.
+fn way_in_shut(
+    rest: &[(Id, Vec3, Size)],
+    who: Id,
+    size: Size,
+    from: Vec3,
+    to: Vec3,
+    stands: &dyn Fn(Vec3) -> bool,
+    point: Option<Vec3>,
+) -> bool {
+    if !way_shut(rest, who, size, from, to) {
+        return false;
+    }
+    let mut shutting = rest
+        .iter()
+        .filter(|b| way_shut(std::slice::from_ref(*b), who, size, from, to));
+    let (Some(&(_, o, s)), None) = (shutting.next(), shutting.next()) else {
+        return true;
+    };
+    // Only the body that keeps the target's point: one whose room (both radii) takes the point in.
+    let keeps = point.is_some_and(|p| {
+        (p.y - o.y).abs() < LEVEL
+            && flat(p, o) < (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK
+    });
+    if !keeps {
+        return true;
+    }
+    let room = (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK;
+    // Each side between two of the ring's points comes within R × cos(11.25°) (0.981, over 0.975 for the table's
+    // rounding) of its middle: R keeps `room` along every side.
+    let r = room * 1000 / 975 + 1_000;
+    let ring: Vec<Vec3> = WAYS
+        .iter()
+        .map(|&(c, n)| Vec3::new(o.x + r * c / 1000, to.y, o.z + r * n / 1000))
+        .collect();
+    // Ground along a leg from the ring point `near` towards `far`, every [`ROUND_STEP`], and no farther than [`LANE`]
+    // from the ring: past that the straight rule never judged ground either, and a long leg stays cheap.
+    let on_ground = |near: Vec3, far: Vec3| {
+        let len = flat(near, far);
+        let n = len.min(LANE) / ROUND_STEP;
+        (1..=n).all(|i| {
+            let d = i * ROUND_STEP;
+            let f =
+                |u: i64, v: i64| u + ((i128::from(v - u) * i128::from(d)) / i128::from(len)) as i64;
+            stands(Vec3::new(f(near.x, far.x), to.y, f(near.z, far.z)))
+        })
+    };
+    let ok: Vec<bool> = ring.iter().map(|&p| stands(p)).collect();
+    let open =
+        |near: Vec3, far: Vec3| !way_shut(rest, who, size, near, far) && on_ground(near, far);
+    let k = ring.len();
+    // Each judged once: the way out to `to` from each point, and each side from point `i` to point `i + 1`.
+    let out: Vec<bool> = (0..k).map(|i| ok[i] && open(ring[i], to)).collect();
+    let side: Vec<bool> = (0..k)
+        .map(|i| ok[i] && ok[(i + 1) % k] && open(ring[i], ring[(i + 1) % k]))
+        .collect();
+    (0..k)
+        .filter(|&i| ok[i] && !way_shut(rest, who, size, from, ring[i]) && on_ground(ring[i], from))
+        .all(|i| {
+            [1, k - 1].iter().all(|&turn| {
+                let mut at = i;
+                for _ in 0..k {
+                    if out[at] {
+                        return false;
+                    }
+                    let next = (at + turn) % k;
+                    let along = if turn == 1 { side[at] } else { side[next] };
+                    if !along {
+                        return true;
+                    }
+                    at = next;
+                }
+                true
+            })
+        })
 }
 
 /// Whether a place at `at` on `node` (at `world` in the ground's frame) is walled in for a body of class `size`
@@ -1565,7 +1653,8 @@ impl Spots {
                 grounds.start(size, node, p).map(|(_, w)| (who, w, size))
             }));
         }
-        // A holder held on its way whose straight way in bodies at rest have shut lets its place go (the target's own
+        // A holder held on its way whose straight way in bodies at rest have shut lets its place go (#7491: straight,
+        // not round a body: a walk round one that has stood still this long is not open, whatever the line says) (the target's own
         // spot aside, as in the grant below), and is granted
         // again from where it stands, in this pass, a place it can walk to (#6040). The runner plans it again
         // ([`Spots::revoked`]).
@@ -1713,6 +1802,8 @@ impl Spots {
             // into a place (#6040).
             let walls = !self.crews.contains(&a.who) && !self.places_of.contains_key(&a.who);
             let way_from = g.start(a.node, a.from).map(|(_, w)| w).filter(|_| walls);
+            // #7491: the target's point on the ground, whose keeper a way in may walk round.
+            let point = g.start(t.node, t.point()).map(|(_, w)| w);
             // Only bodies at rest within reach of this table's places (and the asker's way in) can wall one in: both
             // checks below refuse a body farther than its reach outside that box, so the rest are left out once per
             // ask instead of once per place.
@@ -1818,12 +1909,22 @@ impl Spots {
                                 &moved
                             }
                         };
+                        // #7491: a walker just let go for its way in held shut is granted again from where it
+                        // stands by the straight way alone, as before: it is not sent round a body again.
+                        // The walk round reads ground at points in the ground's frame: only for a place whose own
+                        // frame is the ground's (the #6950 guard); any other is judged straight, as before.
+                        let stands = |x: Vec3| g.stand(t.node, x).is_some();
+                        let round = !shut.contains(&a.who) && p.at == p.world;
+                        let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match round {
+                            false => way_shut(rest, a.who, *size, w, q),
+                            true => way_in_shut(rest, a.who, *size, w, q, &stands, point),
+                        };
                         match way_from {
-                            Some(w) if flat(w, q) <= LANE => way_shut(&rest_here, a.who, *size, w, q),
+                            Some(w) if flat(w, q) <= LANE => way_in(&rest_here, w),
                             // From afar: not walled in, nor across the crowd round the target (#6776).
                             Some(w) => {
                                 walled(g, t.node, p, &rest_here, a.who, *size)
-                                    || way_shut(&crowd, a.who, *size, w, q)
+                                    || way_in(&crowd, w)
                             }
                             None => walled(g, t.node, p, &rest_here, a.who, *size),
                         }

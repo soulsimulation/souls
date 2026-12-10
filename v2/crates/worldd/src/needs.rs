@@ -67,6 +67,16 @@ fn plain(kind: &str) -> &str {
     kind.split_once('@').map_or(kind, |(p, _)| p)
 }
 
+/// The kind a form's link is named by: its entry's (#7616), as its link effect names it and who-may reads it
+/// (`sim::forms::may`), so a thing that borrows an entry holds the links that entry's forms made; the node's own kind
+/// only for an entry that names none.
+fn link_kind<'a>(entry: &'a Value, node_kind: &'a str) -> &'a str {
+    entry
+        .get("kind")
+        .and_then(Value::str)
+        .unwrap_or_else(|| plain(node_kind))
+}
+
 fn int(v: &Cbor) -> Option<i128> {
     match v {
         Cbor::Uint(n) => Some(i128::from(*n)),
@@ -117,6 +127,9 @@ struct State<'a> {
     soul: Option<Id>,
     now: Micros,
     nodes: BTreeMap<String, Value>,
+    /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
+    /// them as it reads the world's entries.
+    defined: BTreeMap<String, Value>,
 }
 
 impl State<'_> {
@@ -142,6 +155,15 @@ impl State<'_> {
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
         }
+        if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
+            let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
+            if self.entry(&kind).is_none()
+                && !self.defined.contains_key(&kind)
+                && let Some(e) = replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+            {
+                self.defined.insert(kind, e);
+            }
+        }
     }
 
     /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
@@ -150,7 +172,15 @@ impl State<'_> {
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
         let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
         let mut out = vec![("kind".to_owned(), Value::s(&kind))];
-        if let Some(entry) = self.entry(&kind) {
+        // A kind the world defines is read from its record as the world holds it (#7636), as `acts::entry_in` does.
+        let entry = self
+            .entry(&kind)
+            .map(std::borrow::Cow::Borrowed)
+            .or_else(|| {
+                replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+                    .map(std::borrow::Cow::Owned)
+            });
+        if let Some(entry) = entry {
             let stored = n.fields();
             let mut fields = Vec::new();
             for (name, def) in entry.get("state").and_then(Value::obj).unwrap_or(&[]) {
@@ -351,6 +381,7 @@ pub fn check(
         soul,
         now,
         nodes: BTreeMap::new(),
+        defined: BTreeMap::new(),
     };
     let held = s.actor();
     s.add(node);
@@ -397,7 +428,7 @@ pub fn check(
             && let Some(link) = n.get("link").and_then(Value::str)
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
-            let ty = replica::audience::link_type(plain(k.kind().as_str()), link);
+            let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
             let far = tree
                 .links_at(node)
                 .iter()
@@ -456,7 +487,7 @@ pub fn check(
         if let Some(k) = n.get("kind").and_then(Value::str)
             && k != this_kind
             && !by_kind.iter().any(|(x, _)| x == k)
-            && let Some(e) = kinds.get(k)
+            && let Some(e) = kinds.get(k).or_else(|| s.defined.get(k))
         {
             by_kind.push((k.to_owned(), e.clone()));
         }
@@ -604,4 +635,23 @@ pub fn hand_reach(
             .to_json()
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
+    /// that borrows the entry finds the links the entry's forms made.
+    #[test]
+    fn a_link_is_named_by_the_entrys_kind() {
+        let entry = replica::rules::json::parse(r#"{"kind": "lib:board"}"#).unwrap();
+        assert_eq!(link_kind(&entry, "own:stand@2"), "lib:board");
+        assert_eq!(
+            replica::audience::link_type(link_kind(&entry, "own:stand@2"), "white"),
+            replica::audience::link_type("lib:board", "white")
+        );
+        let none = replica::rules::json::parse("{}").unwrap();
+        assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
+    }
 }

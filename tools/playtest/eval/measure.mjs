@@ -144,7 +144,9 @@ export function judge(check, ctx) {
   if (check.posture) return obs.posture === check.posture ? { ok: true, why: `posture ${obs.posture}` } : { ok: false, why: `posture ${obs.posture}, not ${check.posture}` };
   if (check.receipt) {
     const { verb, phases = ['started', 'completed'], thingKind = null } = check.receipt;
-    const hit = newReceipts.find((r) => String(r.capability ?? '').split(':')[0] === verb && phases.includes(r.phase)
+    // the old engine's verbs are spelled with a hyphen (`play-music`), the new one's forms with an underscore (`play_music`)
+    const spelled = (v) => String(v).replaceAll('_', '-');
+    const hit = newReceipts.find((r) => spelled(String(r.capability ?? '').split(':')[0]) === spelled(verb) && phases.includes(r.phase)
       && (!thingKind || catalog?.thingKind(r.chosen?.target ?? String(r.capability).split(':')[1]) === thingKind));
     return hit ? { ok: true, why: `${hit.capability} ${hit.phase}` } : { ok: false, why: `no ${verb}${thingKind ? ` on a ${thingKind}` : ''} receipt ${phases.join('|')}` };
   }

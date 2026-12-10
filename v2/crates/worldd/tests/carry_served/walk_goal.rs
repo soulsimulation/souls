@@ -397,6 +397,64 @@ async fn walk_goal_a_walk_a_crowd_holds_off_its_point_is_done_as_near_as_the_cro
     drop(served);
 }
 
+/// #7491: a Soul sent to a point 0.4 m from another at rest (inside both radii of it, so not the point itself), from
+/// behind that Soul (1.5 m), beside it, and beyond the point, ends as near the point from each: on the first ring
+/// round it (0.7 m) and both radii clear of the other. From behind, every straight way in to a place beside the point
+/// crosses the Soul at rest; the walk round it is open, and on main before this the way-in rule (#6040) judged only
+/// the straight line, granting a place 1.4 m off.
+#[tokio::test(flavor = "multi_thread")]
+async fn walk_goal_a_point_beside_a_body_at_rest_is_reached_as_near_from_behind_it() {
+    let d = scratch("wgbehind");
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_and_serve(&d, &facts, (0, 36), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let ground = im.nodes["ground"];
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, ids[1], lineage, &tokens[1]).await;
+    let keeps = Vec3::new(0, 0, 30 * M);
+    a.act("eden:walk", ground, point(keeps))
+        .await
+        .expect("Soul 1 at its point");
+    b.act("eden:walk", ground, point(Vec3::new(0, 0, 34 * M)))
+        .await
+        .expect("born");
+    let (one, two) = (body_of(&dir, ids[0]), body_of(&dir, ids[1]));
+    let goal = Vec3::new(400_000, 0, 30 * M);
+    for (side, start) in [
+        ("behind", Vec3::new(-1_500_000, 0, 30 * M)),
+        ("beside", Vec3::new(0, 0, 30 * M - 1_500_000)),
+        ("beyond", Vec3::new(2_000_000, 0, 30 * M)),
+    ] {
+        b.act("eden:walk", ground, point(start))
+            .await
+            .expect("Soul 2 at its start");
+        let from = stood(&dir)[&two];
+        let got = b.act("eden:walk", ground, point(goal)).await;
+        let at = stood(&dir);
+        let off = gap(at[&two], goal);
+        println!(
+            "{side} (from {from:?}): {got:?}, {} mm off the point, {} mm from Soul 1",
+            off / 1000,
+            gap(at[&two], at[&one]) / 1000
+        );
+        assert!(got.is_ok(), "{side}: done: {got:?}");
+        assert!(
+            off <= 800_000,
+            "{side}: on the first ring round the point, {} mm off",
+            off / 1000
+        );
+        assert!(
+            gap(at[&two], at[&one]) >= 560_000,
+            "{side}: both radii clear of Soul 1"
+        );
+    }
+    drop(served);
+}
+
 /// Each part of the log, in order: its tick, its body rows of `body` (where it stood) and whether it ended a move of
 /// `body` (`souls:move-ended`).
 fn ticks_of(dir: &Path, body: Id) -> Vec<(u64, Option<Vec3>, bool)> {

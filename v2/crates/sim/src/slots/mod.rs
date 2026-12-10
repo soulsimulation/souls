@@ -3533,8 +3533,29 @@ impl Slots {
             base: here.point.y - at.place.height,
             build,
         };
+        // #7647: a seated body is stood on its seat's exit at once, way or none (below), and its sit was admitted for
+        // that ([`Slots::can_rise`]). Where bodies take every point there and nothing else holds it (no way out, no
+        // climb out), it is stood instead at a point beside the exit's, within the same bound, that the floor reaches
+        // from it with no cut between ([`Climb::way_out`] from that point): so an admitted sit can rise wherever bodies
+        // leave it room, never refused `off-surface` because the seat's own point has no straight way to the side.
+        let exit = if stood {
+            None
+        } else {
+            rise_point_by(floor, &from, body, build, &|_| false)?
+                .filter(|&(_, on_exit)| on_exit)
+                .map(|(p, _)| p)
+        };
+        let beside = |p: Vec3| {
+            exit.is_some_and(|e| {
+                Climb {
+                    from: Vec3::new(e.x, 0, e.z),
+                    ..clear
+                }
+                .way_out(p)
+            })
+        };
         // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as
-        // before, never newly climbed out or refused.
+        // it is with no ways to keep clear of, never newly climbed out or refused.
         let stands = |(p, on_exit): (Vec3, bool)| {
             let way = clear.way_out(p);
             if stood { way } else { on_exit || way }
@@ -3622,6 +3643,19 @@ impl Slots {
             build,
         )?;
         let Some(to) = to else {
+            // #7647: else refused; beside the exit's point, where bodies leave room and the floor reaches.
+            if self.holds_of(at.thing, at.place.slot).is_empty()
+                && let Some((p, _)) =
+                    rise_point_by(floor, &from, body, build, &|q| taken(q) || !beside(q))?
+            {
+                let placed = floor.place_built(body, frame, p, at.facing, build)?;
+                if ask {
+                    return Ok(None);
+                }
+                let h = c.stand(body, driver, placed, now)?;
+                self.face_seat(c, at, body, driver)?;
+                return Ok(Some(h));
+            }
             // P4e: when a body standing at the stand point is the reason, the words name it.
             let by = rise_point(floor, &from, body, build, &|_| false)?
                 .and_then(|p| {
