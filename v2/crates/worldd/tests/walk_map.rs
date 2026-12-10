@@ -716,8 +716,22 @@ fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_id
     assert!(open.contains(&first), "stopped before its final answer");
     let second = mine(0).expect("the leader's set-down is recorded by its own identity too");
     assert_ne!(second, first, "the second Soul keeps its own intent id");
+    // After each restart, a retry of the follower's request is answered through a tick, and a reply leaves only once its
+    // tick's record (with the first tick's `act.interrupted` rows before it) is on the disk: the log is read after it.
+    let retry = |c: &mut Case| {
+        c.hands[1].sequence = sequences[1];
+        c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+        socket_end(&mut c.hands[1].s)
+    };
     c.restart();
+    let after_first = retry(&mut c);
+    assert_eq!(
+        answers_for(&c.w, first).len(),
+        1,
+        "the first restart answered it, on the disk before the world stops"
+    );
     c.restart();
+    let after_second = retry(&mut c);
     for id in &open {
         let frames = answers_for(&c.w, *id);
         assert_eq!(frames.len(), 1, "answered exactly once over two restarts");
@@ -744,19 +758,13 @@ fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_id
             "its own sequence"
         );
     }
-    // A retry of the same request gets the same frame, and the log no second answer.
-    c.hands[1].sequence = sequences[1];
-    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
-    let again = socket_end(&mut c.hands[1].s);
+    // A retry gets the same answer after each restart, and the second restart and the retries write no second answer.
     let kept = read_answer(&decode(&answers_for(&c.w, first)[0]).unwrap().value);
-    assert_eq!(
-        (again.kind, again.why),
-        (kept.kind, kept.why),
-        "a retry gets the same answer"
-    );
-    assert_eq!(
-        answers_for(&c.w, first).len(),
-        1,
-        "a retry writes no second answer"
-    );
+    for again in [after_first, after_second] {
+        assert_eq!(
+            (again.kind, &again.why),
+            (kept.kind, &kept.why),
+            "a retry gets the same answer"
+        );
+    }
 }
