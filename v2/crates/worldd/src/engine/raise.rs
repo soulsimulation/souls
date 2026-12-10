@@ -33,6 +33,8 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, Hold, Holds};
+#[cfg(test)]
+use sim::activity::carry::raise::Spec;
 use sim::activity::carry::raise::{PACE, Raise};
 use sim::controller::{Controller, Track};
 use sim::ground::scene::xform_to;
@@ -66,10 +68,10 @@ const INTO_NEAR: i64 = 150_000;
 const INTO_COS: i128 = 966;
 /// µm in a metre.
 const M: i64 = 1_000_000;
-/// Half the distance between a carrier's two hands along its post, µm.
+/// Half the distance between a carrier's two hands along the part, µm.
 const HAND_HALF: i64 = 100_000;
 
-/// Hand contacts along a raising post, clamped to its ends; all distances are in micrometres.
+/// A hand contact pair along a part being raised, either side of `p`, clamped to its ends; all distances in µm.
 pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
     [
         Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
@@ -77,7 +79,8 @@ pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
     ]
 }
 
-/// The last part of a raise: hands slide on their posts while the seated frame remains supported.
+/// The last part of a raise (#7757): its holders' hands slide along the part to where a standing part is held, while
+/// it stays supported; it is held only once they are there.
 pub(super) struct Finishing {
     from: Holds,
     start: Option<Micros>,
@@ -1443,9 +1446,10 @@ pub(super) mod contact_tests {
         Id::new(Scope([1; 16]), n).unwrap()
     }
 
-    #[test]
-    fn finishing_contacts_stay_on_posts_and_resume_without_a_jump() {
-        let half = Vec3::new(609_500, 1_828_800, 38_000);
+    /// The finishing hold of a part `half` its size in its own frame and `height` tall, raised with its lifter's hands
+    /// near its top and its footer's near its foot: each hand slides along the part to where a standing part is held,
+    /// never jumping in a tick, and a restart part way resumes from the published contacts and ends at the same holds.
+    fn finishing_settles(half: Vec3, height: i64) {
         let from = Holds {
             load: id(1),
             phase: RAISE.to_owned(),
@@ -1456,13 +1460,13 @@ pub(super) mod contact_tests {
                     body: id(2),
                     grip: "top".into(),
                     at: Vec3::ZERO,
-                    hands: contact_pair(Vec3::new(half.x, 1_900_000, 0), 3_657_600),
+                    hands: contact_pair(Vec3::new(half.x, 1_900_000, 0), height),
                 },
                 Hold {
                     body: id(3),
                     grip: "foot".into(),
                     at: Vec3::ZERO,
-                    hands: contact_pair(Vec3::new(-half.x, 400_000, 0), 3_657_600),
+                    hands: contact_pair(Vec3::new(-half.x, 400_000, 0), height),
                 },
             ],
         };
@@ -1472,7 +1476,11 @@ pub(super) mod contact_tests {
             let next = settled_contacts(&from, half, elapsed);
             for (a, b) in previous.holds.iter().zip(&next.holds) {
                 for (p, q) in a.hands.iter().zip(b.hands) {
-                    assert_eq!((p.x, p.z), (q.x, q.z), "hands stay on their posts");
+                    assert_eq!(
+                        (p.x, p.z),
+                        (q.x, q.z),
+                        "hands stay on their side of the part"
+                    );
                     assert!((p.y - q.y).abs() <= 50_000, "no contact jump in one tick");
                 }
             }
@@ -1493,6 +1501,28 @@ pub(super) mod contact_tests {
             finished.holds, previous.holds,
             "restart reaches the same holds"
         );
+    }
+
+    #[test]
+    fn finishing_contacts_stay_on_the_part_and_resume_without_a_jump() {
+        finishing_settles(Vec3::new(609_500, 1_828_800, 38_000), 3_657_600);
+    }
+
+    /// #7757, racks first, never racks only: a deck beam (not a rack's part) raised by two, stood on its foot, from its
+    /// own entry's size and raise: its finishing hold settles the same way.
+    #[test]
+    fn a_deck_beams_finishing_hold_settles_the_same_way() {
+        let entry = replica::rules::json::parse(
+            r#"{"format": "souls-entry/1", "kind": "test:deck_beam", "owner": "thing",
+                "state": {"raise_crew": {"n": 29, "type": "int", "unit": "count", "default": 2,
+                                         "audience": {"rule": "everyone"}}},
+                "points": {"foot": {"at_mm": [0, 0, 0]}},
+                "geometry": {"bounds_mm": [90, 3600, 140]}}"#,
+        )
+        .unwrap();
+        let spec = Spec::of(&entry).expect("a raise");
+        let half = Vec3::new(spec.half_width, spec.height / 2, spec.half_thick);
+        finishing_settles(half, spec.height);
     }
 
     #[test]
