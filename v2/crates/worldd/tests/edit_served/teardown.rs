@@ -239,8 +239,14 @@ impl Bay {
     }
 
     fn serve(tag: &str, souls: u64) -> Bay {
+        Bay::serve_entries(tag, souls, |_| {})
+    }
+
+    /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
+    fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world(&d);
+        more(&d.join("entries"));
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -860,6 +866,144 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
         Some(k.bay),
         "frame 1 still in its slot"
     );
+}
+
+// --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
+
+/// The take-apart activity's entry, as this test's own copy until a shipped entry says it (#5453; the member tests opt
+/// their copies in the same way): the crew's entry under another kind, with `state.member_steps: assembly` as the
+/// build's activity says it, `state.member_parts: out` (the direction: parts come out of their places; absent, they go
+/// in), and the crew kind it forms as its child.
+fn take_apart_entry(entries: &Path) {
+    let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
+    let mut e = json::parse(&text).unwrap();
+    let json::Value::Obj(top) = &mut e else {
+        panic!("an entry")
+    };
+    let field = |n: u32, values: &str, default: &str| {
+        json::parse(&format!(
+            r#"{{"n":{n},"type":"enum","values":[{values}],"default":"{default}","audience":{{"rule":"everyone"}}}}"#
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        if k == "kind" {
+            *v = json::Value::s("mars:take_apart");
+        }
+    }
+    top.push((
+        "state".into(),
+        json::Value::Obj(vec![
+            (
+                "member_steps".into(),
+                field(61, r#""none","assembly","moves""#, "assembly"),
+            ),
+            ("member_parts".into(), field(62, r#""in","out""#, "out")),
+        ]),
+    ));
+    top.push((
+        "children".into(),
+        json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
+    ));
+    std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
+}
+
+/// #5453, the acceptance of its first runner task: four members join once and the world takes one seated beam down.
+///
+/// The deck bay's frame stands on its four beams, built by Souls 1 to 4's ordinary intents ([`Bay::frame`]). Soul 5,
+/// who never joins, proposes the take-apart activity on the standing bay, as a build is proposed on a plan
+/// (`activity:propose` on the assembly, parameter 1 the activity's served name). Souls 1 to 4 each send one
+/// `activity:join` on it, with no parameter, and nothing after it. The world then does what the take-down by intents
+/// below does by hand, each move caused by a join: a member holds each frame (with one beam out neither frame is
+/// braced on two levels; the test frame's hold crew is 1), two unseat a beam nothing rests on, carry it and lay it
+/// where it lay before the build.
+///
+/// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
+/// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
+///
+/// Gap: nothing takes a part out for a joined member. On main no runner reads `state.member_steps` (it lands with
+/// #6494); the runner there only fills empty places, from `Structure::waits`. The joins are accepted and no part moves.
+#[test]
+#[ignore = "gap: #5453"]
+fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
+    let mut k = Bay::serve_entries("td5453", 5, take_apart_entry);
+    k.frame();
+    // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
+    let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
+        .into_iter()
+        .enumerate()
+        .map(|(s, dz)| (s, Bay::at(-3_000, dz)))
+        .collect();
+    k.walk(&stations, "the four members to their stations");
+    k.walk(&[(4, Bay::at(-3_700, 0))], "the opener behind them");
+    let got = k.hands[4].act(
+        "activity:propose",
+        k.bay,
+        BTreeMap::from([(1, pinned_activity(&k.w, "mars:take_apart_activity"))]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "the take-apart proposed on the standing bay");
+    let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
+    let sent: Vec<u64> = k.hands.iter().map(|h| h.sequence).collect();
+    let joins: Vec<Got> = k
+        .hands
+        .iter_mut()
+        .take(4)
+        .map(|h| h.act("activity:join", activity, BTreeMap::new()))
+        .collect();
+    for (s, got) in joins.into_iter().enumerate() {
+        k.ok(got, &format!("Soul {} joins", s + 1));
+    }
+    // One beam out and let go of, on the ground: world time, on the test clock.
+    let beams: Vec<(Id, [i64; 2])> = vec![
+        (k.low[0], [LOW_X[0], 0]),
+        (k.low[1], [LOW_X[1], 0]),
+        (k.high[0], [HIGH_X[0], 0]),
+        (k.high[1], [HIGH_X[1], 0]),
+    ];
+    let down = |k: &Bay| {
+        beams.iter().copied().find(|(b, _)| {
+            where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0
+        })
+    };
+    let mut passed = 0;
+    let (beam, [dx, dz]) = loop {
+        if let Some(found) = down(&k) {
+            break found;
+        }
+        assert!(
+            passed < 240,
+            "gap: #5453: no seated beam was taken down within 240 s of the four joins"
+        );
+        pass(&k.w, Duration::from_secs(1));
+        passed += 1;
+    };
+    let (_, _, at) = where_is(&k.w, beam);
+    let pile = Bay::at(dx, dz);
+    let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
+    println!(
+        "{} taken down after {passed} s, {} mm from its pile",
+        show(beam),
+        off / 1000
+    );
+    assert!(
+        off < 1_000_000,
+        "{} within 1 m of its pile: {} mm",
+        show(beam),
+        off / 1000
+    );
+    assert_eq!(joints_at(&k.w, beam), 0, "{} joined to nothing", show(beam));
+    for f in k.frames {
+        assert_eq!(where_is(&k.w, f).0, Some(k.bay), "{} in its place", show(f));
+    }
+    for (s, (hand, before)) in k.hands.iter().zip(&sent).take(4).enumerate() {
+        assert_eq!(
+            hand.sequence,
+            before + 1,
+            "Soul {} sent its join and nothing else",
+            s + 1
+        );
+    }
 }
 
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------
