@@ -2177,7 +2177,7 @@ fn a_rise_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     assert_ne!(
         w.c.body(b).unwrap().pose.support,
         Support::Slot,
-        "out of its seat"
+        "out of its slot, on the floor"
     );
     for o in crowd {
         let q = w.c.body(o).unwrap().pose.position;
