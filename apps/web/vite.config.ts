@@ -158,8 +158,9 @@ function docsSite(): Plugin {
 // #6514: the first phase's raw bytes (the early entry and every file it imports statically, code only) may not pass this
 // ceiling: 2,051,548 bytes measured on 7 Dec 2026, rounded up to the next 50 KB (41 x 51,200). Lazy code may grow; this
 // may not. Raise it only with the module table (PHASE_ONE_TABLE=1 pnpm --filter @souls/web build) and a line saying why.
-// 10 Dec 2026, #6854: the soundscape loads on the first gesture: 1,974,560 bytes, rounded up (39 x 51,200).
-export const PHASE_ONE_CEILING = 1_996_800;
+// 10 Dec 2026, #6852: down 148,340 (2,058,403 to 1,910,063 measured) when the hand helpers left the walking code.
+// 10 Dec 2026, #6854: the soundscape loads on the first gesture: 1,826,220 measured with #6852, rounded up (36 x 51,200).
+export const PHASE_ONE_CEILING = 1_843_200;
 type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
 export type PhaseModule = { id: string; bytes: number; file: string };
 /** The first phase: `early` and the files it imports statically, each file's raw bytes, and the modules in them by

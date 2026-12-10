@@ -1,17 +1,31 @@
 // #7074: the owner's world page keeps the portraits it draws of their Souls in the directory, for the home's My Souls.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-const { keptPortraits, portraitBody, portraitsToSend } = await import('./portrait-keeper.ts');
+const { keepPortraits, keptPortraits, portraitBody, portraitsToSend } = await import('./portrait-keeper.ts');
+const { soulAvatars } = await import('../SoulAvatars.ts');
 
 const grant = `soul-${'ab'.repeat(16)}-1`, other = `soul-${'cd'.repeat(16)}-2`, third = `soul-${'ef'.repeat(16)}-3`;
 const id = (g: string) => `s_${g.replace(/^soul-/, '')}`;
 
-test('the directory\'s rows for this world, with the portrait each has kept', () => {
-  const body = { souls: [{ soul: grant, world: 'eden', portrait: 'data:image/png;base64,AAAA' }, { soul: other, world: 'eden', portrait: null },
+test('every Soul row the directory lists, with the portrait each has kept, whatever world it names', () => {
+  // #7598: a Soul brought over from today's engine is listed under its old world's name, not this page's world
+  const body = { souls: [{ soul: grant, world: 'eden', portrait: 'data:image/png;base64,AAAA' }, { soul: other, world: 'old-eden', portrait: null },
     { soul: third, world: 'mars', portrait: null }, { soul: `creator-${'ab'.repeat(16)}-1`, world: 'eden' }] };
-  assert.deepEqual(keptPortraits(body, 'eden', id), [
-    { id: id(grant), grant, portrait: 'data:image/png;base64,AAAA' }, { id: id(other), grant: other, portrait: null }]);
-  assert.deepEqual(keptPortraits(null, 'eden', id), []);
+  assert.deepEqual(keptPortraits(body, id), [
+    { id: id(grant), grant, portrait: 'data:image/png;base64,AAAA' }, { id: id(other), grant: other, portrait: null },
+    { id: id(third), grant: third, portrait: null }]);
+  assert.deepEqual(keptPortraits(null, id), []);
+});
+
+test('the page asks the world for each listed Soul\'s portrait, shown or not, and lets go of one no longer listed', () => {
+  // #7598: the world draws a portrait only while one is wanted; a navbar shows at most three avatars
+  const rows = keptPortraits({ souls: [{ soul: grant, world: 'eden' }, { soul: other, world: 'eden' }] }, id);
+  keepPortraits(rows, async () => true);
+  assert.deepEqual([...soulAvatars.wanted.keys()].sort(), [id(grant), id(other)].sort());
+  keepPortraits(rows.slice(1), async () => true);
+  assert.deepEqual([...soulAvatars.wanted.keys()], [id(other)]);
+  keepPortraits([], async () => true);
+  assert.equal(soulAvatars.wanted.size, 0);
 });
 
 test('a drawn PNG goes as base64url without padding; nothing else goes', () => {

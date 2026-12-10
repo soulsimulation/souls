@@ -901,4 +901,31 @@ mod tests {
             );
         }
     }
+
+    /// #7604's second read: a rack beam's crew of five, its three sides at -0.25, 0.05 and 0.1 m along it. Paired for
+    /// the least sum, the last would hold the grip at 0.65 m, 0.55 m along and 0.73 m from its edge, past its reach;
+    /// paired so the farthest is least far (grips at -0.65, -0.25 and 0.25 m: 0.4 m along at most), every side reaches
+    /// its grip, and the lift's check admits the crew.
+    #[test]
+    fn no_side_is_paired_farther_than_another_order_would_pair_it() {
+        let e = entry("construction", "rack_beam");
+        let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+        let [b, f] = load.places();
+        let off = load.half_width + crate::activity::carry::SIDE_REACH;
+        let sides = [
+            (id(3), [-250_000, off]),
+            (id(4), [50_000, -off]),
+            (id(5), [100_000, off]),
+        ];
+        let check = load.check_sides(
+            5,
+            [f, 0],
+            [b, 0],
+            [0, 0],
+            Some([load.half_length, 0]),
+            &sides,
+            &g,
+        );
+        assert!(check.is_ok(), "{check:?}");
+    }
 }

@@ -13,6 +13,9 @@
 //!   token (`Bearer creator-…`, what `souls-god` holds).
 //! - `POST /v1/worlds/visitors` with `{"world"}` (#3702), signed in the same way: the world's welcome and its most
 //!   recent visitors, newest first, each `{"soul", "name", "arrived", "connected"}`; nothing of an owner's account.
+//! - `POST /v1/worlds/mine`, signed in (#7589): `{"worlds": [...]}`, the rows of the worlds the caller made and still
+//!   holds, unlisted ones too, as the list shows a row; archived ones left out. The site sends it to the directory
+//!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
 
 use serde_json::{Value, json};
 
@@ -55,6 +58,26 @@ fn signed_in(req: &Request, app: &App) -> Result<Account, Answer> {
     app.store
         .sign_in(&issuer, &subject, now())
         .map_err(|_| refuse(500, "store"))
+}
+
+/// `POST /v1/worlds/mine`: the caller's own worlds.
+pub fn mine(req: &Request, app: &App) -> Answer {
+    let Some(worlds) = &app.worlds else {
+        return refuse(404, "no-worlds");
+    };
+    let account = match signed_in(req, app) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let note = format!("account#{}", correlate(&account.account));
+    match worlds.mine(account.principal) {
+        Ok(v) => (200, v, note),
+        Err(e) => (
+            503,
+            json!({"refused": e.name}),
+            format!("{note} {}", e.name),
+        ),
+    }
 }
 
 /// `POST /v1/worlds/settings`: a world's two switches, by its creator.
