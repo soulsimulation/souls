@@ -3608,6 +3608,17 @@ fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
             params![soul, ada],
         )
         .unwrap();
+        let gone = format!("{}:0", "c8".repeat(16));
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_gone',?1)",
+            params![gone],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Gone','')",
+            params![gone, ada],
+        )
+        .unwrap();
     }
     let app = App {
         store: crate::accounts::store::Store::open(&accounts).unwrap(),
@@ -3649,6 +3660,28 @@ fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
         "keeping a portrait registers nothing"
     );
     assert!(!tokens.exists(), "nor writes an authority file");
+
+    // an imported Soul that was retired before it was ever paired is not listed and keeps none
+    let gone = format!("soul-{}-0", "c8".repeat(16));
+    p.db.lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO soul_profiles_v1(grant_text, retired_at) VALUES (?1, ?2)",
+            params![gone, T0],
+        )
+        .unwrap();
+    let keep_gone = post(
+        "/v1/account/souls/portrait",
+        json!({"test_person": "Ada", "soul": gone, "portrait": b64url(&png(96, None))}),
+    );
+    assert_eq!(keep_gone.0, 404, "{keep_gone:?}");
+    assert!(
+        p.mine_with_imports(&app.store, &ada)
+            .unwrap()
+            .iter()
+            .all(|m| m.soul != gone),
+        "a retired Soul is not listed"
+    );
 
     // once paired, the same portrait is its list's
     p.register(&grant, &ada).unwrap();
