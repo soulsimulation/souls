@@ -101,7 +101,7 @@ const SHAPE: Record<'chest' | 'hips' | 'thin', Record<string, [number, 'trunk' |
  *  INNER: the share of fill on the side facing the body (an arm's underside in the T bind pose, a thigh's inside), so heavy
  *  arms and thighs grow outward and forward instead of into the trunk and each other. */
 const LIMB_FILL: Record<string, readonly [number, number, number]> = {UpperArm: [0.42, 1.3, 0.25], LowerArm: [0.26, 0.8, 0.2], UpperLeg: [0.2, 1.3, 0.2], LowerLeg: [0.15, 0.8, 0.2]};
-const INNER = 0.5, FADE = 0.55;
+const INNER = 0.5, FADE = 0.55, THIGH_IN = 0.8, THIGH_OUT = 0.6;
 /** Weight above 1 bows the arm out from a wider trunk (m per unit of weight, at the elbow; nothing at the shoulder joint or the
  *  wrist, so the hand stays where the pose puts it): the T bind pose's +y is the arm's outer side when it hangs. */
 const ARM_BOW = 0.12;
@@ -133,8 +133,9 @@ const shinTaper = (u: number) => u < 0.65 ? 0.2 + 0.8 * smooth01(u / 0.65) : 1 -
 /** Weight above 1 moves each knee out by this much per unit (full thighs hold them apart). */
 const KNEE_APART = 0.025;
 /** The trunk field moves a point at most this far out from the spine's line (x, front, back): cloth hanging past the body (a
- *  skirt's flare, a hem) moves with the body under it, not further. */
-const TRUNK_REACH = [0.18, 0.16, 0.14] as const;
+ *  skirt's flare, a hem) moves with the body under it, not further. In front the move eases off toward the reach (tanh), so
+ *  a hem hanging forward of the belly from the bust moves about as far as the belly under it, not into a shelf. */
+const TRUNK_REACH = [0.18, 0.12, 0.14] as const;
 const LIMB_REACH = 0.08; // a limb fills as one at most this thick: cloth draped past it (a hem over a shoe) moves no further
 const ARM_CHAIN = /^(Shoulder|UpperArm|LowerArm|Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)([LR])$/;
 const SHOULDER_SHIFT = 0.3; // m per unit of `shoulders` (1.12 moves each arm out 3.6 cm)
@@ -176,7 +177,9 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
       off.subVectors(p, b.at);
       if (b.dir) { off.addScaledVector(b.dir, -off.dot(b.dir)); if (off.length() > LIMB_REACH) off.setLength(LIMB_REACH); } else off.y = 0;
       // fill on the body's side is damped: an arm's underside (T pose), a thigh's inside
-      if (b.arm && off.y < 0) off.y *= INNER; if (b.side && off.x * b.side < 0) off.x *= INNER;
+      // a thigh's fill: the inside damped (INNER), the outside by THIGH_OUT, so a full thigh grows forward, back and in
+      // toward the other (they meet) more than out to the side, and the outline runs from the hip to the knee without bowing
+      if (b.arm && off.y < 0) off.y *= INNER; if (b.side && off.x * b.side < 0) off.x *= b.thigh ? THIGH_IN : INNER; else if (b.thigh && off.x * b.side > 0) off.x *= THIGH_OUT;
       // a shin fills at the calf, hardly at the ankle (a trouser cuff stays near the shoe) and less at the knee; a thigh fills
       // less toward the knee, so knee and calf meet without a lump
       const taper = b.shin ? shinTaper((p.y - b.shin.ankle) / (b.shin.knee - b.shin.ankle))
@@ -188,7 +191,7 @@ export function withShape(g: THREE.BufferGeometry, look: Pick<Look, 'shoulders' 
       // pushed into a bowling pin that narrows to the knee
       if (mf > 0) mf *= smooth01((p.y - (hipY - THIGH_FRONT)) / THIGH_FRONT);
       if (m + mf > 0) { const [sx, sf, sb] = fieldAt((p.y - hipY) / (neckY - hipY)), oz = p.z - axisZ(p.y);
-        d.x += m * heavy * sx * Math.sign(p.x) * Math.min(Math.abs(p.x), TRUNK_REACH[0]); d.z += oz > 0 ? (m + mf) * heavy * sf * Math.min(oz, TRUNK_REACH[1]) : m * heavy * sb * Math.max(oz, -TRUNK_REACH[2]); } }
+        d.x += m * heavy * sx * Math.sign(p.x) * Math.min(Math.abs(p.x), TRUNK_REACH[0]); d.z += oz > 0 ? (m + mf) * heavy * sf * TRUNK_REACH[1] * Math.tanh(oz / TRUNK_REACH[1]) : m * heavy * sb * Math.max(oz, -TRUNK_REACH[2]); } }
     if (dx) for (let c = 0; c < 4; c++) { const w = W.getComponent(i, c), a = w > 0 ? arm[J.getComponent(i, c)] : null; if (a) d.x += a.side * a.w * w * dx; }
     if (d.x || d.y || d.z) { moved = true; P.setXYZ(i, p.x + d.x, p.y + d.y, p.z + d.z); }
   }
