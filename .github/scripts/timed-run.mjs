@@ -45,7 +45,8 @@ export const CLIP_KITS = 'tools/proof/clips';
 /** Counted scenarios: name → kit directory (repository-relative) and its files. Each kit runs one cell with
  *  `run.mjs <arm> <tree> <port> <outDir>`, scores it with `score-frozen.mjs <run.json>`, and classifies it with
  *  `classify-frozen.mjs <outDir> <tree> <port>`. The files are the kit as declared on #1367 (sha256s recorded per run). */
-export const COUNTED = { 'stair-foot': { dir: 'tools/playtest/counted/stair-foot', files: ['run.mjs', 'score-frozen.mjs', 'classify-frozen.mjs', 'replay.mjs', 'probe.mjs'] } };
+//  #7780: none today. The one kit, stair-foot (#1367), ran and replayed the old engine's server and went with it.
+export const COUNTED = {};
 /** The runner sets: `souls-timed` for everything; the GitHub-hosted runners only for what scores pass/fail per item;
  *  `souls-wide` (D5, #2505), one instance on the cores of four souls-timed ones, for the gates' wide runs. */
 export const RUNNERS = ['souls-timed', 'hosted', 'souls-wide'];

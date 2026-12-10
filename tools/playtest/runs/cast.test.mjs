@@ -17,7 +17,7 @@ let nextPort = 43340;
 function fixture({ seats = null, planner = null, consoleScript = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'soul-cast-'));
   const serverRoot = join(dir, 'root');
-  for (const f of ['apps/server/src/main.ts', 'apps/web/dist/index.html', 'tools/world-launcher/soul/eden.mjs', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), ''); }
+  for (const f of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), ''); }
   const script = { rules: [{ match: '.', do: [] }] };
   const cast = { kind: 'cast', name: 'fx-trio', brief: 'Three friends give short talks.', world: { kind: 'dev', genesis: 'g.json', slug: 'pt-fx', port: nextPort++ }, room: { label: 'the hall', match: ['hall'] },
     seats: seats ?? ['ann', 'bob', 'cy'].map((id) => ({ id, soulName: id, character: 'c', adapter: 'scripted-owner', script })), durationSec: 20, orchestrator: { planner },
