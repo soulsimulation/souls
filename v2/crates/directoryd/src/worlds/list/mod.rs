@@ -403,18 +403,36 @@ impl<S: Store> Worlds<S> {
     /// creator grant's prayers and view token cover (G11, #3335). A world with a handoff pending has no creator.
     pub fn created_by(&self, creator: Id) -> R<Vec<String>> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Self::rows_created_by(&inner, creator)?
+            .iter()
+            .filter_map(|r| r.get("lineage")?.as_str().map(str::to_owned))
+            .collect())
+    }
+
+    /// The rows of the worlds `creator` made and still holds, unlisted ones too, as the list shows a row, archived and
+    /// archiving ones left out (#7589: the release checks' clean-up finds the worlds they made by it).
+    pub fn mine(&self, creator: Id) -> R<Json> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rows = Self::rows_created_by(&inner, creator)?;
+        rows.retain(|r| archive::active(r).is_ok());
+        for row in &mut rows {
+            handoff::public_row(row);
+        }
+        Ok(json!({ "worlds": rows }))
+    }
+
+    /// The list's rows whose current creator is `creator`. Only a row that names `creator` and has no handoff pending
+    /// can have it as its current creator, so only those rows' name records are read (#7586: one bucket read a world
+    /// on the list made a view token take seconds).
+    fn rows_created_by(inner: &Inner<S>, creator: Id) -> R<Vec<Json>> {
         let (_, rows) = read_rows(&inner.dir.store)?;
         let mut out = Vec::new();
-        // Only a row that names `creator` and has no handoff pending can have it as its current creator, so only
-        // those rows' name records are read (#7586: one bucket read a world on the list made a view token take
-        // seconds).
-        for row in rows.iter().filter(|r| {
+        for row in rows.into_iter().filter(|r| {
             r.get(handoff::PENDING).is_none()
                 && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
         }) {
-            let owner = handoff::ownership(&inner.dir.store, row)?;
-            if owner.creator == Some(creator) {
-                out.push(to_hex(&owner.lineage));
+            if handoff::ownership(&inner.dir.store, &row)?.creator == Some(creator) {
+                out.push(row);
             }
         }
         Ok(out)
