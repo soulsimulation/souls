@@ -81,6 +81,13 @@ export function takeoffIn(answer) {
   return m ? Number(m[1]) : null;
 }
 
+/** A boarding refused `boarding-frame-away` names when the ride is back at its stop ("back at its stop at … us, in N s")
+ *  → N, or null. */
+export function backIn(answer) {
+  const m = /back at its stop[^"]*?in (\d+(?:\.\d+)?) ?s/.exec(JSON.stringify(answer ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
 /** A receipt answer's state: done, refused or pending (the client's `receipt <sequence>` and `act --wait` answers). */
 export function receiptState(reply) {
   if (reply?.ok === false) return 'refused';
