@@ -1561,7 +1561,7 @@ mod tests {
             assert_eq!(slot_hangs(&entry, slot), hangs, "{file}");
         }
         let one = json::parse(
-            r#"{"slots": {"seat": {"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}"#,
+            r#"{"slots": {"spot": {"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}"#,
         )
         .unwrap();
         assert_eq!(slot_places(&one, 1), Some(vec![[0, 450, 0]]));
