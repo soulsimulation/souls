@@ -1,0 +1,110 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:petanque_piste",
+  "card": "A pétanque piste for two sides of three: throw for points, first to 13 wins.",
+  "category": "sport",
+  "synonyms": ["petanque", "boules", "play"],
+  "state": {
+    "jack_out": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "phase": { "n": 29, "type": "enum", "values": ["playing", "over"], "default": "playing", "audience": { "rule": "everyone" } },
+    "winner": { "n": 30, "type": "enum", "values": ["none", "side_a", "side_b"], "default": "none", "audience": { "rule": "everyone" } },
+    "side_a_score": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } },
+    "side_b_score": { "n": 32, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "far_end": { "role": "contact", "at_mm": [0, 40, 4000] },
+    "jack": { "role": "stand", "at_mm": [0, 0, 3500] }
+  },
+  "geometry": { "bounds_mm": [3000, 100, 12000] },
+  "roles": {
+    "side_a": {
+      "need": "required",
+      "open": true,
+      "most": 3,
+      "places": {
+        "in": "this",
+        "slots": {
+          "side_a_1": { "at_mm": [-800, 0, -5400] },
+          "side_a_2": { "at_mm": [-800, 0, -4800] },
+          "side_a_3": { "at_mm": [-800, 0, -4200] }
+        }
+      },
+      "howto": { "play": "Join a side at the throwing end, throw for your side's points, and the first side to 13 wins; a new game clears the count." }
+    },
+    "side_b": {
+      "need": "required",
+      "open": true,
+      "most": 3,
+      "places": {
+        "in": "this",
+        "slots": {
+          "side_b_1": { "at_mm": [800, 0, -5400] },
+          "side_b_2": { "at_mm": [800, 0, -4800] },
+          "side_b_3": { "at_mm": [800, 0, -4200] }
+        }
+      }
+    },
+    "now": { "stage": "phase" }
+  },
+  "forms": {
+    "throw_jack": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "jack_out", "is": false }, { "need": "hand", "free": true }],
+      "steps": [{ "step": "move", "move": "point", "at": "far_end" }],
+      "effects": [{ "change": "set", "field": "jack_out", "to": true, "event": "jack_thrown" }]
+    },
+    "score_side_a": {
+      "who": { "link": "side_a" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_most": 12 }, { "need": "state", "field": "side_b_score", "at_most": 12 }, { "need": "hand", "free": true }],
+      "steps": [{ "step": "move", "move": "point", "at": "far_end" }],
+      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "side_a_scored" }]
+    },
+    "score_side_b": {
+      "who": { "link": "side_b" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_most": 12 }, { "need": "state", "field": "side_a_score", "at_most": 12 }, { "need": "hand", "free": true }],
+      "steps": [{ "step": "move", "move": "point", "at": "far_end" }],
+      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "side_b_scored" }]
+    },
+    "side_a_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_least": 13 }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "winner", "to": "side_a", "event": "side_a_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
+    },
+    "side_b_wins": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_least": 13 }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "winner", "to": "side_b", "event": "side_b_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
+    },
+    "new_game": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "side_a_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "side_b_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "winner", "to": "none", "event": "new_game" },
+        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" }
+      ]
+    },
+    "gather": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "jack_out", "is": true }],
+      "steps": [{ "step": "walk_to", "point": "jack" }, { "step": "wait", "us": 10000000 }],
+      "effects": [{ "change": "set", "field": "jack_out", "to": false, "event": "boules_gathered" }]
+    }
+  },
+  "looks": {
+    "model": "look:petanque_piste",
+    "shape": {"shapes":[{"kind":"box","at":[0,20,0],"size":[3000,40,12000],"color":"#cbb894","collide":false},{"kind":"box","at":[-1550,50,0],"size":[100,100,12000],"color":"#8a6a45","collide":false},{"kind":"box","at":[1550,50,0],"size":[100,100,12000],"color":"#8a6a45","collide":false},{"kind":"sphere","at":[300,60,3500],"r":30,"segments":8,"color":"#e8743a","role":"fill"}],"tags":["eden","sport","petanque"]},
+    "table": [{ "part": "fill", "field": "jack_out", "do": "show", "at": { "true": 1, "false": 0 } }]
+  }
+}

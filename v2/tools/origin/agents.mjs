@@ -9,14 +9,16 @@
 // The gauge: `stats` gives agent sockets open now, sockets asked for and HTTP requests since start. AGENTS_STATS
 // names a file it is written to every 10 s (AGENTS_STATS_MS) with the process's processor seconds and resident memory.
 // Usage: node agents.mjs [port] [host]. Prints `agents <port>`; on SIGTERM or SIGINT prints `stats {json}` and exits.
+import { realpathSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { worldRoutes } from './world-routes.mjs';
 
-/** The relay over the placement file `worldRoutes` (default: SOULS_WORLD_ROUTES, else world-routes.mjs's path). */
-export function createAgents(routes) {
-  const worlds = worldRoutes(routes), stats = { open: 0, sockets: 0, requests: 0 };
+/** The relay over the placement file `worldRoutes` (default: SOULS_WORLD_ROUTES, else world-routes.mjs's path) and the
+ *  machines list `machines` (default: SOULS_MACHINES, else world-routes.mjs's path; absent: one machine). */
+export function createAgents(routes, machines) {
+  const worlds = worldRoutes(routes, machines), stats = { open: 0, sockets: 0, requests: 0, machines: worlds.state.machines };
   const server = createServer((req, res) => {
     stats.requests++;
     if (worlds.handle(req, res)) return;
@@ -32,7 +34,9 @@ export function createAgents(routes) {
   return { server, stats };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Started as a script, by its real path: a checkout reached through a link starts it too (as origin.mjs).
+const startedAsScript = () => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (startedAsScript()) {
   const [port = '7330', host = '127.0.0.1'] = process.argv.slice(2);
   const { server, stats } = createAgents();
   const started = Date.now(), file = process.env.AGENTS_STATS, every = Number(process.env.AGENTS_STATS_MS || 10_000);

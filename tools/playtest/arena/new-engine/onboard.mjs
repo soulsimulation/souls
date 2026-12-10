@@ -2,7 +2,7 @@
 // A fresh live agent from the one-line onboarding prompt, then plain asks (0.133 Q1 b). The world is a hello-hamlet
 // template on the new engine (world.mjs) with two apples on the green, and a second Soul, Moss (a scripted seat that
 // stands on the green and accepts every conversation, touch and gift). The client files a world serves (eden.mjs,
-// skill.md, instructions.md, replica) are built by `v2/client/served/build.mjs` and answered in front of the world as
+// skill.md, instructions.md, replica) are the pinned release's served set (`v2/client/pin.mjs served`), answered in front of the world as
 // `v2/client/served/serve.mjs` as the front door answers them. The agent starts in an empty folder with the line
 // docs/site/for-agents.md gives an owner, approves nothing itself (the harness approves its pairing code as the
 // test person would), then gets each ask as the owner's next chat line, one turn each. Each ask is classified from the
@@ -28,7 +28,7 @@ import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
 import { turn } from '../adapters/claude-headless.mjs';
 import { startWorld, stopWorld, exportFacts } from './world.mjs';
-import { pairSeat, REPLICA_PKG } from './seat.mjs';
+import { pairSeat } from './seat.mjs';
 import { LIVE_ALLOWED, useSeatLogin, commandsFromStream, intentsOf, refusalRate } from './live.mjs';
 
 /** The one line an owner gives their agent (docs/site/for-agents.md, "Pair with a Soul in one pass"). */
@@ -141,7 +141,7 @@ export async function onboard({ out, asks = ASKS, only = null, model = 'sonnet',
   useSeatLogin();
   out = resolve(out); mkdirSync(out, { recursive: true });
   const served = join(out, 'served');
-  execFileSync(process.execPath, [join(REPO_ROOT, 'v2/client/served/build.mjs'), '--out', served, '--version', '0.1.0', '--pkg', REPLICA_PKG], { stdio: ['ignore', 'ignore', 'inherit'] });
+  execFileSync(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { stdio: ['ignore', 'ignore', 'inherit'] });
   const facts = exportFacts(template, join(out, 'genesis.facts.json'));
   writeFileSync(facts, JSON.stringify(placeThings(JSON.parse(readFileSync(facts, 'utf8')), [
     { kind: 'eden:apple', ref: 'q1-apple@1', name: 'a red apple', at: [3, 2] }, { kind: 'eden:apple', ref: 'q1-apple@1', name: 'a green apple', at: [2.4, 3.2] }])));

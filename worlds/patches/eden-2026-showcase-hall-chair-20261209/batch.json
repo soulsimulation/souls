@@ -1,0 +1,9 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 6736,
+  "note": "The campus library annex's reading room (the hall showcase, #7204): its third reading table stands 0.67 m from the wall to the stacks, so the table's north chair stood behind that wall in the stacks, facing a bookcase, where a medium body rising from it finds no place to stand (worldd tests/eden.rs uses_by_class). The chair moves to the table's open south side, facing it, as the other tables' south chairs stand. Moves one thing only.",
+  "ops": [
+    {"op": "move", "node": "region-campus-library-annex/reading-chair-3a", "room": "reading", "from": [4.608, 0, -2.192], "from_r": 0, "at": [4.608, 0, 0.313], "r": 3.142}
+  ]
+}

@@ -1,5 +1,10 @@
 # Clerk satellite deployment
 
+**6 Dec 2026: history.** soul.game is the Clerk primary (`clerk.soul.game`); the launcher runs with no satellite
+flags, and `sim.eden.art` is redirected whole to soul.game by the CDN, sign-in included (#4972). `front-check.mjs
+--points sign-in` checks that the home page's list names `https://soul.game` as `authenticationOrigin`. The page
+below is how the satellite was run before.
+
 A satellite keeps the primary Clerk instance, its publishable key and issuer, and the shared account registry.
 Do not replace the issuer with the satellite Frontend API hostname: account identities are bound to the issuer
 and subject. Configure and verify the satellite domain and its Clerk DNS/SSL in the Clerk dashboard first.

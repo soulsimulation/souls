@@ -34,7 +34,7 @@ for (let i = 0; i < Number(values.count); i++) {
   inputs.push({ table, state: stateOf(k), prev: stateOf(k), t_us: next(1200000), now_us: next(130000000), fields: k.state });
 }
 
-const require = createRequire(join(ROOT, 'mars/viewer/package.json'));
+const require = createRequire(join(ROOT, 'apps/web/package.json'));
 const esbuild = require('esbuild');
 const { chromium } = require('@playwright/test');
 const build = await esbuild.build({ entryPoints: [join(PACKAGE, 'src/looks.ts')], bundle: true, write: false, format: 'iife', globalName: 'Looks', platform: 'browser', target: 'es2020' });

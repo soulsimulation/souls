@@ -1,7 +1,8 @@
 // node --test tools/world-launcher/mars-static.test.mjs  (a free block of ports; no world processes)
 // 0.133.2: once Eden moved to the new engine no old world process ran, and the site-level Mars static files the old
 // root world answered (apps/server/src/mars-static.ts) were the launcher's own 404: /mars-assets/static-manifest.json and
-// campus-manifest.json among them, which the release's Mars web overlay (tools/playtest/arena/assets-overlay.mjs) fetches.
+// campus-manifest.json among them. The release's Mars web overlay (tools/playtest/arena/assets-overlay.mjs) fetches the
+// Draco files and campus model from it; the manifests it checks them against are committed (#6555), never fetched.
 // The launcher now answers them from its mars-web, with mars-static.ts's cache policy, whatever is awake.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
 import { buildOverlay } from '../playtest/arena/assets-overlay.mjs';
-import { MARS_STATIC_CACHE } from '../../apps/server/src/mars-static.ts';
 import { testPort } from '../lib/test-port.ts';
 const P0 = await testPort(8);
 
+// the cache policy the old root world gave these files, which the launcher keeps
+const MARS_STATIC_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const dir = mkdtempSync(join(tmpdir(), 'launcher-mars-static-'));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
@@ -53,11 +55,11 @@ test('nothing else in mars-web, or outside it, is served this way', async () => 
   }
 });
 
-test('the release\'s Mars web overlay step fetches its manifests, Draco files and campus model from the launcher', async () => {
+test('the release\'s Mars web overlay step fetches its Draco files and campus model from the launcher', async () => {
   const out = join(dir, 'overlay');
-  const m = await buildOverlay(out, { origin, only: ['manifests', 'draco', 'browser'], concurrency: 2 });
+  const m = await buildOverlay(out, { origin, only: ['draco', 'browser'], concurrency: 2, manifests: marsWebDir });
   assert.equal(m.ok, true, JSON.stringify(m.missing));
-  assert.deepEqual(m.files.map((f) => f.rel), ['browser/campus.glb', 'campus-manifest.json', 'draco/draco_decoder.js', 'draco/draco_decoder.wasm', 'draco/draco_wasm_wrapper.js', 'static-manifest.json']);
+  assert.deepEqual(m.files.map((f) => f.rel), ['browser/campus.glb', 'draco/draco_decoder.js', 'draco/draco_decoder.wasm', 'draco/draco_wasm_wrapper.js']);
 });
 
 test('under a --base the same root paths are answered with no world awake', async () => {

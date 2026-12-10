@@ -17,19 +17,25 @@
 mod common;
 
 use import_eden::F_SOLIDS;
+use replica::edit::Unsafe;
+use replica::effects::Header;
 use replica::effects::{
     Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
 };
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::tree::Tree;
 use replica::world_model::Audience;
 use sim::edit::safety::{Known, Who, guard, guard_on};
 use sim::ground::scene::Scene;
 use sim::ground::{HUMAN_RADIUS, OpenGround, SQUARE};
 use sim::routes::{ALL, HANDS, Hop, Map, Route};
+use sim::unstick::Rung;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Instant;
 
 const F_SCENE: u64 = F_SOLIDS;
@@ -486,16 +492,68 @@ fn eden_changes_cut_only_their_squares() {
     }
 }
 
-/// A4 on Eden: the clock ticks every 50 ms with 20 walkers on the open ground while 50 creator's edits (a thing's
-/// box set to a crate) and 50 set-downs (a thing moved 1.5 m) are rebuilt one after another on a thread of their own
-/// and each installed on the next tick. No tick, its install and the walkers' re-plans included, takes 50 ms or more.
-/// The tree copy each rebuild starts from is K8's in the world (made off the clock); here it is made between ticks and
-/// its time is kept apart. Writes `.local/g3b-health.json`.
+/// What [`ground_changes`] counted: each tick's time (µs), how many changes were built whole, the most installs one
+/// tick made, the most routes one tick searched on the clock (the changes' replans and the ladder's own reroutes), the
+/// ladder's reroutes in all, and the ticks whose replans broke the rule.
+struct Changed {
+    ticks: Vec<u128>,
+    whole: usize,
+    most_installs: usize,
+    most_searches: usize,
+    reroutes: usize,
+    over_rule: Vec<String>,
+}
+
+/// A4 on Eden, by work (#6815): the clock ticks every 50 ms with 20 walkers on the open ground while 50 creator's edits
+/// (a thing's box set to a crate) and 50 set-downs (a thing moved 1.5 m) are rebuilt one after another on a thread of
+/// their own and each installed on the next tick. Counted, not timed, so the machine's load cannot move it: no change
+/// builds the whole ground, and a tick plans again on the clock only the walks the change reaches where they stand
+/// (all at once) and one share of the rest ([`sim::unstick::REPLAN_WITHIN`]). That rule has no fixed cap: it grows
+/// with the walkers standing where a change cuts. A served world plans none of them on its clock (`Ladder::served`,
+/// K18b); this test's ladder does. The ladder's own reroutes (a walk without progress, a walk-out's end) are counted
+/// and printed with the most routes one tick searched.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_no_tick_stalls_while_the_ground_changes() {
-    use replica::effects::Header;
-    use replica::tree::Tree;
+    let r = ground_changes();
+    assert_eq!(r.whole, 0, "A4: no change builds the whole ground");
+    assert!(
+        r.over_rule.is_empty(),
+        "A4: a tick plans again only the walks the change reaches where they stand, and one share: {:?}",
+        r.over_rule
+    );
+    println!(
+        "A4 work: {} ticks; at most {} install and {} route searches on the clock in one tick; {} ladder reroutes",
+        r.ticks.len(),
+        r.most_installs,
+        r.most_searches,
+        r.reroutes
+    );
+}
+
+/// [`eden_no_tick_stalls_while_the_ground_changes`] timed: no tick, its install and the walkers' re-plans included,
+/// takes 50 ms or more. A wall-clock bar holds only on a quiet machine (#6815: a shared one missed it by 0.9 ms).
+#[test]
+#[ignore = "a measure: needs the exported Eden facts file; a timing run, release build, quiet machine"]
+fn eden_no_tick_stalls_while_the_ground_changes_timed() {
+    let mut r = ground_changes();
+    if std::env::var_os("G3B_QUIET").is_some() {
+        return;
+    }
+    let over = r.ticks.iter().filter(|&&us| us >= 50_000).count();
+    if !cfg!(debug_assertions) {
+        assert_eq!(
+            over,
+            0,
+            "A4: no tick takes 50 ms or more (max {:.2} ms)",
+            pct(&mut r.ticks, 100)
+        );
+    }
+}
+
+/// The run both A4 checks read. The tree copy each rebuild starts from is K8's in the world (made off the clock); here
+/// it is made between ticks and its time is kept apart. Writes `.local/g3b-health.json`.
+fn ground_changes() -> Changed {
     use sim::ground::Versions;
     use sim::walk::town::Basis;
     use std::sync::mpsc::channel;
@@ -526,14 +584,17 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
     let (mut ticks, mut installs, mut rebuilds, mut copies) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut sent, mut whole, mut busy) = (0usize, 0usize, false);
+    let (mut most_installs, mut most_searches, mut reroutes, mut over_rule) =
+        (0usize, 0usize, 0usize, Vec::new());
     let start = Instant::now();
     let mut n = 0u32;
     // G3B_QUIET: the same walkers and ticks with no change made, for a baseline.
     let quiet = std::env::var_os("G3B_QUIET").is_some();
     while (installs.len() < things.len() && n < 20 * 600) && !(quiet && n >= 160) {
         let t0 = Instant::now();
-        let (mut inst, mut stale) = (0u128, 0usize);
+        let (mut inst, mut stale, mut installed) = (0u128, 0usize, 0usize);
         if let Ok((r, part, us)) = done.try_recv() {
+            installed += 1;
             let r: Result<sim::walk::town::Rebuilt, String> = r;
             let r = r.expect("the rebuild");
             whole += usize::from(r.whole());
@@ -549,10 +610,29 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
             busy = false;
         }
         let searched = t.spent.get().searches;
+        // The walks a change reaches where they stand are searched again at once; the rest a share a tick, all within
+        // REPLAN_WITHIN (at most one a tick for 20 walkers at a 50 ms tick).
+        let at_once = t.stale.values().filter(|&&rank| rank == 0).count();
+        let share = walkers.div_ceil((sim::unstick::REPLAN_WITHIN / TICK) as usize);
+        let (replanned, logged) = (ladder.replans.len(), ladder.log.len());
         ladder
             .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         ticks.push(t0.elapsed().as_micros());
+        let replans = ladder.replans.len() - replanned;
+        // The ladder's own reroutes search a route on the clock too: a walk without progress, a walk-out's end.
+        let rerouted = ladder.log[logged..]
+            .iter()
+            .filter(|r| matches!(r.rung, Rung::Reroute | Rung::WalkedOut { .. }))
+            .count();
+        reroutes += rerouted;
+        most_installs = most_installs.max(installed);
+        most_searches = most_searches.max(replans + rerouted);
+        if replans > at_once + share {
+            over_rule.push(format!(
+                "tick {n}: {replans} replans, {at_once} walks reached where they stand"
+            ));
+        }
         if *ticks.last().unwrap() >= 20_000 {
             println!(
                 "  tick {n}: {:.2} ms; install {:.2} ms, walks it made stale {stale}; lines searched {}",
@@ -593,6 +673,7 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
     drop(to_job);
     worker.join().unwrap();
     let over = ticks.iter().filter(|&&us| us >= 50_000).count();
+    let installed = installs.len();
     let ms = |v: &mut Vec<u128>| {
         format!(
             "{{\"p50\": {:.2}, \"p99\": {:.2}, \"max\": {:.2}}}",
@@ -616,12 +697,16 @@ fn eden_no_tick_stalls_while_the_ground_changes() {
         "/../../../.local/g3b-health.json"
     );
     std::fs::write(out, &health).unwrap();
-    if quiet {
-        return;
+    if !quiet {
+        assert_eq!(installed, things.len(), "A4: every change installed");
     }
-    assert_eq!(installs.len(), things.len(), "A4: every change installed");
-    if !cfg!(debug_assertions) {
-        assert_eq!(over, 0, "A4: no tick takes 50 ms or more");
+    Changed {
+        ticks,
+        whole,
+        reroutes,
+        most_installs,
+        most_searches,
+        over_rule,
     }
 }
 
@@ -702,15 +787,26 @@ fn who(n: u64, node: Id, at: Vec3, has: u8) -> Who {
 
 #[derive(Default)]
 struct Guarded {
-    whole: Vec<u128>,
     on: Vec<u128>,
     judged: usize,
     unsafe_: BTreeMap<&'static str, usize>,
 }
 
-/// G2's guard on `p`, on the town (G2b) and whole, timed, with the verdicts for the walkers and the bodies near `node`
-/// compared; then the change is made.
-fn guarded(t: &mut Town, p: &Part, node: Id, walkers: &[Who], g: &mut Guarded, times: &mut Times) {
+/// One change for the whole-world guard (G2b's oracle, #7130): its number, the tree as it stood before it (a copy), the
+/// header, the open ground, the change, the bodies judged, and the guard on the town's verdict for them.
+type Oracle = (usize, Tree, Header, Id, Part, Vec<Who>, Vec<Unsafe>);
+
+/// G2's guard on `p` on the town (G2b), timed, its verdict for the walkers and the bodies near `node` sent with a copy
+/// of the tree to `oracle`, which judges it again with the whole-world guard; then the change is made.
+fn guarded(
+    t: &mut Town,
+    p: &Part,
+    node: Id,
+    walkers: &[Who],
+    g: &mut Guarded,
+    times: &mut Times,
+    oracle: Option<&SyncSender<Oracle>>,
+) {
     let mut bodies = walkers.to_vec();
     bodies.extend(near(t, node, 1_000));
     let header = t.doors.header.clone();
@@ -720,15 +816,17 @@ fn guarded(t: &mut Town, p: &Part, node: Id, walkers: &[Who], g: &mut Guarded, t
     g.on.push(t1.elapsed().as_micros());
     drop(known);
     let v = on.judge(&bodies);
-    if std::env::var_os("G2B_ON_ONLY").is_none() {
-        let t0 = Instant::now();
-        let whole = guard(&t.tree, &header, Some(t.ground), p).expect("the whole guard");
-        g.whole.push(t0.elapsed().as_micros());
-        assert_eq!(
-            v,
-            whole.judge(&bodies),
-            "A3: the guard on the town judges as the whole world's"
+    if let Some(o) = oracle {
+        let job = (
+            g.on.len() - 1,
+            t.tree.frozen(),
+            header,
+            t.ground,
+            p.clone(),
+            bodies.clone(),
+            v.clone(),
         );
+        o.send(job).expect("the whole-world guard's threads");
     }
     g.judged += bodies.len();
     for u in &v {
@@ -749,6 +847,8 @@ fn guarded(t: &mut Town, p: &Part, node: Id, walkers: &[Who], g: &mut Guarded, t
 /// G2b on Eden (#3488): G2's guard for each of G3b's 220 changes (this file's 120, then A4's 100), with 20 walkers,
 /// cuts only what the change can affect and judges as the whole-world guard does: each change's verdict, for the
 /// walkers and up to 16 bodies near the thing changed, is compared with the whole-world guard's. Both are timed.
+/// The whole-world guard, about 4 s a change on a fast machine, judges each change on a copy of the tree as it stood
+/// on threads of its own (one per core up to 8, `G2B_THREADS` to set them), every change still judged (#7130).
 /// `G2B_ON_ONLY=1` times the guard on the town alone.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
@@ -766,53 +866,75 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
         let take = things.iter().take(100).enumerate();
         take.map(|(k, &n)| (n, k % 2 == 0)).collect()
     };
-    // This file's 120: 100 on the open ground, then one inside each of 20 buildings.
-    let mut t = eden();
-    let ground = t.ground;
-    let (_, _, starts) = walkers(&mut t, &mut draw(0x0034_49a4));
-    let bodies = walkers_on(&starts, ground);
-    let mut things = open_things(&t);
-    let mut next = draw(0x3449);
-    for k in (1..things.len()).rev() {
-        things.swap(k, next() % (k + 1));
+    // One a core, at most 8 unless set: each holds a copy of Eden's tree and two whole maps (about 0.3 GB).
+    let threads = match std::env::var("G2B_THREADS") {
+        Ok(n) => n.parse().expect("G2B_THREADS is a count of threads"),
+        Err(_) => std::thread::available_parallelism().map_or(1, |n| n.get().min(8)),
     }
-    for (node, set_down) in changes(&things) {
-        let p = if set_down {
-            moved(&t, node)
-        } else {
-            crate_box(&t, node)
-        };
-        guarded(&mut t, &p, node, &bodies, &mut g, &mut times);
-    }
-    let mut done = 0;
-    for floors in building_floors(&t) {
-        let Some(thing) = inside_thing(&t, &floors) else {
-            continue;
-        };
-        let p = crate_box(&t, thing);
-        guarded(&mut t, &p, thing, &bodies, &mut g, &mut times);
-        done += 1;
-        if done == 20 {
-            break;
+    .max(1);
+    let only_on = std::env::var_os("G2B_ON_ONLY").is_some();
+    // At most one change waits for each thread: each holds a copy of Eden's tree.
+    let (to_whole, jobs) = sync_channel::<Oracle>(threads);
+    let jobs = Mutex::new(jobs);
+    let judged = Mutex::new((Vec::new(), Vec::new()));
+    let start = Instant::now();
+    std::thread::scope(|s| {
+        if !only_on {
+            for _ in 0..threads {
+                s.spawn(|| whole_guards(&jobs, &judged));
+            }
         }
-    }
-    // A4's 100, on a fresh Eden with its walkers: set-downs and creator's edits in turn.
-    let mut t = eden();
-    let mut next = draw(0x0034_49a4);
-    let (_, _, starts) = walkers(&mut t, &mut next);
-    let bodies = walkers_on(&starts, ground);
-    let mut things = open_things(&t);
-    for k in (1..things.len()).rev() {
-        things.swap(k, next() % (k + 1));
-    }
-    for (node, set_down) in changes(&things) {
-        let p = if set_down {
-            moved(&t, node)
-        } else {
-            crate_box(&t, node)
-        };
-        guarded(&mut t, &p, node, &bodies, &mut g, &mut times);
-    }
+        let oracle = (!only_on).then_some(&to_whole);
+        // This file's 120: 100 on the open ground, then one inside each of 20 buildings.
+        let mut t = eden();
+        let ground = t.ground;
+        let (_, _, starts) = walkers(&mut t, &mut draw(0x0034_49a4));
+        let bodies = walkers_on(&starts, ground);
+        let mut things = open_things(&t);
+        let mut next = draw(0x3449);
+        for k in (1..things.len()).rev() {
+            things.swap(k, next() % (k + 1));
+        }
+        for (node, set_down) in changes(&things) {
+            let p = if set_down {
+                moved(&t, node)
+            } else {
+                crate_box(&t, node)
+            };
+            guarded(&mut t, &p, node, &bodies, &mut g, &mut times, oracle);
+        }
+        let mut done = 0;
+        for floors in building_floors(&t) {
+            let Some(thing) = inside_thing(&t, &floors) else {
+                continue;
+            };
+            let p = crate_box(&t, thing);
+            guarded(&mut t, &p, thing, &bodies, &mut g, &mut times, oracle);
+            done += 1;
+            if done == 20 {
+                break;
+            }
+        }
+        // A4's 100, on a fresh Eden with its walkers: set-downs and creator's edits in turn.
+        let mut t = eden();
+        let mut next = draw(0x0034_49a4);
+        let (_, _, starts) = walkers(&mut t, &mut next);
+        let bodies = walkers_on(&starts, ground);
+        let mut things = open_things(&t);
+        for k in (1..things.len()).rev() {
+            things.swap(k, next() % (k + 1));
+        }
+        for (node, set_down) in changes(&things) {
+            let p = if set_down {
+                moved(&t, node)
+            } else {
+                crate_box(&t, node)
+            };
+            guarded(&mut t, &p, node, &bodies, &mut g, &mut times, oracle);
+        }
+        // No change is sent after this: each thread ends when it finds none waiting.
+        drop(to_whole);
+    });
     let n = g.on.len();
     let ms = |v: &[u128]| {
         let mut v = v.to_vec();
@@ -828,12 +950,68 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
         times.whole,
         ms(&g.on)
     );
-    if !g.whole.is_empty() {
-        println!("A2 the whole-world guard: {}", ms(&g.whole));
+    let (whole, mut differ) = judged.into_inner().unwrap();
+    differ.sort_by_key(|d| {
+        d.split([' ', ':'])
+            .nth(1)
+            .and_then(|k| k.parse::<usize>().ok())
+    });
+    if !only_on {
+        println!(
+            "A2 the whole-world guard: {} changes on {threads} threads, {:.0} s in all; {}",
+            whole.len(),
+            start.elapsed().as_secs_f64(),
+            ms(&whole)
+        );
         println!(
             "A3 {n} changes, {} bodies judged, the same verdicts; unsafe by name {:?}",
             g.judged, g.unsafe_
         );
+        assert!(
+            differ.is_empty(),
+            "A3: the guard on the town judges as the whole world's: {differ:?}"
+        );
+        assert_eq!(
+            whole.len(),
+            n,
+            "A3: every change judged by the whole-world guard"
+        );
     }
     assert_eq!(n, 220, "G3b's 220 changes");
+}
+
+/// One thread of [`eden_guard_judges_only_what_a_change_can_affect`]'s whole-world guard: each change waiting is judged
+/// on its copy of the tree, timed (µs), and a verdict that differs from the guard on the town's is kept, not thrown,
+/// so the changes still to come are taken and the test reports every one; so is a panic.
+fn whole_guards(jobs: &Mutex<Receiver<Oracle>>, judged: &Mutex<(Vec<u128>, Vec<String>)>) {
+    loop {
+        let job = jobs.lock().unwrap().recv();
+        let Ok((k, tree, header, ground, p, bodies, on)) = job else {
+            return;
+        };
+        let t0 = Instant::now();
+        // A panic is kept as this change's failure: a thread that died would leave the changes still to come waiting.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            guard(&tree, &header, Some(ground), &p).map(|g| g.judge(&bodies))
+        }));
+        let us = t0.elapsed().as_micros();
+        let differ = match r {
+            Ok(Ok(whole)) => {
+                (whole != on).then(|| format!("change {k}: on the town {on:?}, whole {whole:?}"))
+            }
+            Ok(Err(e)) => Some(format!("change {k}: the whole guard refused: {e}")),
+            Err(e) => Some(format!(
+                "change {k}: the whole guard panicked: {}",
+                e.downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| e.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("?")
+            )),
+        };
+        let mut j = judged.lock().unwrap();
+        j.0.push(us);
+        j.1.extend(differ);
+        drop(j);
+        drop(tree);
+    }
 }

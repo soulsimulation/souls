@@ -1,5 +1,5 @@
 // The local check's bench (Engine v2 R8, #2703): 1,000 scripted intents, each decided on a copy 8 s old in a
-// contested room, checked at send time on a current copy with the client's own code (`client/src/check/check.mjs`)
+// contested room, checked at send time on a current copy with the client's own code (the pinned release's `src/check/check.mjs`)
 // and R2's form rules in replica's WASM build, and decided by the world with the same rules on the world's state when
 // it commits. A shadow arm sends every intent, the stopped ones too, so a stop the world would have accepted is seen.
 //
@@ -22,7 +22,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SEEN_ALL, judge, sift } from '../../../client/src/check/check.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
+
+// the client people are served (v2/client/release.json; #7364)
+const { SEEN_ALL, judge, sift } = await (await pinnedClient()).module('check/check.mjs');
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const pkg = resolve(process.argv[2] ?? join(v2, 'target/wasm-load/pkg'));

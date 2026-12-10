@@ -1,0 +1,463 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor.",
+ "cases": [
+  {
+   "name": "post_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "w_party",
+     "start": 1000,
+     "end": 2000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "post_already_posted",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "w_party",
+     "start": 1000,
+     "end": 2000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "already_linked"
+   }
+  },
+  {
+   "name": "show_interest_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "show_interest"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "show_interest_already_coming",
+   "act": {
+    "this": "t1",
+    "form": "show_interest"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [
+        "b1"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "already_linked"
+   }
+  },
+  {
+   "name": "drop_interest_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "drop_interest"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [
+        "b1"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "drop_interest_not_coming",
+   "act": {
+    "this": "t1",
+    "form": "drop_interest"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [
+        "b2"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_linked"
+   }
+  },
+  {
+   "name": "take_down_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "take_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b2"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_down_someone_elses",
+   "act": {
+    "this": "t1",
+    "form": "take_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_linked",
+    "says": "not_your_notice"
+   }
+  }
+ ]
+}

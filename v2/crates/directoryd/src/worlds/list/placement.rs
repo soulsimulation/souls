@@ -1,7 +1,9 @@
 //! Request-only handoff to the installed finite initializer. The directory never launches a world under its limit.
 use super::{Start, Starter};
 use crate::directory::store::{R, refuse};
+use crate::host::Hosts;
 use replica::ids::{Hash, Purpose};
+use serde_json::json;
 use std::path::PathBuf;
 
 pub(super) fn build_pin() -> R<Vec<u8>> {
@@ -34,101 +36,80 @@ pub(super) fn build_pin() -> R<Vec<u8>> {
     }
 }
 
-pub(super) fn starter(root: PathBuf) -> Starter {
+/// The starter over the host agents (#6591): the placement of the world's machine is asked for (`request`) and asked
+/// whether it placed the world (`status`); the directory touches no placement folder. A world placed is recorded in the
+/// directory's own copy of the map of placed worlds (`placed`, [`crate::pairing::PLACED_ENV`]), with its machine, so its
+/// Souls can pair, and a world on another machine gets its route on this one (#6540), so it is reached at the one address. A machine that does not answer refuses a create `start-failed` and leaves a probe not known.
+pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>) -> Starter {
     Box::new(move |s: &Start| {
+        let lineage = replica::encode::to_hex(&s.lineage);
+        let status = hosts.call(
+            s.machine,
+            "status",
+            &json!({"name": s.name, "lineage": lineage}),
+        );
+        let record = |a: &serde_json::Value| -> R<()> {
+            let (Some(instance), Some(creator)) = (a["instance"].as_str(), a["creator"].as_str())
+            else {
+                return refuse("start-failed", "a placement status names no instance");
+            };
+            // #6540: a world placed on another machine is reached at this one's address through its route here, which
+            // this machine's host agent writes: that machine's name, its gateway's port, the paths its own route names.
+            if let Some(machine) = s.machine.filter(|m| *m != hosts.here) {
+                let route = json!({"name": s.name, "machine": machine, "port": a["port"],
+                    "stream": a["route"]["stream"], "history": a["route"]["history"]});
+                hosts
+                    .call(None, "route", &route)
+                    .or_else(|e| refuse("start-failed", format!("the world's route here: {e}")))?;
+            }
+            match &placed {
+                Some(file) => {
+                    crate::pairing::record_placed(file, s.name, instance, creator, s.machine)
+                        .or_else(|e| refuse("start-failed", e))
+                }
+                None => Ok(()),
+            }
+        };
         if s.probe {
-            return placed(&root, s);
+            // Rule 10: placed, not placed, or not known (a placement written but not ready, or no answer).
+            return match status {
+                Ok(a) if a["state"] == "placed" => record(&a),
+                Ok(a) if a["state"] == "none" => {
+                    refuse("world-starting", "no placement of this world finished")
+                }
+                Ok(_) => refuse(
+                    "start-failed",
+                    "a placement of this world may still be running",
+                ),
+                Err(e) => refuse("start-failed", format!("the world's machine: {e}")),
+            };
         }
-        let status = root.join("status").join(s.request);
-        if let Ok(bytes) = std::fs::read(&status) {
-            let value: serde_json::Value = serde_json::from_slice(&bytes)
-                .or_else(|_| refuse("start-failed", "invalid placement status"))?;
-            if value["request"] != s.request
-                || value["name"] != s.name
-                || value["lineage"] != replica::encode::to_hex(&s.lineage)
-                || value["creator"] != crate::accounts::principal_text(s.creator)
+        if let Ok(a) = &status
+            && a["state"] == "placed"
+        {
+            if a["request"] != s.request
+                || a["creator"] != crate::accounts::principal_text(s.creator)
             {
                 return refuse(
                     "start-failed",
                     "placement status does not match this request",
                 );
             }
-            if value["ready"] == true {
-                return Ok(());
-            }
+            return record(a);
         }
-        let inbox = root.join("requests");
-        // The installer owns these directories and their permissions; absence is a configuration refusal.
-        let path = inbox.join(s.request);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(file) => {
-                file.sync_all()
-                    .or_else(|_| refuse("start-failed", "placement request sync"))?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return refuse("start-failed", "placement initializer is unavailable"),
-        }
+        hosts
+            .call(s.machine, "request", &json!({"request": s.request}))
+            .or_else(|e| {
+                refuse(
+                    "start-failed",
+                    format!("placement initializer is unavailable: {e}"),
+                )
+            })?;
         refuse(
             "world-starting",
             "this owned request is awaiting placement; retry the same click",
         )
     })
-}
-
-/// How recently, in seconds, a placement status written but not ready may still be a placement running (the service's
-/// own limit is 300 s); such a create is not known yet.
-const PLACING_FOR: u64 = 600;
-
-/// A probe (rule 10): Ok when a placement status names this world (name and lineage) ready; `world-starting` when
-/// none does and none was written in the last [`PLACING_FOR`] seconds; `start-failed` (not known) otherwise.
-fn placed(root: &std::path::Path, s: &Start) -> R<()> {
-    let lineage = replica::encode::to_hex(&s.lineage);
-    let entries = std::fs::read_dir(root.join("status"))
-        .or_else(|_| refuse("start-failed", "placement status is unreadable"))?;
-    for e in entries {
-        let e = e.or_else(|_| refuse("start-failed", "placement status is unreadable"))?;
-        // Only a request's own status (64 hex characters), as the placement reads them: never its temporary files.
-        let file = e.file_name();
-        let file = file.to_string_lossy();
-        if file.len() != 64
-            || !file
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(e.path()) else {
-            return refuse("start-failed", "placement status is unreadable");
-        };
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return refuse("start-failed", "a placement status is unparseable");
-        };
-        if value["name"] != s.name || value["lineage"] != lineage.as_str() {
-            continue;
-        }
-        if value["ready"] == true {
-            return Ok(());
-        }
-        let written = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
-        let recent =
-            written.is_none_or(|at| crate::accounts::serve::now() < at.saturating_add(PLACING_FOR));
-        if recent {
-            return refuse(
-                "start-failed",
-                "a placement of this world may still be running",
-            );
-        }
-    }
-    refuse("world-starting", "no placement of this world finished")
 }
 
 #[cfg(test)]
@@ -137,81 +118,55 @@ mod tests {
     use replica::ids::{Id, Scope};
 
     #[test]
-    fn rule10_a_probe_reads_the_placement_status_by_name_and_lineage() {
+    fn rule10_a_probe_asks_the_worlds_machine_by_name_and_lineage_and_records_what_it_placed() {
         let root = std::env::temp_dir().join(format!(
             "souls-probe-{}",
             replica::encode::to_hex(&crate::accounts::random::<8>())
         ));
-        let status = root.join("status");
-        std::fs::create_dir_all(&status).unwrap();
-        let probe = |name: &str| {
-            placed(
-                &root,
-                &Start {
-                    name,
-                    template: std::path::Path::new(""),
-                    lineage: [0x11; 16],
-                    creator: Id::new(Scope([1; 16]), 0).unwrap(),
-                    claim: None,
-                    request: "",
-                    probe: true,
-                },
-            )
+        std::fs::create_dir_all(&root).unwrap();
+        let (hosts, stand_in) =
+            crate::host::stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
+        let placed = root.join("placed.json");
+        let start = starter(hosts, Some(placed.clone()));
+        let creator = Id::new(Scope([1; 16]), 0).unwrap();
+        let ask = |name: &str, probe: bool| {
+            start(&Start {
+                name,
+                template: std::path::Path::new(""),
+                lineage: [0x11; 16],
+                creator,
+                claim: None,
+                request: &"a".repeat(64),
+                probe,
+                machine: Some("m2"),
+            })
             .map_err(|e| e.name)
         };
         let lineage = replica::encode::to_hex(&[0x11; 16]);
-        let write = |file: &str, name: &str, ready: bool, age: u64| {
-            let path = status.join(file);
-            std::fs::write(
-                &path,
-                serde_json::json!({"name": name, "lineage": lineage, "ready": ready}).to_string(),
-            )
-            .unwrap();
-            let at = std::time::UNIX_EPOCH
-                + std::time::Duration::from_secs(crate::accounts::serve::now() - age);
-            std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(at)
-                .unwrap();
-        };
+        assert_eq!(ask("lab", true), Err("world-starting"), "never placed");
+        assert_eq!(ask("lab", false), Err("world-starting"), "asked for");
         assert_eq!(
-            probe("lab"),
-            Err("world-starting"),
-            "no status: never placed"
+            *stand_in.requests.lock().unwrap(),
+            [("m2".to_owned(), "a".repeat(64))]
         );
-        write(&"a".repeat(64), "lab-2", true, 0);
+        let instance = format!("{lineage}-{}-0", "01".repeat(16));
+        let founder = crate::accounts::principal_text(creator);
+        stand_in.place("m2", "lab", &lineage, &"a".repeat(64), &instance, &founder);
+        assert_eq!(ask("lab", false), Ok(()));
+        assert_eq!(ask("lab", true), Ok(()));
+        let map: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&placed).unwrap()).unwrap();
         assert_eq!(
-            probe("lab"),
-            Err("world-starting"),
-            "another world's status"
+            map["worlds"]["lab"],
+            json!({"instance": instance, "creator": founder, "machine": "m2"})
         );
-        write(&"b".repeat(64), "lab", false, 60);
+        stand_in.stopped.lock().unwrap().insert("m2".into());
         assert_eq!(
-            probe("lab"),
+            ask("lab", true),
             Err("start-failed"),
-            "written a minute ago: may still be placing"
+            "a machine that does not answer is not known"
         );
-        write(&"b".repeat(64), "lab", false, PLACING_FOR + 60);
-        assert_eq!(
-            probe("lab"),
-            Err("world-starting"),
-            "an old, unfinished placement"
-        );
-        write(&"c".repeat(64), "lab", true, PLACING_FOR + 60);
-        assert_eq!(probe("lab"), Ok(()));
-        std::fs::write(status.join("d".repeat(64)), "{not json").unwrap();
-        assert_eq!(
-            probe("lab-3"),
-            Err("start-failed"),
-            "an unparseable status is not known"
-        );
+        assert_eq!(ask("lab-2", false), Err("start-failed"));
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(
-            probe("lab"),
-            Err("start-failed"),
-            "an unreadable status folder is not known"
-        );
     }
 }

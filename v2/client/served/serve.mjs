@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Answers the served client's addresses from a folder build.mjs wrote (Engine v2 R17, #2818), under any world's
-// address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
+// Answers the served client's addresses from a served set (a `soul` release, pin.mjs `served`; Engine v2 R17,
+// #2818), under any world's address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
 // `eden.mjs` are the same bytes, K37 #6088), `<world>/llms.txt` as its instructions.md, and
-// `<world>/v1/config` as `{soulClient}`. Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
+// `<world>/v1/config` as `{soulClient, world}` (#6398: the pin's copy beside the set, release.json, lays its minVersion
+// and supported over soulClient and names the world: {release, protocol, kit}; a set without it gives soulClient
+// alone). Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
 // "Soul client upgrade", frozen). Whatever answers a world's address mounts `answer` (R18 #2821); on a machine the
 // release puts the folder at /usr/local/lib/souls/client (v2/tools/ops/release/release.sh `move`).
 //
@@ -38,13 +40,29 @@ const served = (names, name) => {
   return !!other && names.has(`${other}${check ?? ''}`);
 };
 
+/**
+ * `/v1/config`'s body for the set in `dir`: its soul-client.json as `soulClient`, with the world's window over it and
+ * the world beside it when the set carries the pin's copy (release.json, pin.mjs `served`).
+ */
+export function config(dir) {
+  const soulClient = JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8'));
+  let pin;
+  try { pin = JSON.parse(readFileSync(join(dir, 'release.json'), 'utf8')); } catch { return { soulClient }; }
+  const window = {
+    ...(typeof pin?.minVersion === 'string' ? { minVersion: pin.minVersion } : {}),
+    ...(Array.isArray(pin?.supported) ? { supported: pin.supported.map((r) => r?.version).filter((v) => typeof v === 'string') } : {}),
+  };
+  const w = pin?.world;
+  return { soulClient: { ...soulClient, ...window }, ...(w && typeof w === 'object' ? { world: { release: w.release ?? null, protocol: w.protocol ?? null, kit: w.kit ?? null } } : {}) };
+}
+
 /** The answer for `path` (no query), or null when it is not one of the served addresses. */
 export function answer(dir, path) {
   path = path.replace(/\/llms\.txt$/, '/instructions.md'); // The world's short agent guide is the current instructions.
-  const config = /\/v1\/config$/.test(path), name = /\/([^/]+)$/.exec(path)?.[1];
-  if (!config && !(name && PLAIN_NAME.test(name) && served(servedNames(dir), name))) return null;
+  const isConfig = /\/v1\/config$/.test(path), name = /\/([^/]+)$/.exec(path)?.[1];
+  if (!isConfig && !(name && PLAIN_NAME.test(name) && served(servedNames(dir), name))) return null;
   try {
-    if (config) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: JSON.parse(readFileSync(join(dir, 'soul-client.json'), 'utf8')) })) };
+    if (isConfig) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify(config(dir))) };
     return { status: 200, type: typeOf(name), body: fileOf(dir, name) };
   } catch {
     return null;

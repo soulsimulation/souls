@@ -12,8 +12,11 @@
 #   bash install.sh ops <out>                   the placement scripts alone, as $LIB/ops holds them (release.sh bundle)
 #   bash install.sh watch <out>                 the watcher's look alone, as $LIB/watch holds it (release.sh bundle's
 #                                               watch.tar; v2/docs/runbook/alerts.md)
-#   bash install.sh mcp <out> <wasm pkg dir> <version>   the chat-app connector alone, as $LIB/mcp holds it
+#   bash install.sh mcp <out> <wasm pkg dir> <version> <served client>   the chat-app connector alone, as $LIB/mcp
+#                                               holds it, from the pinned client release's served set (pin.mjs served)
 #                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
+#   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
+#                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
@@ -21,11 +24,17 @@
 # its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
-# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in) and souls-mcp (the chat-app connector,
-# which each release moves and starts: release.sh mcp_move).
+# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in), and souls-cost (a service and its timer).
+# One owner for each unit (#7304): souls-mcp (the chat-app connector) and souls-watch-look are the release's alone,
+# laid and started by each release (release.sh mcp_move, watch_move); this install never lays them. A unit both lay
+# (souls-directory, souls-origin, souls-host) that a release laid before any install is adopted only when its bytes are
+# this bundle's (recorded as the install's); any other copy is refused, as anything else not its own is.
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
-# (souls-alarms, O2 #2731), which it enables and starts: it wakes only worlds that went to sleep, and with none it
-# waits. Uninstall stops and disables it. It never reads or
+# (souls-alarms, O2 #2731), which it enables and starts: it wakes only a world it holds asleep (its acknowledged
+# alarm, until the world says awake or an operator says stopped, #6377), and with none it waits; and the cost meter's
+# timer (souls-cost.timer, #6588), which samples each world's use each minute and starts nothing else; and the host
+# agent (souls-host, #6538), the only way the directory places a world or writes its files (#6591): it runs a
+# placement only when the directory asks. Uninstall stops and disables all three. It never reads or
 # writes today's units, users, data, proxy, DNS or firewall: it refuses, changing nothing, when anything it would
 # make is already there and not its own (install.state records what it made).
 set -euo pipefail
@@ -42,10 +51,12 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.service souls-host.service souls-alarms.service souls-cost.service souls-cost.timer)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service
+COST_TIMER=souls-cost.timer
+HOST=souls-host.service
 # Everything it may make, and so everything it may remove: the user, three folders it owns whole, its units.
 OWNED=("user $ACCOUNT" "tree $LIB" "tree $DATA" "tree $ETC" "tree $DROPIN" "tree $ALARMS_DROPIN")
 for u in "${UNIT_FILES[@]}"; do OWNED+=("file $UNITS/$u"); done
@@ -81,11 +92,22 @@ owned_exists() {
 recorded() { [ -f "$R$STATE" ] && grep -qxF "$1" "$R$STATE"; }
 record() { [ "$MODE" = plan ] || recorded "$1" || echo "$1" >> "$STATE"; }
 
-# Refuses, changing nothing, when something it would make is already there and not recorded as its own.
+# Refuses, changing nothing, when something it would make is already there and not recorded as its own. A unit a
+# release laid before any install (#7304) is adopted when its bytes are the bundle's `<from>/units/<unit>`: the unit
+# loop records it, and writes nothing.
 preflight() {
-  local item foreign=()
+  local from=$1 item foreign=()
   for item in "${OWNED[@]}"; do
-    if owned_exists "$item" && ! recorded "$item"; then foreign+=("$item"); fi
+    owned_exists "$item" && ! recorded "$item" || continue
+    case $item in
+      "file $UNITS/"*)
+        if cmp -s "$from/units/${item##*/}" "$R${item#file }"; then
+          echo "install: adopting ${item#file } (byte-identical to this bundle's, laid by a release)"
+          continue
+        fi
+        ;;
+    esac
+    foreign+=("$item")
   done
   if [ ${#foreign[@]} -gt 0 ]; then
     printf 'install: already there and not made by this install: %s\n' "${foreign[@]}" >&2
@@ -238,6 +260,9 @@ install_all() {
   # The mailbox key (R13): the gateways' bearer for the directory's /v1/mailbox/*, so an owner's message from the page
   # reaches the Soul's client; without it every send is refused `no-mailbox`.
   ensure_key "$ETC/mailbox.key"
+  # The host key (#6538): what the directory sends the host agent (souls-host) with each call; the same bytes on the
+  # directory's machine and on every world machine (copying it there is the install on every machine's, #6541).
+  ensure_key "$ETC/host.key"
   ensure_once "$ETC/directory.args" 640 root "$ACCOUNT" "$args"
   ensure_once "$ETC/origin.env" 640 root "$ACCOUNT" "# Browser provider: AUTH_PROVIDER=clerk, CLERK_PUBLISHABLE_KEY, CLERK_ISSUER_URL.
 # Optional CLERK_SATELLITE_DOMAIN and CLERK_SIGN_IN_URL. Never put secrets or tokens here.
@@ -274,6 +299,29 @@ SOULS_OPS_DIRECTORY=http://127.0.0.1:$DIRECTORY_PORT"
     act "start $ALARMS" systemctl start "$ALARMS"
   elif [ "$UNITS_CHANGED" = 1 ]; then
     act "restart $ALARMS" systemctl restart "$ALARMS"
+  fi
+  # The cost meter's timer (#6588), beside it: a sample each minute, reading files and the units' state only. A
+  # changed unit is read at the next minute's start after the daemon-reload; nothing to restart.
+  if [ -n "$R" ] || ! systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then
+    act "enable $COST_TIMER" systemctl enable --quiet "$COST_TIMER"
+  fi
+  if [ -n "$R" ] || ! systemctl is-active --quiet "$COST_TIMER"; then
+    act "start $COST_TIMER" systemctl start "$COST_TIMER"
+  fi
+  # The host agent (#6591): the directory places worlds and writes their files only through it. The path unit it
+  # replaces (souls-place.path, which watched an inbox the directory wrote) is stopped and removed, so the two never
+  # both take requests.
+  if [ -z "$R" ] && [ -f "$UNITS/souls-place.path" ]; then
+    act "disable souls-place.path" systemctl disable --now --quiet souls-place.path
+    act "remove $UNITS/souls-place.path" rm -f "$UNITS/souls-place.path"
+  fi
+  if [ -n "$R" ] || ! systemctl is-enabled --quiet "$HOST" 2> /dev/null; then
+    act "enable $HOST" systemctl enable --quiet "$HOST"
+  fi
+  if [ -n "$R" ] || ! systemctl is-active --quiet "$HOST"; then
+    act "start $HOST" systemctl start "$HOST"
+  elif [ "$UNITS_CHANGED" = 1 ]; then
+    act "restart $HOST" systemctl restart "$HOST"
   fi
 }
 
@@ -316,6 +364,14 @@ uninstall() {
   if recorded "file $UNITS/$ALARMS"; then
     if systemctl is-active --quiet "$ALARMS"; then act "stop $ALARMS" systemctl stop "$ALARMS"; fi
     if systemctl is-enabled --quiet "$ALARMS" 2> /dev/null; then act "disable $ALARMS" systemctl disable --quiet "$ALARMS"; fi
+  fi
+  if recorded "file $UNITS/$COST_TIMER"; then
+    if systemctl is-active --quiet "$COST_TIMER"; then act "stop $COST_TIMER" systemctl stop "$COST_TIMER"; fi
+    if systemctl is-enabled --quiet "$COST_TIMER" 2> /dev/null; then act "disable $COST_TIMER" systemctl disable --quiet "$COST_TIMER"; fi
+  fi
+  if recorded "file $UNITS/$HOST"; then
+    if systemctl is-active --quiet "$HOST"; then act "stop $HOST" systemctl stop "$HOST"; fi
+    if systemctl is-enabled --quiet "$HOST" 2> /dev/null; then act "disable $HOST" systemctl disable --quiet "$HOST"; fi
   fi
   units_quiet
   [ -f "$STATE" ] || {
@@ -363,12 +419,44 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
+  # The host agent (#6538, #6591): its unit, its key and its own two files beside the placement's, enabled and started;
+  # the path unit it replaced is in no plan.
+  for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
+    "file $LIB/ops/host-agent/host.mjs 644 root:root" "file $LIB/ops/machine-facts.sh 644 root:root" \
+    "enable $HOST" "start $HOST"; do
+    grep -qxF "would $l" "$tmp/plan" || die "check: the host agent's '$l' missing from plan"
+  done
+  ! grep -q "souls-place.path" "$tmp/plan" || die "check: the plan names souls-place.path"
   grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
+  # The cost meter (#6588): both units, the meter beside the ops scripts, and its timer enabled and started.
+  for l in "file $UNITS/souls-cost.service 644 root:root" "file $UNITS/$COST_TIMER 644 root:root" "file $LIB/ops/cost/cost.mjs 644 root:root" \
+    "enable $COST_TIMER" "start $COST_TIMER"; do
+    grep -q "^would $l" "$tmp/plan" || die "check: the cost meter's '$l' missing from plan"
+  done
   cp -R "$tmp/root" "$tmp/placed"
   mkdir -p "$tmp/placed$LIB/client" "$tmp/placed$ETC"
   printf '%s\n' "${OWNED[@]}" > "$tmp/placed$STATE"
   INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" > "$tmp/plan2" || die "check: the plan over a placed client refused"
   ! grep -q "^would client" "$tmp/plan2" || die "check: an install would replace a placed client"
+  # #7304: a released machine: installed before souls-mcp and souls-host were the install's to record, then released,
+  # so the release laid souls-mcp.service (and souls-watch-look.service) and souls-host.service with no install
+  # record. The plan goes past preflight: souls-mcp is never the install's (no line names it), souls-host is adopted
+  # since its bytes are the bundle's. A souls-host.service with other bytes is refused, naming it, nothing changed.
+  cp -R "$tmp/placed" "$tmp/released"
+  grep -vxF "file $UNITS/$HOST" "$tmp/placed$STATE" > "$tmp/released$STATE"
+  mkdir -p "$tmp/released$UNITS"
+  for u in souls-mcp.service souls-watch-look.service "$HOST"; do cp "$HERE/units/$u" "$tmp/released$UNITS/$u"; done
+  INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > "$tmp/plan3" 2> "$tmp/plan3.err" ||
+    die "check: the plan on a released machine refused: $(cat "$tmp/plan3.err")"
+  ! grep -q "souls-mcp\|souls-watch-look" "$tmp/plan3" || die "check: the install plans the release's own units"
+  grep -qxF "install: adopting $UNITS/$HOST (byte-identical to this bundle's, laid by a release)" "$tmp/plan3" ||
+    die "check: the release's identical souls-host.service is not adopted"
+  echo '# another copy' >> "$tmp/released$UNITS/$HOST"
+  ! INSTALL_ROOT=$tmp/released bash "$0" plan --from "$tmp/b" > /dev/null 2> "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit was taken over"
+  grep -qxF "install: already there and not made by this install: file $UNITS/$HOST" "$tmp/plan4.err" ||
+    die "check: a differing release-laid unit is not named in the refusal"
+  echo "check: a released machine: the release's units are not the install's; an identical shared unit is adopted, another refused"
   grep -qxF "would dir $ETC 751 root:root" "$tmp/plan" && grep -qxF "would perms $ETC 751 root:$ACCOUNT" "$tmp/plan" ||
     die "check: a fresh install does not make $ETC 751"
   (
@@ -397,7 +485,7 @@ check() {
     mkdir -p "$R$LIB" "$R$ETC"
     printf '%s\n' "${OWNED[@]}" > "$R$STATE"
     recorded "tree $LIB" || die "check: programs are not owned by the installation record"
-    preflight
+    preflight "$tmp/b"
     perms() {
       if [ -n "$(find "$1" -prune -perm 755)" ]; then echo '755 root root'; else echo '644 root root'; fi
     }
@@ -459,6 +547,7 @@ origin_files() {
   mkdir -p "$out"
   cp "$HERE/../origin/origin.mjs" "$HERE/../origin/cache.mjs" "$HERE/../origin/site.mjs" "$HERE/../origin/ops.mjs" "$HERE/../origin/owner-auth.mjs" "$HERE/../origin/world-routes.mjs" "$HERE/../origin/upgrade-refusal.mjs" "$HERE/../origin/agents.mjs" "$HERE/../../client/served/serve.mjs" "$out/"
   cp "$HERE/../../../tools/world-launcher/owner-overview-data.mjs" "$out/"
+  cp "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/"
 }
 
 # The placement and archive scripts (and give-world.mjs, an operator's, docs/operations.md), as the install and each release (release.sh placement) put them in $LIB/ops.
@@ -468,7 +557,14 @@ ops_files() {
   mkdir -p "$out/proxy"
   # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
   cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
+  # The host agent (souls-host.service, #6538) beside the placement it calls, and the facts line it reads.
+  mkdir -p "$out/host-agent"
+  cp "$HERE/host-agent/host.mjs" "$out/host-agent/"
+  cp "$HERE/machine-facts.sh" "$out/"
   cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
+  # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
+  mkdir -p "$out/cost"
+  cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"
 }
 
 # The watcher's look and what it imports, in the ops folder's own layout so its relative imports hold, as each release
@@ -476,39 +572,98 @@ ops_files() {
 watch_files() {
   local out=${1:?watch <out>}
   rm -rf "$out"
-  mkdir -p "$out/watch" "$out/health"
+  mkdir -p "$out/watch" "$out/health" "$out/cost"
   cp "$HERE/is-main.mjs" "$out/"
   cp "$HERE/watch/look.mjs" "$out/watch/"
   cp "$HERE/health/read.mjs" "$out/health/"
+  # Yesterday's dollars (#6588): the look prices the meter's day file with the meter's own code and prices.
+  cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"
 }
 
 # The chat-app connector (K31, #6082; deployed by #6198), as each release (release.sh move, from mcp.tar) puts it in
-# $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
-# payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
-# app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
-# the daemon's library (replica's wasm-bindgen package); proxy/mcp-worlds.mjs (with is-main.mjs) writes the
-# connector's worlds from the placement's record; version.env the release's version, for the connector's card.
+# $LIB/mcp for souls-mcp.service: app/ is the client the worlds serve (#7361), the `soul` release v2/client/release.json
+# pins, from the served set the bundle fetched and checked by its hash (pin.mjs served), unpacked as it unpacks for a
+# person and as pinnedClient (v2/client/test/compat/pinned/source.mjs) unpacks it: its own soul.mjs, run in an empty
+# home, writes bin/client/<version>-<digest>/ (src/, its node_modules/ and tools/), copied whole, so
+# app/src/mcp/server.mjs and the daemons it starts run as they do for a person; pkg/ the daemon's library (replica's
+# wasm-bindgen package); ops/proxy/mcp-worlds.mjs writes the connector's worlds from the placement's record, with what
+# it imports beside it as in the repository (ops/is-main.mjs, and origin/world-routes.mjs with world-machines.mjs, the
+# one check of a route's gateway, #6537), so the connector's tree needs no other tree;
+# version.env the release's version, for the connector's card.
 mcp_files() {
-  local out=${1:?mcp <out> <wasm pkg dir> <version>} pkg=${2:?mcp <out> <wasm pkg dir> <version>} version=${3:?mcp <out> <wasm pkg dir> <version>}
+  local usage="mcp <out> <wasm pkg dir> <version> <served client>"
+  local out=${1:?$usage} pkg=${2:?$usage} version=${3:?$usage} served=${4:?$usage} home client root
   [ -f "$pkg/replica.js" ] || die "mcp: no replica package (replica.js) at $pkg"
   [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
+  [ -f "$served/soul.mjs" ] && [ -f "$served/soul-client.json" ] || die "mcp: no served client (soul.mjs, soul-client.json) at $served"
+  served=$(cd "$served" && pwd)
+  client=$(node -p "require('$served/soul-client.json').version")
   rm -rf "$out"
-  mkdir -p "$out/app" "$out/pkg" "$out/proxy"
-  MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
-    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-    import { dirname, join } from "node:path";
-    // by environment, not argv: build.mjs runs its own command when argv[1] names it
-    const { MCP_BUILD: build, MCP_REPO: repo, MCP_OUT: out } = process.env;
-    const { payloadFiles, namedImports, vendored } = await import(build);
-    const files = payloadFiles(), text = Object.fromEntries(files.map((f) => [f, readFileSync(join(repo, f), "utf8")]));
-    for (const [name, from] of namedImports(files)) Object.assign(text, vendored(name, from, { strict: true }));
-    for (const [f, t] of Object.entries(text)) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
-    if (!text["v2/client/src/mcp/server.mjs"]) throw Error("mcp: the payload has no v2/client/src/mcp/server.mjs");
-  '
+  mkdir -p "$out/pkg" "$out/ops/proxy" "$out/origin"
+  home=$(mktemp -d)
+  env -i PATH="$PATH" SOULS_HOME="$home/.souls" HOME="$home" node "$served/soul.mjs" version > /dev/null \
+    || { rm -rf "$home"; die "mcp: the served client $client did not unpack"; }
+  root=$(find "$home/.souls/bin/client" -mindepth 1 -maxdepth 1 -type d -name "$client-*" | head -n 1)
+  [ -n "$root" ] && [ -f "$root/src/mcp/server.mjs" ] || { rm -rf "$home"; die "mcp: the served client $client has no src/mcp/server.mjs"; }
+  cp -R "$root" "$out/app"
+  rm -rf "$home"
   cp "$pkg"/replica* "$out/pkg/"
-  cp "$HERE/is-main.mjs" "$out/"
-  cp "$HERE/proxy/mcp-worlds.mjs" "$out/proxy/"
+  cp "$HERE/is-main.mjs" "$out/ops/"
+  cp "$HERE/proxy/mcp-worlds.mjs" "$out/ops/proxy/"
+  cp "$HERE/../origin/world-routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/origin/"
   printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
+  # The client unpacks a person's home private (its folders 0700); the release unpacks mcp.tar as root, and the unit
+  # runs as souls, which then could not read app/ and never answered (0.159's move: 000). Readable by all, written by none.
+  chmod -R a+rX,go-w "$out"
+}
+
+# release.sh `appearance binding`'s tool (#6798), as each release (release.sh bundle, into ops/appearance) carries it:
+# tools/world-launcher/canonical-appearance.mjs and every file it imports (the world compiler's sources), in the
+# repository's layout, run by Node's own type stripping as in a checkout, since the host keeps no checkout of the
+# release it moves to. The workspace packages it names (@souls/ground, @souls/generators) are node_modules/@souls/<name>
+# links to their packages/ folders, as pnpm links them (Node strips no types under node_modules), and zod is vendored
+# from packages/ground, where the release run's `pnpm install --filter @souls/ground` puts it; without it this stops.
+appearance_files() {
+  local out=${1:?appearance <out>}
+  rm -rf "$out"
+  mkdir -p "$out"
+  APPEARANCE_BUILD="$HERE/vendored.mjs" APPEARANCE_REPO="$(cd "$HERE/../../.." && pwd)" APPEARANCE_OUT="$(cd "$out" && pwd)" node --input-type=module -e '
+    import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
+    import { dirname, join, relative, resolve } from "node:path";
+    const { APPEARANCE_BUILD: build, APPEARANCE_REPO: repo, APPEARANCE_OUT: out } = process.env;
+    const { vendored } = await import(build);
+    const ws = { "@souls/ground": "packages/ground", "@souls/generators": "packages/generators" };
+    const files = new Set(["tools/world-launcher/canonical-appearance.mjs"]), todo = [...files], named = new Map();
+    const add = (f) => { if (!files.has(f)) { files.add(f); if (/\.(mjs|ts)$/.test(f)) todo.push(f); } };
+    while (todo.length) {
+      const f = todo.pop(), text = readFileSync(join(repo, f), "utf8");
+      for (const m of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["\x27](\.\.?\/[^"\x27]+)["\x27]/g)) {
+        const dep = relative(repo, resolve(repo, dirname(f), m[1]));
+        if (existsSync(join(repo, dep))) add(dep);
+      }
+      for (const m of text.matchAll(/^\s*(?:import|export)\b[^"\x27]*?\bfrom\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]|\bimport\(\s*["\x27]([^"\x27.\/][^"\x27]*)["\x27]\s*\)/gm)) {
+        const spec = m[1] ?? m[2];
+        if (spec.startsWith("node:")) continue;
+        const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+        if (ws[name]) {
+          const pkg = JSON.parse(readFileSync(join(repo, ws[name], "package.json"), "utf8")), entry = pkg.exports?.["." + spec.slice(name.length)];
+          if (typeof entry !== "string") throw Error(`appearance: ${f} imports ${spec}, which ${name} does not export`);
+          add(join(ws[name], "package.json")); add(join(ws[name], entry));
+        } else if (!named.has(name)) named.set(name, f);
+      }
+    }
+    for (const f of files) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), readFileSync(join(repo, f))); }
+    for (const [name, dir] of Object.entries(ws)) {
+      if (!files.has(join(dir, "package.json"))) continue;
+      mkdirSync(join(out, "node_modules", dirname(name)), { recursive: true });
+      symlinkSync(relative(join(out, "node_modules", dirname(name)), join(out, dir)), join(out, "node_modules", name));
+    }
+    for (const [name, from] of named) {
+      if (name !== "zod") throw Error(`appearance: ${from} imports ${name}, which this payload does not carry`);
+      for (const [f, t] of Object.entries(vendored(name, "packages/ground/package.json", { strict: true }))) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
+    }
+    console.log(`appearance: ${files.size} files and ${named.size} vendored package(s) in ${out}`);
+  ' || die "appearance: the binding tool could not be put together"
 }
 
 bundle() {
@@ -523,7 +678,7 @@ bundle() {
   if [ -n "${4:-}" ]; then cp -R "$4" "$out/templates"; fi
   rm -rf "$out/client"
   if [ -n "${5:-}" ]; then
-    [ -f "$5/soul-client.json" ] || die "no served client at $5 (v2/client/served/build.mjs)"
+    [ -f "$5/soul-client.json" ] || die "no served client at $5 (node v2/client/pin.mjs served --out <dir>)"
     cp -R "$5" "$out/client"
   fi
   cp "$HERE"/units/* "$out/units/"
@@ -558,8 +713,8 @@ main() {
     plan)
       MODE=plan
       [ -n "$R" ] || machine
-      preflight
-      install_all "${from:?plan --from <bundle>}"
+      preflight "${from:?plan --from <bundle>}"
+      install_all "$from"
       [ "$CHANGES" -gt 0 ] && echo "plan: $CHANGES changes; nothing changed" || echo "plan: nothing to change"
       ;;
     apply)
@@ -567,9 +722,9 @@ main() {
       [ "$(id -u)" = 0 ] || die "apply runs as root"
       MODE=apply
       machine
-      preflight
-      install_all "${from:?apply --from <bundle>}"
-      echo "applied: $CHANGES changes (nothing started but $ALARMS)"
+      preflight "${from:?apply --from <bundle>}"
+      install_all "$from"
+      echo "applied: $CHANGES changes (nothing started but $ALARMS, $COST_TIMER and $HOST)"
       ;;
     uninstall)
       [ -z "$R" ] || die "INSTALL_ROOT is for plans only"
@@ -584,8 +739,9 @@ main() {
     ops) ops_files "$@" ;;
     watch) watch_files "$@" ;;
     mcp) mcp_files "$@" ;;
+    appearance) appearance_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|appearance|remote (see the top of $0)" ;;
   esac
 }
 

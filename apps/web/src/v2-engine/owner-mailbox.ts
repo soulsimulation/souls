@@ -181,7 +181,7 @@ export const OUTAGE_MS = 3000;
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
- *  whose socket drops signs in again within 5 s (v2/client/src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
+ *  whose socket drops signs in again within 5 s (soul's src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
  *  restarts it does so over and over (signed in, its sync refused `world.restarting`, dropped): on soul.game the card
  *  went Connected, Disconnected and back 12 to 14 times in each 45 s restart. Longer than one such wait and its sign-in,
  *  so a client that is coming back stays Connected; one that stopped is said so this much later. */
@@ -313,6 +313,25 @@ export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch,
   return { token: body.token, expires: Number(body.expires), owned: body.owned ?? [] };
 }
 
+/** #6358: how long a view socket waits before it comes back after a close or a failed token: 1 s, doubling to a minute,
+ *  and 1 s again once the gateway has said `view.started`. A gateway that is down is not asked once a second by every
+ *  signed-in page. */
+export class Backoff {
+  private n = 0;
+  next(): number { const ms = Math.min(BACKOFF_MOST_MS, 1000 * 2 ** this.n); if (ms < BACKOFF_MOST_MS) this.n++; return ms; }
+  reset(): void { this.n = 0; }
+}
+export const BACKOFF_MOST_MS = 60_000;
+
+/** #6358: runs `f` now, or once the tab is shown again when it is hidden: a hidden tab does not reconnect or ask for
+ *  tokens. */
+export function whenVisible(f: () => void): void {
+  const d = typeof document === 'undefined' ? null : document;
+  if (!d?.hidden) return f();
+  const shown = () => { if (d.hidden) return; d.removeEventListener('visibilitychange', shown); f(); };
+  d.addEventListener('visibilitychange', shown);
+}
+
 /** The gateway's protocol version the page speaks (v2/web/src/source/socket.ts `PROTOCOL`). */
 const PROTOCOL = 2;
 /** A box-only view socket, as v2/web/src/owner/mail-socket.ts `MailSocket` (that file's cborg resolves from v2/web,
@@ -325,6 +344,7 @@ export class BoxSocket implements Sock {
   private open = false;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly backoff = new Backoff();
   private token: string;
   private expires: number;
   private readonly url: string;
@@ -335,7 +355,11 @@ export class BoxSocket implements Sock {
   start(): void {
     if (this.stopped) return;
     if (Date.now() < this.expires * 1000 - 1000) return void this.connect();
-    this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => (this.timer = setTimeout(() => this.start(), 1000)));
+    this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => this.again());
+  }
+  /** Comes back after a close or a failed token, backing off, and not while the tab is hidden (#6358). */
+  private again(): void {
+    if (!this.stopped) this.timer = setTimeout(() => whenVisible(() => this.start()), this.backoff.next());
   }
   private async connect(): Promise<void> {
     const { encode, decode } = await import('cborg');
@@ -349,9 +373,9 @@ export class BoxSocket implements Sock {
       if (typeof ev.data === 'string') return void this.onText?.(ev.data);
       if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, this.token]]))));
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
-      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.onOpen?.(true); this.renewLater(encode); }
+      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.backoff.reset(); this.onOpen?.(true); this.renewLater(encode); }
     };
-    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); if (!this.stopped) this.timer = setTimeout(() => this.start(), 1000); };
+    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); this.again(); };
     ws.onerror = () => ws.close();
   }
   private renewLater(encode: (v: unknown) => Uint8Array<ArrayBuffer>): void {
@@ -531,6 +555,9 @@ export function useV2AccountSouls(world: string | null = v2WorldName()): readonl
         if (!res) return;
         const body = res.ok ? await res.json().catch(() => null) : null;
         if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
+        // #7074: the portraits this page draws of these Souls are kept by the directory, for the home's My Souls
+        if (live && body) void import('./portrait-keeper.ts').then((k) => k.keepPortraits(k.keptPortraits(body, world, soulIdOf),
+          async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }))?.ok === true));
       } catch { /* the directory is unreachable now: keep the last list */ }
     })();
     return () => { live = false; };

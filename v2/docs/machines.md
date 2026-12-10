@@ -121,6 +121,91 @@ machine (`link_mbit=unknown`); with viewers served through the CDN the host carr
 viewer. Eden's content size on its own is still not recorded; the disk row
 bounds it by the whole worlds' data.
 
+## The machines list
+
+Worlds on more than one machine (#6537) start from one root-owned file beside the service's other settings,
+`/etc/souls/machines.json` (`SOULS_MACHINES` names another). Nothing else may add a machine.
+
+```json
+{ "schema": "souls/machines/1", "machines": {
+    "m1": { "address": "10.0.0.1", "memory_bytes": 68719476736, "accepts": false },
+    "m2": { "address": "10.0.0.2", "memory_bytes": 68719476736, "accepts": true, "origin_port": 7320 } } }
+```
+
+Each machine has a neutral name, its private IPv4 address (a literal, never a name; each address once), its memory,
+whether it accepts new worlds, and optionally the port of its own viewers' origin (default 7320). A machine knows its
+own name from `SOULS_MACHINE`, which must be a listed one wherever the list is present.
+
+The file must be root's alone: owned by root (`chown root`) and writable by neither its group nor others (`chmod 644`
+or tighter). Whoever can write it names the addresses every reader dials, so a list that fails this is refused like a
+malformed one. (`SOULS_MACHINES_OWNER=<uid>` names another owner for a test or a stand-in that does not run as root.)
+
+A world's route (`souls/world-routes/1`) may name its machine: `"machine": "m2"`. A route that names none is on this
+machine, so a routes file from before the list is valid unchanged. One check, `gatewayOf` (in
+`tools/world-launcher/world-machines.mjs`, exported by `v2/tools/origin/world-routes.mjs` too), decides which gateway each reader of the routes may dial (the viewers' origin and
+the agents' relay, the launcher's fence, the chat-app connector's worlds):
+
+- a world here: loopback, or this machine's own listed address;
+- a world on another machine: exactly the listed address of the machine its route names;
+- anything else is refused as before (`world-routing-unconfigured`): an unlisted address, an unlisted machine, a
+  route that names one machine and points at another, any scheme but `http`.
+
+The launcher and the connector dial a world here at `127.0.0.1` only (a route's `127.0.0.1` or `localhost`, with a
+port), exactly as before the list existed; the list adds the listed addresses and nothing else (`dialOf`).
+
+A request never names an upstream: the host comes only from the two root-owned files. The list is read once at a
+program's start. With no list every reader behaves as it did before the list existed.
+
+**A list that is present and refused** (not root's alone, not JSON, a wrong entry, this machine not in it) fails safe
+and says so. Each program writes one line to its log at start, `machines-unconfigured: the machines list is refused
+(<why>)`, and the origin's and the relay's figures carry `"machines": "unconfigured"` (`listed` or `none` otherwise).
+Worlds on this machine are served and dialled as with no list. A world whose route names a machine answers
+`503 machines-unconfigured` (`no-store`) on every path, its stream and history included: never a file that happens to
+lie at its path on this machine's disk. The connector still starts, with the worlds on this machine. Fix the file
+and restart the programs (`souls-origin`, `souls-agents`, the launcher, `souls-mcp`).
+The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
+
+**The host agent** (`souls-host.service`, `v2/tools/ops/host-agent/host.mjs`, #6538) is the one service on a world
+machine the directory talks to: `POST /v1/<verb>` with the machine's host key (`/etc/souls/host.key`, made once by the
+install), from loopback or the listed address of the machine `SOULS_HOST_DIRECTORY` names, on port 7340 of loopback and
+of the machine's own listed address. Six verbs and no others: `request` (a placement or archive request, run in turn),
+`status` (whether a world's name and lineage were placed here, by the directory's own rule), `tokens` (a world's
+`tokens` and `tokens.souls`, answered after the folder's sync), `presence` (one grant, asked of the world's gateway
+control socket), `souls` (what the world's `health.json` counts, and its age) and `facts` (the facts line and the
+slice's four numbers). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
+`host-world-unknown`, `host-body-too-large`, `host-source-unlisted`, ...), logged without the key or the body. The
+install enables and starts it.
+
+**The directory calls only host agents** (#6591, `v2/crates/directoryd/src/host.rs`): for every machine, this one too
+(over loopback), it asks for a placement or an archive (`request`), whether a create was placed (`status`), writes a
+world's `tokens` and `tokens.souls` (`tokens`), asks a Soul's presence (`presence`) and the list's Souls (`souls`). It
+holds no world's folder and no placement folder: its unit may write only its own folders. A new world goes to the
+first machine of the list marked `accepts`, written in its row as `machine` (none: this machine); a placed one is
+recorded with its instance and machine in the directory's own copy of the map (`DIRECTORYD_PLACED`). Keys: this
+machine's `/etc/souls/host.key`, another's `/etc/souls/hosts/<name>.key`, read once at start; a listed machine with no
+key refuses the start. Limits: 2 s for `presence`, `souls` and `status`, 10 s for `tokens`, 300 s for `request`. A
+machine that does not answer is marked down: its calls fail at once until a probe hears it again, so it never holds
+another machine's worlds. Its worlds list no Souls, a pairing there is refused `world-starting`, and a revoke there is
+refused `tokens-file` and owed to the copier, which writes it once the agent answers. The owner a tokens file was last
+written with is kept in memory only: after a restart the first owner comes from the store.
+
+The directory from another machine (#6539): with `--machines /etc/souls/machines.json --machine <its machine>` the
+directory listens on that machine's listed address too (the port of `--listen`) and answers there only a listed
+machine; any other source is answered `403 {"refused":"not-a-listed-machine"}`. A world placed on another machine is
+given that address (`place-world.sh --directory <address>:<port>`, which takes only a listed address) for its owner's
+messages and its creator's sign-in. Stand-in: `v2/tools/ops/tests/directory-remote.sh`.
+
+A world's gateway on another machine (#7348): on a machine of a list of more than one, `place-world.sh` (with
+`SOULS_MACHINE`) gives the gateway `--machines /etc/souls/machines.json --machine <this machine>`, and it listens on this
+machine's listed address too, at its own port, where machine 1's front and relay reach it by the world's route (#6540).
+There it answers only a listed machine (403 `not-a-listed-machine` to any other, nothing read); a public listed address
+refuses start, and loopback is a listed address only in a stand-in. So every placed world's port is open on the private
+address, to the listed machines alone. Stand-in: `v2/tools/ops/tests/two-machines.sh`.
+
+Not yet covered, a later task of the plan: install, release and health on every machine (#6541). Today's launcher uses the same check: its world
+list asks a world's gateway, and its own relay of a world's agent paths dials it, at the listed address of the world's
+machine.
+
 ## The owner's checklist
 
 1. Done 18 Nov 2026 for the production host and the runner host. For the laptops, if wanted, where Linux, run

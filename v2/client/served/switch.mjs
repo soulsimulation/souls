@@ -114,7 +114,8 @@ export async function switchRelease({ served, pin, from, check, get = fetch, fet
   mkdirSync(staged, { recursive: true });
   let c;
   try {
-    const t = spawnSync('tar', ['-xf', '-', '--no-same-owner', '--no-same-permissions', '-C', staged], { input: file });
+    // Unpacked in the folder itself, not by `-C <path>`: Git for Windows' tar cannot open a `D:\…` path it is given.
+    const t = spawnSync('tar', ['-xf', '-', '--no-same-owner', '--no-same-permissions'], { input: file, cwd: staged });
     if (t.status !== 0) refuse('switch.not-a-release', `the release does not unpack: ${String(t.stderr).trim()}`);
     c = checked(staged, pin.version);
   } catch (e) { rmSync(staged, { recursive: true, force: true }); throw e; }

@@ -319,6 +319,16 @@ fn a_long_form_run_whole_commits_each_stage_once_in_its_own_entry() {
     assert!(b.forms.is_empty());
     let fields = state(&log, node);
     assert_eq!(fields.get(&STAGE), Some(&Value::Uint(0)));
+    // A long form that makes a thing where the body stands is refused when it binds, before any run (#6520): a
+    // stage's effects are sets.
+    let here = LONG.replace(
+        r#"[{ "change": "set", "field": "third", "to": 1 }]"#,
+        r#"[{ "change": "set", "field": "third", "to": 1 }, { "change": "create", "kind": "f11:press", "into": "here" }]"#,
+    );
+    assert_eq!(
+        bind_stages(&parse(&here).expect("JSON"), "make").map_err(|r| r.name),
+        Err("effect-not-built")
+    );
     // A form with stages but no stage field of the kind is refused by name.
     let bad = parse(&LONG.replace(r#""stage": "stage","#, r#""stage": "first_","#)).expect("JSON");
     assert_eq!(

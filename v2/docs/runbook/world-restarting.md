@@ -27,8 +27,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   (`last_us`: `basis`, `check`, `town`, `plan`, `places`, `maps`), the longest check, and the ground it was prepared
   from (`last_ground`: the squares of the open ground cut again and the buildings read again). An edit whose change
   cannot be cut alone has the whole open ground built again, seconds at Eden's size: `whole` counts them and says
-  why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building that
-  shares a step with another's floor). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
+  why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building
+  that cannot be read alone, which includes one that shares steps with more than 64 others). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
@@ -129,7 +129,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   recovers the chain from this disk (the spool's head, its objects and `kept/`) and serves viewers without waiting on
   the store, with the exact bytes they were shown; only a chain the machine did not write (no `stream-backup/`) is
   read from the store, and what it reads is kept. Do not delete `stream-backup/` on a running machine. A stop
-  (SIGTERM) and a sleep give the backup up to 8 s and 3 s to catch up first.
+  (SIGTERM) and a sleep give the backup up to 8 s and 3 s to catch up first. A stop also first writes the history's
+  open window to the archive store (#5731). After the backup's drain it waits at most 2 s for that, within the stop's
+  9.5 s, so an archiver that never opened or has stopped on an error costs the full 2 s. The journal then says
+  `worldd: the history's last window is written before the stop`, or `… is not written before the stop`.
 - **Old stream pieces left in the store** (#4954). Generations before the previous one are deleted from the store by
   their own thread (`stream-cleanup`, its own store client), handed over at the first rollover or restart at least 10
   minutes after they close, and deleted only once the store holds the current chain's head (a backup pass begun after
@@ -229,9 +232,18 @@ is over `pids.max`; `pending` is every account's creates still being placed. Sit
 that cannot be read, or a cap of `max`, is not checked. The directory's start log names the numbers it read, or
 `fit: not readable, creates are not checked`.
 
-- **The maker** reads one line on the page: `This machine is full. Try again later.` (`world-limit-machine`, a 429).
-- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal.
-- **What to do:** archive a world nobody uses, which frees its memory; more room comes from the scaling plan
+With more than one machine (#6540), the machines fill in the machines list's order: a new world goes to the first
+machine marked accepting that has room by the same rule, `pending` counting that machine's own creates still being
+placed; another machine's numbers come from its host agent's `facts`, and a machine whose agent does not answer is
+passed over. Its machine is written once, at placement, in the world's row and the map of placed worlds, and a world on
+another machine gets its route on this one (this machine's host agent's `route`: that machine's name, its gateway at
+that machine's listed address), so it is reached at the one address. Only when no machine has room is the create
+refused.
+
+- **The maker** reads one line on the page: `Every machine is full. Try again later.` (`world-limit-machine`, a 429).
+- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal: a machine full while another has
+  room says new worlds go to the next machine; every machine full says to add a machine.
+- **What to do:** add a machine to the machines list, or archive a world nobody uses, which frees its memory; more room comes from the scaling plan
   ([scaling](../../../docs/architecture/scaling.md)), not from raising these numbers. The guard stops a crash; it is
   not the plan for more worlds.
 - **Settings** (the directory's environment): `DIRECTORYD_FIT_NEW_BYTES` (a new world, default 1 GiB),

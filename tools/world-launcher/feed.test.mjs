@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { openLauncher } from './launcher.mjs';
-import { platformFeed } from './feed.mjs';
+import { platformFeed, shippedFrom } from './feed.mjs';
 import { testPort } from '../lib/test-port.ts';
 const P0 = await testPort(3);
 
@@ -139,4 +139,27 @@ await test('feed: one item a UTC day (#6072): a second is refused unless it corr
   const next = await post({ kind: 'release', version: '0.140.0', title: 'Soul 0.140' });
   assert.deepEqual([next.status, next.item.kind, next.item.version], [201, 'release', '0.140.0'], 'a new UTC day');
   assert.equal(readFileSync(join(d, 'feed.jsonl'), 'utf8').trim().split('\n').length, 3, 'the refused item was not written');
+});
+
+test('#6353: a release item whose changelog entry the served build lacks is not served; `next` passes it; no changelog serves all', () => {
+  const d = mkdtempSync(join(tmpdir(), 'feed-shipped-')), changelog = join(d, 'changelog.html');
+  const item = (n, o) => JSON.stringify({ id: `f${n}`, at: `2026-12-0${n}T09:00:00.000Z`, title: `item ${n}`, body: '', ...o });
+  const rel = (v) => ({ kind: 'release', version: `${v}.0`, url: `https://soul.test/changelog#v${v}` });
+  writeFileSync(join(d, 'feed.jsonl'), [
+    item(1, rel('0.155')), item(2, rel('0.156')), item(3, { kind: 'service', url: 'https://soul.test/changelog#v0.999' }),
+    item(4, { kind: 'event', startsAt: '2026-12-10T18:00:00.000Z' }), item(5, rel('0.157')), item(6, { kind: 'release', version: '2.33.0' }),
+  ].join('\n') + '\n');
+  writeFileSync(changelog, '<h2 id="v0.157">0.157</h2><h3 id="v0.157-h">x</h3><h2 id="v0.155">0.155</h2>');
+  const f = platformFeed({ dataDir: d, shipped: shippedFrom(changelog) }), ids = (p) => p.items.map((i) => i.id);
+  // 0.156 never shipped; the service and event items and a release item with no changelog link are never hidden
+  assert.deepEqual(ids(f.page(undefined, 100)), ['f1', 'f3', 'f4', 'f5', 'f6']);
+  assert.deepEqual([ids(f.page('f1', 1)), f.page('f1', 1).next], [['f3'], 'f3'], 'next moves past the hidden item');
+  // the file is read again when it changes: 0.156 shipped after all
+  writeFileSync(changelog, '<h2 id="v0.157">0.157</h2><h2 id="v0.156">0.156</h2><h2 id="v0.155">0.155</h2>');
+  utimesSync(changelog, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual(ids(f.page(undefined, 100)), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
+  // a changelog that cannot be read hides nothing
+  rmSync(changelog);
+  writeFileSync(join(d, 'feed.jsonl'), item(1, rel('0.131')) + '\n');
+  assert.deepEqual(ids(platformFeed({ dataDir: d, shipped: shippedFrom(changelog) }).page(undefined, 100)), ['f1']);
 });

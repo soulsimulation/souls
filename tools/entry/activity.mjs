@@ -9,19 +9,25 @@
 //   node tools/entry/activity.mjs --check                        every short file against its entry; exit 1 on a difference
 //
 // For each role the short file writes the link (`most`), the places and their stands, and two forms: `join_<role>`
-// (take a free own slot, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
-// into the place). A role's `join` and `leave` add needs, steps and effects after the written ones and name their
+// (take a free slot of its own places, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
+// into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
+// stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
-// entry (state, geometry, extra points, extra forms, looks, text) is carried as written.
+// entry (state, geometry, extra points, extra forms, looks, text) is carried as written. The cases: per role (casesOf),
+// and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
+// write them for is named under `cases_not_written` with why, and one with rule cases in another file is left to them.
 //
 // --check: an entry written by this tool (first key "from") must equal the expansion byte for byte. A hand-written
 // entry of the same kind (the four the short files were made from) must equal it apart from form names and key order:
 // regenerating those is a comparison, never a replacement.
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {basename, dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
+
+/** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
+const NOT_ROLES = ['now', 'lasts_s'];
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ACTIVITY_FORMAT = 'souls-activity/1';
@@ -56,21 +62,20 @@ export function shortErrors(s) {
   if (!(typeof s.category === 'string' && NAME.test(s.category))) err('category', 'the card\'s category, one word of lower-case letters and "_"');
   if (s.synonyms !== undefined && !(Array.isArray(s.synonyms) && s.synonyms.every((w) => typeof w === 'string' && NAME.test(w)))) err('synonyms', 'a list of words of lower-case letters and "_", or left out');
   if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
-  if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => r !== 'now')) { err('roles', 'an object of at least one role'); return errors; }
+  if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => !NOT_ROLES.includes(r))) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
+  const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);
   for (const [name, r] of Object.entries(s.roles)) {
-    if (name === 'now') continue; // the activity's now line, carried as written
+    if (NOT_ROLES.includes(name)) continue; // the activity's now line and how long a proposal lasts, carried as written
     const p = `roles.${name}`;
     if (!NAME.test(name)) err(p, 'a role\'s name is lower-case letters, digits and "_"');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "most", "places"}'); continue; }
     only(r, ROLE, p, err);
     if (!(isInt(r.most) && r.most > 0)) err(`${p}.most`, 'how many the role takes (its link\'s most), a whole number above zero');
     const pl = r.places;
-    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
-    else if (pl.in === 'this') {
-      only(pl, ['in', 'slots'], `${p}.places`, err);
-      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}');
-      else for (const [slot, d] of Object.entries(pl.slots)) {
+    const ownSlots = () => {
+      if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) { err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}'); return; }
+      for (const [slot, d] of Object.entries(pl.slots)) {
         const sp = `${p}.places.slots.${slot}`;
         if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
         if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
@@ -78,10 +83,29 @@ export function shortErrors(s) {
         if (!(Array.isArray(d.at_mm) && d.at_mm.length === 3 && d.at_mm.every(isInt))) err(`${sp}.at_mm`, 'where the slot is, [x, y, z] whole millimetres');
         if (d.stand !== undefined && !(typeof d.stand === 'string' && NAME.test(d.stand))) err(`${sp}.stand`, 'the stand point\'s name, or left out for "by_<slot>"');
       }
+    };
+    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"}, {"in": "here", "within_mm", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
+    else if (pl.in === 'this') {
+      only(pl, ['in', 'slots'], `${p}.places`, err);
+      ownSlots();
+    } else if (pl.in === 'here' && pl.slots !== undefined) {
+      // Standing places on open ground: joined through the activity's offer and accept, so no join or leave form.
+      only(pl, ['in', 'within_mm', 'slots'], `${p}.places`, err);
+      if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
+      ownSlots();
+      for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a standing place is joined through the activity\'s offer and accept: no join or leave form is written');
+    } else if (pl.in === 'here' && (pl.shape !== undefined || (anyShape && pl.posture === undefined))) {
+      // #6481: a shape on open ground sized by its members' count (the entry's own check reads it), or a lead role
+      // standing in another role's shape: joined through the offer and accept, as standing places are.
+      only(pl, ['in', 'within_mm', 'shape', 'apart_mm', 'row_mm', 'facing'], `${p}.places`, err);
+      if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member stands, whole millimetres above zero');
+      for (const k of ['join', 'leave', 'howto']) if (r[k] !== undefined) err(`${p}.${k}`, 'a place in a shape is joined through the activity\'s offer and accept: no join or leave form is written');
     } else if (pl.in === 'here') {
-      only(pl, ['in', 'posture', 'within_mm'], `${p}.places`, err);
-      if (pl.posture !== 'sit') err(`${p}.places.posture`, '"sit": a join is written for a seat near the activity; standing near it is not generated yet');
-    } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (seats near it)');
+      only(pl, ['in', 'posture', 'within_mm', 'slots'], `${p}.places`, err);
+      if (!(isInt(pl.within_mm) && pl.within_mm > 0)) err(`${p}.places.within_mm`, 'how near the activity a member is, whole millimetres above zero');
+      // #6484: no posture is a member who stays where it is (a band's player at its instrument): joined by a link alone
+      if (pl.posture !== undefined && pl.posture !== 'sit') err(`${p}.places.posture`, '"sit" for a seat near the activity, left out for a member who stays where it is, or give "slots" for standing places near it');
+    } else err(`${p}.places.in`, '"this" (the activity\'s own slots) or "here" (standing places or seats near it)');
     for (const side of ['join', 'leave']) {
       const x = r[side];
       if (x === undefined) continue;
@@ -112,34 +136,48 @@ export function shortErrors(s) {
 /** The full entry for short file `s` (already free of shortErrors). `from` is the short file's path from the repository
  *  root; given, it is the entry's first key. */
 export function expand(s, {from} = {}) {
-  const roles = Object.entries(s.roles).filter(([n]) => n !== 'now');
+  const roles = Object.entries(s.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const links = {}, points = {}, slots = {}, entryRoles = {}, forms = {}, howtos = {}, howtoText = {};
+  const anyShape = roles.some(([, r]) => r.places.shape !== undefined);
+  // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
+  const shares = roles.filter(([, r]) => r.places.slots !== undefined).length > 1;
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
     const role = {};
     for (const k of CARRIED) if (r[k] !== undefined) role[k] = r[k];
-    const seated = r.places.in === 'here';
-    if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
+    // #6481: a role in a shape (its own, or a lead's in another role's) stands as standing places do, with no form.
+    const shaped = r.places.in === 'here' && r.places.slots === undefined && (r.places.shape !== undefined || (anyShape && r.places.posture === undefined));
+    const standing = r.places.in === 'here' && (r.places.slots !== undefined || shaped);
+    const stays = r.places.in === 'here' && !standing && r.places.posture === undefined;
+    const seated = r.places.in === 'here' && !standing && !stays;
+    if (shaped) {
+      role.places = {in: 'here', within_mm: r.places.within_mm};
+      for (const k of ['shape', 'apart_mm', 'row_mm', 'facing']) if (r.places[k] !== undefined) role.places[k] = r.places[k];
+    } else if (seated) role.places = {in: 'here', posture: 'sit', within_mm: r.places.within_mm};
+    else if (stays) role.places = {in: 'here', within_mm: r.places.within_mm};
     else {
       for (const [slot, d] of Object.entries(r.places.slots)) {
         const stand = d.stand ?? `by_${slot}`;
         points[stand] = {role: 'stand', at_mm: d.at_mm, ...(d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg})};
         slots[slot] = {admits: 'body', most: 1, at_mm: d.at_mm, stand};
       }
-      role.places = {in: 'this', slots: Object.keys(r.places.slots)};
+      role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots)};
     }
     entryRoles[name] = role;
+    if (standing) return; // joined through the activity's offer and accept: no join or leave form
     const join = r.join ?? {}, leave = r.leave ?? {};
     const arg = seated ? 'seat' : 'place';
+    // A member who stays where it is takes no place: its join is the link alone, its leave the unlink alone.
     forms[`join_${name}`] = {
       who: 'anyone',
       starts: 'act',
-      takes: {[arg]: {type: 'slot', select: seated ? {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1} : {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}},
-      needs: [{need: 'slot_free', slot: {arg}}, ...(join.needs ?? [])],
-      steps: [{step: 'walk_to', point: {arg}}, ...(seated ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
+      // Where another role has places of the activity's own too, this role's are its only choices (#7036).
+      ...(!stays && {takes: {[arg]: seated ? {type: 'slot', select: {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1}} : {type: 'slot', ...(shares && {of: Object.keys(r.places.slots)}), select: {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
+      needs: [...(stays ? [] : [{need: 'slot_free', slot: {arg}}]), ...(join.needs ?? [])],
+      steps: [...(stays ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
       effects: [
         {change: 'link', link: name, from: 'actor', event: join.events?.link ?? `joined_as_${name}`},
-        {change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated ? 'sat_down' : 'took_place')},
+        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated ? 'sat_down' : 'took_place')}]),
         ...(join.effects ?? []),
       ],
     };
@@ -150,7 +188,7 @@ export function expand(s, {from} = {}) {
       steps: [...(seated ? [{step: 'rise'}] : []), ...(leave.steps ?? [])],
       effects: [
         {change: 'unlink', link: name, from: 'actor', event: leave.events?.link ?? `left_as_${name}`},
-        {change: 'reparent', what: 'actor', into: 'here', event: leave.events?.place ?? (seated ? 'stood_up' : 'left_place')},
+        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: 'here', event: leave.events?.place ?? (seated ? 'stood_up' : 'left_place')}]),
         ...(leave.effects ?? []),
       ],
     };
@@ -160,7 +198,7 @@ export function expand(s, {from} = {}) {
       howtos[verb] = {text: `howto_${verb}`, steps: [{form: `join_${name}`}, {form: `leave_${name}`}]};
     }
   });
-  if (s.roles.now !== undefined) entryRoles.now = s.roles.now;
+  for (const k of NOT_ROLES) if (s.roles[k] !== undefined) entryRoles[k] = s.roles[k];
   const words = [s.category, ...(s.synonyms ?? [])];
   const entry = {
     ...(from !== undefined && {from}),
@@ -202,24 +240,103 @@ export function expandFile(file, {activities = ACTIVITIES_DIR} = {}) {
 
 // ---- cases ----------------------------------------------------------------------------------------------------------
 
-/** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, and each `unlinked`
- *  need unmet), full (the link at its most), and left. Needs of other kinds get no case here; prove names them. */
-export function casesOf(entry) {
-  const ns = entry.kind.split(':')[0], local = entry.kind.split(':')[1];
+/** A field's value as a change writes it (as @souls/form-rules stores it): a bool as 1 or 0, anything else as given. */
+const storedTo = (def, v) => (def?.type === 'bool' && typeof v === 'boolean' ? Number(v) : v);
+
+/** What doing `form` on t1 gives, as an effect case expects it: its changes, events and timers. An effect this writer
+ *  does not spell out (a value from an argument, `by`, a timed field, a move other than the role's) leaves the
+ *  expectation at the verdict, and the run is still checked by it. */
+function expectedOf(entry, form, receipt, actor, {holder = 't1', slot = null} = {}) {
+  const ns = entry.kind.split(':')[0], state = entry.state ?? {};
+  const changes = [], events = [], timers = [];
+  for (const e of entry.forms[form].effects) {
+    let c = null;
+    if (e.change === 'link' || e.change === 'unlink') c = {change: e.change, node: 't1', link: e.link, n: entry.links[e.link].n, end: actor};
+    else if (e.change === 'reparent' && (e.into === 'here' || slot)) c = {change: 'reparent', node: actor, to: e.into === 'here' ? {node: 'room'} : {node: holder, slot}};
+    else if (e.change === 'set' && state[e.field] && state[e.field].type !== 'timed' && e.by === undefined && !isObj(e.to)) c = {change: 'set', node: 't1', field: e.field, n: state[e.field].n, ...(e.to !== undefined && {to: storedTo(state[e.field], e.to)})};
+    else if (e.change === 'timer' && !e.keep_pending) timers.push({node: 't1', form: e.form, after_us: e.after_us, event: events.length});
+    else return {verdict: 'yes'};
+    if (c) changes.push(c);
+    if (e.event) events.push({event: `${ns}:${e.event}`, node: 't1', changes: c ? [changes.length - 1] : []});
+  }
+  return {verdict: 'yes', changes, events, ...(timers.length && {timers}), receipt};
+}
+
+/** Another value of field `def` than `v`, for a case where a need of it is unmet; undefined when there is none to pick. */
+function otherValue(def, v) {
+  if (def?.type === 'bool') return !v;
+  if (def?.type === 'enum') return (def.values ?? []).find((x) => x !== v);
+  if (def?.type === 'int' && Number.isSafeInteger(v)) return v === (def.max ?? Infinity) ? v - 1 : v + 1;
+  return undefined;
+}
+
+/**
+ * The cases of the forms a short file adds itself (#7244): for each, a rule case with every need met, one per need
+ * unmet, and an effect case doing it. Written for a form whose `who` is anyone, the world or a role's link and whose
+ * needs are each a field that `is` a value (the thing's own state); any other form is left out, with why (`skipped`),
+ * for its cases to be written by hand.
+ */
+export function ownFormCases(entry, names) {
+  const local = entry.kind.split(':')[1], state = entry.state ?? {};
+  const rules = [], effects = [], skipped = [];
+  for (const fn of names) {
+    const f = entry.forms[fn];
+    const who = f.who ?? 'anyone';
+    const link = isObj(who) && typeof who.link === 'string' ? who.link : null;
+    if (!(who === 'anyone' || who === 'world' || link)) { skipped.push({form: fn, why: `who ${JSON.stringify(who)}: only anyone, the world or a role's link are written`}); continue; }
+    const needs = f.needs ?? [];
+    const odd = needs.findIndex((n) => !(n.need === 'state' && state[n.field] && 'is' in n && otherValue(state[n.field], n.is) !== undefined));
+    if (odd >= 0) { skipped.push({form: fn, why: `need ${odd} (${needs[odd].need}): only a field of the thing's state that "is" a value is written`}); continue; }
+    const met = () => {
+      const t1 = {kind: entry.kind, ...(needs.length && {fields: Object.fromEntries(needs.map((n) => [n.field, n.is]))}), ...(link && {links: {[link]: ['b1']}})};
+      return {room: {loose: ['b1', 't1']}, t1, b1: {hands: {left: null, right: null}}};
+    };
+    const asker = {sees: who === 'world' ? 'all' : ['public']};
+    rules.push({name: `${local}/${fn}_every_need_met`, act: {this: 't1', form: fn}, state: {actor: 'b1', nodes: met()}, asker, expect: {verdict: 'yes'}});
+    needs.forEach((n, i) => {
+      const nodes = met();
+      nodes.t1.fields[n.field] = otherValue(state[n.field], n.is);
+      rules.push({name: `${local}/${fn}_refused_when_${n.field}_is_not_${String(n.is)}`, act: {this: 't1', form: fn}, state: {actor: 'b1', nodes}, asker, expect: {verdict: 'no', reason: 'field_differs', need: i}});
+    });
+    const receipt = `${local}_${fn}_1`;
+    effects.push({name: `${local}/${fn}`, state: {actor: 'b1', nodes: met()}, do: [{act: {this: 't1', form: fn}, receipt, expect: expectedOf(entry, fn, receipt, 'b1')}]});
+  }
+  return {rules, effects, skipped};
+}
+
+/** The rule and effect cases of a generated entry, per role: joined, refused (its place taken, another role's place,
+ *  and each `unlinked` need unmet), full (the link at its most), and left; and the forms of its own (`ownFormCases`)
+ *  but those in `written` (cases written by hand elsewhere), with `skipped` naming each it wrote none for. Needs of other kinds get no case here; prove names them. */
+export function casesOf(entry, {written = new Set()} = {}) {
+  const local = entry.kind.split(':')[1];
   const body = () => ({hands: {left: null, right: null}});
-  const roles = Object.entries(entry.roles).filter(([n]) => n !== 'now');
+  const roles = Object.entries(entry.roles).filter(([n]) => !NOT_ROLES.includes(n));
   const rules = [], effects = [];
   const base = (seated) => ({room: {loose: ['b1', 't1', ...(seated ? ['c1'] : [])]}, t1: {kind: entry.kind}, ...(seated && {c1: {kind: 'eden:chair'}}), b1: body()});
   for (const [name, role] of roles) {
-    const seated = role.places.in === 'here', join = `join_${name}`, leave = `leave_${name}`;
-    const slot = seated ? 'seat' : role.places.slots[0];
+    if (!entry.forms[`join_${name}`]) continue; // a standing place: no form, so no case
+    const stays = role.places.in === 'here' && role.places.posture === undefined && role.places.slots === undefined;
+    const seated = role.places.in === 'here' && !stays, join = `join_${name}`, leave = `leave_${name}`;
+    const slot = seated ? 'seat' : stays ? null : role.places.slots[0];
     const holder = seated ? 'c1' : 't1';
-    const args = seated ? {seat: {node: 'c1', slot: 'seat'}} : {place: slot};
-    const rule = (n, form, nodes, expect, act = {this: 't1', form, ...(form === join && {args})}) => rules.push({name: `${local}/${n}`, act, state: {actor: 'b1', nodes}, asker: {sees: ['public']}, expect});
-    const sat = (nodes) => { nodes[holder].slots = {[slot]: ['b1']}; return nodes; };
+    const args = seated ? {seat: {node: 'c1', slot: 'seat'}} : stays ? undefined : {place: slot};
+    const rule = (n, form, nodes, expect, act = {this: 't1', form, ...(form === join && args && {args})}) => rules.push({name: `${local}/${n}`, act, state: {actor: 'b1', nodes}, asker: {sees: ['public']}, expect});
+    const sat = (nodes) => { if (slot) nodes[holder].slots = {[slot]: ['b1']}; return nodes; };
     const linked = (nodes, link = name) => { nodes.t1.links = {...nodes.t1.links, [link]: ['b1']}; return nodes; };
     rule(`${join}_every_need_met`, join, base(seated), {verdict: 'yes'});
-    rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
+    if (!stays) rule(`${join}_its_place_is_taken`, join, {...base(seated), [holder]: {...base(seated)[holder], slots: {[slot]: ['b2']}}, b2: body()}, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: holder, slot}});
+    // #7036: another role's own place is not this role's choice.
+    const other = seated || stays ? undefined : roles.find(([n, o]) => n !== name && Array.isArray(o.places.slots))?.[1].places.slots[0];
+    if (other) {
+      rule(`${join}_refused_another_role_s_place`, join, base(false), {verdict: 'no', reason: 'bad_input', need: -1, detail: {what: 'not_a_choice', arg: 'place', value: other}, fix: null}, {this: 't1', form: join, args: {place: other}});
+      // Its own places all held and its place left out: none is chosen for it, though another role's are free.
+      const held = base(false), own = role.places.slots;
+      held.t1.slots = Object.fromEntries(own.map((s, k) => [s, [`h${k + 1}`]]));
+      own.forEach((_, k) => { held[`h${k + 1}`] = body(); });
+      rule(`${join}_refused_when_its_own_places_are_held`, join, held, {verdict: 'no', reason: 'slot_taken', need: -1, detail: {node: 't1', arg: 'place', free: 0}, fix: null}, {this: 't1', form: join});
+      // Its place named and held, and every other own place held too: no fix, though another role's place is free.
+      rule(`${join}_its_place_is_taken_and_no_own_place_is_free`, join, held, {verdict: 'no', reason: 'slot_taken', need: 0, detail: {node: 't1', slot}, fix: null});
+    }
     for (const [form, needs] of [[join, entry.forms[join].needs], [leave, entry.forms[leave].needs]]) {
       needs.forEach((n, i) => {
         if (n.need !== 'unlinked' || n.end !== 'actor') return;
@@ -229,26 +346,12 @@ export function casesOf(entry) {
     }
     rule(`${leave}_every_need_met`, leave, sat(linked(base(seated))), {verdict: 'yes'});
     // The effect cases: joined and left, then refused when the role is full.
-    const state = entry.state ?? {};
-    const expected = (form, receipt, actor) => {
-      const f = entry.forms[form];
-      const changes = [], events = [];
-      for (const e of f.effects) {
-        let c;
-        if (e.change === 'link' || e.change === 'unlink') c = {change: e.change, node: 't1', link: e.link, n: entry.links[e.link].n, end: actor};
-        else if (e.change === 'reparent') c = {change: 'reparent', node: actor, to: e.into === 'here' ? {node: 'room'} : {node: holder, slot}};
-        else if (e.change === 'set' && state[e.field]) c = {change: 'set', node: 't1', field: e.field, n: state[e.field].n, to: e.to};
-        else return {verdict: 'yes'}; // an effect this writer does not spell out: its run is still checked by verdict
-        changes.push(c);
-        if (e.event) events.push({event: `${ns}:${e.event}`, node: 't1', changes: [changes.length - 1]});
-      }
-      return {verdict: 'yes', changes, events, receipt};
-    };
+    const expected = (form, receipt, actor) => expectedOf(entry, form, receipt, actor, {holder, slot});
     effects.push({
       name: `${local}/${join}_then_${leave}`,
       state: {actor: 'b1', nodes: base(seated)},
       do: [
-        {act: {this: 't1', form: join, args}, receipt: `${local}_${name}_1`, expect: expected(join, `${local}_${name}_1`, 'b1')},
+        {act: {this: 't1', form: join, ...(args && {args})}, receipt: `${local}_${name}_1`, expect: expected(join, `${local}_${name}_1`, 'b1')},
         {act: {this: 't1', form: leave}, receipt: `${local}_${name}_2`, expect: expected(leave, `${local}_${name}_2`, 'b1')},
       ],
     });
@@ -260,11 +363,28 @@ export function casesOf(entry) {
     effects.push({
       name: `${local}/${join}_refused_when_full`,
       state: {actor: 'b1', nodes: full},
-      do: [{act: {this: 't1', form: join, args}, receipt: `${local}_${name}_full`, expect: {verdict: 'no', reason: 'link_full'}}],
+      do: [{act: {this: 't1', form: join, ...(args && {args})}, receipt: `${local}_${name}_full`, expect: {verdict: 'no', reason: 'link_full'}}],
     });
   }
-  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken or the role is full, and left.`;
-  return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}};
+  // The forms the short file adds itself (#7244).
+  const made = new Set(roles.flatMap(([n]) => [`join_${n}`, `leave_${n}`]));
+  const own = ownFormCases(entry, Object.keys(entry.forms).filter((f) => !made.has(f) && !written.has(f)));
+  rules.push(...own.rules);
+  effects.push(...own.effects);
+  const about = `${entry.kind}, written by tools/entry/activity.mjs from ${entry.from ?? 'its short file'}: per role, joined, refused when its place is taken, another role's or the role is full, and left${own.rules.length ? '; each form of its own, every need met, each need unmet, and done' : ''}.`;
+  return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}, skipped: own.skipped};
+}
+
+/** The forms of `kind` that rule cases in `dir` already name, but in the file `mine` (this tool's own). */
+function formsWithCases(dir, kind, mine) {
+  const out = new Set();
+  if (!existsSync(dir)) return out;
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.json') && n !== mine)) {
+    let file;
+    try { file = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { continue; }
+    for (const c of Array.isArray(file?.cases) ? file.cases : []) if (c?.state?.nodes?.[c.act?.this]?.kind === kind) out.add(c.act.form);
+  }
+  return out;
 }
 
 /** Write a short file's entry under `out` and its cases under `cases`. Refuses to overwrite a hand-written entry. */
@@ -277,10 +397,12 @@ export function write(file, {out, cases = CASES_DIR, activities = ACTIVITIES_DIR
     const was = JSON.parse(readFileSync(at, 'utf8'));
     if (was.from !== entry.from) return {ok: false, errors: [{path: relative(ROOT, at), reason: `an entry not written from ${entry.from} is there; existing entries keep their bytes`}]};
   }
-  const {rules, effects} = casesOf(entry);
-  const files = {[at]: entryText(entry), [join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`, [join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`};
+  const {rules, effects, skipped} = casesOf(entry, {written: formsWithCases(cases, entry.kind, `${local}.json`)});
+  // An activity of standing places only has no form, so no case file.
+  const files = {[at]: entryText(entry), ...(rules.cases.length && {[join(cases, `${local}.json`)]: `${JSON.stringify(rules)}\n`}), ...(effects.cases.length && {[join(cases, 'effects', `${local}.json`)]: `${JSON.stringify(effects)}\n`})};
   for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(f), {recursive: true}); writeFileSync(f, text); }
-  return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f)};
+  // A form of its own whose cases this tool does not write is named, with why: its cases are written by hand.
+  return {ok: true, kind: entry.kind, files: Object.keys(files).map((f) => relative(ROOT, f) || f), ...(skipped.length && {cases_not_written: skipped})};
 }
 
 // ---- the check ------------------------------------------------------------------------------------------------------

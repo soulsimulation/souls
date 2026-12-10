@@ -32,6 +32,9 @@ const JOIST_PLACE: i64 = 1_082;
 /// Where the flight stands before it is set: 0.8 m west of its place, 2.4 m south of it (clear of the beam piles).
 const FLIGHT_OFF: i64 = 800;
 const FLIGHT_SOUTH: i64 = 2_400;
+/// From the flight's middle to each of its carriers, mm: beyond its 2.5 m length by more than a body's radius. Its
+/// stringers are on the walk map from the start (#7101), and a body overlapping where it lay is held there.
+const FLIGHT_END: i64 = 1_600;
 /// A frame's foot is conjured this far off its place, along the way it lies, mm: the raise slides it in.
 const FOOT_OFF: i64 = 60;
 
@@ -260,6 +263,8 @@ struct Row {
     nodes: BTreeMap<String, Id>,
     kinds: BTreeMap<String, Name>,
     maker: UnixStream,
+    /// The creator's id, for the test clock's count of its batches.
+    maker_id: Id,
     actor: Actor,
     edits: u64,
     planned: u64,
@@ -281,10 +286,11 @@ impl Row {
             ((x - 6_000) / 1000, (z - 6_000) / 1000),
             Some(&d.join("entries")),
         );
-        let (c, actor) = creator(0xe3);
-        static_creator(&w, c);
+        let (maker_id, actor) = creator(0xe3);
+        static_creator(&w, maker_id);
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        // #7142: on the test clock, so each act lands on a named tick and a run repeats under any load.
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
             .unwrap()
@@ -330,6 +336,7 @@ impl Row {
             nodes,
             kinds,
             maker,
+            maker_id,
             actor,
             edits: 0,
             planned: 0,
@@ -371,13 +378,19 @@ impl Row {
                 .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
                 .unwrap();
             self.maker.write_all(&bytes).unwrap();
+            clock_sent(
+                &self.maker,
+                clock_of(&self.w.dir).as_ref(),
+                self.maker_id,
+                self.edits,
+            );
             let got = socket_answer(&mut self.maker);
             self.planned = self.planned.max(got.version);
             if got.reason != "edit.stale" {
                 self.ok(&got, what);
                 return got;
             }
-            std::thread::sleep(Duration::from_millis(300));
+            pass(&self.w, Duration::from_millis(300));
         }
         panic!("{what}: the edit stayed stale")
     }
@@ -534,7 +547,7 @@ impl Row {
                 return;
             }
             assert!(Instant::now() < end, "{frames:?} never braced: {b:?}");
-            std::thread::sleep(Duration::from_millis(200));
+            pass(&self.w, Duration::from_millis(200));
         }
     }
 
@@ -602,7 +615,7 @@ impl Row {
                 self.says();
                 panic!("{place} never held: {:?}", where_is(&self.w, frame));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            pass(&self.w, Duration::from_millis(200));
         }
         let (parent, slot, _) = where_is(&self.w, frame);
         assert_eq!(
@@ -768,8 +781,8 @@ impl Row {
         let (x, z) = (self.plan.x("stair") - FLIGHT_OFF, self.plan.z("stair"));
         self.walk(
             &[
-                (0, Row::at(x - 1_350, z - FLIGHT_SOUTH)),
-                (1, Row::at(x + 1_350, z - FLIGHT_SOUTH)),
+                (0, Row::at(x - FLIGHT_END, z - FLIGHT_SOUTH)),
+                (1, Row::at(x + FLIGHT_END, z - FLIGHT_SOUTH)),
             ],
             "Souls 1 and 2 to the flight's ends",
         );
@@ -777,7 +790,10 @@ impl Row {
         let flight = self.nodes["stair"];
         self.take(0, c, flight, "the flight taken");
         self.walk(
-            &[(0, Row::at(x - 1_350, z)), (1, Row::at(x + 1_350, z))],
+            &[
+                (0, Row::at(x - FLIGHT_END, z)),
+                (1, Row::at(x + FLIGHT_END, z)),
+            ],
             "the flight carried beside its place",
         );
         self.put_ok(0, c, "stair");
@@ -855,7 +871,7 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     k.leave(1, middle, "frame_2's crew");
     k.leave(2, first, "frame_1's crew");
     k.leave(3, first, "frame_1's crew");
-    // Frame 3, by Souls 3 and 4; bay 2's beams while it is held: the middle frame braced from both sides.
+    // Frame 3, by Souls 4 and 3; bay 2's beams while it is held: the middle frame braced from both sides.
     k.walk(
         &[
             (0, Row::at(-5_000, -6_000)),
@@ -865,7 +881,12 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         ],
         "Souls 1 and 2 stand clear west, 5 and 6 east",
     );
-    let (last, last_raised) = k.raise("frame_3", 1, (2, 3));
+    // Frame 3 lies the other way from frame 1, so its lifter's side is frame 1's footer's: Soul 4, who held frame 1's
+    // foot on the -x side, lifts, and Soul 3 holds the foot on the +x side. Each keeps its side, so their two walks
+    // from frame 1 do not cross in the middle frame's opening. With the roles the other way round they met head-on
+    // there, which neither could pass while both were walking; whether they met depended on the ticks the two walk
+    // intents landed on, so the test failed only under load (#6858).
+    let (last, last_raised) = k.raise("frame_3", 1, (3, 2));
     k.beams(2);
     k.until_braced(&["frame_1", "frame_2", "frame_3"]);
     k.leave(2, last, "frame_3's crew");

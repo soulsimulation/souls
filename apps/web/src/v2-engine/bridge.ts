@@ -3,15 +3,17 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { ringTurn, setSeatTurns, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import { reloadForFormat } from './stream-format.ts';
+import { holdClimbFrom, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
@@ -70,6 +72,10 @@ export type V2View = {
   /** #4535: the stream's format this bundle cannot read, while the page shows its notice and reloads (stream-format.ts). */
   reloading?: number;
   parts: number;
+  /** #5566, counted, never sent: parts that came more than LATE_PART_MS after the one before them (the page's clock),
+   *  and samples whose time is inside a chunk already made (drawn in the next one instead). */
+  lateParts: number;
+  lateSamples: number;
   /** #4684: the reader is catching up: how many parts it was behind at its latest word, and how many words it has said
    *  (each one the stream alive); absent once a part or a snapshot has come since. */
   catching?: { behind: number; said: number };
@@ -136,6 +142,8 @@ export const CHUNK = 10;
  *  for a part that comes late, where the old socket's one-second chunks need 30. The least that holds no more frames
  *  (PL, measured: parts come 0.49 to 0.51 s apart nine times in ten; 11 ticks doubles the 0.1 s and longer holds). */
 export const PLAY_DELAY = 12;
+/** #5566: a part later than this after the one before it is counted late (`lateParts`): the play delay's 0.6 s. */
+export const LATE_PART_MS = 600;
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const rotate = (q: Mat['q'], v: [number, number, number]): [number, number, number] => {
   const [w, x, y, z] = q, [vx, vy, vz] = v;
@@ -152,12 +160,12 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 const KEEP_CHUNKS_US = 12_000_000;
 
 export class V2Bridge {
-  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, speech: [], conversations: [], ticker: [], world: null };
+  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -168,6 +176,11 @@ export class V2Bridge {
   /** The v2 body catalogue by hash (`souls/bodies/1`), once given (`looks`): a body-kind hash's old-page look. */
   private catalogue: Map<string, CatalogueBody> | null = null;
   private readonly built = new Map<number, RecordedChunk>();
+  /** When the last part came (performance.now), for `lateParts`. */
+  private lastPartAt: number | null = null;
+  /** #5566: chunks made before a sample inside them came: made again at the next publish if the page has not begun
+   *  playing them, so the body is not held through one and jumped at the next. */
+  private readonly stale = new Set<number>();
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -216,12 +229,17 @@ export class V2Bridge {
     this.worker.onmessage = (e: MessageEvent<Msg>) => this.receive(e.data);
     this.worker.onerror = (e) => { this.view.error = e.message || 'the v2 reader stopped'; };
     this.worker.postMessage({ stream: new URL(stream, location.href).href });
+    // #6812: the live copy answers the page where its rides' seats have turned (seat-turns.ts)
+    setSeatTurns({ at: (entity, t) => this.seatTurn(entity, t), entities: () => [...this.seatRings().keys()] });
   }
 
   /** The world's body catalogue (its `bodies` rows), so each body is drawn in the look the v2 world gives it. */
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
-  stop(): void { this.worker?.terminate(); this.worker = null; }
+  stop(): void { this.worker?.terminate(); this.worker = null; setSeatTurns(null); }
+
+  /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
+  hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
 
   /** #4535: reload the page for a stream format its bundle cannot read (stream-format.ts); a test replaces it. */
   reloadFor: (format: number) => boolean = (format) => reloadForFormat(format);
@@ -271,6 +289,8 @@ export class V2Bridge {
       const t = this.tracks.get(m.body);
       if (!t) continue;
       if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
+      // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
+      if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
@@ -294,8 +314,15 @@ export class V2Bridge {
     this.talk(p);
     // 2 Dec: kept in the order the parts said them; every key older than the horizon was kept for good before
     for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
+    // #6361: ticker and heard keys come out of time order (moves and happenings joined; a member's own stream), so each
+    // map is walked whole; it holds about a minute of world time
+    for (const [k, at] of this.tickerSeen) if (at < p.to - SAID_KEEP_US) this.tickerSeen.delete(k);
+    for (const [k, at] of this.heardSeen) if (at < p.to - SAID_KEEP_US) this.heardSeen.delete(k);
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
     this.view.parts++;
+    const now = performance.now();
+    if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
+    this.lastPartAt = now;
     delete this.view.catching;
     this.publish();
   }
@@ -304,7 +331,12 @@ export class V2Bridge {
    *  sampled after the part's motion samples. */
   private nodesChanged(nodes: NodeRec[], removed: string[], at: number, defer: 'frame' | 'walk' | null = null, sampleTimes?: ReadonlyMap<string, number>, observedAt = at): NodeRec[] {
     const moved: NodeRec[] = [];
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= at; this.letGo(id, at); }
+    if (nodes.length || removed.length) this.rings = null;
+    // #5585: a removed body's track ends one chunk after those already made, not at the part's start: on a still world
+    // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
+    // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
+    // (the world's life:leave).
+    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, at); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -449,6 +481,57 @@ export class V2Bridge {
     try { const v = read(course, BigInt(Math.floor(t))); return [Number(v[0]), Number(v[1]), Number(v[2])]; } catch { return null; }
   }
 
+  /** #6812: the things whose seats move with their cabins round a ring, by the page's entity id (as `things` keys their
+   *  cabins): node id and its moving seats' slot numbers. */
+  private rings: Map<string, { id: string; slots: number[] }> | null = null;
+  private seatRings(): Map<string, { id: string; slots: number[] }> {
+    // asked each frame: made again only when the copy's nodes change, and while a ring's thing is not yet keyed
+    if (this.rings && [...this.rings.keys()].every((k) => !k.startsWith('v2_'))) return this.rings;
+    const out = new Map<string, { id: string; slots: number[] }>();
+    for (const n of this.nodes.values()) {
+      if (!n.seats || isBody(n)) continue;
+      const slots = Object.keys(n.seats).map(Number).filter((slot) => this.slotRow(n, slot));
+      if (slots.length < 3) continue;
+      out.set(this.pageKey(n), { id: n.id, slots });
+    }
+    return (this.rings = out);
+  }
+
+  /** The page's entity id for thing `n` (the layer's thing it draws): `thingKey`'s answer by its origin or where it was
+   *  placed, kept once known; else its origin, else its node's entity id. */
+  private pageKey(n: NodeRec): string {
+    let key = this.thingKeys.get(n.id);
+    if (!key && this.thingKey) {
+      const home = this.world(n.id);
+      key = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
+      if (key) this.thingKeys.set(n.id, key);
+    }
+    return key ?? n.origin ?? entityOf(n.id);
+  }
+
+  /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
+   *  courses have them (seat-turns.ts `ringTurn`); null when the world moves none of its seats round a ring. */
+  seatTurn(entity: string, t: number): SeatTurn | null {
+    const ring = this.seatRings().get(entity), n = ring && this.nodes.get(ring.id);
+    if (!ring || !n) return null;
+    const rests: [number, number, number][] = [], now: [number, number, number][] = [];
+    for (const slot of ring.slots) {
+      const row = this.slotRow(n, slot), at = this.seatPos(ring.id, slot, t);
+      if (!row || !at) return null;
+      rests.push([row[1] * 1000, row[2] * 1000, row[3] * 1000]); now.push(at);
+    }
+    return ringTurn(rests, now);
+  }
+
+  /** #6812: how high a seat that moves with its cabin is over the cabin's floor: the lowest of its ride's moving seats'
+   *  declared heights (where its riders board), the same at every point of its course. A seat's own declared height is
+   *  where it is at rest, not over the floor it is carried on (a big wheel's top gondola is 27 m up). */
+  private movingSeatHeight(n: NodeRec, slot: number): number | undefined {
+    if (!n.seats?.[slot]) return undefined;
+    const heights = Object.keys(n.seats).map((s) => this.slotRow(n, Number(s))?.[2]).filter((h): h is number => h !== undefined);
+    return heights.length ? Math.max(0, Math.min(...heights)) : undefined;
+  }
+
   /** Whether node `id` or a frame above it is on a course (it moves with no sample of its own); with `slot`, also
    *  whether that slot of `id` is a seat that moves with its cabin (N14). */
   private onCourseFrame(id: string | null, slot: number | null = null): boolean {
@@ -464,14 +547,8 @@ export class V2Bridge {
     for (const n of this.nodes.values()) {
       if (!n.course || isBody(n)) continue;
       const id = n.id;
-      let entity = this.thingKeys.get(id);
-      if (!entity && this.thingKey) {
-        const home = this.world(id);
-        const k = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
-        if (k) this.thingKeys.set(id, (entity = k));
-      }
       const plain = n.kind.split('@')[0].split(':').pop()!;
-      out.push({ entity: entity ?? n.origin ?? entityOf(id), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      out.push({ entity: this.pageKey(n), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
         at: (t) => { const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
@@ -481,7 +558,7 @@ export class V2Bridge {
       const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!;
       for (const slot of Object.keys(n.seats).map(Number)) {
         // its floor under the seat, where its rider's feet are (`sample`)
-        const under = seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
+        const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
         out.push({ entity: `${n.origin ?? entityOf(id)}#cabin-${slot}`, label: `${n.name ?? plain.replace(/_/g, ' ')} cabin`, def: CABIN, carrier: true,
           at: (t) => { const w = this.inSlot(this.world(id, 0, t), id, slot, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000 - under, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
       }
@@ -549,6 +626,8 @@ export class V2Bridge {
   /** One motion sample (µm, in `frame`'s frame) into the body's world track (mm); a sample in a frame the copy cannot
    *  place is not drawn. */
   private sample(id: string, frame: string, slot: number | null, at: number, pos: [number, number, number]): void {
+    const into = Math.floor(at / TICK_US / this.chunk) * this.chunk;
+    if (this.built.has(into)) { this.view.lateSamples++; this.stale.add(into); }
     // K4: in a frame on a course (a balloon's rider) the body is where the course has its frame at each time
     const moving = this.onCourseFrame(frame, slot);
     const placeAt = (t?: number): [number, number, number] | null => {
@@ -573,6 +652,14 @@ export class V2Bridge {
     if (thing) {
       const row = this.slotRow(thing, slot);
       seat = thing.course ? { height: 0, lie: false, ride: true } : seatOf(thing.kind, row, this.declaredSlot(thing, slot));
+      // #6812: a seat carried round by its cabin is as high over the cabin's floor wherever it is
+      const carried = seat && slot !== null ? this.movingSeatHeight(thing, slot) : undefined;
+      if (seat && carried !== undefined) seat = { ...seat, height: carried };
+      // #6812: a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the
+      // body sits on the world's slot point with its feet off the floor (a carousel's horse), not on the floor under it
+      if (seat && !seat.lie && !seat.ride && seat.height > SEAT_REACH) seat = { ...seat, height: SEAT_REACH };
+      // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
+      if (seat) seat.in = this.pageKey(thing);
       if (seat) p[1] -= seat.height;
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it)
       if (seat && !seat.lie && !seat.ride) {
@@ -613,7 +700,7 @@ export class V2Bridge {
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
       const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
-      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}),
+      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -640,10 +727,19 @@ export class V2Bridge {
     if (JSON.stringify([...souls.values()]) !== JSON.stringify([...this.view.souls.values()])) this.view.souls = souls;
     // The page plays a little behind serverTick + the time since it came: it moves (and its time restarts) only when a
     // whole new chunk is in, so the page's estimate of the world's tick never steps back.
+    const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
+    // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
+    if (this.stale.size) {
+      const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
+      let remade = false;
+      for (const from of this.stale) if (from > playing && this.built.has(from)) { this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime: this.datetime((from + this.chunk) * TICK_US) }, this.chunk, things, ladders)); remade = true; }
+      this.stale.clear();
+      if (remade && end === t.serverTick) this.view.takes = { ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) };
+    }
     if (end === this.view.takes.serverTick) return;
     this.speak(end);
     const datetime = this.datetime(end * TICK_US);
-    const ladders = laddersOf(this.nodes.values(), (id) => this.world(id)); // E205: the floors' ladder rows, world mm
     for (let from = first; from < end; from += this.chunk) if (from >= 0 && !this.built.has(from)) this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders));
     for (const from of [...this.built.keys()]) if (from < first) this.built.delete(from);
     // samples kept a body: a minute of world time before the oldest chunk kept
@@ -674,6 +770,8 @@ export class V2Bridge {
       t.said = t.said.filter((l) => l.tick >= first);
       t.gestures = t.gestures.filter((g) => g.end >= cut);
       if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity) >= cut);
+      // the newest climb before the cut still says which holds a body standing at the top holds
+      if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
     this.view.takes = { serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY };
   }
@@ -693,19 +791,20 @@ export class V2Bridge {
     for (const d of did) {
       const n = this.nodes.get(d.node), key = `${d.node}|${d.name}|${d.at}`;
       if (!n || !isBody(n) || this.tickerSeen.has(key)) continue;
-      this.tickerSeen.add(key);
+      this.tickerSeen.set(key, d.at);
       const line = tickerOf(Math.floor(d.at / TICK_US), nameOf(d.node, n), d.name);
       if (line) this.view.ticker = [...this.view.ticker, line].slice(-40);
     }
   }
-  private readonly tickerSeen = new Set<string>();
+  /** Ticker lines shown (node|name|at, with its world time): the last SAID_KEEP_US only, as saidSeen. */
+  private readonly tickerSeen = new Map<string, number>();
 
   /** R3b (member-turns.ts): a private turn one of the signed-in person's Souls heard, with its words, as the old page
    *  showed a member its conversation (a `conversation.turn`); its public record then adds no `…` line. Once each. */
   heard(h: Heard): void {
     const k = turnKey(h.conversation, h.speaker, h.at), n = this.nodes.get(h.speaker) ?? this.tracks.get(h.speaker)?.node;
     if (this.heardSeen.has(k) || !n || this.isSoulAudience(h.conversation)) return;
-    this.heardSeen.add(k);
+    this.heardSeen.set(k, h.at);
     const tick = Math.floor(h.at / TICK_US), from = { soulId: soulIdOf(n.soul ?? h.speaker), name: nameOf(h.speaker, n) };
     const conversation = `v2:${h.conversation}`, at = Date.now();
     // its thread is private (as the old page drew a member's sealed conversation), then the line with its words
@@ -714,7 +813,8 @@ export class V2Bridge {
     this.view.conversations = [...this.view.conversations, ...lines].slice(-300);
     this.publish();
   }
-  private readonly heardSeen = new Set<string>();
+  /** Heard turns shown (turnKey, with its world time): the last SAID_KEEP_US only, pruned at a part (by its clock). */
+  private readonly heardSeen = new Map<string, number>();
   /** Whether audience `id` is a Soul's own or its body's (a whisper to it, B11), not a conversation's. */
   private isSoulAudience(id: string): boolean {
     const n = this.nodes.get(id), soul = soulIdOf(`soul-${id.replace('.', '-')}`);

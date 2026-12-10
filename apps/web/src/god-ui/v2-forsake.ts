@@ -4,7 +4,8 @@
 //   POST <directory>/v1/worlds/handoff/offer  {world}          → {code, expires}: a one-use link, 7 days; a new one replaces it
 //   POST <directory>/v1/worlds/handoff/cancel {world}          → {cancelled}
 //   POST <directory>/v1/worlds/handoff/accept {world, code}    → {accepted}: the signed-in recipient becomes the creator
-//   POST <directory>/v1/worlds/archive        {world, confirm} → 200 {archived}, or 202 {pending} while the world stops
+//   POST <directory>/v1/worlds/archive        {world, confirm} → 200 {archived}, or 202 {pending} while the world stops,
+//                                              or 409 {refused} naming the step that stopped its last run (#7507)
 // Signed in as those routes sign in: the provider's session token as the bearer, or on a local world `test:<name>` (a
 // `dev:<name>` page sign-in, or `?as=`). Nothing here deletes: archiving stops the world and keeps all of it, and only an
 // operator restores it. The recipient's account is a signed-in one, so a world is only ever handed to a signed-in person.

@@ -26,7 +26,7 @@
 //!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
 //!   the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is left in it.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
-//!   its own client (R9, `v2/client/src/reflex/consent.mjs`), which sends the same accept. With that client stopped
+//!   its own client (R9, soul's `src/reflex/consent.mjs`), which sends the same accept. With that client stopped
 //!   nothing answers, and the offer lapses. The engine holds no setting that fires when an offer arrives (TRUNK T10).
 //!
 //! - **A give** (0.133 R4, the smallest part of E24 #2793) is an offer that names a thing the asker holds: accepting
@@ -45,8 +45,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ActivityKind, F_EXPIRES, F_MEMBERS, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
-    State,
+    ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED, State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -134,6 +133,9 @@ pub(super) struct Offers {
     pub(super) timers: BTreeMap<Id, Id>,
     /// Why each waiting pair's last start was refused, by its activity: said when a member asks it to act.
     pub(super) why: BTreeMap<Id, Refusal>,
+    /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
+    /// answer to one is refused `kind-withdrawn`.
+    pub(super) withdrawn: BTreeSet<Id>,
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -176,7 +178,11 @@ impl Activities {
                 format!("{} holds no {}", show(body), show(thing)),
             );
         }
-        let Some(k) = self.kinds.get(kind) else {
+        let Some(k) = self
+            .kinds
+            .get(kind)
+            .filter(|_| !self.withdrawn.contains(kind))
+        else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
         if k.offerer().is_none() {
@@ -233,6 +239,7 @@ impl Activities {
             revision,
             state: State::Proposed,
             expires,
+            pairs: Vec::new(),
             members: vec![Member {
                 role: role.clone(),
                 body,
@@ -340,9 +347,28 @@ impl Activities {
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
+        if self.offers.withdrawn.contains(&offer) {
+            return refuse(
+                "kind-withdrawn",
+                format!(
+                    "{} ended: its kind was withdrawn (a creator undid its definition)",
+                    show(offer)
+                ),
+            );
+        }
         let Some(o) = self.offers.open.get(&offer) else {
             return refuse("offer-missing", show(offer));
         };
+        // Withdrawn at a commit earlier in this tick, its offers not yet ended ([`Activities::end_withdrawn_offers`]).
+        if self.withdrawn.contains(&o.kind) {
+            return refuse(
+                "kind-withdrawn",
+                format!(
+                    "{} ended: its kind was withdrawn (a creator undid its definition)",
+                    show(offer)
+                ),
+            );
+        }
         if !o.asked.contains(&body) {
             return refuse("not-asked", show(body));
         }
@@ -403,28 +429,22 @@ impl Activities {
             let mut node = self.live[&offer].node.clone();
             node.members.push(me);
             node.expires = expires;
-            let changes = vec![
-                joins(offer),
-                Change::Set {
-                    node: offer,
-                    field: F_MEMBERS,
-                    to: node.members_value(),
-                    by: None,
-                },
-                Change::Set {
-                    node: offer,
-                    field: F_EXPIRES,
-                    to: at(expires),
-                    by: None,
-                },
-            ];
+            let mut changes = vec![joins(offer)];
+            changes.extend(self.members_set(&o.kind, offer, &mut node));
+            changes.push(Change::Set {
+                node: offer,
+                field: F_EXPIRES,
+                to: at(expires),
+                by: None,
+            });
             (offer, node, changes)
         } else {
             let (pair, asker_link) = (minted(mint)?, minted(mint)?);
-            let node = Node {
+            let mut node = Node {
                 revision,
                 state: State::Proposed,
                 expires,
+                pairs: Vec::new(),
                 members: vec![
                     Member {
                         role: o.role.clone(),
@@ -436,6 +456,7 @@ impl Activities {
                     me,
                 ],
             };
+            self.pair(&o.kind, &mut node);
             let changes = vec![
                 create(&self.rules, pair, &o.kind, o.place, o.audience, &node),
                 Change::Link {
@@ -574,21 +595,14 @@ impl Activities {
         let mut node = l.node.clone();
         let driver = self.claim_joiner(c, offer, body, &me.role)?;
         node.members.push(me);
-        let mut changes = vec![
-            Change::Link {
-                link,
-                ty: name(MEMBER),
-                ends: [body, offer],
-                owner: End::Second,
-                audience: o.audience,
-            },
-            Change::Set {
-                node: offer,
-                field: F_MEMBERS,
-                to: node.members_value(),
-                by: None,
-            },
-        ];
+        let mut changes = vec![Change::Link {
+            link,
+            ty: name(MEMBER),
+            ends: [body, offer],
+            owner: End::Second,
+            audience: o.audience,
+        }];
+        changes.extend(self.members_set(&o.kind, offer, &mut node));
         let mut fields = BTreeMap::from([(1, offer.to_value())]);
         // The crew is still forming: its node, not started yet, holds the offer's renewed lapse as its expiry.
         let renewed = self.renewed(offer, o, body, ask.at);
@@ -887,6 +901,55 @@ impl Activities {
         } else {
             self.lapse_offer(tree, target, t.due)
         })
+    }
+
+    /// #7343: whether an open offer of a withdrawn kind is still to be ended ([`Activities::end_withdrawn_offers`]).
+    pub fn offers_withdrawing(&self) -> bool {
+        self.offers
+            .open
+            .values()
+            .any(|o| self.withdrawn.contains(&o.kind))
+    }
+
+    /// #7343: each open offer of a withdrawn kind ends now, not at its lapse: no answer to it is taken again (refused
+    /// `kind-withdrawn`), so neither a give nor a later accept's new pair is made of a kind the world no longer knows.
+    /// One with its own node still live is told by that node's end ([`Activities::end_withdrawn`]); any other is told
+    /// here, at its place, by the world: `souls:activity-ended` why [`super::KIND_WITHDRAWN`].
+    pub fn end_withdrawn_offers(&mut self, tree: &mut Tree, due: &mut DueList, at: Micros) {
+        let ended: Vec<Id> = self
+            .offers
+            .open
+            .iter()
+            .filter(|(_, o)| self.withdrawn.contains(&o.kind))
+            .map(|(id, _)| *id)
+            .collect();
+        for offer in ended {
+            let Some(o) = self.offers.open.remove(&offer) else {
+                continue;
+            };
+            self.offers.timers.remove(&o.timer);
+            due.cancel((o.expires, o.timer));
+            self.offers.withdrawn.insert(offer);
+            if self.live.contains_key(&offer) {
+                continue;
+            }
+            let fields = BTreeMap::from([
+                (1, offer.to_value()),
+                (2, Value::Text(name(super::KIND_WITHDRAWN))),
+            ]);
+            let by = (at, Actor::World, Cause::World);
+            if let Err(r) = self.emit(
+                tree,
+                o.place,
+                o.audience,
+                by,
+                super::ENDED,
+                fields,
+                Vec::new(),
+            ) {
+                eprintln!("a withdrawn offer's end was not told: {r}");
+            }
+        }
     }
 
     fn lapse_offer(&mut self, tree: &mut Tree, offer: Id, now: Micros) -> R<()> {

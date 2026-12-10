@@ -3,7 +3,7 @@ use super::{Item, Kind};
 use replica::encode::{from_hex, to_hex};
 use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -40,6 +40,59 @@ pub struct Store {
     /// Each recipient's earliest time a retained word is past its lifetime, kept with `total`, so a put at the global
     /// bound looks only at recipients that hold a stale word instead of every retained word.
     stale_at: BTreeMap<String, i64>,
+    /// #7045: while true, a commit changes the entry in memory and leaves its file to the kept-words writer.
+    deferring: bool,
+    /// #7045: the recipients whose entry changed in memory and is not yet on disk: the kept-words writer writes and
+    /// syncs each once for a whole burst ([`Store::put_burst`]), not once a word.
+    unwritten: BTreeSet<String>,
+    /// #7045: each change's number, and the newest change on disk for each recipient. Files are written under
+    /// `disk` alone, one at a time, so the kept-words writer writes outside the store's lock and never puts an older
+    /// state over a newer one another write put there.
+    changes: u64,
+    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+}
+
+/// #7045: a burst's files, to be written and synced after the store's lock is let go ([`Store::put_burst`]).
+pub struct Flush {
+    path: PathBuf,
+    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+    files: Vec<(String, PathBuf, String, u64)>,
+}
+impl Flush {
+    /// Writes and syncs each file once, unless a newer state is on disk already, then syncs the folder once. The
+    /// recipients whose file could not be written.
+    pub fn write(self) -> BTreeSet<String> {
+        let mut failed = BTreeSet::new();
+        for (grant, file, raw, change) in &self.files {
+            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+            if disk.get(grant).is_some_and(|newest| newest >= change) {
+                continue;
+            }
+            if write_file(file, raw).is_ok() {
+                disk.insert(grant.clone(), *change);
+            } else {
+                failed.insert(grant.clone());
+            }
+        }
+        if !self.files.is_empty() && File::open(&self.path).and_then(|d| d.sync_all()).is_err() {
+            failed.extend(self.files.into_iter().map(|(g, ..)| g));
+        }
+        failed
+    }
+}
+
+/// One recipient's file, written whole and synced before it replaces the old one.
+fn write_file(file: &std::path::Path, raw: &str) -> io::Result<()> {
+    let tmp = file.with_extension("pending");
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    f.write_all(raw.as_bytes())?;
+    f.sync_all()?;
+    fs::rename(tmp, file)
 }
 fn bad() -> io::Error {
     io::Error::other("inbox-store-unreadable")
@@ -226,6 +279,10 @@ impl Store {
             entries: BTreeMap::new(),
             total: 0,
             stale_at: BTreeMap::new(),
+            deferring: false,
+            unwritten: BTreeSet::new(),
+            changes: 0,
+            disk: Default::default(),
         };
         for f in fs::read_dir(&s.path)? {
             let f = f?;
@@ -266,23 +323,74 @@ impl Store {
         if raw.len() as u64 > FILE_BYTES {
             return Err(bad());
         }
-        let file = self.file(grant);
-        let tmp = file.with_extension("pending");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(raw.as_bytes())?;
-        f.sync_all()?;
-        fs::rename(tmp, file)?;
-        File::open(&self.path)?.sync_all()?;
+        if self.deferring {
+            self.unwritten.insert(grant.into());
+        } else {
+            self.changes += 1;
+            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+            write_file(&self.file(grant), &raw)?;
+            disk.insert(grant.into(), self.changes);
+            drop(disk);
+            File::open(&self.path)?.sync_all()?;
+            // Its newest state is on disk now, burst words and all.
+            self.unwritten.remove(grant);
+        }
         let old = self.entries.get(grant).map_or(0, bytes);
         self.total = self.total.saturating_sub(old) + bytes(&e);
         self.stale_at.insert(grant.into(), stale_at(&e));
         self.entries.insert(grant.into(), e);
         Ok(())
+    }
+    /// #7045: keeps a burst of words, `(recipient, word)`, as [`Store::put`] keeps each, and gives back the file of
+    /// every recipient whose entry is not on disk yet, to write once each ([`Flush::write`], a group commit) after
+    /// this store's lock is let go. Whether each word was kept, in order.
+    ///
+    /// Until the flush, a kept word is in memory only. A file the flush could not write is handed back
+    /// ([`Store::unwritten`]) and written again with the next burst; its words are counted as gaps meanwhile.
+    pub fn put_burst(
+        &mut self,
+        words: Vec<(String, Item)>,
+        now: i64,
+    ) -> (Vec<(String, bool)>, Flush) {
+        self.deferring = true;
+        let kept = words
+            .into_iter()
+            .map(|(grant, item)| {
+                let ok = self.put(&grant, item, now).is_ok();
+                (grant, ok)
+            })
+            .collect();
+        self.deferring = false;
+        let mut files = Vec::new();
+        for grant in std::mem::take(&mut self.unwritten) {
+            if let Some(e) = self.entries.get(&grant) {
+                self.changes += 1;
+                files.push((
+                    grant.clone(),
+                    self.file(&grant),
+                    e.json(&grant).to_json(),
+                    self.changes,
+                ));
+            }
+        }
+        let flush = Flush {
+            path: self.path.clone(),
+            disk: self.disk.clone(),
+            files,
+        };
+        (kept, flush)
+    }
+    /// #7045: recipients whose file a flush could not write: written again with the next burst.
+    pub fn unwritten(&mut self, grants: impl IntoIterator<Item = String>) {
+        let known: Vec<String> = grants
+            .into_iter()
+            .filter(|g| self.entries.contains_key(g))
+            .collect();
+        self.unwritten.extend(known);
+    }
+    /// #7045: whether an entry changed in memory waits for the kept-words writer.
+    pub fn waits_for_writer(&self) -> bool {
+        !self.unwritten.is_empty()
     }
     pub fn register(&mut self, grant: &str, hash: [u8; 32], now: i64) -> io::Result<()> {
         let old = self.entries.get(grant).filter(|e| e.until > now).cloned();
@@ -312,7 +420,13 @@ impl Store {
         self.commit(grant, e)
     }
     pub fn remove(&mut self, grant: &str) -> io::Result<()> {
-        match fs::remove_file(self.file(grant)) {
+        self.changes += 1;
+        self.unwritten.remove(grant);
+        let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+        disk.insert(grant.into(), self.changes);
+        let removed = fs::remove_file(self.file(grant));
+        drop(disk);
+        match removed {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -334,6 +448,19 @@ impl Store {
         e.complete = false;
         self.commit(grant, e)?;
         Ok(true)
+    }
+    /// #7104: `n` words addressed to this recipient were let go before their ownership could be proven. They are
+    /// counted as overflow, the loss the client reads and is woken by. The file is left to the kept-words writer
+    /// ([`Store::waits_for_writer`]): the capture never syncs a file under this store's lock.
+    pub fn let_go(&mut self, grant: &str, n: u64) -> io::Result<()> {
+        let Some(mut e) = self.entries.get(grant).cloned() else {
+            return Ok(());
+        };
+        e.overflow = e.overflow.saturating_add(n);
+        self.deferring = true;
+        let committed = self.commit(grant, e);
+        self.deferring = false;
+        committed
     }
     pub fn put(&mut self, grant: &str, item: Item, now: i64) -> io::Result<()> {
         let Some(mut e) = self.entries.get(grant).cloned() else {
@@ -410,7 +537,9 @@ impl Store {
         let Some(mut e) = self.entries.get(grant).cloned() else {
             return Err(io::Error::other("inbox-not-registered"));
         };
+        let (items, seen) = (e.items.len(), e.seen.len());
         e.expire(now);
+        let mut changed = e.items.len() != items || e.seen.len() != seen;
         let loss = format!(
             "l_{}",
             to_hex(&sha256(
@@ -422,6 +551,7 @@ impl Store {
             ))
         );
         if !e.snapshots.iter().any(|(id, _, _)| id == &loss) {
+            changed = true;
             e.snapshots.push_back((loss.clone(), e.overflow, e.expired));
             while e.snapshots.len() > 8 {
                 e.snapshots.pop_front();
@@ -468,7 +598,14 @@ impl Store {
                 ),
             ]),
         )]);
-        self.commit(grant, e)?;
+        // #7045: a read that changed nothing touches no disk; one that did leaves its file to the kept-words writer
+        // ([`Store::waits_for_writer`]), so a socket reading its inbox never syncs under this store's lock.
+        if changed {
+            self.deferring = true;
+            let committed = self.commit(grant, e);
+            self.deferring = false;
+            committed?;
+        }
         Ok(frame)
     }
     pub fn ack(&mut self, grant: &str, ids: &[String], loss: Option<&str>) -> io::Result<()> {
@@ -511,6 +648,94 @@ mod tests {
             said_at: at,
             invitation: None,
         }
+    }
+    fn burst_dir(name: &str) -> PathBuf {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local/inbox-7045-store")
+            .join(name);
+        let _ = fs::remove_dir_all(&path);
+        path
+    }
+    fn burst(words: &[(&str, u64)]) -> Vec<(String, Item)> {
+        words
+            .iter()
+            .map(|(g, n)| ((*g).into(), item(*n, 1000)))
+            .collect()
+    }
+    /// #7045: a burst is kept in memory under the store's lock, then written with one file for each recipient; the
+    /// store opened again from its folder holds every word.
+    #[test]
+    fn a_burst_is_written_once_for_each_recipient_and_survives_reopening() {
+        let path = burst_dir("burst");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        s.register("b", [2; 32], 1000).unwrap();
+        let (kept, flush) = s.put_burst(burst(&[("a", 1), ("b", 2), ("a", 3)]), 1000);
+        assert!(kept.iter().all(|(_, ok)| *ok));
+        assert_eq!(
+            flush.files.len(),
+            2,
+            "one file for each recipient, not one a word"
+        );
+        assert!(flush.write().is_empty());
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!((s.items("a"), s.items("b")), (2, 1));
+        fs::remove_dir_all(path).unwrap();
+    }
+    /// #7045: a commit that lands between a burst and its flush is newer; the flush never writes the older state over
+    /// it.
+    #[test]
+    fn a_commit_between_a_burst_and_its_flush_is_not_overwritten() {
+        let path = burst_dir("commit-between");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        let (_, flush) = s.put_burst(burst(&[("a", 1), ("a", 2)]), 1000);
+        s.ack("a", &["i_1".into()], None).unwrap();
+        assert!(flush.write().is_empty());
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!(s.items("a"), 1, "the acknowledged word stays acknowledged");
+        fs::remove_dir_all(path).unwrap();
+    }
+    /// #7045: a recipient removed between a burst and its flush is not brought back by the flush.
+    #[test]
+    fn a_remove_between_a_burst_and_its_flush_is_not_undone() {
+        let path = burst_dir("remove-between");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        let (_, flush) = s.put_burst(burst(&[("a", 1)]), 1000);
+        s.remove("a").unwrap();
+        assert!(flush.write().is_empty());
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert!(
+            !s.entries().contains_key("a"),
+            "the removed recipient stays removed"
+        );
+        fs::remove_dir_all(path).unwrap();
+    }
+    /// #7045: a file the flush cannot write is reported for its recipient alone, and written with the next burst.
+    #[test]
+    fn a_failed_write_is_reported_and_written_with_the_next_burst() {
+        let path = burst_dir("failed-write");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], 1000).unwrap();
+        s.register("b", [2; 32], 1000).unwrap();
+        // A folder where a's file is first written makes that write fail.
+        let blocked = s.file("a").with_extension("pending");
+        fs::create_dir(&blocked).unwrap();
+        let (_, flush) = s.put_burst(burst(&[("a", 1), ("b", 2)]), 1000);
+        let failed = flush.write();
+        assert_eq!(failed, BTreeSet::from(["a".to_string()]));
+        s.unwritten(failed);
+        fs::remove_dir(&blocked).unwrap();
+        let (_, flush) = s.put_burst(Vec::new(), 1000);
+        assert!(flush.write().is_empty());
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!((s.items("a"), s.items("b")), (1, 1));
+        fs::remove_dir_all(path).unwrap();
     }
     #[test]
     fn retained_items_survive_restart_and_ack_is_recipient_bound() {

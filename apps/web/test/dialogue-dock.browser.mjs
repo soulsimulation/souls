@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const root=process.cwd(),run=root+'/.e2e/runs/dialogue-dock-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
-const require=createRequire(new URL('../../../mars/viewer/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
+const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const entry=`import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';import {DialogueDock} from './DialogueDock.tsx';import {paintSpeakingDot,requestSoulConversations} from './dialogue-speaking.ts';
 const ref=(soulId,name)=>({soulId,name});const T=ref('s_t','Tamsin Quill'),D=ref('s_d','His Duckness'),M=ref('s_m','Moss Arden'),I=ref('s_i','Ione Vale'),B=ref('s_b','Bram Holt'),P=ref('s_p','Pell Okafor'),J=ref('s_j','Juno Reyes'),W=ref('s_w','Wren Ashby');
 const now=Date.now();let tick=1000,n=0;
@@ -48,10 +48,10 @@ assert.deepEqual(summary.idle,{dock:0,threads:0,markers:0,pill:false},'no public
 await short.evaluate(()=>{window.__push(window.__live(window.__tn('cv1',9,window.__T,"Nine o'clock by the shore? Bring the lemon cakes and the lantern, and do not tell anyone else about it.")));window.__push(window.__live(window.__sp(window.__M,'Has anyone seen my good trowel?','commons',['s_i'])));});
 await short.waitForTimeout(900);
 summary.popup=await short.evaluate(()=>{const tag=id=>document.querySelector(`[data-soul-id="${id}"]`),pop=id=>tag(id).querySelector('[data-speech-popup]');
- return {tamsin:pop('s_t')&&!pop('s_t').hidden?pop('s_t').textContent:null,tamsinCls:tag('s_t').className,lines:pop('s_t')?Math.round(pop('s_t').getBoundingClientRect().height/16.75):0,w:Math.round(tag('s_t').getBoundingClientRect().width),
+ return {tamsin:pop('s_t')&&!pop('s_t').hidden?pop('s_t').textContent:null,tamsinCls:tag('s_t').className,lines:pop('s_t')?Math.round(pop('s_t').getBoundingClientRect().height/(13.5*1.34)):0,w:Math.round(tag('s_t').getBoundingClientRect().width),
   moss:pop('s_m')&&!pop('s_m').hidden?pop('s_m').textContent:null,mossDot:!!tag('s_m').querySelector('[data-speaking-dot]:not([hidden])'),tamsinDot:!!tag('s_t').querySelector('[data-speaking-dot]:not([hidden])')};});
 assert.match(summary.popup.tamsin??'',/^Nine o'clock by the shore\?/,'out-loud pop-up over the near speaker (#2269)');assert.doesNotMatch(summary.popup.tamsinCls,/dialogue-popping-private/);
-assert.ok(summary.popup.lines<=2&&summary.popup.w<=232,'compact: at most two lines '+JSON.stringify(summary.popup));
+assert.ok(summary.popup.lines<=3&&summary.popup.w<=258,'compact: at most three lines (DialogueDock.css) '+JSON.stringify(summary.popup));
 assert.equal(summary.popup.moss,null,'no pop-up for a distant speaker');assert.ok(summary.popup.mossDot&&!summary.popup.tamsinDot,'distant speaker: dot only');
 // Clicking the pop-up opens just that conversation in a small floating dock (no card on screen); it does not select the Soul.
 await short.click('[data-soul-id="s_t"] [data-speech-popup]');await short.waitForTimeout(300);

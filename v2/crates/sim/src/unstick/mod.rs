@@ -33,8 +33,12 @@
 //!   body in a ring's gap), in two legs, first out along the walker's line, then across it ([`way_aside`], #6196).
 //!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
-//!   step where the body stands (`Ladder::guard_steps`). A body staying by its own order (E3;
-//!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
+//!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops. A
+//!   form's stalled walk (a sit's, a use's, a take's: a walk the ladder does not keep) makes way by the same rule,
+//!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
+//!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
+//!   load, or on a part it keeps standing, #6940: a step aside would take it off its hold; the spot tables give no
+//!   walk a place on it, `spots::HOLDER_ROOM`), except for a walker that shares its claim. The walker passes one staying (other bodies are a preference, not
 //!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
 //!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
@@ -77,7 +81,7 @@ use replica::encode::Value;
 use replica::host::{F_HELD, F_SHOULDER, Progress};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
-use replica::pose::Vec3;
+use replica::pose::{Support, Vec3};
 use replica::time::Micros;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,6 +99,8 @@ pub const UNREACHABLE_NEXT: &str =
 /// Then its order ends by name. The design's 20 s is a bound; 15 s ends a jam that starts within 5 s of a walk's
 /// start inside 20 s of it.
 pub const END: Micros = 15_000_000;
+// A turn held with no progress is taken back only after the last rung (#6911): where the ladder runs, it acts first.
+const _: () = assert!(crate::links::turns::HELD > END);
 /// The backstop: a walker coming nearer its corner counts as progress only while its least way left has shrunk by
 /// [`GAIN`] within this, µs (the stall watch's, `crate::walk::stall::LONG`).
 pub const LONG: Micros = crate::walk::stall::LONG;
@@ -625,6 +631,12 @@ pub trait Unstick: World {
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3>;
+    /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point
+    /// only a standard body may stand on would be off its ground still). A world with one class answers `nearest`.
+    fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
+        let _ = body;
+        self.nearest(node, at)
+    }
     /// Whether `at` is legal on `node`: its own nearest legal point. A world may answer it faster, never otherwise.
     fn legal(&self, node: Id, at: Vec3) -> bool {
         self.nearest(node, at).is_some_and(|q| len(q, at) == 0)
@@ -838,6 +850,46 @@ struct Walker {
     carried: bool,
 }
 
+/// A still body being stepped aside ([`Ladder::make_way`]): each tick's step is guarded (#6178), and cut only on legal
+/// ground (#6187), or where it stands on its way back (#6196).
+#[derive(Clone, Copy)]
+struct Stepping {
+    /// Its speed, µm/s.
+    speed: i64,
+    /// The last legal point it stood on.
+    last: Vec3,
+    /// Whether it is going back to `last`.
+    back: bool,
+    /// The walker it steps aside for and that walker's order (the walker's own id for a form's walk), and where its
+    /// step began: a step the guard cuts is recorded on them, where the body stops.
+    walker: Id,
+    order: Id,
+    from: Vec3,
+}
+
+/// The walker a make-way is for ([`Ladder::make_way`]): it (id, order, speed), where it stands (node, point), the line
+/// it must clear (from where it stands to its leg's end, or to the corner it aims at), and the link's far end it waits
+/// at, if any (node, point).
+struct Way {
+    walker: (Id, Id, i64),
+    at: (Id, Vec3),
+    line: (Vec3, Vec3),
+    far: Option<(Id, Vec3)>,
+}
+
+/// A step aside a make-way began: the body's node, from, to.
+type Aside = (Id, Vec3, Vec3);
+
+/// What one tick's make-ways read once (N17b), the first time a walker asks: nothing between moves a body, starts a
+/// run or changes the walk-outs, so 1,000 bodies on a node do not read each other again for each walker.
+#[derive(Default)]
+struct Reads {
+    /// The still bodies, as they stand now: body, node, point, and whether it holds a running claim (#6940).
+    still: Option<Vec<(Id, Id, Vec3, bool)>>,
+    /// Every body's place and class by node: what a step aside keeps apart from.
+    placed: Option<PlacesByNode>,
+}
+
 /// The ladder over one runner's walkers.
 #[derive(Default)]
 pub struct Ladder {
@@ -855,10 +907,8 @@ pub struct Ladder {
     /// Where still bodies stepped aside this tick are going (node, point and the body's class), so two are not sent to
     /// one place.
     aside: Vec<(Id, Vec3, Size)>,
-    /// The still bodies being stepped aside, each one's speed, the last legal point it stood on, and whether it is
-    /// going back to it: each tick's step is guarded (#6178), and cut only on legal ground (#6187), or where it stands
-    /// on its way back (#6196).
-    stepping: BTreeMap<Id, (i64, Vec3, bool)>,
+    /// The still bodies being stepped aside ([`Stepping`]).
+    stepping: BTreeMap<Id, Stepping>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1175,7 +1225,7 @@ impl Ladder {
         let node = node_of(&b);
         let from = b.pose.position;
         let to = world
-            .nearest(node, from)
+            .nearest_for(who, node, from)
             .ok_or_else(|| refuse("no-ground"))?;
         if to == from {
             return Err(refuse("on-ground"));
@@ -1294,12 +1344,8 @@ impl Ladder {
         }
         // Who runs, taken once (each walker below changes only its own run, after it is read).
         let running = runner.running_bodies();
-        // Still bodies, as they stand now: no order (arrived, or ended by name), not staying, not walking out. Read
-        // the first time a walker asks (N17b): nothing below moves a body, starts a run or changes the walk-outs.
-        let mut still: Option<Vec<(Id, Id, Vec3)>> = None;
-        // Every body's place and class by node, read once the same way: what a step aside keeps apart from.
-        let mut placed: Option<PlacesByNode> = None;
-        let mut asked: BTreeSet<(Id, Id)> = BTreeSet::new();
+        // The still bodies and every body's place, read the first time a walker asks this tick ([`Reads`]).
+        let mut once = Reads::default();
         let ids: Vec<Id> = self.walkers.keys().copied().collect();
         // Each walker's own reads, on the runner's threads (N17b): nothing below changes another walker's.
         let reads = crate::par::map(&ids, runner.threads, 256, |&who| {
@@ -1439,125 +1485,33 @@ impl Ladder {
                 self.record(now, who, order, Rung::Shoulder);
             } else if idle >= MAKE_WAY && c.rung < 2 {
                 c.rung = 2;
-                let (node, p) = (node_of(&body), body.pose.position);
+                let node = node_of(&body);
                 // A held carry: where it lands is what it waits at (#6263).
                 let far = if held {
                     runner.controller.lands_at(who)
                 } else {
                     waits.and_then(|(l, _)| town.far_end(l, node, p))
                 };
-                let still = still.get_or_insert_with(|| {
-                    runner
-                        .controller
-                        .bodies()
-                        .filter(|b| {
-                            !runner.staying.contains(&b.id)
-                                && !running.contains(&b.id)
-                                && !self.outs.contains(&b.id)
-                                && !runner.controller.carried(b.id)
-                        })
-                        .map(|b| (b.id, node_of(b), b.pose.position))
-                        .collect()
-                });
-                let still: Vec<(Id, Id, Vec3)> = still.clone();
-                for &(s, sn, sp) in &still {
-                    let near = sn == node && len(sp, p) < NEAR;
-                    let blocks = far.is_some_and(|(fnode, fp)| sn == fnode && len(sp, fp) < ROOM);
-                    if (near || blocks) && asked.insert((who, s)) {
-                        self.record(now, who, order, Rung::MakeWay { to: s });
-                        // The line it blocks: the walker's to its leg's end, or the link's far end it waits at.
-                        let line = match far {
-                            Some((_, fp)) if blocks => (p, fp),
-                            _ => (p, leg.to),
-                        };
-                        let placed = placed.get_or_insert_with(|| {
-                            let mut by = PlacesByNode::new();
-                            // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
-                            for b in runner.controller.bodies() {
-                                // A crossing under way too, by where it lands (#6263).
-                                let (n, at) = runner
-                                    .controller
-                                    .lands_at(b.id)
-                                    .unwrap_or((node_of(b), b.pose.position));
-                                by.entry(n)
-                                    .or_default()
-                                    .push((b.id, at, size_of(runner, b.id)));
-                            }
-                            by
-                        });
-                        // Only the places `aside` could find too near ([`away`], by each pair's least distance): with
-                        // 1,000 bodies on a node, a crowd's step asides each read every one, and a tick ran over its
-                        // budget.
-                        let size = size_of(runner, s);
-                        let far = away(sp, line, 0);
-                        let taken = placed
-                            .get(&sn)
-                            .into_iter()
-                            .flatten()
-                            .filter(|&&(id, _, _)| id != s)
-                            .map(|&(_, at, z)| (at, z))
-                            .chain(
-                                self.aside
-                                    .iter()
-                                    .filter(|&&(n, _, _)| n == sn)
-                                    .map(|&(_, at, z)| (at, z)),
-                            )
-                            // A place granted to a walker still on its way is its own until its walk ends (#6040):
-                            // a body stepped aside never lands in it, as a step back never does.
-                            .chain(
-                                runner
-                                    .granted
-                                    .iter()
-                                    .filter(|&(&id, _)| {
-                                        id != s
-                                            && !runner.overflow.contains(&id)
-                                            && runner
-                                                .asks
-                                                .get(&id)
-                                                .is_some_and(|(t, _)| t.node == sn)
-                                    })
-                                    .map(|(&id, &at)| (at, size_of(runner, id))),
-                            )
-                            .filter(|&(at, z)| {
-                                far > 0 && len(at, sp) <= far + size.apart_mm(z) * 1000
-                            })
-                            .collect::<Vec<_>>();
-                        // Each leg straight on its own walkable surface too, by the controller's own rule, as a step
-                        // back walks (never across a wall or a fence, #5628, #6187). None found: it is not moved, as
-                        // worldd's make-way does (#6196).
-                        let straight = |from: Vec3, to| {
-                            runner.controller.body(s).is_some_and(|b| {
-                                let mut b = *b;
-                                b.pose.position = from;
-                                town.may_walk_to(&b, to) && town.walks_straight(&b, to)
-                            })
-                        };
-                        if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
-                            let to = *way.last().expect("a way aside has an end");
-                            let track = Track {
-                                link: None,
-                                line: way,
-                                speed,
-                                to: sn,
-                                arrive: None,
-                                hold: false,
-                            };
-                            if runner.controller.carry(s, track).is_ok() {
-                                self.aside.push((sn, to, size));
-                                self.stepping.insert(s, (speed, sp, false));
-                                self.record(
-                                    now,
-                                    who,
-                                    order,
-                                    Rung::StepAside {
-                                        body: s,
-                                        node: sn,
-                                        from: sp,
-                                        to,
-                                    },
-                                );
-                            }
-                        }
+                let way = Way {
+                    walker: (who, order, speed),
+                    at: (node, p),
+                    line: (p, leg.to),
+                    far,
+                };
+                for (s, step) in self.make_way(runner, town, way, &mut once) {
+                    self.record(now, who, order, Rung::MakeWay { to: s });
+                    if let Some((node, from, to)) = step {
+                        self.record(
+                            now,
+                            who,
+                            order,
+                            Rung::StepAside {
+                                body: s,
+                                node,
+                                from,
+                                to,
+                            },
+                        );
                     }
                 }
             } else if idle >= REROUTE && c.rung < 1 && !held {
@@ -1585,59 +1539,271 @@ impl Ladder {
         self.guard_steps(runner, town);
     }
 
+    /// The make-way for a walk the ladder does not keep (a form's walk: the walk inside a sit, a use, a step up, #6188):
+    /// walker `walker`, stalled, asks each still body on its `line` (from where it stands to where it must get) within
+    /// [`NEAR`] of it to step aside, as the make-way rung asks for a walk the ladder keeps ([`Ladder::make_way`]): the
+    /// same bodies, the same places kept, the same way aside, and each step guarded from its first tick
+    /// ([`Ladder::guard_steps`]). Returns each body stepped aside, from where to where; none when nothing could be. The
+    /// caller writes its record; a step the guard cuts is recorded by the ladder, where the body stops.
+    pub fn make_way_for(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        walker: Id,
+        line: (Vec3, Vec3),
+    ) -> Vec<(Id, Vec3, Vec3)> {
+        let Some(body) = runner.controller.body(walker).copied() else {
+            return Vec::new();
+        };
+        let (order, speed) = self
+            .walkers
+            .get(&walker)
+            .map_or((walker, crate::gaits::WALK.speed), |w| (w.order, w.speed));
+        let way = Way {
+            walker: (walker, order, speed),
+            at: (node_of(&body), body.pose.position),
+            line,
+            far: None,
+        };
+        let moved: Vec<(Id, Vec3, Vec3)> = self
+            .make_way(runner, town, way, &mut Reads::default())
+            .into_iter()
+            .filter_map(|(s, step)| step.map(|(_, from, to)| (s, from, to)))
+            .collect();
+        // Asked after this tick's guard ran: each step's first tick is guarded now, as every later one is (#6188).
+        for &(s, _, _) in &moved {
+            self.guard_step(runner, town, s);
+        }
+        moved
+    }
+
+    /// The one make-way (0.132 A2-3, #6188): each still body in `way`'s way is asked to step aside, and is carried
+    /// there by the world by [`way_aside`]'s way, at the walker's speed. A body is in the way within [`NEAR`] of the
+    /// walker on its node, or (a walker waiting at a link, or a held carry) within [`ROOM`] of the far end it waits at.
+    /// A still body has no walk, no move (none the host keeps in place, [`Runner::in_place`]), no seat, no order to stay,
+    /// is not carried and is not walking out. One that holds a running claim (#6940: a hand on what it holds) is never
+    /// stepped aside for a walker that does not share that claim, which would take it off its hold; a walk whose
+    /// place is where it stands is given another by the spot tables (`spots::HOLDER_ROOM`), or ends by name. For a
+    /// walker that shares it ([`Runner::shares_claim`]: the one it holds, hand in hand, or a carrier of the same load)
+    /// it is stepped aside as any still body: the hold is between the two and moves with them. A member of the same
+    /// activity that holds something else (a build's carrier beside its holder) does not move it. Its way aside keeps clear
+    /// of every body (one the world is carrying, where it lands), of the places bodies stepped aside this tick go to,
+    /// and of every place granted to a walker still on its way (#6040). Each body moved is kept in `stepping`, so each
+    /// of its steps is guarded ([`Ladder::guard_steps`], #6178). Returns each body asked, in order, and its step if it
+    /// was moved: node, from, to.
+    fn make_way(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        way: Way,
+        reads: &mut Reads,
+    ) -> Vec<(Id, Option<Aside>)> {
+        let Way {
+            walker: (who, order, speed),
+            at: (node, p),
+            line,
+            far,
+        } = way;
+        let outs = &self.outs;
+        let still = reads.still.get_or_insert_with(|| {
+            let running = runner.running_bodies();
+            let c = &runner.controller;
+            c.bodies()
+                .filter(|b| {
+                    !running.contains(&b.id)
+                        && b.pose.support != Support::Slot
+                        && !runner.staying.contains(&b.id)
+                        && !runner.in_place.contains(&b.id)
+                        && !outs.contains(&b.id)
+                        && !c.carried(b.id)
+                })
+                .map(|b| {
+                    let holds = c.claims(b.id).is_none_or(|k| !k.running().is_empty());
+                    (b.id, node_of(b), b.pose.position, holds)
+                })
+                .collect()
+        });
+        let still: Vec<(Id, Id, Vec3, bool)> = still.clone();
+        let mut out = Vec::new();
+        for (s, sn, sp, holds) in still {
+            let near = sn == node && len(sp, p) < NEAR;
+            let blocks = far.is_some_and(|(fnode, fp)| sn == fnode && len(sp, fp) < ROOM);
+            if s == who || !(near || blocks) {
+                continue;
+            }
+            // A body holding a running claim is never stepped aside for another's walk (#6940). For a walker sharing
+            // that claim it is: the two hold each other or one load. One shared activity is not enough.
+            if holds && !runner.shares_claim(who, s) {
+                continue;
+            }
+            // The line it blocks: the walker's to where it must get, or the link's far end it waits at.
+            let line = match far {
+                Some((_, fp)) if blocks => (p, fp),
+                _ => line,
+            };
+            let placed = reads.placed.get_or_insert_with(|| {
+                let mut by = PlacesByNode::new();
+                // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
+                for b in runner.controller.bodies() {
+                    // A crossing under way too, by where it lands (#6263).
+                    let (n, at) = runner
+                        .controller
+                        .lands_at(b.id)
+                        .unwrap_or((node_of(b), b.pose.position));
+                    by.entry(n)
+                        .or_default()
+                        .push((b.id, at, size_of(runner, b.id)));
+                }
+                by
+            });
+            // Only the places `aside` could find too near ([`away`], by each pair's least distance): with 1,000 bodies
+            // on a node, a crowd's step asides each read every one, and a tick ran over its budget.
+            let size = size_of(runner, s);
+            let reach = away(sp, line, 0);
+            let taken = placed
+                .get(&sn)
+                .into_iter()
+                .flatten()
+                .filter(|&&(id, _, _)| id != s)
+                .map(|&(_, at, z)| (at, z))
+                .chain(
+                    self.aside
+                        .iter()
+                        .filter(|&&(n, _, _)| n == sn)
+                        .map(|&(_, at, z)| (at, z)),
+                )
+                // A place granted to a walker still on its way is its own until its walk ends (#6040): a body stepped
+                // aside never lands in it, as a step back never does.
+                .chain(
+                    runner
+                        .granted
+                        .iter()
+                        .filter(|&(&id, _)| {
+                            id != s
+                                && !runner.overflow.contains(&id)
+                                && runner.asks.get(&id).is_some_and(|(t, _)| t.node == sn)
+                        })
+                        .map(|(&id, &at)| (at, size_of(runner, id))),
+                )
+                .filter(|&(at, z)| reach > 0 && len(at, sp) <= reach + size.apart_mm(z) * 1000)
+                .collect::<Vec<_>>();
+            // Each leg straight on its own walkable surface too, by the controller's own rule, as a step back walks
+            // (never across a wall or a fence, #5628, #6187). None found: it is not moved (#6196).
+            let straight = |from: Vec3, to| {
+                runner.controller.body(s).is_some_and(|b| {
+                    let mut b = *b;
+                    b.pose.position = from;
+                    town.may_walk_to(&b, to) && town.walks_straight(&b, to)
+                })
+            };
+            let mut step = None;
+            if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
+                let to = *way.last().expect("a way aside has an end");
+                let track = Track {
+                    link: None,
+                    line: way,
+                    speed,
+                    to: sn,
+                    arrive: None,
+                    hold: false,
+                };
+                if runner.controller.carry(s, track).is_ok() {
+                    self.aside.push((sn, to, size));
+                    self.stepping.insert(
+                        s,
+                        Stepping {
+                            speed,
+                            last: sp,
+                            back: false,
+                            walker: who,
+                            order,
+                            from: sp,
+                        },
+                    );
+                    step = Some((sn, sp, to));
+                }
+            }
+            out.push((s, step));
+        }
+        out
+    }
+
     /// Each still body being stepped aside, guarded as the walk guards a step (#4215): its next tick's step along its
     /// track (both legs of a way in two, #6196) closes on each body near it on its level by at most half the gap beyond
     /// two bodies' room ([`APART`]), and not at all when already inside it. A step the guard holds ends the step aside
     /// where the body stands when that is legal ground, else back at the last legal point it stood on this step
     /// (#6187): its track cut short along its own way, no other move. That way back is guarded too: held, it ends
-    /// where the body stands (#6196). A step aside that has ended is let go.
+    /// where the body stands (#6196). A step cut short is recorded again on its walker, where the body stops (#6188).
+    /// A step aside that has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
-        let stepping: Vec<(Id, (i64, Vec3, bool))> =
-            self.stepping.iter().map(|(&s, &v)| (s, v)).collect();
-        for (s, (speed, last, back)) in stepping {
-            let (Some(b), Some((node, _)), Some(line)) = (
-                runner.controller.body(s).copied(),
-                runner.controller.lands_at(s),
-                runner.controller.track_line(s),
-            ) else {
-                self.stepping.remove(&s);
-                continue;
+        let stepping: Vec<Id> = self.stepping.keys().copied().collect();
+        for s in stepping {
+            self.guard_step(runner, town, s);
+        }
+    }
+
+    /// [`Ladder::guard_steps`] for one body `s` being stepped aside.
+    fn guard_step(&mut self, runner: &mut Runner, town: &Town, s: Id) {
+        let Some(mut e) = self.stepping.get(&s).copied() else {
+            return;
+        };
+        let (Some(b), Some((node, _)), Some(line)) = (
+            runner.controller.body(s).copied(),
+            runner.controller.lands_at(s),
+            runner.controller.track_line(s),
+        ) else {
+            self.stepping.remove(&s);
+            return;
+        };
+        let p = b.pose.position;
+        let legal = town.legal(node_of(&b), p);
+        if legal {
+            e.last = p;
+        }
+        self.stepping.insert(s, e);
+        let next = along(p, line, e.speed * runner.tick / 1_000_000);
+        if next == p {
+            return;
+        }
+        let (n, here) = crate::index::place_of(&b);
+        let held = runner
+            .controller
+            .near()
+            .bodies_within(n, here, NEAR)
+            .into_iter()
+            .filter(|&(id, _)| id != s)
+            .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+            .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
+            .any(|o| {
+                let (was, will) = (len(o, p), len(o, next));
+                will < was && was - will > ((was - APART) / 2).max(0)
+            });
+        if held {
+            // On its way back, or on legal ground (where `last` is), it stops where it stands.
+            let stop = if e.back { p } else { e.last };
+            let track = Track {
+                link: None,
+                line: vec![stop],
+                speed: e.speed,
+                to: node,
+                arrive: None,
+                hold: false,
             };
-            let p = b.pose.position;
-            let legal = town.legal(node_of(&b), p);
-            let last = if legal { p } else { last };
-            self.stepping.insert(s, (speed, last, back));
-            let next = along(p, line, speed * runner.tick / 1_000_000);
-            if next == p {
-                continue;
-            }
-            let (n, here) = crate::index::place_of(&b);
-            let held = runner
-                .controller
-                .near()
-                .bodies_within(n, here, NEAR)
-                .into_iter()
-                .filter(|&(id, _)| id != s)
-                .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
-                .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
-                .any(|o| {
-                    let (was, will) = (len(o, p), len(o, next));
-                    will < was && was - will > ((was - APART) / 2).max(0)
-                });
-            if held {
-                // On its way back, or on legal ground (where `last` is), it stops where it stands.
-                let stop = if back { p } else { last };
-                let track = Track {
-                    link: None,
-                    line: vec![stop],
-                    speed,
-                    to: node,
-                    arrive: None,
-                    hold: false,
-                };
-                if runner.controller.carry_on(s, track).is_ok() {
-                    self.stepping.insert(s, (speed, last, !legal));
-                }
+            if runner.controller.carry_on(s, track).is_ok() {
+                e.back = !legal;
+                self.stepping.insert(s, e);
+                // The step aside's record names where the body really stops (#6188).
+                self.record(
+                    runner.now,
+                    e.walker,
+                    e.order,
+                    Rung::StepAside {
+                        body: s,
+                        node,
+                        from: e.from,
+                        to: stop,
+                    },
+                );
             }
         }
     }

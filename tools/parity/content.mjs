@@ -7,7 +7,7 @@
  *   compareContent(oldInventory, candidateInventory, {numberTolerance:0})
  *   await compileTemplate(template, {root,seed?}) -> {model,compilation}
  *   await loadRepoComparison('mars'|'littlemartians', {root?,samples?,date?,
- *     oldSnapshot?,candidateSnapshot?,template?,seed?,oldMarsMap?:boolean,
+ *     oldSnapshot?,candidateSnapshot?,template?,seed?,
  *     oldSkyHourly?,candidateSkyHourly?})
  *     -> {old,candidate,diff}
  *
@@ -20,16 +20,12 @@
  * Without overrides this compares the repo's plain Mars camp / small LM fixtures
  * to mars-two / littlemartians-two genesis, NOT deployed DB or live world parity.
  *
- * oldMarsMap:true selects the repo's opt-in mars-2026-map/1 scene/regions on the
- * camp, matching a runtime that selects this map. Its campus GLB's architectural
- * building/interior inventory is incomplete and stays PARTIAL/UNKNOWN.
- *
  * CLI (Node >=22.18, from any cwd):
  * node --experimental-strip-types /absolute/tools/parity/content.mjs --world mars
  *   [--root /absolute/repo] [--out /absolute/content.json]
  *   [--old /absolute/exported-old-bundle.json] [--candidate /absolute/snapshot.json]
  *   [--template /absolute/genesis.json] [--samples /absolute/xz-points.json]
- *   [--date 2026-10-15] [--seed parity:mars] [--old-mars-map true]
+ *   [--date 2026-10-15] [--seed parity:mars]
  * Output is JSON; exit 0=IDENTICAL, 1=NOT_IDENTICAL, 2=UNKNOWN/error. Numerical
  * tolerance defaults to zero. Same IDs are compared; no fuzzy/name/position
  * alignment hides moved geometry. Missing data is UNKNOWN, never an empty pass.
@@ -329,25 +325,11 @@ export async function loadRepoComparison(worldName, options = {}) {
     if (world === 'mars') {
       const { edenCampWorld, EDEN_CAMP_SCENE, CAMP_BUILDINGS, CAMP_DOORS } = await import(pathToFileURL(resolve(root, 'mars/viewer/engine/scenarios/eden-camp.ts')));
       oldInput = { world: edenCampWorld('parity:mars:old'), scene: EDEN_CAMP_SCENE, buildings: CAMP_BUILDINGS.map((b) => ({ ...b, doors: CAMP_DOORS.filter((d) => d.building === b.id) })) };
-      if (options.oldMarsMap) {
-        const { mars2026Map, MARS_2026_MAP } = await import(pathToFileURL(resolve(root, 'packages/engine-mars/src/mars-2026-map.ts')));
-        const map = mars2026Map(EDEN_CAMP_SCENE);
-        oldInput.scene = map.scene;
-        for (const r of map.regions) oldInput.world.regions[r.id] = structuredClone(r);
-        oldInput.buildingsComplete = false;
-        oldInput.interiorsComplete = false;
-        oldInput.map = MARS_2026_MAP;
-      }
     } else {
       const data = await readJson(resolve(root, 'worlds/littlemartians/scene.json'));
       oldInput = { world: { regions: data.regions }, scene: data.scene, buildings: data.buildings };
     }
     oldInput.source = { kind: 'repo-fixture', world, files: world === 'mars' ? ['mars/viewer/engine/scenarios/eden-camp.ts', 'worlds/mars/camp/manifest.json'] : ['worlds/littlemartians/scene.json'], scope: 'Static repo base, not the deployed old world database, mapped scene or its current residents.' };
-    if (oldInput.map) {
-      oldInput.source.files.push('packages/engine-mars/src/mars-2026-map.ts', 'mars/viewer/public/engine/campus-2026.json');
-      oldInput.source.map = oldInput.map;
-      oldInput.source.scope = 'Repo camp with the pinned 2026 campus map applied; not deployed mutable world state. Campus backdrop building/interior mesh inventory is incomplete.';
-    }
   }
   const templatePath = options.templatePath ?? `worlds/templates/${world === 'mars' ? 'mars-two' : 'littlemartians-two'}.json`;
   const template = options.template ?? await readJson(resolve(root, templatePath));
@@ -371,13 +353,12 @@ export async function loadRepoComparison(worldName, options = {}) {
 async function main(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (!['--world', '--root', '--out', '--old', '--candidate', '--template', '--samples', '--date', '--seed', '--old-mars-map'].includes(argv[i]) || !argv[i + 1]) throw new Error(`unknown or incomplete option ${argv[i]}`);
+    if (!['--world', '--root', '--out', '--old', '--candidate', '--template', '--samples', '--date', '--seed'].includes(argv[i]) || !argv[i + 1]) throw new Error(`unknown or incomplete option ${argv[i]}`);
     args[argv[i].slice(2)] = argv[i + 1];
   }
   if (!args.world) throw new Error('--world mars|littlemartians is required');
-  if (args['old-mars-map'] !== undefined && !['true', 'false'].includes(args['old-mars-map'])) throw new Error('--old-mars-map must be true or false');
   for (const key of ['root', 'out', 'old', 'candidate', 'template', 'samples']) if (args[key] && !isAbsolute(args[key])) throw new Error(`--${key} must be an absolute path`);
-  const result = await loadRepoComparison(args.world, { root: args.root, date: args.date, seed: args.seed, oldMarsMap: args['old-mars-map'] === 'true',
+  const result = await loadRepoComparison(args.world, { root: args.root, date: args.date, seed: args.seed,
     ...(args.old ? { oldSnapshot: await readJson(args.old) } : {}),
     ...(args.candidate ? { candidateSnapshot: await readJson(args.candidate) } : {}),
     ...(args.template ? { template: await readJson(args.template), templatePath: args.template } : {}),

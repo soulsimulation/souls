@@ -3,13 +3,13 @@
 # are runners. The control script (.github/scripts/timed-run.mjs) comes from this workflow's commit; the code under
 # measurement comes from `ref`, `main` or an `agent/<name>` branch of this repository (anything else is refused before
 # checkout). `args` is checked against a per-command allowlist; that is not a security boundary (the ref's own scripts
-# run), which rests on the runners' dedicated, unprivileged account. The steps follow capacity-qualify.yml: masked host
+# run), which rests on the runners' dedicated, unprivileged account. The steps follow the old capacity-qualify workflow: masked host
 # values, per-run tool directories, a per-run pnpm store, an artifact staged through an allowlist and scrubbed, refused
 # if it holds a Soul token. A run does not start while the runner's own cores are above the load gate. The last step
 # fails on entries of the shared home and /tmp that are new since a snapshot at job start (exclusions are named in
 # STRAY_EXCLUDE below, each with its reason). See docs/testing/playtests.md ("Timed runs").
-# #1970 adds eval-load (the eval's load mode), bench-client (the capacity bench's client load), meetup (the meetup
-# workload) and slopes-profile (the slopes walkers axis with its tick profile): fake minds, scripted Souls. For these the
+# #1970 adds eval-load (the eval's load mode; the old engine's capacity benches went with it, #6562): fake minds,
+# scripted Souls. For these the
 # world runs on two of the runner's four physical cores and the load generator on the other two; the artifact records it.
 # `counted` runs a named counted scenario (a kit under tools/playtest/counted/, from this workflow's commit) for `base`
 # and `ref`, `repeats` cells per arm, each cell its own job on its own runner, all at once (one artifact per cell). It
@@ -47,15 +47,15 @@ on:
         required: true
         default: main
       command:
-        description: walk, eval-scripted, eval-load, bench-client, meetup, slopes-profile, load, settled, viewers, counted, clip, page, v2-bench, check-0132 or away-scale (no model in any)
+        description: walk, eval-scripted, eval-load, viewers, counted, clip, page, v2-bench, check-0132 or away-scale (no model in any)
         type: choice
-        options: [walk, eval-scripted, eval-load, bench-client, meetup, slopes-profile, load, settled, viewers, counted, clip, page, v2-bench, check-0132, away-scale]
+        options: [walk, eval-scripted, eval-load, viewers, counted, clip, page, v2-bench, check-0132, away-scale]
         default: walk
       base:
         description: 'counted only: the base arm, main or an agent/<name> branch (the candidate arm is ref)'
         default: ''
       runner:
-        description: souls-timed; hosted (GitHub-hosted; counted only); souls-wide (12+ cores; split commands with a core plan, settled; docs/testing.md "Wide runner")
+        description: souls-timed; hosted (GitHub-hosted; counted only); souls-wide (12+ cores; split commands with a core plan; docs/testing.md "Wide runner")
         type: choice
         options: [souls-timed, hosted, souls-wide]
         default: souls-timed
@@ -63,10 +63,10 @@ on:
         description: Repeats, 1 to 3 (counted - cells per arm; away-scale - runs per arm)
         default: '1'
       args:
-        description: 'Allowlisted: walk --world; eval-scripted --battery <name> --seat scripted --items --warm-sec; eval-load --souls --duration-sec --card-sec; bench-client --arms --profile --raw-from --short; meetup --profile --active-min --short; slopes-profile none; load --world --boots --souls --profile --short; settled --world --souls --settle-min --short; viewers --viewers --window-sec --short; counted --scenario --loop-sec; clip --kit --viewport; page --souls --shape --warm-sec --measure-sec --settle-sec --profile-sec --short; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts @labels>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
+        description: 'Allowlisted: walk --world; eval-scripted --battery <name> --seat scripted --items --warm-sec; eval-load --souls --duration-sec --card-sec; viewers --viewers --window-sec --short; counted --scenario --loop-sec; clip --kit --viewport; page --souls --shape --warm-sec --measure-sec --settle-sec --profile-sec --short; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts @labels>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
         default: ''
       cores:
-        description: 'eval-load, bench-client, meetup, slopes-profile, viewers only: a core plan, world=N or world=N,launcher=M (physical cores); the load drivers get the rest. Blank: 2 for the world, the rest for the load'
+        description: 'eval-load, viewers, page only: a core plan, world=N or world=N,launcher=M (physical cores); the load drivers get the rest. Blank: 2 for the world, the rest for the load'
         default: ''
 permissions:
   contents: read
@@ -173,9 +173,9 @@ jobs:
         if: env.INPUT_COMMAND != 'walk' && env.INPUT_COMMAND != 'counted' && env.INPUT_COMMAND != 'v2-bench'
         working-directory: src
         run: pnpm --filter @souls/web build
-      # the capacity benches' worlds refuse genesis without the viewer bundle; a clip's people are drawn from it
+      # the viewers bench's worlds refuse genesis without the viewer bundle; a clip's people are drawn from it
       - name: Build the viewer
-        if: env.INPUT_COMMAND == 'bench-client' || env.INPUT_COMMAND == 'meetup' || env.INPUT_COMMAND == 'slopes-profile' || env.INPUT_COMMAND == 'load' || env.INPUT_COMMAND == 'settled' || env.INPUT_COMMAND == 'viewers' || env.INPUT_COMMAND == 'clip' || env.INPUT_COMMAND == 'page'
+        if: env.INPUT_COMMAND == 'viewers' || env.INPUT_COMMAND == 'clip' || env.INPUT_COMMAND == 'page'
         working-directory: src
         run: pnpm build:viewer
       # clip: the ref's Playwright version of Chromium, installed in the per-run directory (the shared home stays untouched).
@@ -187,7 +187,7 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PER_RUN/pw-browsers"
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
           { echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH"; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=${PLAYWRIGHT_HOST_PLATFORM_OVERRIDE:-}"; } >> "$GITHUB_ENV"
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       # clip (0.135 P6): the new engine under the old page, as the check-0132 job builds it: release builds and replica's
       # WASM in the per-run directory's toolchain, the new page (its pairing card) and caddy; run.sh reads them from V2_*.
       - name: New engine for a clip
@@ -276,6 +276,8 @@ jobs:
       INPUT_ARGS: ${{ inputs.args }}
       INPUT_RUNNER: ${{ inputs.runner }}
       CADDY_VERSION: 2.10.0
+      # #7364: line 2's agent runs the pinned client release (v2/client/release.json), fetched by gh
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
       # as timed-run.yml: the runner service's own pipes and other jobs' Node compile cache are not this job's
       STRAY_EXCLUDE: /tmp/clr-debug-pipe-*,/tmp/dotnet-diagnostic-*,/tmp/cerr-*,/tmp/node-compile-cache
     steps:
@@ -356,7 +358,7 @@ jobs:
         working-directory: src
         run: |
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=$PLAYWRIGHT_HOST_PLATFORM_OVERRIDE" >> "$GITHUB_ENV"; fi
-          mars/viewer/node_modules/.bin/playwright install chromium 2>&1 | grep -v "%" | tail -20
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -20
       - name: Release builds and replica's WASM
         working-directory: src/v2
         run: |
@@ -441,6 +443,8 @@ jobs:
     runs-on: ${{ inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 240
     env:
+      # #7364: the bench runs the pinned client release (v2/client/release.json), fetched by gh
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
       # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
       # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
       VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json

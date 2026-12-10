@@ -1,7 +1,7 @@
 # Installing Engine v2 beside today's system
 
 Engine v2 O17 (#2810). One script, `v2/tools/ops/install.sh`, puts the new programs on one Linux machine beside
-today's system. It serves nothing public and starts nothing but the alarm daemon (below): the preview is a path on the public name that the proxy
+today's system. It serves nothing public and starts nothing but the alarm daemon and the cost meter's timer (below): the preview is a path on the public name that the proxy
 sends to these programs once the owner places its site file. Routing between the systems is O19 (`v2/tools/ops/proxy/README.md`); releases are O18.
 
 ## What it makes
@@ -20,7 +20,7 @@ sends to these programs once the owner places its site file. Routing between the
 | The mailbox key (64 hex digits), written once, never overwritten: every world's gateway (`--mailbox 127.0.0.1:7310 --mailbox-key` in its `gateway-<world>.env`, from `place-world.sh`) reads its owners' messages from the directory (`--mailbox-key` in `directory.args`) with it, so a message typed on a Soul's card reaches its client. An install made before 25 Nov 2026 had none, and every send was refused `no-mailbox`: the next release's move makes it (0600, souls) and adds the flags (below) | `/etc/souls/mailbox.key` | root:souls, 640 (made by a release: souls, 600) |
 | Secrets, `KEY=value`, written once (empty), never overwritten | `/etc/souls/secrets.env` | root, 600 |
 | What the install made (its record; see below) | `/etc/souls/install.state` | root, 644 |
-| Units | `souls.slice`, `worldd@.service` (O1) and its drop-in `worldd@.service.d/10-install.conf`, `souls-gateway@.service`, `souls-directory.service`, `souls-origin.service`, `souls-agents.service`, `souls-alarms.service` and its drop-in `souls-alarms.service.d/10-install.conf` (the one unit it starts) | root, 644 |
+| Units | `souls.slice`, `worldd@.service` (O1) and its drop-in `worldd@.service.d/10-install.conf`, `souls-gateway@.service`, `souls-directory.service`, `souls-origin.service`, `souls-agents.service`, `souls-alarms.service` and its drop-in `souls-alarms.service.d/10-install.conf` (a unit it starts), `souls-cost.service` and `souls-cost.timer` (#6588; it starts the timer) | root, 644 |
 
 The view tier runs inside each world's process (`worldd`), so it has no unit of its own. Every program runs as
 `souls` in `souls.slice`, whose `MemoryMax` is 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov, when 17 worlds filled it): eleven worlds at their measured peaks (Eden 1.7 GB, the others
@@ -43,7 +43,12 @@ entries (`--entries <world>/entries`), which the gateway serves to the world's p
 and the world's kinds text beside them (`<world>/world.kinds`) at `/v2/kinds`, which a creator's client keeps to check
 its edits against; a gateway whose entries folder is missing or empty refuses to start. It ends with the world's
 uploads folder (`--uploads <world>/uploads`, #1960), where the creator's checked models and pictures are kept and
-served by hash; the gateway refuses to start without `assets-check` beside it.
+served by hash; the gateway refuses to start without `assets-check` beside it. A world holds at most 200 uploads
+and 200 MB of them, allowed and held together (refused `upload.quota` before the check), so one world cannot fill the
+disk every world's log shares; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` on the gateway's arguments
+change them for one world, and its god lists and removes them (`GET /v2/uploads`, `DELETE /v2/uploads/<hash>`).
+The gateway counts them from the folder (and its `held` folder) at each start, a file sent twice once, and keeps no
+upload in memory (#6583).
 
 A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
 release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
@@ -92,7 +97,9 @@ slice that is at most 29 GB of 30.6 GB, 9.3 GB at today's use. Yes.
   changed. With no world asleep it only waits. Its drop-in (`souls-alarms.service.d/10-install.conf`) keeps it root,
   since it starts worlds, in the group souls with a group-writable socket, so worlds and gateways (the user souls)
   reach it, and gives it `/etc/souls/secrets.env`, where the store is set (0.133 ST2). Uninstall stops and disables
-  it. Otherwise the one systemd call is `daemon-reload` when a unit file
+  it. Beside it, the cost meter's timer, `souls-cost.timer` (#6588; runbook [read-the-cost.md](read-the-cost.md)): it
+  enables and starts it; each minute it runs one sample as the user souls, which reads files and the units' state and
+  writes only `health/cost` under the worlds root. Uninstall stops and disables it too. Otherwise the one systemd call is `daemon-reload` when a unit file
   changed.
 - It never reads or writes today's units, users, data, proxy, DNS or firewall. `install.sh check` (run by CI in
   `v2/tools/ci.sh` and by the workflow) plans into an empty folder and compares every path it would write, and every
@@ -268,19 +275,18 @@ place it. Files are only added and are named by their hash, so a re-bake needs n
 
 ## Creating served worlds (W3b)
 
-The installed `souls-place.path` and `souls-place.service` are initially inactive, like the other units. The
-path unit watches a request-ID-only inbox. Its finite initializer has the existing world's 2G memory envelope
+The directory asks for a placement through the machine's host agent (`souls-host.service`, which the install enables
+and starts; #6591), never through a folder: the agent runs the placement in turn, one request at a time.
+`souls-place.service`, the same initializer as a unit, stays for an operator's restore. The initializer has the existing world's 2G memory envelope
 and CPUWeight 100 inside the same slice; it does not change the slice or any world's startup/restart limits.
 Directoryd stays at 256M. The root phase writes only protected placement metadata and the existing per-world unit
 configuration. A fixed child clears supplementary groups and drops to the installed Souls account before touching
 world data, forking, exporting streams or updating world route metadata. No request chooses a program, path or unit.
-Each request leaves `attempts/<request>` (a new attempt replaces the last). A run that refuses a request, or is
-refused before its drain, lasts at least 3 s, so a page retrying a failing create stays under systemd's start limit
-(5 starts in 10 s). A program that cannot load at all still fails at once and can fail `souls-place.path`; each
-release resets a failed path unit, says so, and warns if it does not stay active. A create the placement has not
-finished 15 minutes after it was made ends: the directory answers its click `create-failed`, takes its row off the
-list, asks the placement once more, and only then removes its name record, so the name is free again (the directory
-also checks at its start). This assumes the one directory, on the machine that places.
+Each request leaves `attempts/<request>` (a new attempt replaces the last). Each release stops the host agent for
+its renames, resets it if systemd failed it, says so, and warns if it does not stay active. A create the placement has
+not finished 15 minutes after it was made ends: the directory answers its click `create-failed`, takes its row off the
+list, asks the placement of the row's machine once more, and only then removes its name record, so the name is free
+again (the directory also checks at its start).
 
 Package the **existing public Eden template**, with serving support made by the same build, before enabling creation:
 

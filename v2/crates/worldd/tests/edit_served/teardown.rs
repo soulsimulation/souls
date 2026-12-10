@@ -2,7 +2,7 @@
 //! frames, four beams, three 2x4s, two sheets at 1.8 m, the stair flight in its slot), then everyone stands clear and
 //! it is taken down in reverse, one test a stage, each from the built bay through the stages before it. Wrong orders
 //! assert their refusals by name. A step refused for no good reason, or with no command to do it, is a test marked
-//! `#[ignore]` named for the gap, its refusal in a comment. Nothing is fixed here.
+//! ignored with a reason that names the gap, its refusal in a comment. Nothing is fixed here.
 //!
 //! The piles are where each part lay or stood before the build (`bay_world`): a part is carried there and let go.
 //! The setup helpers are copied from `deck.rs`.
@@ -56,7 +56,7 @@ fn refused_as(got: &Got, name: &str, what: &str) {
 /// Where body `body` last was, as the log's body rows have it: the node it stands on and its place there.
 fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
     let mut at = None;
-    for p in logged(w) {
+    for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if b == body {
@@ -250,7 +250,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        // On the test clock (#7529): each act lands on a named tick, so a crew lets go of a part it unseated on the
+        // tick after the unseat's answer every run. On the wall clock the leave came as late as the machine's load
+        // made it, the unseat's track had carried the part further by then, and where it was set down decided
+        // whether the next beam's ends could be walked to (`walk.stopped-short`).
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -357,7 +361,10 @@ impl Bay {
             (self.high[1], (1_072, 1_572, "beam_high_r")),
         ] {
             self.walk(
-                &[(0, Bay::at(from, -1_547)), (3, Bay::at(from, 1_547))],
+                &[
+                    (0, Bay::at(from, -BAY_BEAM_END)),
+                    (3, Bay::at(from, BAY_BEAM_END)),
+                ],
                 "Souls 1 and 4 to a beam's ends",
             );
             let c = match crew {
@@ -369,7 +376,10 @@ impl Bay {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, Bay::at(dx, -1_547)), (3, Bay::at(dx, 1_547))],
+                    &[
+                        (0, Bay::at(dx, -BAY_BEAM_END)),
+                        (3, Bay::at(dx, BAY_BEAM_END)),
+                    ],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -565,7 +575,7 @@ impl Bay {
     /// Two holders for frame `f`: Souls `a` and `b` beside it along its own x, outside the bay, a crew offered on the
     /// frame (`carry offer <b> --on <frame>`, `carry accept`).
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
-        let z = FRAME_Z[f];
+        let z = outside(FRAME_Z[f]);
         self.walk(
             &[(a, Bay::at(-BESIDE, z)), (b, Bay::at(BESIDE, z))],
             "two holders beside a frame",
@@ -628,7 +638,7 @@ impl Bay {
             let got = self.act(a, "part:lower", c, self.frames[f]);
             self.ok(got, &format!("frame {} lowered", f + 1));
             // The lowering is a track; the part lies at its end and its crew can let go.
-            std::thread::sleep(Duration::from_secs(8));
+            pass(&self.w, Duration::from_secs(8));
             self.leave(a, c);
             self.leave(b, c);
             assert_eq!(
@@ -1145,7 +1155,7 @@ impl Kinds {
         let mut crew = None;
         for (slot, dx, from) in KBEAM {
             self.walk(
-                &[(0, (from, -KBEAM_END)), (5, (from, KBEAM_END))],
+                &[(0, (from, -BAY_BEAM_END)), (5, (from, BAY_BEAM_END))],
                 "Souls 1 and 6 to a beam's ends",
             );
             let c = match crew {
@@ -1157,7 +1167,7 @@ impl Kinds {
             self.ok(got, "a beam taken");
             if from != dx {
                 self.walk(
-                    &[(0, (dx, -KBEAM_END)), (5, (dx, KBEAM_END))],
+                    &[(0, (dx, -BAY_BEAM_END)), (5, (dx, BAY_BEAM_END))],
                     "the beam carried to 0.5 m outside its slot",
                 );
             }
@@ -1172,6 +1182,17 @@ impl Kinds {
         let c = crew.unwrap();
         self.leave(0, c);
         self.leave(5, c);
+        // #7101: the frames' posts are on the walk map from the start, so their holders stand clear of them, within a
+        // body of where the 2x4s' ends are carried from (j1 and j5 lie by the frames): they step out of the way first.
+        self.walk(
+            &[
+                (1, (KBESIDE + 1_000, -1_448)),
+                (2, (-KBESIDE - 1_000, -1_448)),
+                (3, (KBESIDE + 1_000, 1_448)),
+                (4, (-KBESIDE - 1_000, 1_448)),
+            ],
+            "the holders clear of the 2x4s' ends",
+        );
         let high = [self.beam("beam_high_l"), self.beam("beam_high_r")];
         for (k, dz) in KJ_Z.iter().enumerate() {
             // The back 20 mm off the front's line, as `deck_kinds.rs`'s joist crew stands.
@@ -1198,7 +1219,7 @@ impl Kinds {
     /// Two holders for frame `f`, Souls `a` and `b` beside its edges outside the bay: a crew offered on the frame
     /// (`carry offer <b> --on <frame>`), accepted.
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
-        let z = FRAME_Z[f];
+        let z = outside(FRAME_Z[f]);
         self.walk(
             &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
             "two holders beside a frame",

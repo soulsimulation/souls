@@ -10,14 +10,17 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { FloatRetry, lazyPart } from './optional-part.tsx';
 import { apiPath, worldKey } from './world-path.ts';
 import * as G from './god-ui/god-api.ts';
+import { pageHidden, whenVisible } from './poll-pace.ts';
 import { flyTo } from './god-ui/camera.ts';
+import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
+import { forgetGodGrant, godHint, hintAccount, hintedOwner, keepGodGrant, keptGodGrant } from './god-ui/god-early.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
-import { closeGod, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
+import { closeGod, godState, openGod, useGod, watchInbox } from './god-ui/god-store.ts';
 import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
@@ -85,7 +88,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [naming, setNaming] = useState(false);
   const [devName, setDevName] = useState('');
   const wasAuthed = useRef(false);
-  useEffect(() => { if (wasAuthed.current && !session.authed) G.forgetToken(); wasAuthed.current = session.authed; }, [session.authed]);
+  useEffect(() => { if (wasAuthed.current && !session.authed) { G.forgetToken(); forgetGodGrant(); } wasAuthed.current = session.authed; }, [session.authed]);
 
   const refresh = useCallback(async () => { const s = await G.getStatus(); if (s) setStatus(s); }, []);
   useEffect(() => G.watchStatus(setStatus), []);
@@ -109,11 +112,22 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     read();
     return () => { live = false; clearTimeout(timer); };
   }, [seq, owner, entitiesAt]);
-  // what the launcher saw (looks, an agent's calls) and the god's previews: a slower poll
+  // what the launcher saw (the world's name, its template): read once (#6359). Read again every 8 s only while its answer
+  // can be shown, the claim card of a world with no owner (a world the new engine runs always has one), and the god's
+  // previews; never while the page is hidden, and at once when it is shown again.
+  useEffect(() => { void G.launcherWorld().then(setLauncher); }, []);
+  const launcherShown = !!status && !status.hasOwner && !owner, previewsShown = owner && godFeature('previews');
   useEffect(() => {
-    const go = () => { void G.launcherWorld().then(setLauncher); if (owner && godFeature('previews')) void G.previews().then(setPreviews); };
-    go(); const t = setInterval(go, 8000); return () => clearInterval(t);
-  }, [owner]);
+    if (!launcherShown && !previewsShown) return;
+    const go = () => { if (launcherShown) void G.launcherWorld().then(setLauncher); if (previewsShown) void G.previews().then(setPreviews); };
+    if (previewsShown) void G.previews().then(setPreviews);
+    let shown: (() => void) | null = null;
+    const t = setInterval(() => {
+      if (!pageHidden()) return go();
+      shown ??= whenVisible(() => { shown = null; go(); });
+    }, 8000);
+    return () => { clearInterval(t); shown?.(); };
+  }, [launcherShown, previewsShown]);
 
   // ?preview=<id>: draw it as soon as the world's scene exists, then fly there
   const showPreview = useCallback(async (id: string, fly = true) => {
@@ -164,6 +178,8 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // the world's directory, which holds its creator (V2ForsakeWorld, #5006).
   // 0.133 item 6: Build (BuildBar.tsx) places, moves and removes things with the same socket's edits.
   const v2 = G.v2Creator();
+  // #6933: the creator's agent builds from its own chat; a fresh build the page is not showing comes into view once
+  useEffect(() => (owner && v2 ? watchFreshBuilds({ open: () => godState().open, close: closeGod }) : undefined), [owner, !!v2]);
   // #5006 row 15: a v2 world's prayers on the creator's socket (the directory's list for this creator's worlds), each
   // named as the page names its Soul
   const nameRef = useRef(soulName); nameRef.current = soulName;
@@ -206,6 +222,8 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   }, [owner, status?.agents, joinHash]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the owner's agent inbox: the God button watches it; the modal keeps it fresh while open
   useEffect(() => { if (owner && god.open) return watchInbox(); }, [owner, god.open]);
+  // #7516: the grant the world gives its owner, kept for the line God Mode shows before the world answers next time
+  useEffect(() => { if (owner && status?.creatorGrant && session.ready && session.authed) { const a = hintAccount(session); if (a) keepGodGrant(a, status.creatorGrant); } }, [owner, status?.creatorGrant, session]);
 
   if (shotMode) return null;
   const ghostBar = ghost && (
@@ -222,6 +240,13 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     <OfferCard link={offerLink} signedIn={signedIn} onDone={() => { setOfferLink(null); history.replaceState(null, '', location.pathname + location.search); void refresh(); }} />
     {!signedIn && <div className="gp-block">{signInButton}{signInForm}</div>}
   </div></>;
+  // #7516: a returning owner's click on God shows God Mode at once, before the sign-in and the world have answered (about
+  // 2 s on soul.game): the line from the grant the world last gave this browser, and in place, that it is checking.
+  // The world's answer then fills it in, or closes it (GodButton) when this person is not its owner.
+  if (god.open && !owner && hintedOwner(godHint(), session)) {
+    const grant = keptGodGrant(godHint());
+    return <>{approvalModal}{ghostBar}<OwnerGod key="god-mode" loading connectUrl={grant ? G.creatorGuide('') : null} grant={grant} paired={false} tools={null} forsake={null} /></>;
+  }
   if (!status) return <>{approvalModal}{ghostBar}</>;
   const name = launcher?.world.name ?? status.name;
   const isNew = query.has('new');
@@ -267,7 +292,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     await G.approve(code); countEvent('god connected'); try { localStorage.setItem(PAIRED_KEY, '1'); } catch { /* storage disabled */ }
     if (hashCode === code) history.replaceState(null, '', location.pathname + location.search);
   }, () => `Approved. Your agent is now this world's god.`);
-  // until the agent is connected (never paired, paired and away, or its inbox not known yet): the gateway, naming this world's creator guide
+  // until the agent is connected (never paired, or paired and away): the gateway, naming this world's creator guide; while its inbox is not known yet, OwnerGod says it is checking (#7517)
   const connected = !!god.inbox?.connected;
   const agentsPaired = agentPaired(status.agents, god.inbox);
   const fly = (x: number, y: number, z: number, distance: number) => { closeGod(); flyTo(x, y, z, { distance }); };
@@ -336,7 +361,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {approvalModal}
     {ghostBar}
     {build && v2 && !god.open && <Suspense fallback={null}><BuildBar creator={v2} start={build} onClose={endBuild} /></Suspense>}
-      {god.open && <OwnerGod banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
+      {god.open && <OwnerGod key="god-mode" banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
         edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} /></Suspense> : null}
         forsake={v2 ? <Suspense fallback={null}><V2ForsakeWorld name={name} /></Suspense> : <ForsakeWorld name={name} />} />}
   </>;

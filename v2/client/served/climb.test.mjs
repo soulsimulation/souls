@@ -14,8 +14,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeF
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { request } from '../src/daemon/client.mjs';
-import { runtimeOf } from '../src/home/home.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+// #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
+const client = await pinnedClient();
+const { request } = await client.module('daemon/client.mjs');
+const { runtimeOf } = await client.module('home/home.mjs');
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const content = resolve(v2, '../content/kinds'), fixtures = join(v2, 'crates/sim/src/structure/fixtures');
@@ -25,7 +28,7 @@ const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const hash = (b) => createHash('sha256').update(b).digest('hex');
 const bin = (name) => process.env[name.toUpperCase()] ?? join(v2, 'target/debug', name);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
-const CLI = join(v2, 'client/src/cli/souls.mjs'), DAEMON = join(v2, 'client/src/daemon/daemon.mjs');
+const CLI = client.cli, DAEMON = client.daemon;
 // testworld's site (`testworld::SITE_X`, `YARD_Z`), mm.
 const SITE_X = 65_000, YARD_Z = -24_000;
 
@@ -133,10 +136,12 @@ test('served: a bay framed with no deck: object <frame> offers no climb, and a c
   let beams = null;
   for (const [beam, from, to, slot] of [['beam-low-l', -1_072, -1_072, 'beam_low_l'], ['beam-low-r', 1_072, 1_072, 'beam_low_r'],
     ['beam-high-l', -1_572, -1_072, 'beam_high_l'], ['beam-high-r', 1_572, 1_072, 'beam_high_r']]) {
-    await walk([[a, [from, -1_547]], [d, [from, 1_547]]]);
+    // 1,780 mm out, clear of the frames' holders 1,448 mm out: a body holding a part is never stepped aside (#6940;
+    // worldd's `BAY_BEAM_END`). It was 1,547, 100 mm from a holder.
+    await walk([[a, [from, -1_780]], [d, [from, 1_780]]]);
     beams ??= await crew(a, d);
     ok(await cli(a, 'part', 'take', beams, ids[beam]), `${beam} taken`);
-    if (to !== from) await walk([[a, [to, -1_547]]], beams);
+    if (to !== from) await walk([[a, [to, -1_780]]], beams);
     ok(await cli(a, 'part', 'put', beams, ids.bay, slot), `${beam} in ${slot}`);
   }
   for (const [holder, hold] of holds) ok(await cli(holder, 'carry', 'leave', hold), 'a holder lets go');

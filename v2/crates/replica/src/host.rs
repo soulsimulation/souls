@@ -8,7 +8,7 @@ use crate::bodies::SkillShape;
 use crate::effects::{Change, Event, Refusal};
 use crate::encode::{Name, Value};
 use crate::ids::Id;
-use crate::pose::{ControllerInput, Vec3};
+use crate::pose::{ControllerInput, Pose, Vec3};
 use crate::time::Micros;
 
 type R<T> = Result<T, Refusal>;
@@ -52,8 +52,8 @@ pub enum Answer {
     Near(Vec<Near>),
 }
 
-/// A body near the asker (rule 7, `Ask::Near`): its id, position in the shared node's frame and velocity, in T4's
-/// units, as of the previous tick.
+/// A body near the asker (rule 7, `Ask::Near`): its id, position and velocity in the asker's node's frame (a body on
+/// another walked surface brought into it, #6719), in T4's units, as of the previous tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Near {
     pub id: Id,
@@ -89,6 +89,11 @@ pub const F_LINE: u64 = 48;
 /// (0.133 A2-4): 1. The world names it in the walk's `done` and takes it off.
 pub const F_SHORT: u64 = 49;
 
+/// A field a walker sets on its own body while it gives way to another (#6775): that body's id. Held head-on by a
+/// lower id where neither can go round, it stands and names it; the one named passes it one radius and slack off, as
+/// it passes a still body the world named ([`F_SHOULDER`]). Empty once it walks on.
+pub const F_GIVES_WAY: u64 = 51;
+
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
@@ -103,9 +108,33 @@ pub enum WalkPlan {
     Pending,
     Unplanned,
     Legs(Vec<(Vec3, Option<Id>)>),
-    /// The planner refused the walk by this name (the ground changed under it, its answer failed): the form ends with
-    /// it, not with no way (S13d).
-    Refused(Name),
+    /// No way there, and the planner's words for why and what would work (#7192): a form's walk ends `souls:no-way`
+    /// with them; its approach tries the move from where the body stands.
+    NoWay(String),
+    /// The planner refused the walk by this name, with its words (the ground changed under it, its answer failed):
+    /// the form ends with it, not with no way (S13d).
+    Refused(Name, String),
+}
+
+/// One thing a form makes `here` (#6520), as the world planned it: its id (minted off the clock: the one committed),
+/// its kind, its parent, its pose there (its support in it) and the fields the planner gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub node: Id,
+    pub kind: Name,
+    pub parent: Id,
+    pub pose: Pose,
+    pub fields: BTreeMap<u64, Value>,
+}
+
+/// The world's answer to a form's things made `here` (#6520), shaped as [`WalkPlan`]: still being planned, a place for
+/// every one in the order asked, or refused by name (`setdown.no-room`, a body the pieces would bury), with its words
+/// (#7192: who would be buried, and where). All or none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MakePlan {
+    Pending,
+    Places(Vec<Made>),
+    Refused(Name, String),
 }
 
 /// The one interface a skill touches the world through (rule 7). The world implements it; a test implements a fake.
@@ -143,10 +172,23 @@ pub trait Host {
         self.legs(node, at, reach)
             .map_or(WalkPlan::Unplanned, WalkPlan::Legs)
     }
+    /// Places for the things of `kinds` form step `step` makes where the body stands (#6520), asked once the steps
+    /// are done; a deferred world answers Pending until it has them. A world that does not plan them refuses.
+    fn plan_makes(&self, _step: usize, _kinds: &[Name]) -> MakePlan {
+        MakePlan::Refused(
+            Name::new("effect-not-built").expect("a name"),
+            String::new(),
+        )
+    }
     /// How much further than a standard body this body reaches, µm (#6521): its class's radius less the standard
     /// radius, so a reach counts from the body's edge. 0 when the world does not say.
     fn reach_more(&self) -> i64 {
         0
+    }
+    /// How far apart this body's centre and `other`'s keep at rest, µm: the two classes' distance apart
+    /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say.
+    fn apart(&self, _other: Id) -> Option<i64> {
+        None
     }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.

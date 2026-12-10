@@ -3,12 +3,17 @@
 # (linux-x64, release mode) and the shared files its creator command bundles. Published as a GitHub Release tagged
 # kit-<protocol>.<n> with kit.json and the tarball's sha256 beside it, so `soul` never builds Rust. The contents, the
 # version rule and the compatibility rule: docs/design/soul-repository.md, section 3. The pack: tools/kit/pack.mjs.
-# Started by hand only (nothing publishes a kit on every merge); a Souls release starts it for the commit it shipped.
+# Started by hand, or by a Souls release for the commit it releases (release-v2.yml's job kit calls it, #6559); nothing
+# publishes a kit on every merge.
 #   gh workflow run kit.yml --ref main -f sha=<full sha on main>            (build, check and publish)
 #   gh workflow run kit.yml --ref main -f sha=<full sha on main> -f dry_run=true   (build and check only)
 name: kit
 run-name: kit at ${{ inputs.sha || github.sha }}${{ inputs.dry_run && ' (dry run)' || '' }}
 on:
+  workflow_call:
+    inputs:
+      sha: { type: string, required: true }
+      dry_run: { type: boolean, default: false }
   workflow_dispatch:
     inputs:
       sha:
@@ -23,6 +28,10 @@ permissions:
   contents: read
 # Kit numbers count up one at a time: one kit run at a time, none cancelled.
 concurrency: { group: kit, cancel-in-progress: false }
+# #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
 jobs:
   kit:
     # The release's runner: an older system library than the newest runner's, so the programs start on newer ones too
@@ -51,6 +60,7 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update --target wasm32-unknown-unknown
           cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p directoryd --bin register-world
           cargo build --release --locked -p assets --bin assets-check
           bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet

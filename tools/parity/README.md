@@ -56,6 +56,6 @@ fraction with a zero threshold. `content.mjs` compares semantic ids, poses, bake
 its options in its header. Unknown inputs stay `UNKNOWN`. These scores are not a judgment of quality.
 
 ```sh
-node --experimental-strip-types tools/parity/content.mjs --world mars --old-mars-map true --out <file.json>
+node --experimental-strip-types tools/parity/content.mjs --world mars --out <file.json>
 node --test tools/parity/*.test.mjs
 ```

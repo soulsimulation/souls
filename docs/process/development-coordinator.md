@@ -46,7 +46,8 @@ trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 2. Open the board (its address and its client are bindings in the private state file). Read the Messages tab:
    Gene's answers and notes come first. Then read the lanes and tasks.
 3. Check what is actually running and what is open on GitHub against the tasks
-   (`node tools/coordinator/status.mjs` gives merges, the queue and what needs a rebase). Fix the board where it
+   (`node tools/coordinator/status.mjs` gives merges, the queue and what needs a rebase; `--plan 6385` gives every
+   open task by lane, with its state, PR and ceiling). Fix the board where it
    is wrong.
 4. Read the previous coordinator's process lessons (its handoff). Apply the mechanical ones before dispatching,
    such as a rule in the lane brief or a small script, and say in your first inbox update what you changed.
@@ -200,26 +201,14 @@ they stay out of every view except the Areas tab's "Earlier" filter, which shows
 
 ## Release cadence
 
-Release only for one of two reasons:
+Release on demand (Gene, 9 Dec): whenever main holds something a person would see or use and no release is running.
+The target is main to live in under an hour. A release run takes about 30 minutes; the look on soul.game follows it.
 
-1. **A significant upgrade:** a set of merged work that changes what people see or can do.
-2. **A critical fix:** a core path broken on the live site. That means one of:
-   - a world won't draw;
-   - sign-in fails;
-   - a new person can't get a Soul at all;
-   - data is lost or corrupted.
-
-Everything else (first-day polish, timing, wording, tests) merges to main and waits for the next real release,
-about once a day, in the morning EST.
-
-Before releasing for a fix, prove it works on the real address, or on a production-like setup, first.
-
-Why: a release takes about an hour to build and deploy, then the checks on soul.game and the first-day walk, and it
-restarts every awake world. Never release just because a lane finished. Release at most once a night unless the
-live site is broken on a core path, and say why in the daily update.
-
-On 28 Nov three releases went out in one morning (0.149, 0.150, 0.151). 0.149 and 0.150 were live barely an hour
-each, none of the three met the critical bar, and one was rolled back on a misread result and rolled forward again.
+- No daily slot, no nightly gate. The release's own checks and the look on the real address are the gate; a red
+  nightly is still the day's first fix, but it does not hold a release unless it is red on what the release ships.
+- With zero users, a restarted world costs nothing. A release that breaks a core path is switched back and fixed
+  the same hour.
+- Batch what is ready rather than releasing per lane, but never hold finished work for a later slot.
 
 ## Releasing
 

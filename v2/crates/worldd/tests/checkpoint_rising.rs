@@ -99,8 +99,9 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
-    let refused = b.seat_placed(placed, at);
+    let refused = b.seat_placed(placed, &Default::default(), at);
     assert!(refused.is_empty(), "seated again: {refused:?}");
     b.begin(at);
     Ok(b)

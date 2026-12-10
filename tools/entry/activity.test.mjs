@@ -53,7 +53,7 @@ test('A3: an unknown key, or a role with no link count, is refused by name', () 
   assert.ok(errors.some((e) => e.path === 'roles.guest.size' && /unknown key/.test(e.reason)));
   assert.ok(errors.some((e) => e.path === 'roles.host.most' && /link's most/.test(e.reason)));
   const t = party();
-  t.roles.guest.places = {in: 'here', within_mm: 6000};
+  t.roles.guest.places = {in: 'here', posture: 'lie', within_mm: 6000};
   t.forms = {join_host: {}};
   const more = shortErrors(t);
   assert.ok(more.some((e) => e.path === 'roles.guest.places.posture'));
@@ -113,4 +113,122 @@ test('A4: --check fails when a written entry differs from its short file, or its
   const other = join(root, 'empty');
   mkdirSync(other);
   assert.match(check({activities: other, kinds})[0].differences[0], /is gone/);
+});
+
+test('#6760: standing places on open ground expand to their hand-written entries, with no form and no case', () => {
+  const rows = check().filter((r) => ['group_jumping_jacks', 'nod_to_each_other'].some((n) => r.file === `content/activities/${n}.json`));
+  assert.equal(rows.length, 2);
+  for (const r of rows) assert.deepEqual(r.differences, [], r.file);
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'group_jumping_jacks.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.forms, {});
+  // #6481: its participants stand in rows sized by who joined, the starter (no shape of its own) in them too.
+  assert.deepEqual(e.roles.participant.places, {in: 'here', within_mm: 5000, shape: 'rows', apart_mm: 1500});
+  assert.deepEqual(e.roles.starter.places, {in: 'here', within_mm: 5000});
+  assert.equal(e.links.participant.most, 30);
+  assert.equal(e.slots, undefined);
+  assert.deepEqual(validateEntry(e), []);
+  for (const [bad, path] of [[{shape: 'blob'}, 'shape'], [{facing: 'partner'}, 'facing'], [{apart_mm: 0}, 'apart_mm'], [{slots: ['x']}, 'slots']]) {
+    const v = structuredClone(e);
+    Object.assign(v.roles.participant.places, bad);
+    assert.ok(validateEntry(v).some((x) => x.path === `roles.participant.places.${path}`), JSON.stringify(bad));
+  }
+  const {rules, effects} = casesOf(e);
+  assert.equal(rules.cases.length + effects.cases.length, 0);
+  // #6481: a kind may say how long its proposal lasts, carried from the short file; it is no role.
+  const lasting = expand({...s, roles: {...s.roles, lasts_s: 120}});
+  assert.equal(lasting.roles.lasts_s, 120);
+  assert.deepEqual(validateEntry(lasting), []);
+  assert.deepEqual(casesOf(lasting), casesOf(e));
+  assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
+  // A standing place takes no join, leave or how-to, and needs its distance.
+  s.roles.starter.join = {};
+  s.roles.starter.howto = {lead: 'Lead.'};
+  delete s.roles.participant.places.within_mm;
+  const errors = shortErrors(s);
+  assert.ok(errors.some((x) => x.path === 'roles.starter.join'), JSON.stringify(errors));
+  assert.ok(errors.some((x) => x.path === 'roles.starter.howto'));
+  assert.ok(errors.some((x) => x.path === 'roles.participant.places.within_mm'));
+});
+
+test('#6484: a member who stays where it is (no posture, no slots) joins by the link alone, and its cases pass', () => {
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000});
+  assert.equal(e.forms.join_player.takes, undefined);
+  assert.deepEqual(e.forms.join_player.steps, []);
+  assert.deepEqual(e.forms.join_player.effects.map((x) => x.change), ['link']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(validateEntry(e), []);
+  const {rules} = casesOf(e);
+  assert.ok(rules.cases.some((c) => c.name === 'band/join_player_every_need_met' && c.act.args === undefined));
+  assert.ok(!rules.cases.some((c) => c.name === 'band/join_player_its_place_is_taken'));
+  delete s.roles.player.places.within_mm;
+  assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
+});
+
+// #7244: a short file's own forms get their cases too, so a next small kind is one file and a green prove.
+const OWN = {
+  format: 'souls-activity/1', kind: 'eden:test_toast', card: 'A bottle on a tray: one proposes a toast.', category: 'celebration', synonyms: ['toast'],
+  geometry: {bounds_mm: [360, 340, 360]},
+  state: {raised: {n: 1, type: 'bool', default: false, audience: {rule: 'everyone'}}},
+  roles: {
+    proposer: {need: 'replaceable', most: 1, places: {in: 'here', within_mm: 15000}},
+    guest: {need: 'optional', open: true, most: 30, places: {in: 'here', within_mm: 15000}},
+  },
+  forms: {
+    raise: {who: {link: 'proposer'}, starts: 'act', needs: [{need: 'state', field: 'raised', is: false}], steps: [],
+      effects: [{change: 'set', field: 'raised', to: true, event: 'toast_raised'}, {change: 'timer', form: 'lower', after_us: 6000000, event: 'toast_timed'}]},
+    lower: {who: 'world', starts: 'timer', needs: [{need: 'state', field: 'raised', is: true}], steps: [],
+      effects: [{change: 'set', field: 'raised', to: false, event: 'toast_lowered'}]},
+  },
+};
+
+test('#7244: each form a short file adds gets a rule case per need and an effect case, and they pass the rules', () => {
+  const e = expand(OWN);
+  assert.deepEqual(validateEntry(e), []);
+  const {rules, effects, skipped} = casesOf(e);
+  assert.deepEqual(skipped, []);
+  for (const f of ['raise', 'lower']) {
+    assert.ok(rules.cases.some((c) => c.name === `test_toast/${f}_every_need_met` && c.expect.verdict === 'yes'), f);
+    assert.ok(rules.cases.some((c) => c.act.form === f && c.expect.need === 0 && c.expect.reason === 'field_differs'), f);
+    assert.ok(effects.cases.some((c) => c.name === `test_toast/${f}`), f);
+  }
+  // A bool's change is stored 1 or 0, and the timer is an event with no change and one entry of `timers`.
+  const raised = effects.cases.find((c) => c.name === 'test_toast/raise').do[0].expect;
+  assert.deepEqual(raised.changes, [{change: 'set', node: 't1', field: 'raised', n: 1, to: 1}]);
+  assert.deepEqual(raised.events, [{event: 'eden:toast_raised', node: 't1', changes: [0]}, {event: 'eden:toast_timed', node: 't1', changes: []}]);
+  assert.deepEqual(raised.timers, [{node: 't1', form: 'lower', after_us: 6000000, event: 1}]);
+  const dir = mkdtempSync(join(tmpdir(), 'activity-own-'));
+  mkdirSync(join(dir, 'effects'));
+  writeFileSync(join(dir, 'test_toast.json'), JSON.stringify(rules));
+  writeFileSync(join(dir, 'effects', 'test_toast.json'), JSON.stringify(effects));
+  const v = provenCases([e], {cases: dir});
+  assert.deepEqual(v.findings, []);
+});
+
+test('#7244: a form whose cases it cannot write is named with why; one with cases in another file is left to them', () => {
+  const s = structuredClone(OWN);
+  s.forms.pour = {who: 'anyone', starts: 'act', needs: [{need: 'hand', hand: 'free'}], steps: [], effects: [{change: 'set', field: 'raised', to: false, event: 'poured'}]};
+  const {skipped} = casesOf(expand(s));
+  assert.deepEqual(skipped.map((x) => x.form), ['pour']);
+  assert.match(skipped[0].why, /need 0 \(hand\)/);
+  const root = mkdtempSync(join(tmpdir(), 'activity-write-'));
+  const acts = join(root, 'activities'), out = join(root, 'kinds'), cases = join(root, 'cases');
+  mkdirSync(acts); mkdirSync(join(cases, 'effects'), {recursive: true});
+  writeFileSync(join(acts, 'test_toast.json'), JSON.stringify(OWN));
+  const hand = casesOf(expand(OWN)).rules.cases.filter((c) => c.act.form === 'raise');
+  writeFileSync(join(cases, 'test_toast_raise.json'), JSON.stringify({format: 'souls-form-cases/1', cases: hand}));
+  const w = write(join(acts, 'test_toast.json'), {out, cases, activities: acts});
+  assert.ok(w.ok, JSON.stringify(w));
+  const mine = JSON.parse(readFileSync(join(cases, 'test_toast.json'), 'utf8')).cases;
+  assert.ok(!mine.some((c) => c.act.form === 'raise'));
+  assert.ok(mine.some((c) => c.act.form === 'lower'));
+});
+
+test('#7244: the hand-written party has its cases, and they pass', () => {
+  const e = JSON.parse(readFileSync(new URL('../../content/kinds/celebration/party.json', import.meta.url), 'utf8'));
+  const v = provenCases([e]);
+  assert.deepEqual(v.findings, []);
+  assert.ok(v.rule_cases >= 6 && v.effect_cases >= 4);
 });

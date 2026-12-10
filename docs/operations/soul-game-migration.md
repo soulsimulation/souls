@@ -4,8 +4,27 @@ The release that moves soul.game's own resources off eden.art: the asset CDN to 
 from `sim.eden.art` to `soul.game`, and the worlds' bucket to R2 `soul-game-worlds`. Run by the release owner. The
 three parts are independent: each has its own checks and its own rollback, and none needs the others.
 
-Not in this release: sign-in. `sim.eden.art/sign-in` and `clerk.eden.art` stay the Clerk primary until the separate
-switch to the soul.game Clerk app ([Clerk satellite](clerk-satellite.md)).
+Not in this release: sign-in, which moved separately: soul.game has been the Clerk primary since before 6 Dec 2026
+(below, and [Clerk satellite](clerk-satellite.md), now history).
+
+## Done since (#4972)
+
+- **The old address redirects:** done, seen 6 Dec 2026. The CDN answers `sim.eden.art` with `301` (GET and HEAD) or
+  `308` (other methods) to the same path and query on `https://soul.game`; the machine never sees the host.
+  `node v2/tools/ops/front-check.mjs --v2 eden --points domains` checks it.
+- **The model cache rule:** done, seen 6 Dec 2026. A model on `cdn.soul.game` answers `cf-cache-status: HIT` with
+  `cache-control: public, max-age=31536000, immutable`.
+- **Sign-in:** soul.game is the Clerk primary (`clerk.soul.game`); `--points sign-in` checks it. `sim.eden.art` left
+  the uploads Worker's `APP_ORIGINS` and the bucket's `CORS_RULE` in the repository (#6845).
+- **Still the owner's, seen 8 Dec 2026:** the deployed Worker and the bucket's live CORS rule still allow
+  `https://sim.eden.art` until the Worker is redeployed (`tools/cdn/worker/README.md`, step 3) and the rule applied:
+  paste the output of `node -e "import('./tools/cdn/move-assets.mjs').then((m) => console.log(JSON.stringify(m.CORS_RULE)))"`
+  into the bucket's CORS policy (`cors --apply` copies the old bucket's rule while that is readable, and it still names
+  the old domain). `--points domains` passes for `sim.eden.art` and for `souls.game`
+  GET and HEAD (308), but a `POST` to `souls.game` answers 404 from today's launcher: the host reaches the machine,
+  and nothing there redirects other methods. A release with `front_door=install` installs
+  [`souls-game.caddy`](../../v2/tools/ops/proxy/souls-game.caddy) as `/etc/caddy/sites/souls-game.caddy` (#4972);
+  its install refuses, naming the file, while another Caddy file already has a site for `souls.game`.
 
 ## State on 25 Nov 2026
 
@@ -87,11 +106,10 @@ mapping `sim-eden-art.caddy` redirects by). They ship in the release of step A5.
 
 | What | Why it stays |
 |---|---|
-| `sim-eden-art.caddy`, `check-sim-redirect.mjs` | Old links keep working. The block redirects to soul.game and is the Clerk primary's sign-in bridge |
-| `sim.eden.art/sign-in`, `clerk.eden.art`, `clerk-satellite.md`, front-check/standin `PRIMARY` | Clerk primary until the soul.game Clerk app switch |
+| `sim-eden-art.caddy`, `check-sim-redirect.mjs` | History since 6 Dec 2026: the CDN redirects the whole host, and the redirect check still reads it from outside |
+| `clerk.eden.art`, `clerk-satellite.md` | History since soul.game became the Clerk primary (#4972) |
 | `assets.eden.art` in `cdn-assets.ts` `CDN_ORIGINS` and the two changelog pages | Rollback build. `public-journal.json` keeps its old media links |
 | `LEGACY_PROOF_CDN` in `tools/proof/acceptance.mjs` | Earlier PRs' proof stays in the old bucket and keeps passing `proof-ok` |
-| `sim.eden.art` in the Worker's `APP_ORIGINS` and the CORS rule | A page still open on the old origin |
 | `install.sh`, `run-laptop.sh`, launcher and production comments, `ship-dual-stage.sh`, disaster recovery, `tools/blobs` | The retired engine's host and units, kept as history |
 | `tools/blobs/cdn-upload.mjs`, `tools/god-skill/scripts/bucket-plan.mjs` | Old one-off tools for the old bucket, not run by any release |
 | Test fixtures naming `sim.eden.art`, `tools/parity`, `tools/mars-m2` | Example origins in tests, and captures of the old Eden |

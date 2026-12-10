@@ -296,7 +296,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         .unwrap_or_default();
     // With nothing to finish it, an archive begun here would stay `archiving` for good: the world off the list and its
     // creator unable to hand it on. Refuse before the row changes (#5006).
-    if !super::archive::configured() {
+    if worlds.hosts.is_none() {
         return refuse(503, "archive-unavailable");
     }
     // While Souls of other people live in the world, archiving would stop them with it: refused by name with their
@@ -341,8 +341,21 @@ pub fn archive(req: &Request, app: &App) -> Answer {
                     "archive".into(),
                 );
             }
-            match super::archive::enqueue(&phase.request) {
-                Ok(()) => (
+            let row = super::read_rows(&inner.dir.store)
+                .ok()
+                .and_then(|(_, rows)| {
+                    rows.into_iter()
+                        .find(|r| r.get("name").and_then(Value::as_str) == Some(world))
+                });
+            match super::archive::enqueue(worlds.hosts.as_ref(), row.as_ref(), &phase.request) {
+                // The last run of this archive was refused (#7507): its step's name, as a refusal. The world stays
+                // fenced and off the list; this ask has started the request again, and the next reads that run.
+                Ok(Some(name)) => (
+                    409,
+                    json!({"refused": name, "world": world}),
+                    "archive-refused".into(),
+                ),
+                Ok(None) => (
                     202,
                     json!({"pending":true,"world":world}),
                     "archive-pending".into(),

@@ -172,8 +172,9 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
   hash mismatch, redirect, other origin status or oversize body is 502. Nothing refused is stored.
 
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
-CORS permits exactly `https://soul.game`, `https://souls.game` and `https://sim.eden.art`, including cached responses, errors, HEAD,
-OPTIONS and 304. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
+CORS permits exactly `https://soul.game` and `https://souls.game` (`APP_ORIGINS` in `god-uploads.js`), including cached
+responses, errors, HEAD, OPTIONS and 304. `https://sim.eden.art` left the list in #4972, as the CDN redirects that whole
+host; the deployed Worker keeps allowing it until its next deploy (seen 8 Dec 2026). Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
 SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visitor can add `?godcdn=0`.
@@ -223,8 +224,10 @@ answered 34,000 requests and 333 MB a second at 5,000 viewers, and 215 reads tim
 `https://stream.soul.game` is a proxied record in the `soul.game` zone whose only paths are the stream's. Its cache
 rule keeps each file at the edge for as long as the origin's header says, so a location sends the host about one
 pointer read and two parts a second however many viewers it serves (with Tiered Cache, about that many in all). The
-page reads there only when the world's cutover binding names it (`v2StreamOrigin`, read again within a second, no
-restart); a visitor can add `?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
+page reads there when the binding file says so (read again within a second, no restart): the site-wide
+`streamOriginDefault` reaches every routed world, bound or created (#6530), and a world's own `v2StreamOrigin` wins over
+it (`false`: its own origin; a created world's is kept in the file's `routeOnlyWorlds`). A visitor can add
+`?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
 `soul.game`.
 
 | Part | Where |
@@ -269,10 +272,12 @@ first; until then the binding field is ignored.
    `access-control-allow-origin: *`, the second with `cf-cache-status: HIT` (the first `MISS`, `HIT` or `EXPIRED`) even
    though it asked `no-cache`, as a browser's stream reader does. The last is `HTTP/2 404`, `cache-control: no-store`,
    never `HIT`. `DYNAMIC` means the rule is missing; a `403` means a challenge is in the way.
-5. Release owner: turn it on for a world, on the production host:
-   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden on`. Open
-   `https://soul.game/w/eden/` in a browser: in DevTools, Network, filtered on `stream.soul.game`, the pointer and the
-   parts answer `200` with `cf-cache-status: HIT` once warm, and the world moves.
+5. Release owner: turn it on for every world, on the production host:
+   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default on` (one world alone:
+   `… stream-cdn-switch.mjs <slug> on`; one world back to the host: `… <slug> off`, bound or created). Open
+   `https://soul.game/w/eden/` and one created world in a browser: in DevTools, Network, filtered on
+   `stream.soul.game`, the pointer and the parts answer `200` with `cf-cache-status: HIT` once warm, and the world
+   moves. `node tools/release/cdn-state.mjs https://soul.game` then prints `stream: cdn` for every listed world.
 
 **Measured through the real CDN (#4985, 27 Nov 2026).** Remote readers (the page's stream worker without the
 drawing, asking `br, gzip` as a browser does) on Modal machines of 250 readers each, which Cloudflare's anycast spread
@@ -289,9 +294,28 @@ The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capac
 --base https://stream.soul.game --stream <v2Stream> --viewers 5000 --arm uneven --per-share 250 --slow 100 --out
 <file>`, then `node tools/bench/capacity/viewers/v2-remote-report.mjs <file>`. The per-arm table is on #4985.
 
-**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden off` (pages loaded
-after it read `soul.game/s/` again; an open page reads the CDN until it reloads). If the CDN itself is wrong, also set
+**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default off`, and
+`… eden off` for a world that names the CDN itself, as Eden's binding does since #4159 (pages loaded after it read
+`soul.game/s/` again; an open page reads the CDN until it reloads). While the default is on, `<slug> on` clears a
+world's own value rather than naming the CDN, so `--default off` takes that world off too. If the CDN itself is wrong, also set
 the record to DNS only. The site file can stay.
+
+**Which worlds read from the CDN (#6529, measured 8 Dec 2026 on 0.157).** `node tools/release/cdn-state.mjs
+https://soul.game` prints one line per listed world (release.yml's `eden-check` writes it to the run's summary). Of the
+seven, only Eden reads its stream from `stream.soul.game`; no world loads its code (`appCdn`) or its library
+(`v2ReplicaCdn`) from `cdn.soul.game`. The stream: each world is a bound world (its registry id is `<slug>-<n>`, not a
+created world's `v2:<slug>`), and a world is added to the binding by `tools/world-launcher/v2-switch.mjs`, whose
+`v2Switch` (lines 74 to 76) gives a new entry only the first world's routes, client and bodies folders, never
+`v2StreamOrigin` or `firstLoadOrigin`; only Eden was switched by hand (step 5 above). A world with no old twin gets its
+fence in `cutover.mjs` `withRouteOnly` (lines 283 to 287), which follows the first binding's `firstLoadOrigin` but not its
+`v2StreamOrigin`. So every viewer of the other six reads the host: about 4 requests a second measured from a far
+viewer (the pointer every 500 ms, because the page skips a poll while the last one's reads are in flight, plus 2
+parts), up to 6 nearer the host. The code and library: the CDN holds no copy of the live build (its replica version and
+its file set's marker both answer 404 at `cdn.soul.game`), so the launcher names neither to any page whatever the
+binding says; `mirror-first-load.mjs --apply` has not run for this build. The replica goes as zstd (0.70 MB) to a
+browser that asks for it and as gzip (0.77 MB) to one that does not, never brotli. The two commands that change it,
+per world, as root on the host: `stream-cdn-switch.mjs <slug> on` (the stream) and `stream-cdn-switch.mjs --first-load
+<slug> on` (code and library, once the mirror above has run for the live build).
 
 ## A new viewer's first load
 

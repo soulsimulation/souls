@@ -20,10 +20,17 @@ export const CANCELS_ON = Object.freeze(['claim_taken', 'out_of_reach']);
 export const EFFECTORS = Object.freeze(['hand', 'held_point', 'aim']);
 export const PHASES = Object.freeze(['start_up_us', 'slide_us', 'pour_us', 'consume_us', 'strike_us', 'pump_us', 'recovery_us', 'hold_us']);
 export const REACH_MAX_MM = 700;
+/** A round's length bounds (#7374), as replica's `ROUND_LEAST` and `ROUND_MOST`. */
+export const ROUND_LEAST_US = 1000000;
+export const ROUND_MOST_US = 8000000;
 /** An aimed move (`effector: aim`: a point, a wave, a look) touches nothing; its reach is sight, up to 20 m (0.134 B1). */
 export const AIM_MAX_MM = 20000;
 // `seated` (#4143): made from a seat; a body a slot holds makes it with its legs left to the slot (a stretch, a slump).
-const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated'];
+// `ground` (#5729): done on the ground (push-ups, yoga); a body a slot holds standing is refused it `move-needs-ground`.
+// `uses_held` (#7243): made with what the hand holds (a toast raises the cup); given a hand that holds a thing when one does.
+// `round` (#7374): `{side: left|right, turn_us}`, once round its contact, the hand keeping hold while the legs take the
+// body round it; it claims the legs, reaches with a hand and holds its last phase (`hold_us`) until the round ends.
+const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'uses_held', 'round'];
 const IDENT = /^[a-z][a-z0-9_]*$/;
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -54,6 +61,20 @@ export function validateMove(m) {
   else m.cancels_on.forEach((c, i) => { if (!CANCELS_ON.includes(c)) err(`cancels_on.${i}`, `one of ${CANCELS_ON.join(', ')}`); });
   if (!EFFECTORS.includes(m.effector)) err('effector', `one of ${EFFECTORS.join(', ')}`);
   if (m.seated !== undefined && m.seated !== true) err('seated', 'true, or left out');
+  if (m.ground !== undefined && m.ground !== true) err('ground', 'true, or left out');
+  if (m.uses_held !== undefined && m.uses_held !== true) err('uses_held', 'true, or left out');
+  if (m.round !== undefined) {
+    const r = m.round;
+    if (!isObj(r) || Object.keys(r).some(k => !['side', 'turn_us'].includes(k))) err('round', '{side, turn_us}');
+    else {
+      if (!['left', 'right'].includes(r.side)) err('round.side', 'left or right');
+      const before = Object.entries(m.phases ?? {}).filter(([k, v]) => k !== 'hold_us' && Number.isSafeInteger(v)).reduce((a, [, v]) => a + v, 0);
+      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us >= ROUND_LEAST_US && before + r.turn_us <= ROUND_MOST_US)) err('round.turn_us', `whole microseconds, at least ${ROUND_LEAST_US}, and at most ${ROUND_MOST_US} with the phases before it (within a form step's 10 s)`);
+    }
+    if (!(Array.isArray(m.claims) && m.claims.includes('locomotion'))) err('claims', 'a round claims the legs (locomotion)');
+    if (!['hand', 'held_point'].includes(m.effector)) err('effector', 'a round reaches with a hand');
+    if (!(isObj(m.phases) && Object.keys(m.phases).at(-1) === 'hold_us')) err('phases', 'a round holds its last phase (hold_us) until it ends');
+  }
   if (m.contact !== undefined && (typeof m.contact !== 'string' || !IDENT.test(m.contact))) err('contact', 'a lower_snake_case point name');
   const most = m.effector === 'aim' ? AIM_MAX_MM : REACH_MAX_MM;
   if (!(Number.isSafeInteger(m.reach_mm) && m.reach_mm > 0 && m.reach_mm <= most)) err('reach_mm', m.effector === 'aim' ? `whole millimetres, 1 to ${AIM_MAX_MM} (sight)` : `whole millimetres, 1 to ${REACH_MAX_MM} (under a full arm)`);
@@ -94,10 +115,11 @@ export function loadMoves(dir) {
 
 // A move's drawing (#6486), in content/draws/<move>.json beside the catalog: page data the engine never reads, so it
 // changes without a new move hash. It names a pose the page has (`pose`), or is made of keys (`keys`, a new pose as
-// data), or draws the move as a hand hold with the member it reaches (`hold`). `tools/entry/draws.mjs` writes the page's
-// module from these files.
+// data), or draws the move as a hand hold with the member it reaches (`hold`), or as the held thing's pieces tossed from
+// hand to hand (`toss`: the page's fixed pattern, both hands on it, for as long as the world's move lasts).
+// `tools/entry/draws.mjs` writes the page's module from these files.
 const DRAW_FLAGS = ['whole_body', 'loop', 'seated_ok', 'pair'];
-const DRAW_KEYS = ['pose', 'keys', 'hold', ...DRAW_FLAGS];
+const DRAW_KEYS = ['pose', 'keys', 'hold', 'toss', ...DRAW_FLAGS];
 const KEY_KEYS = ['at_permille', 'hands', 'lean_mrad', 'look_mrad', 'hop_mm'];
 
 /** Validate one drawing of `move` (its move record, or undefined when content/moves has none); `poses` are the page's
@@ -109,8 +131,10 @@ export function validateDraw(d, name, move, poses, reaching = new Set()) {
   if (!move) err('', `no move "${name}" in content/moves`);
   for (const k of Object.keys(d)) if (!DRAW_KEYS.includes(k)) err(k, `unknown key; expected ${DRAW_KEYS.join(', ')}`);
   for (const k of DRAW_FLAGS) if (d[k] !== undefined && typeof d[k] !== 'boolean') err(k, 'true or false');
-  const ways = ['pose', 'keys', 'hold'].filter(k => d[k] !== undefined);
-  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold: exactly one');
+  const ways = ['pose', 'keys', 'hold', 'toss'].filter(k => d[k] !== undefined);
+  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold, or a toss: exactly one');
+  if (d.toss !== undefined && d.toss !== true) err('toss', 'true, or left out');
+  if (d.toss !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('toss', 'a toss is drawn from the held thing and the clock: no pose flags');
   if (d.hold !== undefined && d.hold !== true) err('hold', 'true, or left out');
   if (d.hold !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags');
   if (d.pose !== undefined && !poses.has(d.pose)) err('pose', `"${d.pose}" is not a pose the page has (activity-poses.ts)`);

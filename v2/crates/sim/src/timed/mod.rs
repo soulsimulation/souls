@@ -107,9 +107,19 @@ pub fn field_of(entry: &J, name: &str) -> Result<Field, Refusal> {
 /// ([`Defaults::fill`]). A preview's or a test's empty table ([`Defaults::default`]) writes none, for any kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Defaults {
-    by_kind: BTreeMap<String, BTreeMap<u64, Timed>>,
+    by_kind: BTreeMap<String, BTreeMap<u64, Declared>>,
     /// Whether this is a world's own table, which also reads the kinds the world defines ([`Defaults::fill`]).
     held: bool,
+}
+
+/// A timed field as its entry declares it: its name, its default's three numbers, its limits and its unit. A
+/// transfer that lands in it (#7264) finds it by name, settles it and keeps its rate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declared {
+    pub name: String,
+    pub default: Timed,
+    pub bounds: Bounds,
+    pub unit: Option<String>,
 }
 
 /// The timed defaults of the world's `entries` (`{kind: entry}`): each `"type": "timed"` field with a whole `n` and a
@@ -133,14 +143,14 @@ pub fn defaults_of(entries: &J) -> Defaults {
 
 /// One entry's timed fields: each `"type": "timed"` field with a whole `n` and a `default` of three whole numbers, by
 /// its number.
-fn timed_of(entry: &J) -> BTreeMap<u64, Timed> {
+fn timed_of(entry: &J) -> BTreeMap<u64, Declared> {
     entry
         .get("state")
         .and_then(J::obj)
         .unwrap_or(&[])
         .iter()
         .filter(|(_, f)| f.get("type").and_then(J::str) == Some("timed"))
-        .filter_map(|(_, f)| {
+        .filter_map(|(name, f)| {
             let n = whole(f.get("n")).and_then(|n| u64::try_from(n).ok())?;
             let d = f.get("default")?;
             let three = Timed {
@@ -148,17 +158,26 @@ fn timed_of(entry: &J) -> BTreeMap<u64, Timed> {
                 per_s: whole(d.get("per_s"))?,
                 set_us: whole(d.get("set_us"))?,
             };
-            Some((n, three))
+            let declared = Declared {
+                name: name.clone(),
+                default: three,
+                bounds: Bounds {
+                    min: whole(f.get("min")),
+                    max: whole(f.get("max")),
+                },
+                unit: f.get("unit").and_then(J::str).map(str::to_owned),
+            };
+            Some((n, declared))
         })
         .collect()
 }
 
 /// Each of `fields` set at `at`, at its default's value and rate, as [`Timed::to_value`] stores it.
-fn set_at(fields: &BTreeMap<u64, Timed>, at: Micros) -> impl Iterator<Item = (u64, Value)> + '_ {
+fn set_at(fields: &BTreeMap<u64, Declared>, at: Micros) -> impl Iterator<Item = (u64, Value)> + '_ {
     fields.iter().map(move |(n, d)| {
         let three = Timed {
-            value: d.value,
-            per_s: d.per_s,
+            value: d.default.value,
+            per_s: d.default.per_s,
             set_us: at,
         };
         (*n, three.to_value())
@@ -177,7 +196,7 @@ impl Defaults {
 
     /// `kind`'s timed fields: by its name as keyed, or, for a name written with or without a hash, the one entry of
     /// its `namespace:name` (as a form's made kind is found, `forms::amounts`).
-    pub fn of(&self, kind: &str) -> Option<&BTreeMap<u64, Timed>> {
+    pub fn of(&self, kind: &str) -> Option<&BTreeMap<u64, Declared>> {
         self.by_kind.get(kind).or_else(|| {
             let mut same = self.by_kind.iter().filter(|(n, _)| plain(n) == plain(kind));
             match (same.next(), same.next()) {
@@ -185,6 +204,14 @@ impl Defaults {
                 _ => None,
             }
         })
+    }
+
+    /// `kind`'s timed field named `name`, with its number ([`Defaults::of`]).
+    pub fn named(&self, kind: &str, name: &str) -> Option<(u64, &Declared)> {
+        self.of(kind)?
+            .iter()
+            .find(|(_, d)| d.name == name)
+            .map(|(n, d)| (*n, d))
     }
 
     /// The fields a thing of `kind` made at `at` starts with: each timed field of its entry at the default's value

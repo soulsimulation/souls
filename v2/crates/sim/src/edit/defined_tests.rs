@@ -279,11 +279,13 @@ fn define_and_place_in_one_batch_in_that_order() {
 fn each_check_at_commit_refuses_by_name() {
     let mut w = W::new();
     let root = w.root;
-    // kind.invalid: not a record, not the format, a section a creator's kind cannot hold, a fraction, a bad state.
+    // kind.invalid: not a record, not the format, a section a creator's kind cannot hold, a role the format refuses,
+    // a fraction, a bad state.
     for bad in [
         "not json",
         r#"{"format":"souls-entry/2","kind":"gene:x","owner":"thing"}"#,
-        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","roles":{}}"#,
+        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","stock":{}}"#,
+        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","roles":{"host":{"need":"always"}}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","geometry":{"bounds_mm":[0.5,1,1]}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","state":{"on":{"n":28,"type":"nonsense"}}}"#,
         r#"{"format":"souls-entry/1","kind":"x","owner":"thing"}"#,
@@ -700,6 +702,7 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             now: 0,
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
+            within_reach: &|_| None,
         };
         cx.entries(
             minter,

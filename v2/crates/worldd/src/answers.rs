@@ -58,7 +58,8 @@
 //! by an intent of its own: a retired Soul's [`LEAVE`], a Soul whose saved words differ from its body's a
 //! [`DESCRIBE`]. They go the way any intent goes, under a key of their own ([`notice_key`]) so they never take a
 //! sequence of the Soul's agent, and are answered on the event's reply. A retired Soul is never born again: its intent
-//! is refused `soul-retired`.
+//! is refused `soul-retired`. A Soul the file gives a look (#7561, paired with one) is born wearing it; a body already
+//! born is never changed by it.
 //!
 //! **Sync by hash** (R5b, #3164): a frame with key 20 is R5's sync request (`replica::sync::wire`), not an intent.
 //! The [`Door`] hands it to the sync thread (`crate::syncs`, C16 #3450), never to the clock thread: it answers from
@@ -124,7 +125,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::acts::{self, Acts};
-use crate::bodies::{self, Ask, Asked, Bodies, Cut, Placed};
+use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
 use crate::checkers::{self, Act, Candidate, Rules, SpotAct};
 use crate::directory::Directory;
@@ -402,6 +403,9 @@ pub enum Event {
     /// A set-down checked off the clock thread by the edit checker's thread (E4's caller, #3604), with the walkers'
     /// maps prepared from its part when it changes what walkers go round, or its refusal.
     SetDown(Box<(Id, R<SetDownChecked>)>),
+    /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
+    /// refusal: handed to the forms at the next tick (`Acts::made`).
+    Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
@@ -438,6 +442,8 @@ pub struct Door {
     syncs: Sender<ToSync>,
     /// The gateway's connections: an ended one's answers go to the next ([`crate::handover`]).
     pub handover: Arc<crate::handover::Handover>,
+    /// A served test's clock (#6999): the intents handed to the clock thread so far, counted once each is queued.
+    pub counted: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Door {
@@ -451,14 +457,19 @@ impl Door {
             .measures
             .as_ref()
             .map_or((Stamps::default(), 0), |m| m.arrive());
-        self.events
+        let sent = self
+            .events
             .send(Event::Arrival {
                 bytes,
                 reply,
                 stamps,
                 key,
             })
-            .is_ok()
+            .is_ok();
+        if let Some(n) = &self.counted {
+            n.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        sent
     }
 }
 
@@ -489,6 +500,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
+    /// served test's clock reads which intents its ticks answered).
+    pub answered: Vec<Vec<u8>>,
 }
 
 /// How a start found the world (K18c, #3176): from the newest checkpoint and the log after it, or the whole log.
@@ -515,6 +529,8 @@ struct Carry {
     sequences: Vec<Kept>,
     next_intent: u64,
     placed: Placed,
+    /// #7265: the place each body moving over moves from, written as its row's fourth item.
+    held: HeldFrom,
     tick: i64,
     orders: Vec<Value>,
     /// The wind-down's state: what [`skills::wind_down::WindDown::resume`] reads before the log's records after it.
@@ -541,6 +557,7 @@ impl Carry {
                 .collect(),
             next_intent,
             placed,
+            held: HeldFrom::new(),
             tick,
             orders: orders.iter().map(Effect::to_value).collect(),
             wind: wind.iter().map(Effect::to_value).collect(),
@@ -575,7 +592,9 @@ impl Carry {
                 Value::Array(
                     self.placed
                         .iter()
-                        .map(|(id, (p, s))| bodies::row(*id, p, *s))
+                        .map(|(id, (p, s))| {
+                            bodies::row_from(*id, p, *s, self.held.get(id).copied())
+                        })
                         .collect(),
                 ),
             ),
@@ -663,10 +682,15 @@ impl Carry {
         }
         c.next_intent = uint(&m, 2)?.unwrap_or(0);
         for r in rows(&m, 3)? {
-            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows.
+            // `bodies::row`: `[body, pose]`, or `[body, pose, stance]` with a stance this build knows, or
+            // `bodies::row_from`'s `[body, pose, stance, from]`.
             let known = match r {
                 Value::Array(p) => {
-                    p.len() == 2 || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                    p.len() == 2
+                        || (p.len() == 3 && matches!(p[2], Value::Uint(1..=3)))
+                        || (p.len() == 4
+                            && matches!(p[2], Value::Uint(1..=3))
+                            && matches!(p[3], Value::Uint(_)))
                 }
                 _ => false,
             };
@@ -677,6 +701,9 @@ impl Carry {
             }
             if let Some((id, pose, stance)) = bodies::read_row(r) {
                 c.placed.insert(id, (pose, stance));
+                if let Some(k) = bodies::read_from(r) {
+                    c.held.insert(id, k);
+                }
             }
         }
         if let Some(t) = uint(&m, 4)? {
@@ -759,6 +786,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
     }
 }
 
+/// Entries by their plain kind name, as a start reads them.
+pub type Entries = Vec<(String, replica::rules::json::Value)>;
+
 pub struct Config {
     pub lineage: Scope,
     pub epoch: u64,
@@ -811,6 +841,9 @@ pub struct Config {
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
     pub define: Definitions,
+    /// #7309: where the start wrote the activities it serves (`activities.json`) and the entries it served them from,
+    /// so the clock writes them again when a creator defines one.
+    pub served_activities: Option<(PathBuf, Vec<(String, replica::rules::json::Value)>)>,
     /// The view subscriptions' tier (#3292), handed each tick's part once it is on the disk.
     pub served: Option<crate::views::served::Feed>,
     /// K16's text store, where an intent's words are kept (V1b); a store in memory when none is given.
@@ -820,6 +853,9 @@ pub struct Config {
     /// The world's stock (#4837, [`crate::stock`]): its stocked containers, which a take from one reads, and its
     /// libraries' words by reference, served beside the records that hold them as public words are.
     pub stocks: Arc<sim::forms::Stocks>,
+    /// The forms of the world's things whose walk point no body reaches (#7365, [`crate::no_reach`]), which an act
+    /// reads as its clients do.
+    pub no_reach: Arc<crate::no_reach::NoReach>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// The closed kinds of the world's entries: what one holds stays out of other Souls' sync answers (#3915).
     pub closed: crate::closed::Closed,
@@ -829,6 +865,10 @@ pub struct Config {
     /// Each log record once it is on the disk, input records included, in order (C1, #3365): `worldd serve`'s own
     /// view tier and shipper read them here, off the clock thread.
     pub synced: Option<Sender<Synced>>,
+    /// #6893: the world time (µs) every record before which has been sent on `synced`: raised by the answers thread
+    /// after it sends a batch's records, and, once no tick waits for the disk, to the clock's newest tick. A reader of
+    /// `synced` that has taken everything sent before it read this knows the world got that far, records or none.
+    pub synced_to: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// The clock's rate, world µs per real µs as `(num, den)` (E7b, #3516). With one, the mapping in force is
     /// published on the zone root ([`replica::time::F_CLOCK_WORLD`]) with its time effect, at the first tick of each
     /// start that applies a mapping: a first start's (world time is real time), or a new one when the rate differs
@@ -881,6 +921,7 @@ pub struct Wearing {
     pub catalogue: skills::wear::Catalogue,
     pub born: BTreeMap<Id, [u8; 32]>,
     /// A look each of these Souls' bodies is born wearing on the default body (`skills::wear::LOOK`): births.json's.
+    /// A Soul paired with a look has the directory's first when it joins (#7561, `Clock::paired_looks`).
     pub looks: BTreeMap<Id, Vec<u8>>,
 }
 
@@ -898,6 +939,12 @@ pub struct Join {
 
 /// A Soul's join (C3): its first intent, whose words name its body.
 pub const JOIN: &str = "life:join";
+/// A join's look (#7565): the params its body is born wearing (field 33), checked as `life:look`'s parameter 1 is; a
+/// join whose parameter 3 is not a look is refused `look.malformed`. The world puts a paired Soul's look here (or
+/// births.json's) as it takes the join, so the join it records carries it and a replay of the recorded inputs births
+/// the same body; a replayed world has no directory to tell a recorded look from one sent. One a Soul sends itself is
+/// its own look at its join, as `life:look` would give it once born, and a paired look takes its place.
+pub const JOIN_LOOK: u64 = 3;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
 /// A Soul's saved words given to its body (W11b): a describe (V1b), its name parameter 1, its description 2.
@@ -1092,15 +1139,18 @@ impl Config {
             edits: None,
             creator: None,
             synced: None,
+            synced_to: None,
             planner_wait: None,
             planned: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
             sky: None,
             define: Vec::new(),
+            served_activities: None,
             served: None,
             text: None,
             public_names: Arc::new(Default::default()),
             stocks: Arc::default(),
+            no_reach: Arc::default(),
             library_words: Arc::default(),
             closed: Default::default(),
             follow: None,
@@ -1190,6 +1240,7 @@ impl World {
             measures: self.measures.clone(),
             syncs: self.syncs.clone(),
             handover: self.handover.clone(),
+            counted: None,
         }
     }
 
@@ -1222,6 +1273,10 @@ fn test_step() -> Micros {
     }
     0
 }
+
+/// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
+/// turns, and its place from the front (`Keeps::place`).
+type CarryFollow = (Id, Id, bool, [i64; 2]);
 
 /// The wall clock read once, at start, carried on by the monotonic clock (K7): µs from the Unix epoch, never a step.
 #[derive(Clone, Copy, Debug)]
@@ -1411,6 +1466,8 @@ struct Tick {
     ran: Option<(Sender<Ran>, Ran)>,
     /// Its bytes while it waits for the disk (`log_waiting` in the measures): records, parts' stored bytes and answers.
     size: u64,
+    /// #6893: the world time its tick ends at (its records are all earlier); none for a lockstep run's report.
+    to: Option<Micros>,
 }
 
 struct Clock {
@@ -1459,8 +1516,11 @@ struct Clock {
     /// Each follow activity running (0.135 G2): its follower and the `souls:follow` order kept for it, by intent.
     follows: BTreeMap<Id, (Id, Id)>,
     /// Each carrier keeping its place from its crew's front (moving-group rule 3), by (carry, carrier): the
-    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, and whether it turns.
-    carry_follows: BTreeMap<(Id, Id), (Id, Id, bool)>,
+    /// `souls:follow` order kept for it, by intent, the front's walk it was made for, whether it turns, and the place
+    /// from the front it keeps (`Keeps::place`).
+    carry_follows: BTreeMap<(Id, Id), CarryFollow>,
+    /// Each follower the world walks after a leader on another node (#7183).
+    follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
     /// rule 3), by intent: read when it starts, if it leads a carry.
     headings: BTreeMap<Id, [i64; 2]>,
@@ -1484,8 +1544,15 @@ struct Clock {
     editing: bool,
     /// Set-downs checked since the last tick, committed (or refused) at the next (#3604).
     set_down: Vec<(Id, R<SetDownChecked>)>,
+    /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
+    made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
+    /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
+    /// part's lifts, by the activity of its first.
+    together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
+    /// The crews whose lift is prepared alone next: its part written together with others was refused.
+    alone: BTreeSet<Id>,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
     ways: Option<Sender<engine::WayAsk>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
@@ -1511,9 +1578,10 @@ struct Clock {
     /// The sits by kind among them (#3178): each one's ranks and its intent, a selector's seat bound at its turn as
     /// the form starts.
     by_kind: BTreeMap<Id, (Vec<Rank>, Intent)>,
-    /// Each sit by kind bound on the open ground to a seat in a place there: the words its end writes (field 8), which
-    /// name that place and how far it was ([`Clock::seat_by_kind`]).
-    sat_in: BTreeMap<Id, String>,
+    /// The thing a selector or a bare act word chose, as the words its act's end writes (field 8): a sit by kind bound
+    /// on the open ground names the place of its seat and how far it was ([`Clock::seat_by_kind`]); a bare act word, the
+    /// thing and how far ([`Clock::start_offered`]).
+    chosen: BTreeMap<Id, String>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
     engine_acts: Vec<engine::Act>,
@@ -1553,8 +1621,24 @@ struct Clock {
     sky: Option<Heavens>,
     /// The kinds this start defines at its first tick ([`Config::define`]), and the minter of their nodes' ids.
     define: Option<(Definitions, Minter)>,
+    /// The writer of the served activities ([`Config::served_activities`], [`served_writer`]): off the clock thread,
+    /// so serving the list never holds a tick (an edit's job waits at most [`FRESH_WAIT`] for its tick's bodies).
+    served_activities:
+        Option<std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)>>,
+    /// What the served activities were last written from ([`Clock::define_activities`]): their kinds and the entries
+    /// of the definitions that make them. An edit that leaves it as it was serves nothing again.
+    served_from: String,
+    /// The definitions at the root when [`Clock::define_activities`] last read them, by full name.
+    defined_seen: Vec<String>,
+    /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
+    serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
+    /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
+    /// or its undo is withdrawn ([`Engine::withdraw`]).
+    defined_kinds: BTreeSet<Name>,
     /// Whether this start has seen to the default body's family on the world's root ([`Clock::put_family`]).
     family_put: bool,
+    /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
+    point_put: bool,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -1568,6 +1652,10 @@ struct Clock {
     /// with it at the next tick.
     directory: Option<(Directory, Reply)>,
     told: BTreeSet<Id>,
+    /// The look each Soul paired with one is born wearing (#7561): the directory's file's `look` lines, as last read.
+    /// Read at a birth by a join, into the join the world records ([`JOIN_LOOK`]); a Soul born before its line came, or
+    /// by another first act, takes it as the directory's word instead ([`Clock::notices`], #7565).
+    paired_looks: BTreeMap<Id, Vec<u8>>,
     /// #3784: the gateway connections told of the Souls' wind-down words, and the words they were last told (an
     /// embodied Soul that is idle, a zombie or asleep; none is awake).
     states_to: Vec<Reply>,
@@ -1580,6 +1668,9 @@ struct Clock {
     presence: Vec<Input>,
     /// Recorded presence words a replay set for a tick.
     scheduled_inputs: BTreeMap<i64, Vec<Input>>,
+    /// #6482: the role parts the world's entries declare ([`crate::parts`]), the beats a part `on_beat` starts on,
+    /// and what the clock keeps of the parts it started (a cache a restart loses).
+    role_parts: (crate::parts::Parts, Timeline, crate::parts::Kept),
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -1642,7 +1733,11 @@ impl EditQueue {
         // A job that reads the bodies: the next snapshot point builds them.
         if matches!(
             job,
-            CheckJob::Edit(..) | CheckJob::Undo(_) | CheckJob::SetDown(_) | CheckJob::Part(_)
+            CheckJob::Edit(..)
+                | CheckJob::Undo(_)
+                | CheckJob::SetDown(_)
+                | CheckJob::Make(_)
+                | CheckJob::Part(_)
         ) {
             self.walkers.want();
         }
@@ -1684,6 +1779,8 @@ enum CheckJob {
     Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
+    /// A form's things made where its body stands (#6520), by its run's cursor.
+    Make(Box<(acts::MakeKey, crate::setdown::MakeAsk)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
     Wear(Box<WearRequest>),
@@ -1890,13 +1987,38 @@ enum Taken {
 /// go round (the same handoff an edit's commit takes: `buildsafe::PreparedMaps`, `Bodies::commit_map`).
 type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>);
 /// A crew's take or seating (0.135 A2) and the walkers' maps prepared from its part (none without walkers), or why not.
-type PartChecked = (crate::assembly::Ready, R<Option<PartMaps>>);
+type PartChecked = (
+    crate::assembly::Ready,
+    Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+);
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
-    maps: buildsafe::PreparedMaps,
+    /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
+    maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
+    /// The guard of each body class among the bodies it was judged with (#7230): a body is judged on its own class's.
+    class_guards: BTreeMap<replica::kinds::sizes::Size, sim::edit::safety::Guard>,
     souls: Vec<sim::edit::safety::Who>,
+    /// The bodies the guard does not judge: a lift's or landing's own carriers (#7128), [`crew_holders`].
+    holders: BTreeSet<Id>,
+}
+
+impl PartMaps {
+    /// The guard's verdict on `bodies`, each on its own class's guard (#7230; `classes` as the controller has them now).
+    fn judge(
+        &self,
+        bodies: &[sim::edit::safety::Who],
+        classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
+    ) -> Vec<replica::edit::Unsafe> {
+        sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
+    }
+}
+
+/// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
+/// ([`crate::assembly::Ready::holders`]). A body that joins the crew later is judged.
+fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
+    r.holders.iter().copied().collect()
 }
 
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
@@ -2063,6 +2185,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 /// deadline, world time µs (its start plus its steps' span or planned route time). Its cause is the intent, so the
 /// act's receipt names it.
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
+/// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
+pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -2131,6 +2255,14 @@ pub fn progress_of(frame: &[u8]) -> Option<(Vec<u8>, u64)> {
 
 /// The backstop refusal of an intent holding a text that is not a name (#3765).
 const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
+
+/// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
+fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
+    let look = parameters.get(&JOIN_LOOK)?;
+    skills::wear::look_params(&BTreeMap::from([(1, look.clone())]))
+        .ok()
+        .map(<[u8]>::to_vec)
+}
 
 /// An answered intent as its row logs it. The writer runs the reader's check (#3765): an intent holding a text that
 /// is not a name, which every intake refuses first, is logged as its encoded bytes, never as a text the log's reader
@@ -2246,10 +2378,37 @@ fn spot_of(
 }
 
 /// One rank of a sit list that holds a sit by kind (#3178): a form on a node, or the kind's selector, whose seat is
-/// bound at its turn ([`Clock::start_ranked`]).
+/// bound at its turn ([`Clock::start_ranked`]); or a bare act word (#7290), a form named with no target, which goes to
+/// the nearest thing that offers it and whose own start admits the body.
 enum Rank {
     Named(Id, String),
     Kind(Selector),
+    Offered(String),
+}
+
+/// How many of the nearest things that offer a bare act word are tried, nearest first, before it is refused (#7290).
+const OFFERED_TRIES: usize = 8;
+/// How many of the nearest things that offer a bare act word its refusal names (#7290).
+const OFFERED_NAMED: usize = 3;
+
+/// A bare act word (#7290): a form (`eden:sit`, `eden:eat`) with no target and no fallbacks, which no other reading
+/// takes (not a walk or a rise, not one of the engine's own acts, not a set-down): its form's name, else `None`.
+fn bare_form(intent: &Intent) -> Option<String> {
+    if intent.target.is_some() || !intent.fallbacks.is_empty() {
+        return None;
+    }
+    let verb = intent.verb.as_str();
+    if engine::Verb::of(verb).is_some() || verb == crate::setdown::VERB {
+        return None;
+    }
+    match verb.split_once(':') {
+        Some((ns, form))
+            if ns != "souls" && !matches!(form, "walk" | "rise") && !form.is_empty() =>
+        {
+            Some(form.to_owned())
+        }
+        _ => None,
+    }
 }
 
 /// A sit by kind (#3178) at any rank: a sit (`eden:sit`) aimed at I5's free-slot selector (selector 1, any free slot
@@ -2404,7 +2563,7 @@ impl Clock {
             return;
         };
         self.walks.remove(&id);
-        self.sat_in.remove(&id);
+        self.chosen.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
         self.progress.retain(|p| p.0 != id);
@@ -2493,6 +2652,14 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            // A join's look that is not one (#7565): refused by name, never dropped.
+            if intent.verb.as_str() == JOIN
+                && intent.parameters.contains_key(&JOIN_LOOK)
+                && join_look(&intent.parameters).is_none()
+            {
+                let a = self.refusal(actor, sequence, "look.malformed");
                 return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
             }
             if let Some(l) = self.life.as_mut() {
@@ -2798,7 +2965,9 @@ impl Clock {
         }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
         let mut by_kind = match self.bodies {
-            Some(_) => kind_sit(&intent),
+            Some(_) => {
+                kind_sit(&intent).or_else(|| bare_form(&intent).map(|f| Ok(vec![Rank::Offered(f)])))
+            }
             None => None,
         };
         // A move goes to the bodies when the world has them (I4b); anything else is a form's act.
@@ -2907,6 +3076,45 @@ impl Clock {
             }
         } else {
             acts::Args::default()
+        };
+        // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        let set_down = match &taken {
+            Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
+                a.candidates.first().and_then(|c| {
+                    self.forms
+                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
+                })
+            }
+            _ => None,
+        };
+        let taken = match (set_down, taken) {
+            (None, taken) => taken,
+            (Some(Err(reason)), _) => {
+                let a = self.refusal(actor, sequence, reason);
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok(_)), _) if self.edits.is_none() => {
+                let a = self.refusal(actor, sequence, "setdown-off");
+                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            }
+            (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
+                Taken::SetDown(crate::setdown::Ask {
+                    id,
+                    soul: match intent.actor {
+                        Actor::Soul(s) => s,
+                        _ => a.body,
+                    },
+                    body: a.body,
+                    thing,
+                    word,
+                    anchor,
+                    facing: replica::kinds::place::Facing::AsItWas,
+                    planned: self.replica.version(),
+                    at: now,
+                })
+            }
+            (Some(Ok(_)), taken) => taken,
         };
         if unnamed {
             let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
@@ -3018,9 +3226,9 @@ impl Clock {
                 &e,
                 self.lineage,
                 &mut self.next_intent,
-                self.edits
-                    .as_ref()
-                    .map_or(0, |q| buildsafe::parts_ids(&e, &q.parts)),
+                self.edits.as_ref().map_or(0, |q| {
+                    buildsafe::parts_ids(&e, &q.parts, self.replica.tree())
+                }),
             ) {
                 Ok(reserved) => {
                     if let Some(tx) = &self.edits
@@ -3178,45 +3386,192 @@ impl Clock {
         }
     }
 
+    /// The forms' asks for the places of things made where a body stands (#6520), each to the edit checker's thread as
+    /// one job, counted outstanding until it comes back (lockstep waits for it, as for a set-down). With no checker
+    /// each is refused at once (`edit.no-checker`); one that places nothing (a world without the engine's rules)
+    /// refuses it `setdown-off`.
+    fn makes_out(&mut self, now: Micros) {
+        for (key, pose, kinds) in self.forms.make_asks() {
+            let soul = match self.open.get(&key.intent).map(|o| o.actor) {
+                Some(Actor::Soul(s)) => s,
+                _ => key.body,
+            };
+            let ask = crate::setdown::MakeAsk {
+                id: key.intent,
+                soul,
+                body: key.body,
+                pose: Some(pose),
+                kinds,
+                planned: self.replica.version(),
+                at: now,
+            };
+            let sent = self
+                .edits
+                .as_ref()
+                .is_some_and(|tx| tx.send(CheckJob::Make(Box::new((key, ask)))).is_ok());
+            if sent {
+                self.outstanding += 1;
+            } else {
+                self.forms.made(
+                    key,
+                    Err(Refusal {
+                        name: EDIT_NO_CHECKER,
+                        detail: String::new(),
+                    }),
+                );
+            }
+        }
+    }
+
     /// The engine's takes and seatings (0.135 A2) to the edit checker's thread, each to have the walkers' maps prepared
     /// from its part as a set-down's are; a seating refused at its track's end is answered here.
     fn parts_out(
         &mut self,
         (ready, refused): (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>),
     ) {
+        use crate::assembly::Step;
         for (id, _, r) in refused {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refused(actor, sequence, &r));
             }
         }
-        for r in ready {
-            // A take changes no walker's map (`crate::assembly::Ready::town_part`): written at the next tick as it is.
-            if r.step == crate::assembly::Step::Taken {
-                self.seated.push((r, Ok(None)));
+        let mut together = Vec::new();
+        for mut r in ready {
+            // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
+            // resulting facts join the canonical part as well; neither reader invents a second geometry state.
+            let geometry = (|| {
+                let Some(engine) = self.engine.as_ref() else {
+                    return Ok(Vec::new());
+                };
+                let mut tree = self.replica.tree().frozen();
+                let mut effects = r.effects.clone();
+                for (k, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + k as u64;
+                }
+                tree.apply(
+                    self.replica.header(),
+                    &part_of(self.replica.header(), &effects)?,
+                )?;
+                let at = effects.last().map_or(0, |effect| effect.envelope.at);
+                engine.resting_geometry(&tree, at)
+            })();
+            match geometry {
+                Ok(effects) => r.effects.extend(effects),
+                Err(reason) => {
+                    self.seated.push((r, Err(reason.into())));
+                    continue;
+                }
+            }
+            // #7128: a tick's lifts are prepared and written as one part, so no one of them makes the others' maps
+            // stale; one that part refused is prepared alone. A lift only takes a load off the ground; a landing,
+            // which puts one down, is judged alone, with only its own holders not judged.
+            if r.step == Step::GenericLift && !self.alone.remove(&r.activity) {
+                together.push(r);
                 continue;
             }
-            let job = CheckJob::Part(Box::new((r, self.replica.version())));
-            match &self.edits {
-                Some(tx) => match tx.send(job) {
-                    Ok(()) => self.outstanding += 1,
-                    Err(e) => {
-                        if let CheckJob::Part(j) = e.0 {
-                            let refused = Refusal {
-                                name: "edit.map-unchecked",
-                                detail: "no checker for the walkers' maps".into(),
-                            };
-                            self.seated.push((j.0, Err(refused)));
-                        }
+            self.part_job(r);
+        }
+        if together.len() > 1 {
+            let r = crate::assembly::Ready {
+                by: None,
+                activity: together[0].activity,
+                step: Step::Together,
+                effects: together.iter().flat_map(|r| r.effects.clone()).collect(),
+                // Every body is judged for a batch: one crew's holder is a stranger to another's lift. A batch so
+                // refused is prepared again member by member, each with its own holders not judged.
+                holders: Vec::new(),
+            };
+            self.together.insert(r.activity, together);
+            self.part_job(r);
+        } else if let Some(r) = together.pop() {
+            self.part_job(r);
+        }
+    }
+
+    /// A crew's part to the edit checker's thread, to have the walkers' maps prepared from it; refused by name, with
+    /// nothing written, when there is no checker.
+    fn part_job(&mut self, r: crate::assembly::Ready) {
+        let job = CheckJob::Part(Box::new((r, self.replica.version())));
+        let unsent = match &self.edits {
+            Some(tx) => match tx.send(job) {
+                Ok(()) => {
+                    self.outstanding += 1;
+                    None
+                }
+                Err(e) => Some(e.0),
+            },
+            None => Some(job),
+        };
+        if let Some(CheckJob::Part(j)) = unsent {
+            let refused = Refusal {
+                name: "edit.map-unchecked",
+                detail: "no checker for the walkers' maps".into(),
+            };
+            self.seated.push((j.0, Err(refused.into())));
+        }
+    }
+
+    /// Several crews' lifts written as one part (#7128), or refused. Written, each is told to the engine
+    /// and its intent answered with its own entries. Refused, each is prepared again: alone, unless only the walkers'
+    /// maps went stale, so the one that cannot be written is found and the others are written.
+    fn together_written(
+        &mut self,
+        members: Vec<crate::assembly::Ready>,
+        done: Result<Arc<Part>, crate::setdown::PartRefusal>,
+        town: Option<Arc<Part>>,
+        now: Micros,
+    ) {
+        match done {
+            Ok(part) => {
+                self.unsealed = true;
+                let town = town.unwrap_or_else(|| Arc::clone(&part));
+                if let Some(w) = &self.walkers {
+                    w.committed(town, self.replica.version(), None);
+                }
+                self.receipts.index(&part.effects);
+                self.effects.extend(part.effects.iter().cloned());
+                self.parts.push(part);
+                for m in members {
+                    if let Some(e) = self.engine.as_mut() {
+                        e.part_written(&m, true, now, self.replica.tree());
                     }
-                },
-                None => {
-                    if let CheckJob::Part(j) = job {
-                        let refused = Refusal {
-                            name: "edit.map-unchecked",
-                            detail: "no checker for the walkers' maps".into(),
-                        };
-                        self.seated.push((j.0, Err(refused)));
+                    let open = m
+                        .answer_intent()
+                        .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |k| Answer::Receipt {
+                            actor,
+                            sequence,
+                            intent: id,
+                            entries: k.receipts.entries(id).to_vec(),
+                            names: BTreeMap::new(),
+                        });
+                    }
+                }
+            }
+            Err(refused) => {
+                let stale = matches!(refused.name, "edit.body-stale" | "edit.stale");
+                for m in members {
+                    if !stale {
+                        self.alone.insert(m.activity);
+                    }
+                    if self
+                        .engine
+                        .as_mut()
+                        .is_some_and(|e| e.retry(m.clone(), now, self.replica.tree()))
+                    {
+                        continue;
+                    }
+                    self.alone.remove(&m.activity);
+                    if let Some(e) = self.engine.as_mut() {
+                        e.part_written(&m, false, now, self.replica.tree());
+                    }
+                    let open = m
+                        .answer_intent()
+                        .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &refused));
                     }
                 }
             }
@@ -3228,33 +3583,86 @@ impl Clock {
     /// rebuilt with it; then its intent is answered and the engine told, or refused by name, nothing written.
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (r, checked) in std::mem::take(&mut self.seated) {
+        for (mut r, checked) in std::mem::take(&mut self.seated) {
+            // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
+            // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
+            if r.step == crate::assembly::Step::Probe {
+                let mut checked = checked;
+                let answer = match &mut checked {
+                    Ok(Some(pm)) => {
+                        kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                        let verdict = self.bodies.as_ref().map_or(Ok(()), |b| {
+                            let mut bodies =
+                                buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                            bodies.retain(|w| !pm.holders.contains(&w.body));
+                            crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes()))
+                        });
+                        match verdict {
+                            Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
+                            _ => Some(Ok(())),
+                        }
+                    }
+                    Ok(None) => Some(Ok(())),
+                    Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies.clone())),
+                    // With no checker, nothing is judged off the clock: its own guard judges it as it lands.
+                    Err(_) if self.edits.is_none() => Some(Ok(())),
+                    // Not judged (its maps late, or the ground not yet read after a start): asked again.
+                    Err(e) => {
+                        eprintln!("worldd: carry.landing-unjudged: {}", e.reason.name);
+                        None
+                    }
+                };
+                if let Some(e) = self.engine.as_mut() {
+                    e.probe_answered(&r, answer, now);
+                }
+                continue;
+            }
+            // #7128: a lift written after the tick it was prepared for starts now.
+            engine::Engine::lift_from(&mut r.effects, now);
             let mut checked = checked;
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
-                && let Err(e) = b.check_map(&pm.maps)
+                && let Some(maps) = &pm.maps
+                && let Err(e) = b.check_map(maps)
             {
-                kept.push(std::mem::take(&mut pm.maps.surfaces));
+                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
-                });
+                }
+                .into());
             }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
-                let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-                if let Err(e) = crate::setdown::verdict(&pm.guard.judge(&bodies)) {
-                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+                bodies.retain(|w| !pm.holders.contains(&w.body));
+                if let Err(e) = crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes())) {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }
             }
-            // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
+            // #7128: a member may leave while the checker prepares a lift; a cancelled lift is never written.
+            let members = if r.step == crate::assembly::Step::Together {
+                self.together.remove(&r.activity).unwrap_or_default()
+            } else {
+                vec![r.clone()]
+            };
+            if let Some(engine) = self.engine.as_ref()
+                && let Some(reason) = members.iter().find_map(|m| engine.ready_current(m).err())
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(reason.into());
+            }
+            // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
                 .ok()
                 .and_then(|m| m.as_ref())
-                .map(|m| Arc::clone(&m.maps.part));
+                .and_then(|m| m.maps.as_ref())
+                .map(|m| Arc::clone(&m.part));
             let done = checked.and_then(|pm| {
-                let maps = pm.map(|pm| pm.maps);
+                let maps = pm.and_then(|pm| pm.maps);
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -3297,36 +3705,73 @@ impl Clock {
                             detail: String::new(),
                         })
                     })
+                    .map_err(crate::setdown::PartRefusal::from)
             });
+            if r.step == crate::assembly::Step::Together {
+                self.together_written(members, done, town, now);
+                continue;
+            }
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
             // (0.135 A2: a retiring holder's set-down, its body leaving; #5067: a raise's or a seating's end, bodies
             // walking meanwhile), never refused for it: at most `RETRIES` times, a raise's or a set-in's end for the
-            // world's seat wait (`Engine::retry`, FOR-FABLE 15).
-            if r.step != crate::assembly::Step::Taken
-                && done
-                    .as_ref()
-                    .is_err_and(|e| matches!(e.name, "edit.body-stale" | "edit.stale"))
+            // world's seat wait (`Engine::retry`, FOR-FABLE 15). A take is written with the maps too (#7128), so it is
+            // prepared again as well.
+            if done
+                .as_ref()
+                .is_err_and(|e| matches!(e.name, "edit.body-stale" | "edit.stale"))
                 && let Some(e) = self.engine.as_mut()
                 && e.retry(r.clone(), now, self.replica.tree())
             {
                 continue;
             }
             let written = done.is_ok();
+            // #7128: a landing refused for the bodies in its way waits for them, said by the world; one refused for
+            // anything else is set down on the clock, as before.
+            if let Err(refused) = &done
+                && refused.unsafe_bodies.is_empty()
+                && r.step == crate::assembly::Step::GenericLanding
+                && let Some(e) = self.engine.as_mut()
+            {
+                e.landing_unmapped(r.activity);
+            }
+            if let Err(refused) = &done {
+                let said = self.engine.as_mut().map_or_else(
+                    || Ok(Vec::new()),
+                    |e| e.landing_wait(&r, now, self.replica.tree(), &refused.unsafe_bodies),
+                );
+                match said.and_then(|effects| {
+                    if effects.is_empty() {
+                        Ok(())
+                    } else {
+                        self.commit_forms(effects)
+                    }
+                }) {
+                    Ok(()) => {}
+                    Err(error) => eprintln!("worldd: a landing's wait was not said: {error}"),
+                }
+            }
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            let open = self.open.get(&r.intent).map(|o| (o.actor, o.sequence));
+            let open = r
+                .answer_intent()
+                .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
             match done {
                 Ok(part) => {
                     self.unsealed = true;
+                    // A lift or landing written without prepared maps (its holder's place left in its footprint)
+                    // goes to the walkers whole, as an ordinary part does.
+                    let town = town.or_else(|| {
+                        let generic = !crew_holders(&r).is_empty();
+                        generic.then(|| Arc::clone(&part))
+                    });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
                         w.committed(town, self.replica.version(), None);
                     }
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
-                    if let Some((actor, sequence)) = open {
-                        let id = r.intent;
+                    if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
                             sequence,
@@ -3338,8 +3783,8 @@ impl Clock {
                 }
                 Err(e) => {
                     eprintln!("worldd: a crew's part was not written: {e}");
-                    if let Some((actor, sequence)) = open {
-                        self.end(r.intent, |c| c.refused(actor, sequence, &e));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &e));
                     }
                 }
             }
@@ -3450,6 +3895,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if weather {
                         self.weather_back(now);
                     }
@@ -3539,7 +3986,7 @@ impl Clock {
             };
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots)?;
+                    places.check(&b.slots, &b.runner.controller)?;
                 }
                 let current = self
                     .bodies
@@ -3603,6 +4050,8 @@ impl Clock {
                     if let Some(e) = self.engine.as_mut() {
                         e.edited();
                     }
+                    // #7309: a definition the edit made, or its undo brought back, makes its activities.
+                    self.define_activities();
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -3653,6 +4102,20 @@ impl Clock {
                 skills::wear::Look::Worn => return Err("look.worn"),
                 skills::wear::Look::Write => {}
             }
+            // The world reads the look's height (#7427): the body's standing reach follows it from this write on.
+            let build = skills::wear::look_build(params);
+            if let Some(b) = &self.bodies {
+                b.check_height(body, build).map_err(|r| r.name)?;
+                // A new height never shrinks a body under a hold it keeps or a part it plays (leave is always accepted).
+                if b.height_changes(body, build)
+                    && self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| e.takes_part(tree, body))
+                {
+                    return Err("body-change-in-use");
+                }
+            }
             let id = Id::new(self.lineage, self.next_intent).ok_or("intent.ids-exhausted")?;
             let env = words::envelope(self.replica.version(), now, id, actor, body);
             let effect = Effect {
@@ -3668,6 +4131,10 @@ impl Clock {
                 rest: Rest::new(),
             };
             self.write_all(vec![effect]).map_err(|r| r.name)?;
+            if let Some(b) = &mut self.bodies {
+                // Checked above, on this same thread, before the write.
+                let _ = b.admit_height(body, build);
+            }
             Ok(id)
         })();
         let a = match written {
@@ -3716,9 +4183,7 @@ impl Clock {
             let body = self.body_of(intent)?;
             let record = wear_record(&self.replica, body)?;
             let w = self.wear.as_ref().ok_or("wear.off")?;
-            let old = w
-                .catalogue
-                .build_of(record.fields.get(&skills::wear::BODY))?;
+            let old = skills::wear::built(Some(&w.catalogue), &record.fields)?;
             let b = self.bodies.as_ref().ok_or("intent.no-body")?;
             let basis = b.wear_basis(body).map_err(|r| r.name)?;
             if basis.build != old {
@@ -3857,16 +4322,22 @@ impl Clock {
     /// The body an intent drives: with joins (C3), a Soul's born body, else as [`body_of`] says.
     /// Whether the intent's target, or a lift's thing, is private to someone other than its Soul (#3700): a Soul
     /// actor is its own Soul; a body driven by the creator counts as the Soul it is linked to by `souls:body-of`.
-    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> bool {
+    /// The Soul an act of `actor` on `body` is for: the actor's own, else the Soul whose body it is.
+    fn soul_of(&self, actor: Actor, body: Id) -> Id {
         let tree = self.replica.tree();
-        let soul = match actor {
+        match actor {
             Actor::Soul(s) => s,
             _ => tree
                 .links_at(body)
                 .iter()
                 .find(|e| replica::world_model::plain(tree.ty(e).as_str()) == "souls:body-of")
                 .map_or(body, |e| e.other),
-        };
+        }
+    }
+
+    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> bool {
+        let tree = self.replica.tree();
+        let soul = self.soul_of(actor, body);
         let target = match &intent.target {
             Some(Target::Node(n)) => Some(*n),
             _ => None,
@@ -3959,7 +4430,8 @@ impl Clock {
 
     /// The directory's word, at a tick's start after its births (W11b): each Soul told of since the last tick that has
     /// a body here is retired when the directory retired it, or given its saved words when its body's differ, by an
-    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone.
+    /// intent of its own taken as any intent is, under [`notice_key`]. A Soul with no body here is left alone. A Soul
+    /// paired with a look whose body wears none yet (born before the line came) is given it by `life:look` (#7565).
     ///
     /// A body's words are compared as the store reads them, which is once they are on the disk (#4134): each Soul
     /// waits, a tick at a time, until the words queued when it was first put off (its own birth's name among them)
@@ -3985,62 +4457,109 @@ impl Clock {
             }
         }
         for soul in ready {
-            let (verb, parameters) = if d.retired.contains(&soul) {
-                (LEAVE, BTreeMap::new())
-            } else if let Some(w) = d.words.get(&soul) {
-                let said = |n: &Option<Vec<u8>>| {
-                    n.as_ref().map(|b| {
-                        Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
-                    })
-                };
-                let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
-                    .into_iter()
-                    .filter_map(|(k, v)| Some((k, v?)))
-                    .collect();
-                (DESCRIBE, p)
+            let mut told: Vec<(&str, BTreeMap<u64, Value>)> = Vec::new();
+            if d.retired.contains(&soul) {
+                told.push((LEAVE, BTreeMap::new()));
             } else {
-                continue;
-            };
-            let Some(verb) = Name::new(verb) else {
-                continue;
-            };
-            let mut intent = Intent {
-                actor: Actor::Soul(soul),
-                verb,
-                target: None,
-                parameters,
-                sequence: 0,
-                basis: self.version(),
-                expiry: now.saturating_add(self.deadline),
-                resources: Vec::new(),
-                fallbacks: Vec::new(),
-                replaces: None,
-                body: None,
-                reflex: false,
-            };
-            // Only a Soul with a body here (its link after a restart included); the directory never births one.
-            if self.unborn(&intent).is_some() {
-                continue;
+                if let Some(w) = d.words.get(&soul) {
+                    let said = |n: &Option<Vec<u8>>| {
+                        n.as_ref().map(|b| {
+                            Value::Map(BTreeMap::from([(words::WORDS, Value::Bytes(b.clone()))]))
+                        })
+                    };
+                    let p: BTreeMap<u64, Value> = [(1, said(&w.name)), (2, said(&w.description))]
+                        .into_iter()
+                        .filter_map(|(k, v)| Some((k, v?)))
+                        .collect();
+                    told.push((DESCRIBE, p));
+                }
+                // #7565: a Soul born before its paired look came takes it now, once, by the change its own `life:look`
+                // makes; a body that wears a look or a preset already is left as it is.
+                if let Some(look) = d.looks.get(&soul) {
+                    told.push((
+                        skills::wear::LOOK_VERB,
+                        BTreeMap::from([(1, Value::Bytes(look.clone()))]),
+                    ));
+                }
             }
-            if intent.verb.as_str() == DESCRIBE {
-                let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+            for (verb, parameters) in told {
+                self.notice(soul, verb, parameters, &d, &reply, now);
+            }
+        }
+    }
+
+    /// One word of the directory's for `soul`, taken as an intent of its own under [`notice_key`]; passed over when
+    /// `soul` has no body here or its body already agrees.
+    fn notice(
+        &mut self,
+        soul: Id,
+        verb: &str,
+        parameters: BTreeMap<u64, Value>,
+        d: &Directory,
+        reply: &Reply,
+        now: Micros,
+    ) {
+        let Some(verb) = Name::new(verb) else {
+            return;
+        };
+        let mut intent = Intent {
+            actor: Actor::Soul(soul),
+            verb,
+            target: None,
+            parameters,
+            sequence: 0,
+            basis: self.version(),
+            expiry: now.saturating_add(self.deadline),
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        // Only a Soul with a body here (its link after a restart included); the directory never births one.
+        if self.unborn(&intent).is_some() {
+            return;
+        }
+        let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+        match intent.verb.as_str() {
+            DESCRIBE => {
                 if intent.parameters.is_empty()
                     || body.is_some_and(|b| self.says(b, &d.words[&soul]))
                 {
-                    continue;
+                    return;
                 }
             }
-            let key = notice_key(soul);
-            intent.sequence = self
-                .sequences
-                .kept()
-                .find(|(k, _, _)| *k == key.as_slice())
-                .map_or(1, |(_, last, _)| last + 1);
-            let Ok(bytes) = encode(&intent.to_value()) else {
-                continue;
-            };
-            self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
+            skills::wear::LOOK_VERB => {
+                // A body born by another first act than a join wears births.json's look for it, if any: the paired
+                // look takes its place, as at a join.
+                let births = self.wear.as_ref().and_then(|w| w.looks.get(&soul));
+                let tree = self.replica.tree();
+                let wears = body
+                    .and_then(|b| tree.handle(b).and_then(|h| tree.node(h)))
+                    .is_none_or(|n| {
+                        let look = n.fields().get(&skills::wear::LOOK);
+                        let from_births =
+                            births.is_some_and(|b| look == Some(&Value::Bytes(b.clone())));
+                        n.fields().contains_key(&skills::wear::BODY)
+                            || look == intent.parameters.get(&1)
+                            || (look.is_some() && !from_births)
+                    });
+                if wears {
+                    return;
+                }
+            }
+            _ => {}
         }
+        let key = notice_key(soul);
+        intent.sequence = self
+            .sequences
+            .kept()
+            .find(|(k, _, _)| *k == key.as_slice())
+            .map_or(1, |(_, last, _)| last + 1);
+        let Ok(bytes) = encode(&intent.to_value()) else {
+            return;
+        };
+        self.arrival_as(&bytes, Some(key), reply.clone(), Stamps::default(), now);
     }
 
     /// Whether `body`'s public name and description already read as the saved words `w` (a word not saved agrees).
@@ -4213,7 +4732,18 @@ impl Clock {
                 let fresh = matches!(self.sequences.seen(&k, i.sequence), Seen::Fresh);
                 (i, k, fresh)
             }) {
-                Some((intent, key, true)) if !expired(intent.expiry, now) => {
+                Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
+                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
+                    // births.json's look for it.
+                    let paired = self.paired_looks.get(&x.soul);
+                    let births = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul));
+                    if let Some(look) =
+                        paired.or(births.filter(|_| !intent.parameters.contains_key(&JOIN_LOOK)))
+                    {
+                        intent
+                            .parameters
+                            .insert(JOIN_LOOK, Value::Bytes(look.clone()));
+                    }
                     let mut kept = Vec::new();
                     let value = words::keep(
                         intent.to_value(),
@@ -4225,8 +4755,15 @@ impl Clock {
                     if let (Ok(value), Some(id)) = (value, Id::new(self.lineage, self.next_intent))
                     {
                         self.next_intent += 1;
-                        if let Some(Change::Create { fields, .. }) = changes.first_mut() {
+                        if let Some(Change::Create { node, fields, .. }) = changes.first_mut() {
                             fields.extend(words::naming(&value));
+                            // A body that wears a preset by hash wears no look (`skills::wear::look`).
+                            if *node == x.body
+                                && !fields.contains_key(&skills::wear::BODY)
+                                && let Some(look) = join_look(&intent.parameters)
+                            {
+                                fields.insert(skills::wear::LOOK, Value::Bytes(look));
+                            }
                         }
                         cause = (Cause::Intent(id), intent.actor);
                         self.inputs.push(Input::Intent {
@@ -4282,7 +4819,7 @@ impl Clock {
                     entries: self.receipts.entries(id).to_vec(),
                     names: BTreeMap::new(),
                 },
-                Err(r) => self.refusal(intent.actor, intent.sequence, r.name),
+                Err(r) => self.refused(intent.actor, intent.sequence, &r),
             };
             self.answered(
                 key,
@@ -4833,6 +5370,17 @@ impl Clock {
         let Some((define, mut mint)) = self.define.take() else {
             return;
         };
+        if !define.is_empty() {
+            self.put_pins(now, define, &mut mint);
+        }
+        self.serve_activities();
+        // Kept for the activities a creator defines later (#7309, [`Clock::define_activities`]).
+        self.define = Some((Vec::new(), mint));
+    }
+
+    /// [`Clock::put_kinds`]' writing: each of `define` its world neither pins nor defines, a `souls:kind` node named by
+    /// it, its ids minted by `mint`.
+    fn put_pins(&mut self, now: Micros, define: Definitions, mint: &mut Minter) {
         let tree = self.replica.tree();
         let Some(root) = tree.node(tree.root()).map(|n| n.id()) else {
             return;
@@ -4877,21 +5425,136 @@ impl Clock {
             events: None,
             rest: Rest::new(),
         };
+        let first = self.parts.len();
         if self.try_own(vec![effect(creates.clone())]).is_ok() {
             println!("kinds defined: {} [{}]", names.len(), names.join(", "));
-            return;
+        } else {
+            let mut written = Vec::new();
+            for (create, name) in creates.into_iter().zip(names) {
+                match self.try_own(vec![effect(vec![create])]) {
+                    Ok(()) => written.push(name),
+                    Err(r) => eprintln!(
+                        "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
+                        r.name, r.detail
+                    ),
+                }
+            }
+            println!("kinds defined: {} [{}]", written.len(), written.join(", "));
         }
-        let mut written = Vec::new();
-        for (create, name) in creates.into_iter().zip(names) {
-            match self.try_own(vec![effect(vec![create])]) {
-                Ok(()) => written.push(name),
-                Err(r) => eprintln!(
-                    "worldd: the kind added {name} was not defined ({}: {}): it is refused per act",
-                    r.name, r.detail
-                ),
+        // The edit checker's town takes the definitions too, as a set-down's commit (#6802): a creator's first place of
+        // an added kind is committed on it before any other edit has rebuilt it.
+        if let Some(w) = &self.walkers {
+            for part in &self.parts[first..] {
+                w.committed(Arc::clone(part), self.replica.version(), None);
             }
         }
-        println!("kinds defined: {} [{}]", written.len(), written.join(", "));
+    }
+
+    /// #7309: after a creator's edit or its undo, the activities of its definitions are made as the start makes its
+    /// entries' ([`crate::activity_kinds`]), when the definitions at the root changed: the engine takes each new one,
+    /// with its role parts, and its pin is defined at the next tick as an added kind's is ([`Clock::put_kinds`]), where
+    /// the served activities are written again, so the gateway hands them out with the entries. A changed definition
+    /// is a new revision with an activity of its own; a kind's newest is the one served, and every revision's is known
+    /// (an activity started under an older one runs on, and after a restart). An undone definition's activity is
+    /// withdrawn at once (#7320): no new one is made, and each live one ends, its members let go as a leave does
+    /// ([`Engine::withdraw`]); its definition and pin keep their bytes.
+    fn define_activities(&mut self) {
+        let tree = self.replica.tree();
+        let root = tree.root();
+        let fulls: Vec<String> = tree
+            .children(root)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| tree.node(*h))
+            .filter(|n| replica::kinds::defined::is_definition(n.kind().as_str()))
+            .filter_map(|n| replica::kinds::defined::named(n.fields()).map(str::to_owned))
+            .collect();
+        if fulls == self.defined_seen {
+            return;
+        }
+        self.defined_seen = fulls;
+        let definitions = crate::activity_kinds::definitions(tree);
+        let made = crate::activity_kinds::of_definitions(&definitions);
+        let every = crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(tree));
+        let Some(e) = self.engine.as_mut() else {
+            return;
+        };
+        let new = e.add_activities(tree, &definitions, every.clone(), import_eden::GROUND);
+        let names: BTreeSet<Name> = every.iter().map(|a| a.name.clone()).collect();
+        let withdrawn: Vec<Name> = self.defined_kinds.difference(&names).cloned().collect();
+        if !withdrawn.is_empty() {
+            e.withdraw(&withdrawn);
+            println!(
+                "activities withdrawn from the world: {}",
+                withdrawn
+                    .iter()
+                    .map(|a| replica::world_model::plain(a.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        self.defined_kinds = names;
+        let header = self.replica.header();
+        let pins: Vec<Name> = new
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|n| !header.kinds.contains(n) && !replica::kinds::defined::defines(tree, n))
+            .collect();
+        if let Some((define, _)) = self.define.as_mut() {
+            define.extend(pins);
+        }
+        self.role_parts.0.extend(crate::parts::Parts::read(
+            &replica::rules::json::Value::Obj(definitions.clone()),
+        ));
+        if !new.is_empty() {
+            println!(
+                "activities defined in the world: {}",
+                new.iter()
+                    .map(|a| replica::world_model::plain(a.name.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        // Served: the start's, but in place of a defined kind's, its newest revision's.
+        let defined: Vec<&str> = definitions.iter().map(|(k, _)| k.as_str()).collect();
+        let kinds: Vec<replica::activity::ActivityKind> = e
+            .activity_kinds()
+            .into_iter()
+            .filter(|k| e.knows(&k.name))
+            .filter(|k| {
+                made.iter().any(|m| m.name == k.name)
+                    || !replica::world_model::plain(k.name.as_str())
+                        .strip_suffix("_activity")
+                        .is_some_and(|base| defined.contains(&base))
+            })
+            .collect();
+        // Served again only when what it is made from changed: a definition with no activity (a chair) serves nothing.
+        let from = kinds
+            .iter()
+            .map(|k| k.name.as_str().to_owned())
+            .chain(
+                definitions
+                    .iter()
+                    .filter(|(d, _)| {
+                        made.iter().any(|m| {
+                            replica::world_model::plain(m.name.as_str()) == format!("{d}_activity")
+                        })
+                    })
+                    .map(|(d, e)| format!("{d}={}", e.to_json())),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        if from != self.served_from {
+            self.served_from = from;
+            self.serve_again = Some((definitions, kinds));
+        }
+    }
+
+    /// [`Clock::define_activities`]' served activities, written once their pins are defined.
+    fn serve_activities(&mut self) {
+        if let (Some(again), Some(tx)) = (self.serve_again.take(), &self.served_activities) {
+            let _ = tx.send(again);
+        }
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
@@ -4925,6 +5588,39 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![set], "the default body's family");
+    }
+
+    /// Step 1 at a start's first tick: where the world's host puts new Souls ([`Join::entry`], `world.json`'s arrival
+    /// else its entry) on the world's root ([`replica::arrival::F_POINT`], #6723), so a creator's copy holds it.
+    /// Written only when the root does not hold exactly that, so a restart of an unchanged world writes nothing; a
+    /// world that births no bodies writes none.
+    fn put_point(&mut self, now: Micros) {
+        if std::mem::replace(&mut self.point_put, true) {
+            return;
+        }
+        let Some(l) = self.life.as_ref() else { return };
+        let to = replica::arrival::point_value(l.at.1);
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let field = replica::arrival::F_POINT;
+        if root.fields().get(&field) == Some(&to) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field,
+                to,
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "where the host puts new Souls");
     }
 
     /// Step 1 for the world node's sky (E6, #3369): a first start's settings and first light, date and weather at
@@ -5102,6 +5798,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            // Two walking hand in hand hold each other: a follow with a place beside its leader.
+            let beside = e.following().into_iter();
+            b.runner.holding_each_other(
+                beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
+            );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
             for (activity, members) in e.activity_groups() {
                 for body in members {
@@ -5111,6 +5812,7 @@ impl Clock {
             b.runner.activity_memberships(memberships);
         }
         let mut ended = b.step(now);
+        self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
         let mut deadlines = Vec::new();
@@ -5167,6 +5869,10 @@ impl Clock {
             self.settle(id, how, now);
         }
         let tick = u64::try_from(self.tick).unwrap_or(0);
+        // The places back from the checker (#6520), judged by the forms as the bodies stand now.
+        for (key, checked) in std::mem::take(&mut self.made) {
+            self.forms.made(key, checked);
+        }
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -5177,19 +5883,22 @@ impl Clock {
                 &b.town,
                 now,
             );
-            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have.
+            // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have, or
+            // are left off theirs where nothing more would move them (#7044).
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
             // places that is already acting on its own (a harvest's pick sent as the offer was accepted, a tea made
             // while a hug is accepted) is placed where it stands: the place walk, a walk of its own Soul, would end
             // that act (`claim-taken`, intents rule 10). Its moves, if any, begin from there or are left out, as for
             // a seated member.
+            let moving = b.runner.running_bodies();
+            let place_walks = b.place_walks();
             let (acting, todo): (Vec<_>, Vec<_>) = e
-                .pending_places(&b.runner.controller)
+                .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
-            let mut done = b.take_places(&todo);
-            done.extend(acting.iter().map(|t| (t.0, t.1)));
-            e.placed(self.replica.tree(), &mut b.runner.controller, &done, now);
+            let mut taken = b.take_places(&todo);
+            taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
+            e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
         }
     }
 
@@ -5327,6 +6036,16 @@ impl Clock {
                         }
                     }
                 }
+                Rank::Offered(form) => {
+                    at += 1;
+                    match self.start_offered(id, form, asked, body, args, intent, tick, now) {
+                        Ok(a) => return Ok(a),
+                        Err(r) => {
+                            first.get_or_insert(r);
+                            continue;
+                        }
+                    }
+                }
                 Rank::Named(..) => {
                     let mut run = Vec::new();
                     while let Some(Rank::Named(t, form)) = ranks.get(at) {
@@ -5348,7 +6067,7 @@ impl Clock {
             ) {
                 Ok(a) => {
                     if let Some(p) = place {
-                        self.sat_in.insert(id, p);
+                        self.chosen.insert(id, p);
                     }
                     return Ok(a);
                 }
@@ -5361,6 +6080,139 @@ impl Clock {
             name: "no_candidate",
             detail: String::new(),
         }))
+    }
+
+    /// A bare act word (#7290): `form` started on the nearest thing near that offers it and whose own start admits the
+    /// body (its free places, its needs, its reach), trying the nearest [`OFFERED_TRIES`] in order. A thing with places
+    /// is near when one is free on the body's own floor. The walk there is the form's own: one blocked on the way ends
+    /// the act blocked, as a named one does, and is not handed to the next. The act's end names the
+    /// thing chosen and how far it was. None admitting it, refused as the nearest refused, naming the nearest
+    /// [`OFFERED_NAMED`] that offer it; none offering it, `form-not-offered`.
+    #[allow(clippy::too_many_arguments)]
+    fn start_offered(
+        &mut self,
+        id: Id,
+        form: &str,
+        asked: &Intent,
+        body: Id,
+        args: &acts::Args,
+        intent: sim::forms::Intent,
+        tick: u64,
+        now: Micros,
+    ) -> Result<sim::forms::Asked, Refusal> {
+        let refused = |name, detail: String| Err(Refusal { name, detail });
+        let Some(b) = self.bodies.as_ref() else {
+            return refused("bodies-off", "the world has no bodies".into());
+        };
+        let tree = self.replica.tree();
+        let Some((frame, at)) = b.pose(body) else {
+            return refused("body-unknown", replica::world_model::show(body));
+        };
+        let root = tree.root();
+        let from = tree
+            .handle(frame)
+            .and_then(|h| sim::ground::scene::xform_to(tree, h, root).ok())
+            .and_then(|x| x.point(at).ok());
+        let soul = self.soul_of(asked.actor, body);
+        let c = &b.runner.controller;
+        let may = |t: Id| {
+            t != body
+                && c.body(t).is_none()
+                && replica::who_may::private_to(tree, t, soul).is_none()
+        };
+        // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
+        let all = self
+            .forms
+            .offering(tree, form, from.unwrap_or(Vec3::ZERO), &may);
+        if all.is_empty() {
+            return refused("form-not-offered", format!("nothing here offers {form}"));
+        }
+        if from.is_none() {
+            return refused("body-unknown", replica::world_model::show(body));
+        }
+        // Near: a thing with places has one free on the floor the body stands on (the walk's own floor, as a sit by
+        // kind keeps to its room); every place held, or on another floor, it is passed over before any try.
+        // A seated or lying body's frame is its seat's thing: its floor is that seat's.
+        let floor = b.slots.held_place(body).map_or(frame, |p| p.floor);
+        // The thing whose place the body holds stays near: its own form judges a sit asked from it (#7272).
+        let held = b.slots.held_by(body);
+        let open = |t: Id| match b.slots.place(t) {
+            None => true,
+            Some(_) if held == Some(t) => true,
+            Some(_) => b
+                .slots
+                .free_unless(c, body, t, &|s| {
+                    self.forms.seat_reserved(b, t, s, body, now)
+                })
+                .and_then(|s| b.slots.place_in(t, s))
+                .is_some_and(|p| p.floor == floor),
+        };
+        let near: Vec<_> = all.iter().filter(|(_, t, _)| open(*t)).cloned().collect();
+        let metres = |gap: i128| {
+            let dm = (u128::try_from(gap).unwrap_or(0).isqrt() + 50_000) / 100_000;
+            format!("{}.{} m", dm / 10, dm % 10)
+        };
+        let named = |few: &[(i128, Id, String)]| {
+            few.iter()
+                .map(|(gap, t, kind)| {
+                    format!(
+                        "{kind} {} ({} away)",
+                        replica::world_model::show(*t),
+                        metres(*gap)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if near.is_empty() {
+            let few = &all[..all.len().min(OFFERED_NAMED)];
+            return refused(
+                "form-none-near",
+                format!(
+                    "nothing free on this floor offers {form}; the nearest that do: {}",
+                    named(few)
+                ),
+            );
+        }
+        let mut first: Option<Refusal> = None;
+        for (gap, t, kind) in near.iter().take(OFFERED_TRIES) {
+            match self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                &[(*t, form.to_owned())],
+                args,
+                intent,
+                tick,
+                now,
+            ) {
+                Ok(a) => {
+                    self.chosen.insert(
+                        id,
+                        format!(
+                            "{kind} {} {} away",
+                            replica::world_model::show(*t),
+                            metres(*gap)
+                        ),
+                    );
+                    return Ok(a);
+                }
+                Err(r) => {
+                    first.get_or_insert(r);
+                }
+            }
+        }
+        let r = first.expect("at least one tried");
+        let few = &near[..near.len().min(OFFERED_NAMED)];
+        Err(Refusal {
+            name: r.name,
+            detail: format!(
+                "{}{}the nearest that offer {form}: {}",
+                r.detail,
+                if r.detail.is_empty() { "" } else { "; " },
+                named(few)
+            ),
+        })
     }
 
     /// Hands the form acts taken since the last tick to the form runner (C2): each starts its run, joins the one
@@ -5503,6 +6355,20 @@ impl Clock {
             effects.extend(e.out());
             assembled = e.assembled();
         }
+        // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
+        // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
+        // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
+        // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
+        let mut floor = self
+            .effects
+            .iter()
+            .map(|e| e.envelope.at)
+            .max()
+            .unwrap_or(Micros::MIN);
+        for e in &mut effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
+        }
         if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
@@ -5589,10 +6455,21 @@ impl Clock {
         }
         self.parts_out(assembled);
         for (id, how, why) in self.forms.ended() {
+            self.role_parts.2.ended(id, how == "done", now);
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
+            self.form_started(id, run, now);
+        }
+        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
+        // what is in the way, and its act is due by its intent's expiry.
+        for (id, run, words) in self.forms.waits() {
+            if !self.open.contains_key(&id) {
+                continue;
+            }
+            self.words_next = Some(words);
+            self.note(id, WAY_OUT_BLOCKED, None, now);
             self.form_started(id, run, now);
         }
     }
@@ -5663,7 +6540,7 @@ impl Clock {
         // #5063: a done act whose move was made from afar says so on its end (field 8), which its receipt names.
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
-            self.words_next = self.sat_in.remove(&id);
+            self.words_next = self.chosen.remove(&id);
         }
         self.note(id, FORM_ENDED, Some(&noted), now);
         if how == "done" {
@@ -5685,6 +6562,126 @@ impl Clock {
         }
     }
 
+    /// #6482: each role part due on the tree ([`crate::parts::Parts::due`]) is kept running. A body that holds a role
+    /// whose part's `while` holds, and stands in the role's place, is started on the part's act whenever it does
+    /// nothing else: no form run, no open intent, no standing order. It is the lowest order: the Soul's own next act
+    /// ends it, and it starts again once that act is done. The act is the body's own form, started through the forms'
+    /// one start as the body's Soul, under an intent minted from the role link and the tick
+    /// ([`crate::parts::intent_id`]), so every entry it writes names the link as its cause. A part `on_beat` starts
+    /// only on a tick that crossed a beat of the world's line. A refused start is silent: nothing is answered, and it
+    /// is asked again no sooner than [`crate::parts::AGAIN`]. An act the world started whose part is no longer due
+    /// (its `while` turned false, its link went) is ended as a Soul's stop ends its run.
+    fn take_parts(&mut self, now: Micros) {
+        let (parts, line, kept) = &mut self.role_parts;
+        if parts.is_empty() {
+            return;
+        }
+        let Some(b) = self.bodies.as_ref() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let due = parts.due(tree, b.runner.controller.ids());
+        // A beat of the world's line fell in this tick: derived from the tick's own span, so a restart agrees.
+        let beat = |t: Micros| line.beat_of(t).ok();
+        let crossed = beat(now.saturating_sub(self.tick_us)) != beat(now);
+        // A run that is no longer the one the part started (done, or ended by the Soul's own act) is forgotten once
+        // its end is read (the forms name it at the latest as this tick's runs are written; until then it is kept).
+        // One that ended at once, or short of its end within [`crate::parts::AGAIN`] of its start, waits as a refused
+        // start does ([`crate::parts::waits`]); a short act done starts again at once. One still running whose part is
+        // no longer due is stopped.
+        let held: BTreeSet<(Id, Id)> = due.iter().map(|d| (d.body, d.link)).collect();
+        let forms = &self.forms.forms;
+        let tick_us = self.tick_us;
+        let mut stop = Vec::new();
+        let mut short = Vec::new();
+        let ended = &mut kept.ended;
+        kept.started.retain(|body, (intent, link, at)| {
+            if forms.run_intent(*body) != Some(*intent) {
+                let Some((done, end)) = ended.remove(intent) else {
+                    return true;
+                };
+                if crate::parts::waits(*at, end, done, tick_us) {
+                    short.push(*body);
+                }
+                return false;
+            }
+            if held.contains(&(*body, *link)) {
+                return true;
+            }
+            stop.push((*body, *intent));
+            false
+        });
+        kept.refused
+            .extend(short.into_iter().map(|body| (body, now)));
+        kept.refused
+            .retain(|_, at| now.saturating_sub(*at) < crate::parts::AGAIN);
+        let open = &self.open;
+        let starts: Vec<_> = due
+            .into_iter()
+            .filter(|d| {
+                d.placed
+                    && (crossed || !d.on_beat)
+                    && !kept.started.contains_key(&d.body)
+                    && !kept.refused.contains_key(&d.body)
+                    && !forms.running(d.body)
+                    && b.orders.open(d.body).is_none()
+                    && !open.values().any(|o| o.body == d.body)
+            })
+            .collect();
+        for (body, intent) in stop {
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(intent),
+                now,
+            );
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let tick = u64::try_from(self.tick).unwrap_or(0);
+        // One snapshot of the bodies for every start of the tick (S10), as the Souls' own form starts take.
+        self.forms.hold_sight();
+        for d in starts {
+            // A second due part of the same body this tick (two roles held at once) waits for this one to end.
+            if self.role_parts.2.started.contains_key(&d.body) {
+                continue;
+            }
+            let Some(id) = crate::parts::intent_id(d.link, tick) else {
+                continue;
+            };
+            let bytes = encode(&Value::Array(vec![d.link.to_value(), Value::Uint(tick)]))
+                .unwrap_or_default();
+            let intent = acts::intent(
+                id,
+                now.saturating_add(crate::parts::LASTS),
+                Actor::Soul(d.soul),
+                &bytes,
+            );
+            let started = self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                d.body,
+                &[(d.body, d.act.clone())],
+                &acts::Args::default(),
+                intent,
+                tick,
+                now,
+            );
+            let kept = &mut self.role_parts.2;
+            match started {
+                Ok(_) => {
+                    kept.started.insert(d.body, (id, d.link, now));
+                }
+                Err(_) => {
+                    kept.refused.insert(d.body, now);
+                }
+            }
+        }
+        self.forms.release_sight();
+    }
+
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
     /// (`v2/docs/intents.md` rule 5, `sim::orders`): started when the follow starts (or taken up as it is after a
     /// restart), cancelled when the follow ends. An order that ended by itself (displaced by the follower's own act,
@@ -5692,6 +6689,19 @@ impl Clock {
     fn follow_orders(&mut self, now: Micros) {
         self.keep_follow_orders(now);
         self.keep_carry_orders(now);
+        // #7183: a follow whose leader stands on another node is walked after it by a planned walk.
+        if let Some(b) = self.bodies.as_mut() {
+            let (lineage, next) = (self.lineage, &mut self.next_intent);
+            self.follow_walks.keep(
+                b,
+                || {
+                    let id = Id::new(lineage, *next);
+                    *next += 1;
+                    id
+                },
+                now,
+            );
+        }
         // In this tick, with the follow's own entries: a stop between two ticks never finds an order without its
         // activity, or an activity without its order (0.135 G2, review R2).
         let orders = self
@@ -5869,7 +6879,7 @@ impl Clock {
                 .copied()
                 .collect();
             for k in crew {
-                let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+                let Some((order, ..)) = self.carry_follows.remove(&k) else {
                     continue;
                 };
                 if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -5900,7 +6910,7 @@ impl Clock {
             .copied()
             .collect();
         for k in gone {
-            let Some((order, _, _)) = self.carry_follows.remove(&k) else {
+            let Some((order, ..)) = self.carry_follows.remove(&k) else {
                 continue;
             };
             if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -5910,7 +6920,7 @@ impl Clock {
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
         // its carrier is still in the carry.
         self.carry_follows
-            .retain(|(_, f), (order, _, _)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
+            .retain(|(_, f), (order, ..)| b.orders.open(*f).is_some_and(|o| o.intent == *order));
         let basis = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -5928,18 +6938,21 @@ impl Clock {
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
-                Some((_, made_for, true)) if made_for == walk && !going => (true, true),
-                Some((_, made_for, _)) if made_for == walk => continue,
-                // The front's new walk: a turn either way takes the places again; a straight one keeps them.
-                Some((order, _, turned)) => {
+                Some((_, made_for, true, _)) if made_for == walk && !going => (true, true),
+                Some((_, made_for, ..)) if made_for == walk => continue,
+                // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
+                // its place from the front is another (#7181: an end stands beyond its place on this walk).
+                Some((order, _, turned, kept)) => {
                     // #5373: an order that follows another member (the crew's last leader) is taken again from this
                     // walk's leader.
                     let same = b.orders.open(walker).is_some_and(|o| {
                         o.intent == order && o.source.target == Some(Target::Node(k.front))
                     });
-                    if same && (!going || (!turned && k.led.turn.is_none())) {
+                    let straight = !turned && k.led.turn.is_none() && kept == k.place;
+                    if same && (!going || straight) {
                         if going {
-                            self.carry_follows.insert((a, walker), (order, walk, false));
+                            self.carry_follows
+                                .insert((a, walker), (order, walk, false, kept));
                         }
                         continue;
                     }
@@ -5964,12 +6977,26 @@ impl Clock {
             };
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
-            let at = engine::on_plan(k.place, k.heading);
             let turn = match (finish, k.led.turn) {
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
+            // #7181: a walk whose ends go beyond their places takes each place from where it begins to where it ends by
+            // the share of the way the front has walked to its goal, as a turn does: the crew's node, between its ends,
+            // keeps to the front's line.
+            let (from, beyond) = match (turn, k.led.goal) {
+                (None, Some(g)) if !finish && k.start != k.place => (k.start, Some([g.x, g.z])),
+                _ => (k.place, None),
+            };
+            let at = engine::on_plan(from, k.heading);
             let mut parameters = BTreeMap::from([(4, Value::Array(vec![int(at[0]), int(at[1])]))]);
+            if let Some(goal) = beyond {
+                let end = engine::on_plan(k.place, k.heading);
+                parameters.insert(
+                    5,
+                    Value::Array(vec![int(goal[0]), int(goal[1]), int(end[0]), int(end[1])]),
+                );
+            }
             if let Some((goal, h)) = turn {
                 let end = engine::on_plan(k.place, h);
                 parameters.insert(
@@ -5994,8 +7021,15 @@ impl Clock {
             };
             match crate::orders::accept(b, &order, walker, id, now) {
                 Ok(()) => {
-                    self.carry_follows
-                        .insert((a, walker), (id, walk, turn.is_some() && !finish));
+                    self.carry_follows.insert(
+                        (a, walker),
+                        (
+                            id,
+                            walk,
+                            (turn.is_some() || beyond.is_some()) && !finish,
+                            k.place,
+                        ),
+                    );
                 }
                 Err(r) => eprintln!(
                     "worldd: {}'s place in its carry was refused: {r}",
@@ -6076,6 +7110,35 @@ impl Clock {
             })
             .map(|(id, a)| (a.body, *id))
             .collect();
+        // #7181: a crew walk that does not turn its crew goes where its walker's place in the crew is ground it may
+        // stand on, each end stepped beyond its place on its own line from its hold when that place is not.
+        if let Some(e) = self.engine.as_mut() {
+            for (id, a) in &mut asks {
+                if self.headings.contains_key(id) {
+                    continue;
+                }
+                let replica::move_check::Ask::Walk {
+                    node,
+                    point: Some(p),
+                    ..
+                } = &mut a.ask
+                else {
+                    continue;
+                };
+                if let Some(to) = e.crew_walk_goal(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    &b.slots,
+                    &b.town,
+                    *id,
+                    a.body,
+                    *node,
+                    *p,
+                ) {
+                    *p = to;
+                }
+            }
+        }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
         let gaits: BTreeMap<Id, i64> = asks
@@ -6367,6 +7430,7 @@ impl Clock {
             self.presence.extend(words);
         }
         self.take_presence(now);
+        self.take_withdrawn(now);
         at[2] = mark();
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
@@ -6416,6 +7480,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
+        // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
+        self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
         at[3] = mark();
@@ -6504,7 +7570,10 @@ impl Clock {
         self.start_forms(now);
         self.start_moves(now);
         self.follow_orders(now);
+        self.take_parts(now);
         self.write_forms(now);
+        // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
+        self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
@@ -6547,9 +7616,9 @@ impl Clock {
                         Value::Array(
                             moved
                                 .iter()
-                                .map(|(id, p, s, on)| match on {
+                                .map(|(id, p, s, on, from)| match on {
                                     Some(on) => bodies::row_on(*id, p, *on),
-                                    None => bodies::row(*id, p, *s),
+                                    None => bodies::row_from(*id, p, *s, *from),
                                 })
                                 .collect(),
                         ),
@@ -6583,6 +7652,10 @@ impl Clock {
                 }
             }
             self.publisher.publish(parts.clone());
+            measures::FROZEN_KEPT.store(
+                self.publisher.counts().kept,
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);
@@ -6630,6 +7703,7 @@ impl Clock {
                 words: self.text.marks().0,
                 ran: None,
                 size,
+                to: Some(now + self.tick_us),
             });
         }
         self.records += written;
@@ -6694,6 +7768,11 @@ impl Clock {
             && self.scheduled_inputs.is_empty()
             // #5378: a Soul away is freed on time, never after a sleep that forgot it (at most two minutes awake).
             && self.away.next_due().is_none()
+            // #7320: a withdrawn kind's live activity is let go before the world sleeps.
+            && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
+            && self.seated.is_empty()
+            && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
@@ -6702,6 +7781,17 @@ impl Clock {
     /// [`crate::away::GONE_AFTER`] leaves its activities ([`Engine::gone`], a membership change only, all on one copy
     /// of the tree); one holding a part alone is asked again when its crew changes ([`Engine::kept_changed`]), one
     /// refused for a passing reason (a part on its way up) shortly ([`crate::away::AGAIN`]).
+    /// #7320: each live activity of a kind withdrawn at a commit ends, its members let go as their leaves would
+    /// ([`Engine::withdraw_members`]).
+    fn take_withdrawn(&mut self, now: Micros) {
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+            return;
+        };
+        if e.withdrawing() {
+            e.withdraw_members(self.replica.tree(), &mut b.runner.controller, now);
+        }
+    }
+
     fn take_presence(&mut self, now: Micros) {
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
@@ -6752,6 +7842,26 @@ impl Clock {
             }
         }
         self.answer_started(started, now);
+        // #6485: one holding a link its thing's own leave passes on (a turn) is taken out of that thing as the leave
+        // takes it out, the turn going to the next member ([`crate::acts::Acts::away_leaves`]): a dropped agent holds
+        // up no round.
+        for &(soul, since) in &gone {
+            let body = self
+                .life
+                .as_ref()
+                .map_or(Some(soul), |l| l.life.body_of(soul))
+                .unwrap_or(soul);
+            let out = self
+                .forms
+                .away_leaves(self.replica.tree(), soul, body, since, now);
+            // #7028: a leave the world refuses to write is named and asked again shortly, so the turn is not left
+            // with one who has gone; refused too often, the next ask only takes its links down.
+            if !out.is_empty() {
+                let written = self.try_own(out);
+                self.forms
+                    .away_leave_answered(&mut self.away, soul, since, now, written);
+            }
+        }
     }
 
     /// The earliest due time over the world's due lists (O2): the sky's, the bodies' (moves and the wind-down), the
@@ -6801,6 +7911,11 @@ impl Clock {
                 .unwrap_or_default(),
         );
         carry.away = Some(self.away.to_value());
+        carry.held = self
+            .bodies
+            .as_ref()
+            .map(Bodies::held_from)
+            .unwrap_or_default();
         let version = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -6863,6 +7978,7 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            answered: Vec::new(),
         }
     }
 }
@@ -6965,13 +8081,20 @@ fn answer_loop<S: Storage + 'static>(
     tier: Option<Arc<Tier>>,
     measures: Option<Arc<Measures>>,
     synced: Option<Sender<Synced>>,
+    progress: Option<(
+        Arc<std::sync::atomic::AtomicI64>,
+        Arc<std::sync::atomic::AtomicI64>,
+    )>,
     served: Option<crate::views::served::Feed>,
     mut follow: Option<Offer>,
     syncs: Sender<ToSync>,
     text: Arc<Store>,
     halted: Option<Box<dyn FnOnce(String) + Send>>,
+    lockstep: bool,
 ) {
     let trace = std::env::var_os("SOULS_JOIN_DELIVERY_TRACE").is_some_and(|v| v == "1");
+    // Lockstep: the answer frames sent since the last report, handed to the next (`Ran::answered`).
+    let mut answered: Vec<Vec<u8>> = Vec::new();
     // A failed log or text store ends the thread for good (`sim::log` rule 6), said by name and handed to `halted`.
     let mut halted = halted;
     let mut halt = |why: String| {
@@ -6988,7 +8111,27 @@ fn answer_loop<S: Storage + 'static>(
     // answers sent, in tick order. A batch stops at `batch_bytes` ([`BATCH_BYTES`]): after a stall, the thousands of ticks that waited
     // go to the disk a few MB at a time, so their copies (the log's, the views', the stream's) are made for one batch
     // at once, never for all of them.
-    while let Ok(first) = ticks.recv() {
+    // #6893: how far the world got, said to `synced`'s reader (Config::synced_to): a batch's newest tick once its
+    // records are sent; with no tick waiting, the clock's newest tick (one with no record sends none here).
+    let mut next: Option<Tick> = None;
+    loop {
+        let first = match next.take() {
+            Some(t) => t,
+            None if progress.is_none() => match ticks.recv() {
+                Ok(t) => t,
+                Err(_) => break,
+            },
+            None => match ticks.recv_timeout(PROGRESS_EVERY) {
+                Ok(t) => t,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(p) = &progress {
+                        pass_progress(p, &ticks, &mut next, None);
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+        };
         let mut bytes = first.size;
         let mut batch = vec![first];
         while bytes < batch_bytes
@@ -7064,6 +8207,7 @@ fn answer_loop<S: Storage + 'static>(
             halt(format!("the log failed: {e}"));
             return;
         }
+        let batch_to = done.iter().filter_map(|(t, _, _)| t.to).max();
         for (key, (t, appended, durable_part)) in keys.zip(done) {
             if trace {
                 for (_, frame, _) in &t.replies {
@@ -7104,13 +8248,17 @@ fn answer_loop<S: Storage + 'static>(
                         if sent.is_ok() { "queued" } else { "closed" },
                     );
                 }
+                if lockstep {
+                    answered.push(frame);
+                }
             }
             for (waiters, frame) in t.bare {
                 for w in waiters {
                     let _ = w.send(frame.clone());
                 }
             }
-            if let Some((done, ran)) = t.ran {
+            if let Some((done, mut ran)) = t.ran {
+                ran.answered = std::mem::take(&mut answered);
                 let _ = done.send(ran);
             }
             if let Some(m) = &measures {
@@ -7120,6 +8268,44 @@ fn answer_loop<S: Storage + 'static>(
         }
         let left = measures.as_ref().map_or(0, |m| m.log_waiting.bytes());
         give_back.after_batch(bytes, left);
+        if let Some(p) = &progress {
+            pass_progress(p, &ticks, &mut next, batch_to);
+        }
+    }
+}
+
+/// #6893: how often the answers thread, with no tick to take, says how far the clock got (Config::synced_to).
+const PROGRESS_EVERY: Duration = Duration::from_millis(10);
+
+/// The clock's newest tick's end, and [`Config::synced_to`].
+type SyncedProgress = (
+    Arc<std::sync::atomic::AtomicI64>,
+    Arc<std::sync::atomic::AtomicI64>,
+);
+
+/// #6893: after a batch (`to`, its newest tick's end, its records sent) or a wait with no tick: raises `synced_to` to
+/// what every record sent covers. The clock's mark only when no tick waits, read before the queue is looked at, so
+/// a tick the clock sent before raising it is never passed; a tick found waiting is kept in `next` for the next batch.
+fn pass_progress(
+    progress: &SyncedProgress,
+    ticks: &Receiver<Tick>,
+    next: &mut Option<Tick>,
+    to: Option<Micros>,
+) {
+    use std::sync::atomic::Ordering;
+    let (ticked, synced_to) = progress;
+    if let Some(to) = to {
+        synced_to.fetch_max(to, Ordering::Release);
+    }
+    if next.is_some() {
+        return;
+    }
+    let clock = ticked.load(Ordering::Acquire);
+    match ticks.try_recv() {
+        Ok(t) => *next = Some(t),
+        Err(_) => {
+            synced_to.fetch_max(clock, Ordering::Release);
+        }
     }
 }
 
@@ -7183,7 +8369,7 @@ impl GiveBack {
 pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
-fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
+fn read_back(part: &Part, placed: &mut Placed, held: &mut HeldFrom, last: &mut Option<i64>) {
     if let Some(Value::Array(rows)) = part.rest.get(&BODIES) {
         // A row on a link (FOR-FABLE 8) is where a body was on a stair or a ladder: a restart stands it where its last
         // row off the link has it.
@@ -7193,6 +8379,13 @@ fn read_back(part: &Part, placed: &mut Placed, last: &mut Option<i64>) {
             .filter_map(bodies::read_row)
         {
             placed.insert(id, (pose, stance));
+            held.remove(&id);
+        }
+        // #7265: the place a body moving over moves from, from its row's fourth item; a later row without it ends it.
+        for r in rows.iter().filter(|r| !bodies::on_link(r)) {
+            if let (Some((id, _, _)), Some(k)) = (bodies::read_row(r), bodies::read_from(r)) {
+                held.insert(id, k);
+            }
         }
     }
     if let Some(Value::Uint(n)) = part.rest.get(&TICK) {
@@ -7270,6 +8463,38 @@ fn timeline(
     Ok((line, last, publish))
 }
 
+/// #7309: the thread that writes the served activities (`activities.json` at `path`) from the start's `entries`, the
+/// creator's definitions and the activity kinds the clock sends; when several wait, only the newest is written.
+/// Reading the move library and the entries takes about a tenth of a second, which never runs on the clock thread.
+fn served_writer(
+    (path, entries): (PathBuf, Entries),
+) -> std::sync::mpsc::Sender<(Entries, Vec<replica::activity::ActivityKind>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<(Entries, Vec<replica::activity::ActivityKind>)>();
+    let spawned = thread::Builder::new()
+        .name("served-activities".into())
+        .spawn(move || {
+            while let Ok(mut next) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    next = newer;
+                }
+                let (definitions, kinds) = next;
+                let all = [entries.as_slice(), definitions.as_slice()].concat();
+                let moves = crate::moves::library().unwrap_or_default();
+                let served = crate::activity_kinds::served_activities(&all, &kinds, &moves);
+                let tmp = path.with_extension("json.tmp");
+                if let Err(e) = std::fs::write(&tmp, served.to_json())
+                    .and_then(|()| std::fs::rename(&tmp, &path))
+                {
+                    eprintln!("worldd: the activities were not served again: {e}");
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("worldd: the activities' writer did not start: {e}");
+    }
+    tx
+}
+
 /// Opens the log in `storage`, replays it onto `world` (the world as built, before any record), and starts the
 /// clock, answers and checker threads. The bodies are made where the log last had them, standing or seated, and the
 /// ticker resumes after the last tick logged.
@@ -7300,6 +8525,7 @@ pub fn start<S: Storage + 'static>(
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
     let mut placed = Placed::new();
+    let mut held = HeldFrom::new();
     let mut last = None;
     let mut restart = Restart::default();
     let mut blobs = Blobs::default();
@@ -7343,6 +8569,7 @@ pub fn start<S: Storage + 'static>(
                 }
                 next_intent = c.next_intent.max(1);
                 placed = c.placed;
+                held = c.held;
                 if !c.orders.is_empty() {
                     let v = Value::Map(BTreeMap::from([
                         (1, Value::Bytes(world.header().hash().to_bytes())),
@@ -7417,7 +8644,7 @@ pub fn start<S: Storage + 'static>(
                 }
             }
         }
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut held, &mut last);
         // Nodes an edit placed took their ids on the intents' counter (G1b): never give one out again.
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
@@ -7595,6 +8822,7 @@ pub fn start<S: Storage + 'static>(
             );
             carry.wind_since = Some(wind_since);
             carry.away = Some(away_state.to_value());
+            carry.held = held.clone();
             let version = Version {
                 lineage: cfg.lineage,
                 zone,
@@ -7622,14 +8850,11 @@ pub fn start<S: Storage + 'static>(
             let node = world
                 .tree()
                 .node(world.tree().handle(body).expect("existing body"));
-            let worn = node
-                .as_ref()
-                .and_then(|n| n.fields().get(&skills::wear::BODY));
-            let build = match &cfg.wear {
-                Some(w) => w.catalogue.build_of(worn),
-                None if worn.is_none() => Ok(skills::wear::DEFAULT),
-                None => Err("body-unknown"),
-            }
+            // The preset its hash names, else its look's height (#7427), else the default body.
+            let build = skills::wear::built(
+                cfg.wear.as_ref().map(|w| &w.catalogue),
+                node.as_ref().map_or(&BTreeMap::new(), |n| n.fields()),
+            )
             .map_err(|name| Refusal {
                 name,
                 detail: "recorded body catalogue".into(),
@@ -7637,10 +8862,12 @@ pub fn start<S: Storage + 'static>(
             Ok((body, build))
         })
         .collect::<R<BTreeMap<_, _>>>()?;
+    // A world whose bodies are not class-aware takes recorded heights (a look's, #7427), never another class or hover.
+    let default = skills::wear::DEFAULT;
     if make_built.is_none()
         && recorded_builds
             .values()
-            .any(|build| *build != skills::wear::DEFAULT)
+            .any(|build| (build.size, build.hover_mm) != (default.size, default.hover_mm))
     {
         return Err(Refusal {
             name: "body-class-unprepared",
@@ -7654,6 +8881,7 @@ pub fn start<S: Storage + 'static>(
         .map(|(at, n)| (i64::try_from(at).unwrap_or(i64::MAX), n))
         .collect();
     let beats = line.clone();
+    let part_beats = line.clone();
     let mut ticker = Ticker::new(line, mapping, last, real0).map_err(time)?;
     let beat = Arc::new(Heartbeat::new(real0));
     let tier = match cfg.views {
@@ -7682,6 +8910,18 @@ pub fn start<S: Storage + 'static>(
         &header.kinds,
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
+    let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7320: the activity kinds the world's definitions make at the start, every revision's: one an undo takes away
+    // is withdrawn.
+    let defined_kinds: BTreeSet<Name> =
+        crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(world.tree()))
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+    // #7309: and the parts of the roles a creator defined, as a start's entries' (the clock adds later ones).
+    role_parts.extend(crate::parts::Parts::read(
+        &replica::rules::json::Value::Obj(crate::activity_kinds::definitions(world.tree())),
+    ));
     let engine_entries = Arc::clone(&rules.kinds);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
@@ -7729,11 +8969,51 @@ pub fn start<S: Storage + 'static>(
                             detail: "unknown recorded birth body".into(),
                         })
                 })
+                // A Soul born in a look on the default body is born at its look's height (#7427).
+                .chain(
+                    w.looks
+                        .iter()
+                        .filter(|(soul, _)| !w.born.contains_key(soul))
+                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
+                )
                 .collect::<R<BTreeMap<_, _>>>()
         })
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
+    // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
+    // facts before starting the clock; it records them before admitting any restored body or first intent.
+    let startup_solids = match &engine_parts {
+        Some((engine_rules, engine_kinds)) => {
+            let engine = Engine::new(
+                engine_header.clone(),
+                engine_rules.clone(),
+                engine_kinds.clone(),
+                engine_scope,
+            )
+            .with_loads(&engine_entries);
+            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
+            for (k, effect) in effects.iter_mut().enumerate() {
+                effect.envelope.sequence = world.version() + k as u64;
+            }
+            if !effects.is_empty() {
+                world
+                    .tree()
+                    .frozen()
+                    .apply(world.header(), &part_of(world.header(), &effects)?)?;
+            }
+            effects
+        }
+        None => Vec::new(),
+    };
+    // #7136: the loads, grips and raises the entries state, read once. One that does not read never stops the world:
+    // it is said here by name, and its kind's carries are refused by that name.
+    let stated = engine_parts
+        .as_ref()
+        .map(|_| crate::engine::Stated::read(&engine_entries));
+    for why in stated.iter().flat_map(|s| s.unread().values()) {
+        eprintln!("worldd: {}: {}", why.name, why.detail);
+    }
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -7806,6 +9086,9 @@ pub fn start<S: Storage + 'static>(
     let durable = log.durable_mark();
     let world_durable = log.durable_mark();
     let synced = cfg.synced.take();
+    // #6893: the end of the clock's newest tick, raised after its records are sent to the answers thread.
+    let ticked = Arc::new(std::sync::atomic::AtomicI64::new(Micros::MIN));
+    let progress = cfg.synced_to.take().map(|to| (Arc::clone(&ticked), to));
     let served = cfg.served.take();
     // Seal any remaining changes before the clock runs. The sync thread (C16) starts from the sealed world and
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
@@ -7834,6 +9117,7 @@ pub fn start<S: Storage + 'static>(
     let answer_text = Arc::clone(&text);
     let halted = cfg.halted.take();
     let batch_bytes = cfg.batch_bytes;
+    let answer_lockstep = cfg.lockstep;
     let answering = thread::Builder::new()
         .name("answers".into())
         .spawn(move || {
@@ -7844,19 +9128,24 @@ pub fn start<S: Storage + 'static>(
                 answer_tier,
                 answer_measures,
                 synced,
+                progress,
                 served,
                 follow,
                 answer_syncs,
                 answer_text,
                 halted,
+                answer_lockstep,
             )
         })
         .map_err(io)?;
     let sky = Heavens::of(&world, cfg.sky.take());
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
+    let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
     // Built on the clock thread: skills (in the bodies) stay on the thread that steps them.
     let hatches = std::mem::take(&mut cfg.hatches);
+    // #7353: the checker's thread judges a load's landing off the clock before it goes down.
+    let judges = edits.is_some();
     let build = move || Clock {
         replica: world,
         structure,
@@ -7889,6 +9178,7 @@ pub fn start<S: Storage + 'static>(
         walks: BTreeMap::new(),
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
+        follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
         overdue: BTreeSet::new(),
@@ -7899,7 +9189,10 @@ pub fn start<S: Storage + 'static>(
         edits,
         editing,
         set_down: Vec::new(),
+        made: Vec::new(),
         seated: Vec::new(),
+        together: BTreeMap::new(),
+        alone: BTreeSet::new(),
         ways,
         ways_back: Vec::new(),
         ways_out: 0,
@@ -7912,21 +9205,24 @@ pub fn start<S: Storage + 'static>(
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
             acts.stocks(Arc::clone(&cfg.stocks));
+            acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
             acts
         },
         forming: Vec::new(),
         by_kind: BTreeMap::new(),
-        sat_in: BTreeMap::new(),
+        chosen: BTreeMap::new(),
         engine: engine_parts
+            .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
-            .map(|(rules, kinds)| {
+            .map(|((rules, kinds), stated)| {
                 Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
-                    .with_loads(&engine_entries)
+                    .with_stated(&engine_entries, stated)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
+                    .with_judges(judges)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
@@ -7949,7 +9245,13 @@ pub fn start<S: Storage + 'static>(
         measures: clock_measures,
         sky,
         define,
+        served_activities,
+        served_from: String::new(),
+        defined_seen: Vec::new(),
+        serve_again: None,
+        defined_kinds,
         family_put: false,
+        point_put: false,
         tick_us,
         text,
         put_off: BTreeMap::new(),
@@ -7960,6 +9262,7 @@ pub fn start<S: Storage + 'static>(
         worn: Vec::new(),
         directory: None,
         told: BTreeSet::new(),
+        paired_looks: BTreeMap::new(),
         states_to: Vec::new(),
         states: BTreeMap::new(),
         loose,
@@ -7967,11 +9270,13 @@ pub fn start<S: Storage + 'static>(
         away: away_state,
         presence: Vec::new(),
         scheduled_inputs: BTreeMap::new(),
+        role_parts: (role_parts, part_beats, crate::parts::Kept::default()),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);
     let quiet = Arc::new(Quiet::default());
     let thread_quiet = Arc::clone(&quiet);
+    let thread_ticked = Arc::clone(&ticked);
     let clock_syncs = syncs.clone();
     let clock = thread::Builder::new()
         .name("clock".into())
@@ -7982,6 +9287,20 @@ pub fn start<S: Storage + 'static>(
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
+            // The exact unchanged pre-state was checked before spawn, so this cannot be refused. If it were, no body
+            // is admitted against a projected map whose facts were not recorded: the clock ends by name, and in a
+            // served world its watchdog ends the process (`tick-stalled`) for its supervisor to restart (#7101).
+            if !startup_solids.is_empty()
+                && let Err(reason) = c.try_own(startup_solids)
+            {
+                panic!("worldd: start-up geometry was not written: {reason:?}");
+            }
+            // The checkers' copy takes it now, not at the end of the first tick: a lockstep tick waits for that copy to
+            // reach the live version before it runs. The parts stay in the first tick's, for the log and the view
+            // tier's copies; the publisher skips a part its copy already stands past.
+            if !c.parts.is_empty() {
+                c.publisher.publish(c.parts.clone());
+            }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.
             let mut placed = placed;
@@ -7991,7 +9310,19 @@ pub fn start<S: Storage + 'static>(
             }
             let made = match (make_built, make) {
                 (Some(make), _) => Some(make(&placed, &recorded_builds)),
-                (None, Some(make)) => Some(make(&placed)),
+                // The plain maker adds every body at the default build; each recorded height is admitted after.
+                (None, Some(make)) => Some(make(&placed).and_then(|mut b| {
+                    for (&body, &build) in &recorded_builds {
+                        if b.runner
+                            .controller
+                            .build(body)
+                            .is_some_and(|had| had != build)
+                        {
+                            b.admit_height(body, build)?;
+                        }
+                    }
+                    Ok(b)
+                })),
                 _ => None,
             };
             if let Some(made) = made {
@@ -8007,7 +9338,7 @@ pub fn start<S: Storage + 'static>(
                         // Kept with any the bodies were made with (a test's late planner, W11 #4087); the log's win.
                         b.schedule.extend(planned_at);
                         // Those the log last had in a seat sit in it again, the seat held (K18c).
-                        for (body, why) in b.seat_placed(&placed, at) {
+                        for (body, why) in b.seat_placed(&placed, &held, at) {
                             eprintln!(
                                 "worldd: {} stands, not seated again: {why}",
                                 replica::world_model::show(body)
@@ -8092,6 +9423,10 @@ pub fn start<S: Storage + 'static>(
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.set_down.push(*k);
                     }
+                    Event::Made(k) => {
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.made.push(*k);
+                    }
                     Event::Part(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.seated.push(*k);
@@ -8115,6 +9450,8 @@ pub fn start<S: Storage + 'static>(
                     Event::Directory(d) => {
                         let (d, reply) = *d;
                         c.told.extend(d.souls());
+                        // #7561: the look a newly paired Soul's body is born wearing, when it is not born yet
+                        c.paired_looks = d.looks.clone();
                         c.directory = Some((d, reply));
                     }
                     Event::States(r) => {
@@ -8177,8 +9514,11 @@ pub fn start<S: Storage + 'static>(
                         let _ = c.text.wait(c.text.marks().0);
                         let Ok(due) = ticker.due() else { break };
                         *shared.lock().unwrap_or_else(|p| p.into_inner()) = due;
-                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s))
-                        {
+                        if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
+                            c.tick(n, s);
+                            thread_ticked
+                                .fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                        }) {
                             eprintln!("worldd: {}", e.name());
                             stop = true;
                         }
@@ -8195,6 +9535,7 @@ pub fn start<S: Storage + 'static>(
                         ran: Some((done, c.ran())),
                         parts: Vec::new(),
                         size: 0,
+                        to: None,
                     };
                     if let Err(e) = c.answers.send(ran)
                         && let Some((done, ran)) = e.0.ran
@@ -8207,7 +9548,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                    c.tick(n, s);
+                    thread_ticked.fetch_max(s + c.tick_us, std::sync::atomic::Ordering::Release);
+                }) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
@@ -8244,6 +9588,73 @@ pub fn start<S: Storage + 'static>(
     })
 }
 
+/// A physical load's resting geometry belongs to the creator's edit, before its map and body guard.
+/// Resolve exact stored or same-batch definitions first; catalogue entries are only for admitted boot kinds.
+/// `edit::check` still admits the definitions and the complete enriched batch together.
+fn creator_resting_solids(
+    edit: &mut edit::Edit,
+    copy: &Replica,
+    world: &edit::World,
+    entries: &replica::rules::json::Value,
+    structure: &sim::structure::Structure,
+    parts: &BTreeSet<u64>,
+) -> Result<(), Refused> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+
+    let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
+    let mut made = BTreeMap::new();
+    for op in &edit.ops {
+        if let edit::Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY)
+            && let Ok(d) = defined::read(sent, &|ns| boot.contains(ns))
+        {
+            made.insert(d.full, d.entry);
+        }
+    }
+    for (i, op) in edit.ops.iter_mut().enumerate() {
+        let edit::Op::Place {
+            name, kind, fields, ..
+        } = op
+        else {
+            continue;
+        };
+        if fields.contains_key(&F_SOLIDS) || parts.contains(name) {
+            continue;
+        }
+        let exact = made
+            .get(kind.as_str())
+            .cloned()
+            .or_else(|| defined::entry_named(copy.tree(), kind.as_str()));
+        let entry = exact.as_ref().or_else(|| {
+            world.kinds.get(kind.as_str())?;
+            entries.obj()?.iter().find_map(|(_, e)| {
+                (e.get("kind").and_then(Json::str)
+                    == Some(replica::world_model::plain(kind.as_str())))
+                .then_some(e)
+            })
+        });
+        let Some(entry) = entry else { continue };
+        // Ordinary ways and building plans retain their existing normalization. Physical carry loads,
+        // including loads which also declare a floor way, use the same geometry as startup.
+        if sim::activity::carry::Load::of(entry).is_err()
+            || buildsafe::rests_unboxed(entry, fields, structure)
+        {
+            continue;
+        }
+        if let Some(solids) = solids_for_entry(entry).map_err(|detail| Refused {
+            op: Some(i),
+            name: "part.geometry",
+            detail,
+        })? {
+            fields.insert(F_SOLIDS, solids);
+        }
+    }
+    Ok(())
+}
+
 /// A creator's definitions' forms (#3697) pass the entry checker content entries pass: the import check, and each form
 /// that takes no arguments binds, its steps and its effects. Refused `kind.invalid`, naming the form.
 fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
@@ -8264,6 +9675,12 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
             detail,
         };
         let d = defined::read(b, &|_| false).map_err(|(_, why)| no(why))?;
+        // #7309: its roles make its activity as a start's entry's do, or it is refused by why they do not.
+        crate::activity_kinds::activity_kinds(&[(
+            replica::world_model::plain(&d.full).to_owned(),
+            d.entry.clone(),
+        )])
+        .map_err(|why| no(format!("roles: {why}")))?;
         skills::form_runner::check(&d.entry)
             .map_err(|r| no(format!("{}: {}", r.name, r.detail)))?;
         for (form, f) in d
@@ -8360,6 +9777,8 @@ fn edit_checker(
         .spawn(move || {
             let mut town = buildsafe::TownCopy::new(kinds.clone());
             let structure = sim::structure::Structure::from_entries(&entries);
+            // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
+            let mut made_kinds = acts::loaded(&entries);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -8528,6 +9947,67 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    // A form's things made where its body stands (#6520): E4's makes and G2's rule on the town, off
+                    // the clock, as a set-down's; flat things only, so no walkers' maps.
+                    CheckJob::Make(job) => {
+                        let (key, a) = *job;
+                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
+                            Ok(s) => (s, false),
+                            Err(s) => (s, true),
+                        };
+                        let needed = snapshot
+                            .map
+                            .as_ref()
+                            .map_or(edited, |m| edited.max(m.version))
+                            .max(a.planned);
+                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let ground = buildsafe::open_ground(&copy);
+                        // Each kind as the world's header pins it, read as the one loaded here of its plain name.
+                        for k in &a.kinds {
+                            if made_kinds.get(k.as_str()).is_none()
+                                && let Some(n) = made_kinds.admits().into_keys().find(|n| {
+                                    replica::world_model::plain(n)
+                                        == replica::world_model::plain(k.as_str())
+                                })
+                            {
+                                made_kinds.also_named(k.as_str(), &n);
+                            }
+                        }
+                        let checked = match &mut set_downs {
+                            _ if late || copy.version() < needed => Err(Refusal {
+                                name: "edit.stale",
+                                detail: if late {
+                                    "the bodies at the job's tick were not built in time".into()
+                                } else {
+                                    "the published copy has not reached the map basis".into()
+                                },
+                            }),
+                            Some((rules, mint)) => {
+                                let souls = buildsafe::souls(&copy, &kinds);
+                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                let t = town.on(&copy, ground, false);
+                                crate::setdown::check_makes(
+                                    &a,
+                                    &copy,
+                                    t,
+                                    rules,
+                                    &made_kinds,
+                                    mint,
+                                    &bodies,
+                                    &snapshot.classes,
+                                    souls,
+                                )
+                            }
+                            None => Err(Refusal {
+                                name: "setdown-off",
+                                detail: String::new(),
+                            }),
+                        };
+                        if events.send(Event::Made(Box::new((key, checked)))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     // A crew's take or seating (0.135 A2): the walkers' maps from its part, as a set-down's.
                     CheckJob::Part(job) => {
                         let (r, planned) = *job;
@@ -8541,6 +10021,7 @@ fn edit_checker(
                             .map_or(edited, |m| edited.max(m.version))
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let mut unsafe_bodies = Vec::new();
                         let checked = match &snapshot.map {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
@@ -8556,8 +10037,11 @@ fn edit_checker(
                                     e.envelope.sequence = copy.version() + k as u64;
                                 }
                                 // G2's rule on the seating as walkers see it, its guard kept for the commit.
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                let holders = crew_holders(&r);
+                                let mut souls = buildsafe::souls(&copy, &kinds);
+                                souls.retain(|w| !holders.contains(&w.body));
+                                let mut bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                bodies.retain(|w| !holders.contains(&w.body));
                                 part_of(copy.header(), &effects).and_then(|p| {
                                     let ground = buildsafe::open_ground(&copy);
                                     let t = town.on(&copy, ground, false).ok_or(Refusal {
@@ -8565,29 +10049,71 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    let (guard, v) = sim::edit::safety::check_on(
-                                        copy.tree(),
-                                        copy.header(),
-                                        &p,
-                                        &bodies,
-                                        &known,
-                                    )
-                                    .map_err(|e| Refusal {
-                                        name: "part.unsafe-check",
-                                        detail: e,
-                                    })?;
-                                    crate::setdown::verdict(&v)?;
-                                    let maps = buildsafe::PreparedMaps::prepare_part(
-                                        &copy,
-                                        Arc::new(p),
-                                        source,
-                                        &snapshot.movers,
-                                    )
-                                    .map_err(|e| Refusal {
+                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    let (guard, class_guards, v) =
+                                        sim::edit::safety::check_on_classes(
+                                            copy.tree(),
+                                            copy.header(),
+                                            &p,
+                                            &bodies,
+                                            &known,
+                                            &snapshot.classes,
+                                        )
+                                        .map_err(|e| {
+                                            Refusal {
+                                                name: "part.unsafe-check",
+                                                detail: e,
+                                            }
+                                        })?;
+                                    // The bodies in the way are kept by name: a landing waits for them (#7128).
+                                    if let Err(error) = crate::setdown::part_verdict(&v) {
+                                        unsafe_bodies = error.unsafe_bodies;
+                                        return Err(error.reason);
+                                    }
+                                    let p = Arc::new(p);
+                                    let refused = |e: Refused| Refusal {
                                         name: e.name,
                                         detail: e.detail,
-                                    })?;
-                                    Ok(Some(PartMaps { maps, guard, souls }))
+                                    };
+                                    let maps = match buildsafe::PreparedMaps::prepare_part(
+                                        &copy,
+                                        Arc::clone(&p),
+                                        source,
+                                        &snapshot.movers,
+                                    ) {
+                                        Ok(maps) => Some(maps),
+                                        // #7128: a landing's own holder left inside its footprint has no place on
+                                        // the prepared ground. When every body off it is a holder (the ground is
+                                        // prepared for the others), the part is written without prepared maps,
+                                        // judged again at its commit, and the walkers' ground rebuilt from it,
+                                        // which steps the holder out, as a set-down's always was.
+                                        Err(e)
+                                            if e.name == "off-surface" && !holders.is_empty() =>
+                                        {
+                                            let others: Vec<_> = snapshot
+                                                .movers
+                                                .iter()
+                                                .filter(|m| !holders.contains(&m.moved.id))
+                                                .cloned()
+                                                .collect();
+                                            buildsafe::PreparedMaps::prepare_part(
+                                                &copy,
+                                                Arc::clone(&p),
+                                                source,
+                                                &others,
+                                            )
+                                            .map_err(refused)?;
+                                            None
+                                        }
+                                        Err(e) => return Err(refused(e)),
+                                    };
+                                    Ok(Some(PartMaps {
+                                        maps,
+                                        guard,
+                                        class_guards,
+                                        souls,
+                                        holders,
+                                    }))
                                 })
                             }
                             // A seating changes what walkers go round: never written without their maps, as a set-down's.
@@ -8596,6 +10122,10 @@ fn edit_checker(
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
                         };
+                        let checked = checked.map_err(|reason| crate::setdown::PartRefusal {
+                            reason,
+                            unsafe_bodies,
+                        });
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -8659,7 +10189,7 @@ fn edit_checker(
                         Some(c) => {
                             world.creator = c;
                             let mut e = e;
-                            buildsafe::with_buildings(&mut e, &entries, &world.kinds)
+                            buildsafe::with_buildings(&mut e, &entries, &world.kinds, copy.tree())
                                 .and_then(|parts| {
                                     buildsafe::stand_as_kinds(
                                         &mut e, &entries, &structure, &parts,
@@ -8673,6 +10203,9 @@ fn edit_checker(
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
+                                    )?;
+                                    creator_resting_solids(
+                                        &mut e, &copy, world, &entries, &structure, &parts,
                                     )?;
                                     edit::check(e, &copy, world)
                                 })
@@ -9002,7 +10535,7 @@ mod read_back_tests {
         ]));
         let part = Part::read(&replica::encode::encode(&v).unwrap()).unwrap();
         let (mut placed, mut last) = (Placed::new(), None);
-        read_back(&part, &mut placed, &mut last);
+        read_back(&part, &mut placed, &mut HeldFrom::new(), &mut last);
         assert_eq!(
             placed.get(&body),
             Some(&(foot, None)),
@@ -9024,6 +10557,57 @@ mod tests {
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
+    /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
+    /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
+    #[test]
+    fn synced_to_never_passes_a_tick_not_yet_sent() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let tick = |to: Micros| Tick {
+            inputs: None,
+            record: Some(vec![1]),
+            replies: Vec::new(),
+            started: None,
+            handed: None,
+            parts: Vec::new(),
+            words: 0,
+            bare: Vec::new(),
+            ran: None,
+            size: 1,
+            to: Some(to),
+        };
+        let progress: SyncedProgress = (
+            Arc::new(AtomicI64::new(Micros::MIN)),
+            Arc::new(AtomicI64::new(Micros::MIN)),
+        );
+        let said = || progress.1.load(Ordering::Acquire);
+        let (tx, rx) = channel();
+        let mut next = None;
+        // The clock sent the tick ending at 1.05 s, then raised its mark; the answers thread has not taken it yet.
+        tx.send(tick(1_050_000)).unwrap();
+        progress.0.store(1_050_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(
+            said(),
+            Micros::MIN,
+            "a tick in the queue holds the mark back"
+        );
+        assert!(next.is_some(), "and is kept for the next batch");
+        // Its batch sent: its end is said, and with nothing waiting, the clock's mark (no newer tick sent).
+        let t = next.take().unwrap();
+        pass_progress(&progress, &rx, &mut next, t.to);
+        assert_eq!(said(), 1_050_000);
+        // Still ticks with no record (none sent): the clock's mark is passed once no tick waits.
+        progress.0.store(1_200_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, None);
+        assert_eq!(said(), 1_200_000);
+        // A tick sent while a batch was on the disk: the batch's end is said, never the clock's past the waiting tick.
+        tx.send(tick(1_300_000)).unwrap();
+        progress.0.store(1_300_000, Ordering::Release);
+        pass_progress(&progress, &rx, &mut next, Some(1_250_000));
+        assert_eq!(said(), 1_250_000);
+        assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
     #[test]
     fn k2_a_links_id_is_reserved_at_intake() {
         let id = |n| Id::new(Scope([0x42; 16]), n).unwrap();
@@ -11853,10 +13437,14 @@ mod standing_order_carry_tests {
         };
         let mut placed = Placed::new();
         placed.insert(body, (pose, None));
+        // #7265: a body moving over, seated, with the place it moves from.
+        let over = Id::new(Scope([0xd1; 16]), 2).unwrap();
+        placed.insert(over, (pose, Some(sim::controller::Stance::Sit)));
         let carry = Carry {
             sequences: vec![(b"actor".to_vec(), 4, vec![(4, b"frame".to_vec())])],
             next_intent: 9,
             placed,
+            held: HeldFrom::from([(over, 2)]),
             tick: 12,
             orders: Vec::new(),
             wind: Vec::new(),
@@ -11868,6 +13456,11 @@ mod standing_order_carry_tests {
             read_carry(&bytes).to_bytes(),
             bytes,
             "what this build writes it reads back whole, byte for byte"
+        );
+        assert_eq!(
+            read_carry(&bytes).held,
+            HeldFrom::from([(over, 2)]),
+            "the place a body moving over moves from (#7265)"
         );
         let with = |change: &dyn Fn(&mut BTreeMap<u64, Value>)| {
             let Value::Map(mut m) = decode(&bytes).unwrap().value else {

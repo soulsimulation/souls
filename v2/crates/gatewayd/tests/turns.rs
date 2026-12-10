@@ -2,7 +2,9 @@
 //! takes intents as a world's tick does: it reads its link as fast as it comes, first come first served, and answers
 //! at most [`PER_TICK`] intents each [`TICK`] (200 a second). One agent sends 200 intents a second and 99 send one
 //! every 4 s; the 99's receipt time, typical (the median) and worst 1 in 20, stays within 10 % of a run without the
-//! flood, because the gateway keeps each agent's place in the world's line (`world_link.rs`, Turns). The run also
+//! flood, because the gateway keeps each agent's place in the world's line (`world_link.rs`, Turns). The two runs, each
+//! its own gateway and world, go side by side over the same 20 s, so whatever else loads the machine loads both alike:
+//! one after the other, a busy runner during one of them alone was read as the flood's cost. The run also
 //! reports the sockets one gateway holds and its memory per socket (its resident memory with the 100 signed in, less
 //! before, over 100).
 //!
@@ -10,7 +12,6 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -217,12 +218,14 @@ fn sequence_of(v: &Value) -> Option<u64> {
     }
 }
 
-/// One arm: 99 quiet agents (and, with `flood`, the noisy one) on a fresh gateway and world. The quiet agents'
-/// receipt times, ms, sorted; the sockets signed in; the gateway's memory per socket, kB.
+/// One arm: 99 quiet agents (and, with `flood`, the noisy one) on a fresh gateway and world, measured from when every
+/// arm waiting on `start` is signed in. The quiet agents' receipt times, ms, sorted; the sockets signed in; the
+/// gateway's memory per socket, kB.
 // Real processes on the real clock: a receipt's time is real time.
 #[allow(clippy::disallowed_methods)]
-async fn arm(name: &str, flood: bool) -> (Vec<f64>, usize, f64) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("s2-{name}"));
+async fn arm(name: &str, flood: bool, start: &tokio::sync::Barrier) -> (Vec<f64>, usize, f64) {
+    // #7515: the run's folder, which holds its sockets, in the system's temporary folder, never the build folder.
+    let dir = std::env::temp_dir().join(format!("gw-s2-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let world_path = dir.join("w.sock");
@@ -252,6 +255,7 @@ async fn arm(name: &str, flood: bool) -> (Vec<f64>, usize, f64) {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let per_socket = rss_kb(gw.0.id()).saturating_sub(before) as f64 / sockets as f64;
 
+    start.wait().await;
     let end = Instant::now() + RUN;
     let flooding = flood.then(|| {
         let (mut tx, mut rx) = noisy.split();
@@ -312,8 +316,9 @@ fn at(sorted: &[f64], q: f64) -> f64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn s2_a_flooding_agent_leaves_the_others_receipt_times_within_ten_percent() {
-    let (calm, sockets, per_socket) = arm("calm", false).await;
-    let (noisy, _, _) = arm("noisy", true).await;
+    let start = tokio::sync::Barrier::new(2);
+    let ((calm, sockets, per_socket), (noisy, _, _)) =
+        tokio::join!(arm("calm", false, &start), arm("noisy", true, &start));
     let figures = [("typical", 0.5), ("worst 1 in 20", 0.95)]
         .map(|(what, q)| (what, at(&calm, q), at(&noisy, q)));
     if std::env::var_os("S2_REPORT").is_some() {

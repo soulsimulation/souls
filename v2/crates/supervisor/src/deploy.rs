@@ -90,8 +90,9 @@ pub const REHEARSAL_ENV: [&str; 8] = [
 ];
 
 /// What `worldd serve` reads from a world's folder besides its log and checkpoints: copied into a rehearsal's scratch
-/// folder. A fork's `boot` pins its support (its facts, entries, kinds, `moves.json`, `entry.json` and `bodies.json`)
-/// and `serve` refuses a fork without it or with any of them changed (`served-fork-support-mismatch`); every world
+/// folder. A fork's `boot` pins its support (its facts, the entries it was made with, kinds, `moves.json`, `entry.json`
+/// and `bodies.json`) and `serve` refuses a fork without it or with any of them changed; an entry `boot` does not name
+/// is taken only as a kind the release added since (`served-fork-support-mismatch` otherwise, #6802). Every world
 /// reads its entry, its body catalogue and the code hatches its entries name.
 const FOLDER: [&str; 10] = [
     "world.json",

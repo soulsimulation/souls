@@ -6,7 +6,7 @@
 //   - a world cap (registered) and a running cap, plus a free-memory floor, so eden2 stays healthy;
 //   - children get edge minds, fake brain, no model keys, and either dev auth (staging on
 //     localhost only) or Clerk from the --auth-env file, which children load by path
-//     (`node --env-file=<path>`, added by children.mjs defaultCommand; P1).
+//     (`node --env-file=<path>`, added by the world program's command; P1).
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { isAbsolute } from 'node:path';
@@ -123,7 +123,7 @@ export const WORLD_MALLOC_ENV = Object.freeze({ MALLOC_ARENA_MAX: '2', MALLOC_MM
 /**
  * Wrap a child command with the production settings. The env is the child's whole environment
  * (children never inherit the launcher's), so what is set here is final; the --auth-env file
- * (passed by defaultCommand as `node --env-file`) only fills names this env leaves unset.
+ * (passed to the world program as `node --env-file`) only fills names this env leaves unset.
  */
 export function decorateCommand({ cmd, args, env }, s) {
   const out = { ...env };
@@ -139,15 +139,6 @@ export function decorateCommand({ cmd, args, env }, s) {
   if (s.worldHeapMb) out.NODE_OPTIONS = `--max-old-space-size=${s.worldHeapMb}`;
   for (const [k, v] of Object.entries(WORLD_MALLOC_ENV)) if (out[k] === undefined) out[k] = v;
   return { cmd, args, env: out };
-}
-
-/** #2444: SIM_SHARDS, the worlds one shard program holds (tools/world-launcher/shard.mjs). Unset, empty or 0: off, every
- *  world in its own process as before; 2 to 8: on (docs/design/world-cost.md: a shard holds quiet worlds, at most 8). */
-export function shardSize(v) {
-  if (v === undefined || v === null || v === '' || v === '0' || v === 0) return 0;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 2 || n > 8) throw new Error(`SIM_SHARDS must be 0 (off) or 2 to 8 worlds per shard, got ${v}`);
-  return n;
 }
 
 /** Keep one previous child log (`<slug>.log.1`) once the current one passes maxBytes. */

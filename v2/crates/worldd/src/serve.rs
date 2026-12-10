@@ -130,14 +130,13 @@ use directoryd::accounts::principal_text;
 use directoryd::directory::Directory;
 use directoryd::directory::store::{Object, Store, When};
 use directoryd::worlds::list::creator_of as directory_creator_of;
-use replica::activity::{ActivityKind, Role, RoleLink};
+use replica::activity::ActivityKind;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource, Want};
+use replica::bodies::{Class, Family, Resource};
 use replica::edit::World as Editing;
 use replica::effects::{Effect, Header, Refusal, fixture_bytes};
 use replica::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use replica::ids::{Id, Scope, sha256};
-use replica::moves::Move;
 use replica::pose::{Frame, Vec3};
 use replica::rules::json::{self, Value as Json};
 use replica::stream;
@@ -145,13 +144,14 @@ use replica::time::{Mapping, TimeEffect};
 #[cfg(test)]
 use replica::views::Redactions;
 use replica::views::{Key, Level};
-use replica::world_model::{Audience, Kind, parse_kinds, plain};
+use replica::world_model::{Audience, parse_kinds, plain};
 use sim::links::Doors;
 use sim::log::{FileStore, Log};
 use sim::recorder;
 use sim::slots::PlaceAt;
 use sim::walk::town::Town;
 use supervisor::bucket::{Generation, Patient, Under, patiently};
+use worldd::activity_kinds::{activity_kinds, served_activities};
 use worldd::answers::{self, Config, Join};
 use worldd::bodies::{Bodies, Placed};
 use worldd::buildsafe::Creator;
@@ -548,178 +548,6 @@ fn give() -> R<ActivityKind> {
     ActivityKind::from_value(&v.value).map_err(refusal)
 }
 
-/// The activity kinds a world's entries declare (C30, #3556): one for each entry whose `roles` (SA-G1a) name two or
-/// more roles (B5 refuses a kind of one), `<entry kind>_activity`, pinned by the hash of its entry's roles. A role
-/// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
-/// so a member walks, sits and talks while it plays; an offer lapses after a minute and a leave takes at most 0.4 s,
-/// as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) is not a role.
-pub fn activity_kinds(entries: &[(String, Json)]) -> R<Vec<ActivityKind>> {
-    let mut by_kind = BTreeMap::new();
-    for (kind, entry) in entries {
-        let Some(roles) = entry.get("roles").and_then(Json::obj) else {
-            continue;
-        };
-        let roles: Vec<_> = roles
-            .iter()
-            .filter(|(n, v)| n != "now" && v.obj().is_some())
-            .collect();
-        if roles.len() < 2 {
-            continue;
-        }
-        let ns = kind.split_once(':').map_or("world", |(n, _)| n);
-        let mut out = Vec::new();
-        // 0.134 T3: a role's link's `most` is how many take it (a dance's offer, to several); `on_beat` puts its move
-        // on the world's beat.
-        let (mut most, mut beat, mut follows) = (0, false, None);
-        for (role, v) in &roles {
-            most += match entry
-                .get("links")
-                .and_then(|l| l.get(role))
-                .and_then(|l| l.get("most"))
-            {
-                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's most")?,
-                _ => 1,
-            };
-            beat |= v.get("on_beat") == Some(&Json::Bool(true));
-            // 0.135 G2: the role that follows the other's member.
-            if v.get("follows") == Some(&Json::Bool(true)) {
-                follows = Some(Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?);
-            }
-            // A role in the activity's own slots (`this`) is placed in its first; one near it (`here`) is not.
-            let slot = v
-                .get("places")
-                .filter(|p| p.get("in").and_then(Json::str) == Some("this"))
-                .and_then(|p| p.get("slots"))
-                .and_then(Json::arr)
-                .and_then(|s| s.first())
-                .and_then(Json::str);
-            let place = slot.map_or("souls:here".to_owned(), |s| format!("{ns}:{s}"));
-            let mv = match v.get("move") {
-                None => None,
-                Some(m) => {
-                    let m = m.str().ok_or("a role's move is a name")?;
-                    Some(Name::new(&format!("souls:{m}")).ok_or("a role's move")?)
-                }
-            };
-            // 0.135 G3: where its members stand, from its slots in the activity's own frame (a slot's stand point,
-            // else the slot itself), mm to µm, in the order its places list them; and, for a role near the activity
-            // (`here`), how near its middle a member is walked to its stand (`within_mm`).
-            let mm = |v: Option<&Json>| match v {
-                Some(Json::Int(n)) => i64::try_from(*n).ok().map(|n| n * 1000),
-                _ => None,
-            };
-            let within = v.get("places").and_then(|p| mm(p.get("within_mm")));
-            let stands = match v.get("places") {
-                Some(p) => p
-                    .get("slots")
-                    .and_then(Json::arr)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(Json::str)
-                    .filter_map(|slot| {
-                        let s = entry.get("slots")?.get(slot)?;
-                        let at = s
-                            .get("stand")
-                            .and_then(Json::str)
-                            .and_then(|n| entry.get("points")?.get(n))
-                            .unwrap_or(s);
-                        let a = at.get("at_mm")?.arr()?;
-                        let yaw = match at.get("yaw_mdeg") {
-                            Some(Json::Int(n)) => i64::try_from(*n).ok()?,
-                            _ => 0,
-                        };
-                        Some((Vec3::new(mm(a.first())?, mm(a.get(1))?, mm(a.get(2))?), yaw))
-                    })
-                    .collect(),
-                None => Vec::new(),
-            };
-            // B10 (#4239): a role is one of the entry's links (SA-G1a); a member holds it on the entry's own thing
-            // while it is a member of an activity offered or proposed there.
-            let link = match entry
-                .get("links")
-                .and_then(|l| l.get(role))
-                .and_then(|l| l.get("from"))
-                .and_then(Json::str)
-            {
-                Some(from @ ("body" | "soul")) => Some(RoleLink {
-                    ty: Name::new(&replica::audience::link_type(kind, role))
-                        .ok_or("a role's link")?,
-                    soul: from == "soul",
-                    on: kind.clone(),
-                    most: match entry
-                        .get("links")
-                        .and_then(|l| l.get(role))
-                        .and_then(|l| l.get("most"))
-                    {
-                        Some(Json::Int(n)) => u64::try_from(*n).ok(),
-                        _ => None,
-                    },
-                }),
-                _ => None,
-            };
-            // #6373: how many it needs to start (`least`; else none when `optional`, one otherwise) and whether its
-            // members are turned to face the others (`turns: false` when hands hold a load).
-            let least = match v.get("least") {
-                Some(Json::Int(n)) => usize::try_from(*n).map_err(|_| "a role's least")?,
-                Some(_) => return Err("a role's least is a whole number".into()),
-                None => usize::from(v.get("need").and_then(Json::str) != Some("optional")),
-            };
-            let turns = v.get("turns") != Some(&Json::Bool(false));
-            out.push(Role {
-                name: Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?,
-                place: Name::new(&place).ok_or("a role's place")?,
-                claims: vec![Want::One(Class::Manipulator)],
-                mv,
-                stands,
-                within,
-                link,
-                least,
-                turns,
-            });
-        }
-        // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a
-        // kind whose roles name none keeps the pin of its roles alone.
-        let stands = if out.iter().any(|r| !r.stands.is_empty()) {
-            let role = |r: &Role| {
-                r.stands
-                    .iter()
-                    .map(|(p, yaw)| format!("{},{},{},{yaw}", p.x, p.y, p.z))
-                    .collect::<Vec<_>>()
-                    .join(";")
-            };
-            format!(
-                "/stands/{}",
-                out.iter().map(role).collect::<Vec<_>>().join("|")
-            )
-        } else {
-            String::new()
-        };
-        let pin = to_hex(&sha256(
-            format!(
-                "souls/activity/{kind}/{}{stands}",
-                Json::Obj(roles.into_iter().cloned().collect()).to_json()
-            )
-            .as_bytes(),
-        ));
-        let name = Name::new(&format!("{kind}_activity@1220{pin}")).ok_or("an activity's name")?;
-        by_kind.insert(
-            kind.clone(),
-            ActivityKind {
-                name,
-                revision: 1,
-                roles: out,
-                proposal_lasts: 60_000_000,
-                leave_within: 400_000,
-                most,
-                beat,
-                follows,
-            },
-        );
-    }
-    Ok(by_kind.into_values().collect())
-}
-
 /// Seats a thing's entry declares that its own shape has none of (#4092): a thing that borrows another kind's entry (a
 /// Mars tier names `eden:bench`, a toilet `eden:toilet`) sits at its own slots of those numbers (field 13, its def's
 /// geometry), so an entry seat it has no slot for is not offered (`import_eden::body_slots`).
@@ -793,103 +621,6 @@ fn not_on_things(tree: &replica::tree::Tree, kinds: &[(String, Json)]) -> Vec<No
 /// The served activities' file in a world's folder, beside `world.kinds`: `gatewayd --entries` serves it with the
 /// entries (`v2/crates/gatewayd/src/entries.rs`).
 pub const ACTIVITIES_FILE: &str = "activities.json";
-
-/// The activities a start serves from its entries, as an agent decides from them (`souls-activities/1`): for each,
-/// its entry's `kind`, the `name` it is served by (the engine's pin, the header's after [`adopt`]), its `word` (its
-/// plain name with dashes), its `card` (the entry's card text), its `roles` and how many each takes, the role the
-/// offerer plays (the first one member plays) and how many it asks; `near_m`, how close (m) two members stand for its
-/// moves to reach, the shortest reach among its roles' moves (none: no distance is checked); and `at`, the kind of
-/// thing it is played at when its entry plays it through forms (`crate::engine::at_its_thing`), else none: anywhere.
-fn served_activities(entries: &[(String, Json)], kinds: &[ActivityKind], moves: &[Move]) -> Json {
-    let by_kind: BTreeMap<&str, &Json> = entries.iter().map(|(k, e)| (k.as_str(), e)).collect();
-    let entries_obj = Json::Obj(entries.to_vec());
-    let mut out = Vec::new();
-    for a in kinds {
-        let Some(kind) = plain(a.name.as_str()).strip_suffix("_activity") else {
-            continue;
-        };
-        let Some(entry) = by_kind.get(kind) else {
-            continue;
-        };
-        let most = |r: &str| match entry
-            .get("links")
-            .and_then(|l| l.get(r))
-            .and_then(|l| l.get("most"))
-        {
-            Some(Json::Int(n)) => *n,
-            _ => 1,
-        };
-        let roles: Vec<(String, i128)> = a
-            .roles
-            .iter()
-            .map(|r| {
-                let n = r.name.as_str();
-                (n.to_owned(), most(n.split_once(':').map_or(n, |(_, r)| r)))
-            })
-            .collect();
-        let card = entry
-            .get("card")
-            .and_then(|c| c.get("text"))
-            .and_then(Json::str)
-            .and_then(|t| entry.get("text")?.get(t)?.str())
-            .or_else(|| entry.get("text")?.get("card")?.str())
-            .unwrap_or("");
-        // A dance's moves are each at its own body (on the beat): the engine checks no distance at its accept.
-        let reach = a
-            .roles
-            .iter()
-            .filter(|_| !a.beat)
-            .filter_map(|r| r.mv.as_ref())
-            .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
-            .map(|m| m.reach)
-            .min();
-        // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
-        // the offerer takes it; any other is proposed at its thing, and has no offerer.
-        let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
-        let asks: i128 = roles
-            .iter()
-            .filter(|(n, _)| Some(n) != offerer.as_ref())
-            .map(|(_, m)| m)
-            .sum();
-        let mut o = vec![
-            ("kind".to_owned(), Json::s(kind)),
-            ("name".to_owned(), Json::s(a.name.as_str())),
-            (
-                "word".to_owned(),
-                Json::s(&kind.rsplit(':').next().unwrap_or(kind).replace('_', "-")),
-            ),
-            ("card".to_owned(), Json::s(card)),
-            (
-                "roles".to_owned(),
-                Json::Arr(
-                    roles
-                        .iter()
-                        .map(|(n, m)| Json::object([("role", Json::s(n)), ("most", Json::Int(*m))]))
-                        .collect(),
-                ),
-            ),
-            ("asks".to_owned(), Json::Int(asks)),
-        ];
-        if let Some(r) = offerer {
-            o.push(("offerer".to_owned(), Json::Str(r)));
-        }
-        if let Some(r) = reach {
-            // µm to m, to the centimetre.
-            o.push((
-                "near_m".to_owned(),
-                Json::Num(format!("{}.{:02}", r / 1_000_000, (r % 1_000_000) / 10_000)),
-            ));
-        }
-        if let Some(at) = worldd::engine::at_its_thing(&entries_obj, &a.name) {
-            o.push(("at".to_owned(), Json::s(at)));
-        }
-        out.push(Json::Obj(o));
-    }
-    Json::object([
-        ("format", Json::s("souls-activities/1")),
-        ("activities", Json::Arr(out)),
-    ])
-}
 
 /// Where `worldd serve` keeps [`courses`]' answer for its facts and entries (S5): `<world>/facts.courses`.
 static COURSES_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -972,23 +703,6 @@ fn courses_cached(
         eprintln!("worldd: the facts' courses are not kept: {}", refusal(e));
     }
     Ok((out, false))
-}
-
-/// The slots of activity `name`'s entry that admit a thing, numbered as the entry numbers its slots (1, 2, ... in its
-/// order): a carry's load rides its first (0.135 C4, `sim::activity::carry::SLOT`).
-fn thing_slots(
-    entries: &[(String, Json)],
-    name: &str,
-) -> BTreeMap<u64, std::collections::BTreeSet<String>> {
-    let entry = entries
-        .iter()
-        .find(|(k, _)| format!("{k}_activity") == plain(name));
-    let slots = entry.and_then(|(_, e)| e.get("slots")).and_then(Json::obj);
-    (1..)
-        .zip(slots.unwrap_or(&[]))
-        .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("thing"))
-        .map(|(n, _)| (n, ["thing".to_owned()].into()))
-        .collect()
 }
 
 fn build(facts: &str, entries: &[(String, Json)]) -> R<Built> {
@@ -1084,18 +798,6 @@ fn build_from(
     let mut activities = vec![conversation()?, give()?];
     activities.extend(activity_kinds(entries)?);
     stamp("activities");
-    for a in &activities {
-        im.rules.kinds.insert(
-            a.name.as_str().to_owned(),
-            Kind {
-                owner: "activity".into(),
-                children: Default::default(),
-                slots: thing_slots(entries, a.name.as_str()),
-                hands: None,
-                fields: Default::default(),
-            },
-        );
-    }
     // R1's replica starts a zone's root as the header's `souls:place` kind (as stream-check's Eden): one here,
     // admitting what the loader's world admits, so the log replays onto an empty replica.
     let root_kind = format!(
@@ -1115,21 +817,17 @@ fn build_from(
         if plain(name) == import_eden::GROUND {
             kind.children.insert("body".into());
             boot_body.push(name.clone());
-            for a in &activities {
-                kind.children.insert(plain(a.name.as_str()).to_owned());
-            }
-        }
-        // B10: an entry's own thing takes its activity too, so one offered or proposed at the thing is that thing's
-        // (its roles' links are written on it).
-        for a in &activities {
-            if a.roles
-                .iter()
-                .any(|r| r.link.as_ref().is_some_and(|l| l.on == plain(name)))
-            {
-                kind.children.insert(plain(a.name.as_str()).to_owned());
-            }
         }
     }
+    // Each activity a kind of its own, taken by the ground and by its entry's own thing (B10), as a creator's later
+    // definition's is (#7309).
+    worldd::activity_kinds::admit(
+        &mut im.rules.kinds,
+        None,
+        entries,
+        &activities,
+        import_eden::GROUND,
+    );
     let mut kinds_text = String::new();
     for line in im
         .kind_lines
@@ -1378,6 +1076,21 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
             }
         })
         .collect();
+    // #7412: a thing's kind taken at the world's revision is listed by both pins, so a creator's copy, which keys the
+    // text's kind lines by this build's pins, checks a place in a thing that holds the world's pin as the world does
+    // (`replica::world_model::take_revisions`). Activities have their boot lines above.
+    for (ours, theirs) in renames {
+        if built
+            .rules
+            .kinds
+            .get(theirs)
+            .is_some_and(|k| k.owner != "activity")
+        {
+            built
+                .kinds_text
+                .push_str(&format!("# souls-kind-taken {theirs} {ours}\n"));
+        }
+    }
 }
 
 /// The kinds the release added to a running world (#4954): those of its entries (an entry's kind, or its activity's,
@@ -1393,7 +1106,9 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
 /// again. One whose entry the release changed since (a pin of the same plain name an earlier start defined, with no
 /// other pinned here) is taken at the world's revision, as [`adopt`] takes a header's: its rules are this build's
 /// definition under the world's pin, and its activity is made by that pin, so a member of one open across the restart
-/// keeps its rules. A creator's definition is never taken so. Returns the pins to define, in pin order.
+/// keeps its rules. A creator's definition is never taken so, nor written over: an added kind whose entry's plain name
+/// (`namespace:name`) a creator's definition holds is not defined, and the start says so (`kinds.added-clash`, #6802).
+/// Returns the pins to define, in pin order.
 pub(crate) fn added_kinds(
     built: &mut Built,
     tree: &replica::tree::Tree,
@@ -1405,7 +1120,7 @@ pub(crate) fn added_kinds(
         entries
             .iter()
             .find(|(k, _)| k == p || p.strip_suffix("_activity") == Some(k.as_str()))
-            .map(|(_, e)| e)
+            .map(|(k, _)| k.as_str())
     };
     // Each definition's name, and whether a start wrote it (a creator's reads as a creator's record).
     let defined: Vec<(String, bool)> = defined::nodes(tree)
@@ -1423,11 +1138,24 @@ pub(crate) fn added_kinds(
             .kinds
             .iter()
             .any(|k| plain(k.as_str()) == plain(&ours));
-        if in_header || entry_of(&ours).is_none() {
+        let Some(kind) = entry_of(&ours).filter(|_| !in_header) else {
             built.anew.push(ours);
             continue;
-        }
+        };
         if defined.iter().any(|(d, _)| *d == ours) {
+            continue;
+        }
+        // A creator's kind of the same plain name is the world's (#6802): the release's is not defined beside it, and
+        // stays unmade here (`kind-not-in-header`, per act).
+        if defined
+            .iter()
+            .any(|(d, started)| !*started && plain(d) == kind)
+        {
+            println!(
+                "kinds.added-clash: {}: the world's creator defined it",
+                plain(&ours)
+            );
+            built.anew.push(ours);
             continue;
         }
         let theirs: Vec<&String> = defined
@@ -1465,6 +1193,26 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
+/// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
+/// canonical starting replica, the log mark and the checkpoint selection stay as they are.
+fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
+    let engine = worldd::engine::Engine::new(
+        built.header.clone(),
+        built.rules.clone(),
+        Vec::new(),
+        built.root.scope(),
+    )
+    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
+    for (offset, effect) in geometry.iter_mut().enumerate() {
+        effect.envelope.sequence = live.version() + offset as u64;
+    }
+    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+        .map_err(refusal)?;
+    live.apply(&projected).map_err(refusal)
+}
+
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
@@ -1473,6 +1221,7 @@ fn recovered_towns(
     initial: &Replica,
     records: &[Vec<u8>],
     classes: &[replica::kinds::sizes::Size],
+    entries: &[(String, Json)],
 ) -> R<(Town, Town)> {
     let mut live = initial.frozen();
     for bytes in records {
@@ -1482,6 +1231,7 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
+    project_resting(built, &mut live, entries)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -1503,20 +1253,15 @@ fn recovered_towns(
 /// Public, data-only serving support. Only the seed's facts, flattened public entries and optional moves are
 /// named; authority, creator metadata, logs and state are deliberately outside this manifest.
 fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
-    let hash = |p: &Path| -> R<Value> {
-        Ok(Value::Bytes(
-            sha256(&std::fs::read(p).map_err(io(p))?).to_vec(),
-        ))
-    };
-    let mut files = Vec::new();
+    boot_of(dir, &header.kinds, &entry_files(dir)?)
+}
+
+/// The files of `<dir>/entries` a manifest names: every one, each a regular JSON file, by name in order.
+fn entry_files(dir: &Path) -> R<Vec<String>> {
+    let mut names = Vec::new();
     if dir.join("entries").is_dir() {
-        let mut paths = std::fs::read_dir(dir.join("entries"))
-            .map_err(io(dir))?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(io(dir))?;
-        paths.sort();
-        for path in paths {
+        for e in std::fs::read_dir(dir.join("entries")).map_err(io(dir))? {
+            let path = e.map_err(io(dir))?.path();
             let metadata = std::fs::symlink_metadata(&path).map_err(io(&path))?;
             if !metadata.is_file() || path.extension().is_none_or(|e| e != "json") {
                 return Err("template-support-invalid: entries are regular JSON files".into());
@@ -1525,18 +1270,33 @@ fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or("template-support-invalid")?;
-            files.push(Value::Array(vec![
-                Value::Bytes(name.as_bytes().to_vec()),
-                hash(&path)?,
-            ]));
+            names.push(name.to_owned());
         }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// [`public_boot`]'s manifest with `kinds` pinned and the entries' files `files` named, each hashed as it is now.
+fn boot_of(dir: &Path, kinds: &[Name], names: &[String]) -> R<Vec<u8>> {
+    let hash = |p: &Path| -> R<Value> {
+        Ok(Value::Bytes(
+            sha256(&std::fs::read(p).map_err(io(p))?).to_vec(),
+        ))
+    };
+    let mut files = Vec::new();
+    for name in names {
+        files.push(Value::Array(vec![
+            Value::Bytes(name.as_bytes().to_vec()),
+            hash(&dir.join("entries").join(name))?,
+        ]));
     }
     let mut values = BTreeMap::from([
         (1, Value::Bytes(b"souls/public-boot/1".to_vec())),
         (2, hash(&dir.join("facts.json"))?),
         (
             3,
-            Value::Array(header.kinds.iter().cloned().map(Value::Text).collect()),
+            Value::Array(kinds.iter().cloned().map(Value::Text).collect()),
         ),
         (4, Value::Array(files)),
     ]);
@@ -1563,6 +1323,100 @@ fn public_boot(dir: &Path, header: &replica::effects::Header) -> R<Vec<u8>> {
         Err(error) => return Err(error.to_string()),
     }
     encode(&Value::Map(values)).map_err(|e| e.to_string())
+}
+
+/// The entries' files a manifest ([`boot_of`]) names, in its order.
+fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
+    let Value::Map(m) = decode(boot).ok()?.value else {
+        return None;
+    };
+    let Value::Array(files) = m.get(&4)? else {
+        return None;
+    };
+    files
+        .iter()
+        .map(|f| match f {
+            Value::Array(pair) => match pair.first()? {
+                Value::Bytes(name) => String::from_utf8(name.clone()).ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
+/// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
+/// The start checks:
+///
+/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, and the facts, moves, entry point and
+///   body catalogue hash as `boot` gives, under the world's own header's kinds (which `boot` pins too);
+/// - each kind the world's header pins is, by its exact pin, among the kinds this build makes (`built`: from its code,
+///   the facts and `entries/`);
+/// - every other file in `entries/` is a `souls-entry/1` entry of a kind the header pins by no revision, nor its
+///   activity (`<kind>_activity`): a kind added since, which this start defines in the world's history
+///   ([`adopt`] leaves it new, [`added_kinds`] defines it).
+///
+/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed or gone, the
+/// header or `boot` changed, an extra file that is not an added kind's entry.
+fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
+    let refused = |why: String| format!("served-fork-support-mismatch: {why}");
+    let boot = std::fs::read(dir.join("boot")).map_err(io(dir))?;
+    let named = boot_files(&boot).ok_or_else(|| refused("boot does not read".into()))?;
+    match boot_of(dir, &header.kinds, &named) {
+        Ok(b) if b == boot => {}
+        Ok(_) => {
+            return Err(refused(
+                "boot, the world's header or a file boot names differs".into(),
+            ));
+        }
+        Err(e) => return Err(refused(format!("a file boot names: {e}"))),
+    }
+    if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
+        return Err(refused(format!(
+            "the world's header pins {}, which this build does not make",
+            k.as_str()
+        )));
+    }
+    let pinned = |kind: &str| {
+        header.kinds.iter().any(|k| {
+            let p = plain(k.as_str());
+            p == kind || p.strip_suffix("_activity") == Some(kind)
+        })
+    };
+    if dir.join("entries").is_dir() {
+        for e in std::fs::read_dir(dir.join("entries")).map_err(io(dir))? {
+            let path = e.map_err(io(dir))?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            if named.contains(&name) {
+                continue;
+            }
+            let entry = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(|m| m.is_file() && path.extension().is_some_and(|x| x == "json"))
+                .and_then(|_| std::fs::read_to_string(&path).ok())
+                .and_then(|t| json::parse(&t).ok())
+                .filter(|v| v.get("format").and_then(Json::str) == Some("souls-entry/1"));
+            match entry
+                .as_ref()
+                .and_then(|v| v.get("kind"))
+                .and_then(Json::str)
+            {
+                None => return Err(refused(format!("entries/{name} is not an entry"))),
+                Some(kind) if pinned(kind) => {
+                    return Err(refused(format!(
+                        "entries/{name}: the world's header pins {kind} already"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks a trusted public template's support against this build, including its authoritative sealed header.
@@ -3002,6 +2856,8 @@ struct Handing {
     /// The record after the last one handed or left, and the archive's number after it.
     end: u64,
     next: u64,
+    /// #6893: the world time every record before which has been handed (or left), when the hander knows it.
+    to: Option<replica::time::Micros>,
 }
 
 impl Handover {
@@ -3052,6 +2908,19 @@ impl Handover {
         }
         (h.end, h.next) = (record + 1, number + 1);
         self.gauge(&h);
+    }
+
+    /// #6893: every record before world time `to` has been handed (or left in the log).
+    fn handed_to(&self, to: replica::time::Micros) {
+        let mut h = self.lock();
+        h.to = Some(h.to.map_or(to, |t| t.max(to)));
+    }
+
+    /// #6893: how far the world got, once the reader has taken every record handed: none while one is in the channel
+    /// or left in the log, or when the hander never said.
+    fn taken_to(&self) -> Option<replica::time::Micros> {
+        let h = self.lock();
+        h.to.filter(|_| h.queued == 0 && h.left.is_none())
     }
 
     /// The reader took a record of `len` bytes from the channel.
@@ -3381,14 +3250,56 @@ fn archiving(
     waits: &'static [u64],
 ) -> std::thread::JoinHandle<Result<(), Refusal>> {
     measures::ARCHIVE.recovering();
+    // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
+    // window as it stands beside that drain; after the drain the stop waits for it in what time the stop has left, never
+    // more than [`LAST_WINDOW_WITHIN`]. A store that does not answer loses the last seconds, and the line says so.
+    let last = Arc::new(LastWindow::default());
+    // The order matters: this ask is set on the serve thread before the world listens, so before the stream's hook (set
+    // on its own thread once it serves); asked after the drain instead, the archiver would have no time left.
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop(move |_| {
+            last.asked.store(true, std::sync::atomic::Ordering::Release)
+        });
+    }
+    {
+        let last = Arc::clone(&last);
+        crate::stopped::on_stop_after(move |by| {
+            let until = by.min(std::time::Instant::now() + LAST_WINDOW_WITHIN);
+            while !last.done.load(std::sync::atomic::Ordering::Acquire)
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            eprintln!(
+                "worldd: the history's last window {} before the stop",
+                if last.done.load(std::sync::atomic::Ordering::Acquire) {
+                    "is written"
+                } else {
+                    "is not written"
+                }
+            );
+        });
+    }
     std::thread::spawn(move || {
         // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
         let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed))
+        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
     })
+}
+
+/// The longest a stop waits for the archiver's last window after the stream's drain (#5731).
+const LAST_WINDOW_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A stop's ask of the archiver (#5731): `asked` once the stop has come, `done` once its open window as it stood then is
+/// written.
+#[derive(Default)]
+struct LastWindow {
+    asked: std::sync::atomic::AtomicBool,
+    done: std::sync::atomic::AtomicBool,
 }
 
 /// The archiver's loop once open ([`archiving`]).
@@ -3397,6 +3308,7 @@ fn archive_parts(
     feed: &mut Feed,
     text: &sim::text::Store,
     closed: &impl Fn(u64),
+    last: &LastWindow,
 ) -> Result<(), Refusal> {
     // How far its closed objects reach, for the log's compactor (#3837).
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
@@ -3406,6 +3318,32 @@ fn archive_parts(
     // Whether the last batch read from the log moved on: the next is read at once.
     let mut reading = false;
     loop {
+        // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
+        // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
+        // signal. Looked at each pass, at least every `POLL * 20`.
+        if last.asked.load(std::sync::atomic::Ordering::Acquire) {
+            while let Ok((n, bytes)) = feed.rx.try_recv() {
+                feed.handover.took(bytes.len());
+                if a.is_based() {
+                    a.refresh_redactions(text.redactions())?;
+                }
+                a.push(n, bytes)?;
+            }
+            while from_log(&mut a, feed, text)? {}
+            if a.is_based() {
+                a.refresh_redactions(text.redactions())?;
+            }
+            a.publish_open()?;
+            for (k, v) in a.open_views()? {
+                a.shelf.put_view(&k, &v)?;
+            }
+            a.shelf.flush()?;
+            publish(&a);
+            last.done.store(true, std::sync::atomic::Ordering::Release);
+            loop {
+                std::thread::park();
+            }
+        }
         if a.is_based() && a.refresh_redactions(text.redactions())? {
             fresh = true;
         }
@@ -4049,7 +3987,7 @@ fn serve(args: &[String]) -> R<()> {
         eprintln!("worldd: stock not read ({e}); a take carries nothing");
         None
     });
-    let built = build_stocked(
+    let mut built = build_stocked(
         &std::fs::read_to_string(&facts).map_err(io(&facts))?,
         &kinds,
         stock.as_ref(),
@@ -4068,13 +4006,13 @@ fn serve(args: &[String]) -> R<()> {
         let header =
             replica::effects::Header::read(&std::fs::read(dir.join("header")).map_err(io(&dir))?)
                 .map_err(refusal)?;
-        if header.zone != built.root
-            || header.kinds != built.header.kinds
-            || std::fs::read(dir.join("boot")).map_err(io(&dir))?
-                != public_boot(&dir, &built.header)?
-        {
-            return Err("served-fork-support-mismatch".into());
+        if header.zone != built.root {
+            return Err("served-fork-support-mismatch: the header is another world's".into());
         }
+        fork_support(&dir, &header, &built.header.kinds)?;
+        // Every kind the header pins is this build's by its exact pin, so what `adopt` leaves new are the kinds the
+        // release's move added since the fork (#6802), which `added_kinds` defines at the first tick.
+        let _ = adopt(&mut built, header.clone(), &owners(&dir));
         Some(header)
     } else {
         None
@@ -4108,7 +4046,6 @@ fn serve(args: &[String]) -> R<()> {
         .map(|a| plain(a.name.as_str()))
         .collect();
     println!("activities: {}", names.join(", "));
-    let mut built = built;
     // The newest checkpoint first, so the log is read from its place (K4b): only the records after it are read and
     // held, so a restart's read follows the log since the last checkpoint, never the world's age (#2803). A fork's
     // checkpoint is its authoritative base; any other world's is the one the engine resumes from.
@@ -4252,6 +4189,7 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
+        project_resting(&built, &mut live, &kinds)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
@@ -4296,7 +4234,7 @@ fn serve(args: &[String]) -> R<()> {
                 let mut at =
                     Replica::restored(initial.header().clone(), r.tree, r.root.version.sequence);
                 at.tree_for_seal().set_carried_kinds(built.carried.clone());
-                let towns = recovered_towns(&built, &at, found.after(record), &classes)?;
+                let towns = recovered_towns(&built, &at, found.after(record), &classes, &kinds)?;
                 (initial, Some((at, record)), None, None, towns)
             }
             None if found.first > 0 => {
@@ -4306,7 +4244,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
             }
             None => {
-                let towns = recovered_towns(&built, &initial, &found.records, &classes)?;
+                let towns = recovered_towns(&built, &initial, &found.records, &classes, &kinds)?;
                 (initial, None, None, None, towns)
             }
         }
@@ -4317,7 +4255,45 @@ fn serve(args: &[String]) -> R<()> {
     // history at the first tick; before the activities are served and the rules handed to the engine. The town and the
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
-    let define = added_kinds(&mut built, &town.tree, &kinds);
+    let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
+    // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
+    // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
+    // newest is the one served.
+    let defined = worldd::activity_kinds::definitions(&town.tree);
+    let made =
+        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    let older: Vec<Name> = {
+        let newest = worldd::activity_kinds::of_definitions(&defined);
+        made.iter()
+            .filter(|a| !newest.iter().any(|n| n.name == a.name))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    worldd::activity_kinds::admit(
+        &mut built.rules.kinds,
+        Some(&town.tree),
+        &defined,
+        &made,
+        import_eden::GROUND,
+    );
+    for a in &made {
+        if !built.header.kinds.contains(&a.name)
+            && !replica::kinds::defined::defines(&town.tree, &a.name)
+        {
+            define.push(a.name.clone());
+        }
+    }
+    if !made.is_empty() {
+        println!(
+            "activities defined in the world: {}",
+            made.iter()
+                .map(|a| plain(a.name.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    built.activities.extend(made);
     town.doors.rules.clone_from(&built.rules);
     planner.doors.rules.clone_from(&built.rules);
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
@@ -4379,6 +4355,17 @@ fn serve(args: &[String]) -> R<()> {
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
+    // the acts.
+    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let (unreached, no_place, sealed) = no_reach.counts();
+    println!(
+        "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
+        worldd::no_reach::NO_PLACE,
+        worldd::no_reach::NOT_REACHED
+    );
+    stamp("walk points judged");
+    let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
     // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
@@ -4445,9 +4432,16 @@ fn serve(args: &[String]) -> R<()> {
         things
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
+    let served_from = kinds.clone();
+    let served_kinds: Vec<_> = built
+        .activities
+        .iter()
+        .filter(|a| !older.contains(&a.name))
+        .cloned()
+        .collect();
     let served = served_activities(
-        &kinds,
-        &built.activities,
+        &[kinds.as_slice(), defined.as_slice()].concat(),
+        &served_kinds,
         &worldd::moves::library().map_err(refusal)?,
     );
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
@@ -4514,9 +4508,19 @@ fn serve(args: &[String]) -> R<()> {
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
+    // #6893: how far the world got, records or none, passed on with the records (Handover::handed_to).
+    let synced_to = Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN));
     let mut looks = BTreeMap::new();
     imported_births(&dir, initial.header(), &catalogue, &mut born, &mut looks)?;
     let mut cfg = Config::new(built.header.lineage, EPOCH);
+    // #6999: a served test's clock. `WORLDD_TEST_CLOCK=1` runs the world in lockstep, its ticks run only when the test
+    // asks on `<socket>.clock` (`test_clock_listen`), so each act lands on a named tick and a run repeats. Only the served
+    // tests set it; a world served without it runs on the machine's clock.
+    let test_clock = std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1");
+    cfg.lockstep = test_clock;
+    if test_clock {
+        eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -4571,15 +4575,17 @@ fn serve(args: &[String]) -> R<()> {
     drop(found);
     cfg.served = Some(feed.clone());
     worldd::views::served::listen(feed, &socket.with_extension("views")).map_err(refusal)?;
-    // O20's shipper for the world's own stores (its words, uploads and removal list), keyed by its lineage as O12's
-    // restore reads them back (O20b, #3523); with no bucket set it says so once and ships nothing.
+    // O20's shipper for the world's own stores (its words, uploads and removal list, its tokens, the gateway's uploads
+    // and its store generation label: #6752), keyed by its lineage as O12's restore reads them back (O20b, #3523);
+    // with no bucket set it says so once and ships nothing.
     let lineage = to_hex(&built.header.lineage.0);
-    let stores = directoryd::backup::owned_by("worldd", &[&lineage]).map_err(refusal)?;
+    let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
     println!("{backup}");
     cfg.synced = Some(tx);
+    cfg.synced_to = Some(Arc::clone(&synced_to));
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on Eden's calendar, written at the first tick of a world whose node holds none (C5).
@@ -4612,6 +4618,13 @@ fn serve(args: &[String]) -> R<()> {
     let tmp = served_path.with_extension("json.tmp");
     std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
+    cfg.served_activities = Some((served_path, served_from));
+    // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
+    let no_reach_path = dir.join(worldd::no_reach::FILE);
+    let tmp = no_reach_path.with_extension("json.tmp");
+    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
+    cfg.no_reach = Arc::new(no_reach);
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -4645,6 +4658,10 @@ fn serve(args: &[String]) -> R<()> {
             }
             for (thing, course) in &given {
                 b.slots.give_course(*thing, course.clone());
+            }
+            // Each place a line of holds leads to is climbed to (#7373).
+            for (thing, slot, line) in &holds {
+                b.slots.set_holds(*thing, *slot, line.clone());
             }
             b
         });
@@ -4735,6 +4752,13 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
+    // stream's first flush, which "listening" waits for, is its records (#6999).
+    if test_clock {
+        let (done, ran) = std::sync::mpsc::channel();
+        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let _ = ran.recv();
+    }
     stamp("replay");
     println!(
         "restart: checkpoint {:?}, {} records read, {} applied",
@@ -4755,7 +4779,11 @@ fn serve(args: &[String]) -> R<()> {
         },
         compact_after,
     );
-    let door = world.door();
+    let mut door = world.door();
+    let counted = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    if test_clock {
+        door.counted = Some(Arc::clone(&counted));
+    }
     // The directory's word on the Souls (W11b): its file read now, before any intent is served, and again on a change.
     let told = arg(args, "--directory")
         .map(PathBuf::from)
@@ -4770,7 +4798,10 @@ fn serve(args: &[String]) -> R<()> {
         }
     });
     worldd::directory::watch(told, world.events.clone(), answers);
-    crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
+    if !test_clock {
+        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+    }
     let views_dir = views.clone();
     // "Listening" means servable: the public pointer (views/world.json) and the stream it names are there (#3746). A
     // restart already has them from its last run (the same header and key, so the same pointer); a fresh world waits
@@ -4806,11 +4837,27 @@ fn serve(args: &[String]) -> R<()> {
     std::thread::Builder::new()
         .name("synced".into())
         .spawn(move || {
-            for s in synced {
+            let mut hand = |s: answers::Synced| {
                 if let Some(o) = &mut off {
                     o.take(s.record, &s.bytes, s.input);
                 }
                 stream_handed.hand(&stream_tx, s.record, s.record, s.bytes);
+            };
+            loop {
+                // #6893: read before the channel is emptied, so every record sent before the answers thread said so
+                // is handed first; then the stream is told the world got there.
+                let to = synced_to.load(std::sync::atomic::Ordering::Acquire);
+                match synced.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(s) => hand(s),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                while let Ok(s) = synced.try_recv() {
+                    hand(s);
+                }
+                if to != i64::MIN {
+                    stream_handed.handed_to(to);
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -4907,6 +4954,9 @@ fn serve(args: &[String]) -> R<()> {
                 while let Ok((_, answer)) = sleep_rx.try_recv() {
                     let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
                 }
+                // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
+                // taken), an idle stays within what the recovered stream holds.
+                writer.reached_restored();
                 measures::STREAM.serving();
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
@@ -4932,7 +4982,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
                 if let Some(d) = writer.drainer() {
                     let stopping = Arc::clone(&stopping);
-                    crate::stopped::on_stop(move || {
+                    crate::stopped::on_stop(move |_| {
                         use std::sync::atomic::Ordering;
                         stopping.0.store(true, Ordering::Release);
                         let parked = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -5045,13 +5095,23 @@ fn serve(args: &[String]) -> R<()> {
                             return Ok(());
                         }
                     }
+                    // #6893: how far the world got, once every record it handed is taken; idle stays within it.
+                    if let Some(to) = stream_hand.taken_to() {
+                        writer.reached(to);
+                    }
                     writer.idle(world_clock.now_us())?;
                     published(&writer);
+                    // #6808: the world list's `activities`, from this thread's copy every 10 s of world time.
+                    if let Some(n) = writer.activities(world_clock.now_us()) {
+                        measures::ACTIVITIES.set(Some(n));
+                    }
                 }
             })();
             if let Err(e) = result {
                 let fault = refusal(e);
                 measures::STREAM.stopped(&fault);
+                // Nothing counts the activities any more: unknown, not the last count.
+                measures::ACTIVITIES.set(None);
                 eprintln!("worldd: the public stream stopped, the world goes on: {fault}");
             }
         })
@@ -5087,6 +5147,13 @@ fn serve(args: &[String]) -> R<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
+    if test_clock {
+        test_clock_listen(
+            &socket.with_extension("clock"),
+            world.events.clone(),
+            counted,
+        )?;
+    }
     stamp("listening");
     println!("listening {}", socket.display());
     crate::ready();
@@ -5119,6 +5186,74 @@ fn serve(args: &[String]) -> R<()> {
         let door = door.clone();
         std::thread::spawn(move || answers::serve(door, stream));
     }
+    Ok(())
+}
+
+/// How long a served test's clock waits for the intents a run names before it runs without them (#6999).
+const TEST_CLOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #6999: a served test's clock, on its own socket beside the gateway's (only with `WORLDD_TEST_CLOCK=1`). Each request
+/// is 16 bytes, big-endian: the tick to run to (`i64`) and how many intents the world must have been handed first
+/// (`u64`, every intent the test sent, so none lands a tick late). The world runs every tick up to it, in lockstep,
+/// then answers: the tick it stands at (`i64`), the state hash there (32 bytes), the intents it has been handed (`u64`),
+/// and each answer frame sent since the last request (`u32` count, then each as a `u32` length and its bytes). The
+/// test's waits are these runs, so a run of the test repeats tick for tick. An intent the gateway answers itself (a
+/// refusal of its own) or holds back never reaches the world: the world waits [`TEST_CLOCK_WAIT`] for it, says so and
+/// runs on.
+fn test_clock_listen(
+    path: &Path,
+    events: std::sync::mpsc::Sender<answers::Event>,
+    counted: Arc<std::sync::atomic::AtomicU64>,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path).map_err(io(path))?;
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            loop {
+                let mut ask = [0u8; 16];
+                if stream.read_exact(&mut ask).is_err() {
+                    break;
+                }
+                let tick = i64::from_be_bytes(ask[..8].try_into().unwrap_or([0; 8]));
+                let after = u64::from_be_bytes(ask[8..].try_into().unwrap_or([0; 8]));
+                // An intent the gateway answers itself or holds back never reaches the world: after `WAIT` the run
+                // goes on, said here, and the reply's count lets the test take it as the new start.
+                let asked = std::time::Instant::now();
+                while counted.load(std::sync::atomic::Ordering::Acquire) < after {
+                    if asked.elapsed() > TEST_CLOCK_WAIT {
+                        eprintln!(
+                            "test clock: {} of {after} intents reached the world in {} s; the run goes on",
+                            counted.load(std::sync::atomic::Ordering::Acquire),
+                            TEST_CLOCK_WAIT.as_secs()
+                        );
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let (done, ran) = std::sync::mpsc::channel();
+                if events.send(answers::Event::RunTo { tick, done }).is_err() {
+                    return;
+                }
+                let Ok(ran) = ran.recv() else { return };
+                let mut out = ran.tick.to_be_bytes().to_vec();
+                out.extend(ran.state);
+                out.extend(
+                    counted
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        .to_be_bytes(),
+                );
+                out.extend((ran.answered.len() as u32).to_be_bytes());
+                for f in &ran.answered {
+                    out.extend((f.len() as u32).to_be_bytes());
+                    out.extend(f);
+                }
+                if stream.write_all(&out).is_err() {
+                    break;
+                }
+            }
+        }
+    });
     Ok(())
 }
 
@@ -5278,8 +5413,46 @@ mod tests {
         assert_eq!((all, found.len() + named), (5, 5));
     }
 
+    /// #6481: the two shaped entries read their shapes, and a proposal lasts what the kind says (`roles.lasts_s`), else
+    /// three minutes for a kind with a shape; a `lasts_s` that is not a whole number of seconds above zero is refused.
+    #[test]
+    fn i6481_a_kind_says_how_long_its_proposal_lasts() {
+        let read = |t: &str| json::parse(t).unwrap();
+        let ring = read(include_str!(
+            "../../../../content/kinds/story_circle/oral_story_circle.json"
+        ));
+        let rows = read(include_str!(
+            "../../../../content/kinds/calisthenics/group_jumping_jacks.json"
+        ));
+        let kinds = activity_kinds(&[
+            ("eden:a".to_owned(), ring.clone()),
+            ("eden:b".to_owned(), rows),
+        ])
+        .unwrap();
+        for k in &kinds {
+            assert!(
+                k.roles.iter().any(|r| r.shape.is_some()),
+                "{}",
+                k.name.as_str()
+            );
+            assert_eq!(k.proposal_lasts, 180_000_000);
+        }
+        let with = |v: &str| {
+            let mut e = ring.clone();
+            if let Json::Obj(top) = &mut e
+                && let Some((_, Json::Obj(roles))) = top.iter_mut().find(|(k, _)| k == "roles")
+            {
+                roles.push(("lasts_s".to_owned(), json::parse(v).unwrap()));
+            }
+            activity_kinds(&[("eden:a".to_owned(), e)])
+        };
+        assert_eq!(with("90").unwrap()[0].proposal_lasts, 90_000_000);
+        assert!(with("0").is_err());
+        assert!(with("\"long\"").is_err());
+    }
+
     /// 0.134 T1, T2 and T3: each `content/kinds/together` entry is an activity kind of two roles, each aiming the entry's move at
-    /// the other, and the client offers each by the name the world pins (`v2/client/src/together/together.mjs`).
+    /// the other, and the world serves each by its name (`activities.json`), so a client offers it with no pin of its own.
     #[test]
     fn t1_together_entries_are_the_activity_kinds_the_client_offers() {
         let read = |t: &str| json::parse(t).unwrap();
@@ -5319,7 +5492,6 @@ mod tests {
                 )),
             ),
         ];
-        let client = include_str!("../../../client/src/together/together.mjs");
         let kinds = activity_kinds(&entries).unwrap();
         for (k, mv) in kinds
             .iter()
@@ -5334,7 +5506,8 @@ mod tests {
                 continue;
             }
             assert_eq!(k.follows, None);
-            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way; the dance's eight in a ring.
+            // 0.135 G3: hold hands' two stand shoulder to shoulder, facing one way. #7534: the dance's others stand in a
+            // ring sized by who joined, 1 m apart, facing its middle, in place of a list of eight.
             if mv == "hold_hand" {
                 let s: Vec<(Vec3, i64)> = k.roles.iter().flat_map(|r| r.stands.clone()).collect();
                 assert_eq!(
@@ -5346,11 +5519,24 @@ mod tests {
                 );
             }
             if mv == "dance" {
-                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 8);
+                assert_eq!(k.roles.iter().map(|r| r.stands.len()).sum::<usize>(), 0);
+                let ring = k.roles[1]
+                    .shape
+                    .as_ref()
+                    .expect("the dance's others in a shape");
+                assert!(
+                    matches!(ring.shape, replica::arrange::Shape::Ring)
+                        && ring.apart == Some(1_000_000)
+                        && matches!(ring.facing, replica::arrange::Facing::Centre),
+                    "a ring 1 m apart facing its middle: {ring:?}"
+                );
             }
-            // 0.134 T3: the dance takes up to eight, on the beat; each touch is a pair.
+            // 0.134 T3: the dance takes up to its links' 31 (#7534), on the beat; each touch is a pair.
             let dance = mv == "dance";
-            assert_eq!((k.most, k.beat), if dance { (8, true) } else { (2, false) });
+            assert_eq!(
+                (k.most, k.beat),
+                if dance { (31, true) } else { (2, false) }
+            );
             for r in &k.roles {
                 assert_eq!(
                     r.mv.as_ref().map(Name::as_str),
@@ -5388,7 +5574,6 @@ mod tests {
         assert_eq!(list.len(), kinds.len());
         for (a, k) in list.iter().zip(&kinds) {
             assert_eq!(a.get("name").and_then(Json::str), Some(k.name.as_str()));
-            assert!(!client.contains(k.name.as_str()), "no pin in the client");
         }
         let one = |kind: &str| {
             list.iter()
@@ -5407,7 +5592,8 @@ mod tests {
             hug.get("near_m").is_some() && hug.get("at").is_none(),
             "a hug is anywhere, within its reach"
         );
-        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(7)));
+        // #7534: its others stand in a ring sized by who joined, up to its link's 30.
+        assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(30)));
         assert!(
             one("eden:dance_together").get("near_m").is_none(),
             "a dance checks no distance"
@@ -5724,8 +5910,14 @@ mod tests {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (before, _) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (before, _) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         assert!(before.surfaces.contains_key(&floor));
         let mut live = initial.frozen();
         live.apply(&replica::effects::Part::read(&built.part).unwrap())
@@ -5752,7 +5944,8 @@ mod tests {
         )
         .unwrap();
         let records = vec![built.part.clone(), edited.stored().to_vec()];
-        let (mut town, mut planner) = recovered_towns(&built, &initial, &records, &[]).unwrap();
+        let (mut town, mut planner) =
+            recovered_towns(&built, &initial, &records, &[], &[]).unwrap();
         for one in [&mut town, &mut planner] {
             one.prepare_classes([Size::Large]).unwrap();
             assert_eq!(one.tree.to_state(), live.tree().to_state());
@@ -5765,7 +5958,7 @@ mod tests {
         }
         let mut invalid = records;
         invalid.push(vec![0xff]);
-        assert!(recovered_towns(&built, &initial, &invalid, &[]).is_err());
+        assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
     }
 
     #[test]
@@ -6394,6 +6587,36 @@ mod tests {
         let h = handover.lock();
         assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6893: the stream is told how far the world got only once it has taken every record handed: never while one is
+    /// in the channel or left in the log, and never before the hander says.
+    #[test]
+    fn taken_to_waits_for_every_record_handed() {
+        let handover = Handover::gauged(4, &measures::STREAM_QUEUE);
+        let (tx, rx) = channel();
+        assert_eq!(handover.taken_to(), None, "the hander has said nothing");
+        handover.hand(&tx, 7, 7, b"one".to_vec());
+        handover.handed_to(1_000);
+        assert_eq!(handover.taken_to(), None, "a record is in the channel");
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), Some(1_000));
+        handover.hand(&tx, 8, 8, b"two".to_vec());
+        handover.hand(&tx, 9, 9, b"three".to_vec());
+        handover.handed_to(2_000);
+        assert_eq!(
+            handover.lock().left,
+            Some((9, 9)),
+            "the second is left in the log"
+        );
+        let (_, bytes) = rx.try_recv().unwrap();
+        handover.took(bytes.len());
+        assert_eq!(handover.taken_to(), None, "one is still left in the log");
+        handover.read_to(10, 10).unwrap();
+        assert_eq!(handover.taken_to(), Some(2_000), "all taken");
+        handover.handed_to(1_500);
+        assert_eq!(handover.taken_to(), Some(2_000), "never back");
     }
 
     /// A record sent and not yet taken comes before the records left in the log: nothing is read from the log until
@@ -7310,8 +7533,14 @@ mod tests {
         let facts = testworld::generate(1, 0).unwrap();
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, mut planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, mut planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let mut copy = town.copy().unwrap();
         for t in [&mut town, &mut planner, &mut copy] {
             t.prepare_classes([replica::kinds::sizes::Size::Large])
@@ -7509,7 +7738,7 @@ mod tests {
                 assert_eq!(exported[target].owner, "place");
                 exported.insert(
                     activity.to_owned(),
-                    Kind {
+                    replica::world_model::Kind {
                         owner: "activity".into(),
                         children: Default::default(),
                         slots: Default::default(),
@@ -7800,6 +8029,47 @@ mod header_tests {
         assert!(!b.rules.kinds.contains_key(&h3));
     }
 
+    /// #7412: a thing's kind a release brought up (production Eden's washing line, given a slot that hangs linen) is
+    /// served at the header's pin, which every thing placed before holds; the kinds text's kind lines are this build's.
+    /// A creator's copy keys those by this build's pins, so the world's pin is no kind of their reading (the copy's
+    /// admission check then refuses `edit.kind-unknown`, as the showcase's linen was on 0.161). The text now lists the
+    /// taken kind by both pins, and the copy's reading of it (`take_revisions`) knows the world's pin as this build's
+    /// kind.
+    #[test]
+    fn a_thing_kind_taken_at_the_worlds_revision_is_known_to_a_creators_copy_by_its_pin() {
+        let mut b = built();
+        let ours = b
+            .header
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .find(|k| b.rules.kinds.get(k).is_some_and(|r| r.owner == "thing"))
+            .expect("a thing kind");
+        let theirs = pin(plain(&ours), 9);
+        let world = kinds_of(&b.header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let mut copy = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(copy.contains_key(&ours) && !copy.contains_key(&theirs));
+        adopt(&mut b, world, &owners_of(&[(&theirs, "thing")]));
+        assert_eq!(
+            b.rules.kinds[&theirs], b.rules.kinds[&ours],
+            "served at the world's pin"
+        );
+        let line = format!("# souls-kind-taken {theirs} {ours}");
+        assert!(b.kinds_text.lines().any(|l| l == line), "{line}");
+        // The cause: the text's kind lines alone give the copy no kind of the world's pin.
+        let lines = replica::world_model::parse_kinds(&b.kinds_text).unwrap();
+        assert!(
+            !lines.contains_key(&theirs),
+            "the kind lines are this build's"
+        );
+        replica::world_model::take_revisions(&b.kinds_text, &mut copy).unwrap();
+        assert_eq!(copy[&theirs], copy[&ours], "the copy knows the world's pin");
+    }
+
     #[test]
     fn a_changed_activity_is_made_and_offered_by_the_worlds_pin() {
         let mut b = built();
@@ -7861,6 +8131,192 @@ mod header_tests {
             "the header's kind's revision stays unmade"
         );
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    /// #6802 (A4): a fork's start takes an entry its `boot` does not name only as an added kind's: one of a kind its
+    /// header pins by no revision. Anything else of its support changed is refused `served-fork-support-mismatch`,
+    /// each shown: a pinned entry's file changed or gone, `boot` or the header changed, a pin this build does not
+    /// make, an extra file whose kind the header pins already, and one that is no entry.
+    #[test]
+    fn a_fork_takes_an_added_kinds_entry_and_refuses_any_other_change_to_its_support() {
+        let header = built().header;
+        let d = folder("fork-support");
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::write(d.join("facts.json"), b"{}").unwrap();
+        let hall = entries.join("eden.hall.json");
+        let pinned = r#"{"format": "souls-entry/1", "kind": "eden:hall"}"#;
+        std::fs::write(&hall, pinned).unwrap();
+        // As the fork copies it from the template: written once.
+        std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
+        let boot = std::fs::read(d.join("boot")).unwrap();
+        let refused = |h: &Header, built: &[Name], what: &str| {
+            let e = fork_support(&d, h, built).expect_err(what);
+            println!("{what}: {e}");
+            assert!(
+                e.starts_with("served-fork-support-mismatch: "),
+                "{what}: {e}"
+            );
+        };
+        fork_support(&d, &header, &header.kinds).expect("as forked");
+        // The release's move adds an entry of a kind the header pins by no revision: taken, and so is a build that
+        // makes it beside the header's kinds.
+        std::fs::write(
+            entries.join("trial.sign.json"),
+            r#"{"format": "souls-entry/1", "kind": "trial:sign"}"#,
+        )
+        .unwrap();
+        let mut more = header.kinds.clone();
+        more.push(Name::new(&pin("trial:sign", 9)).unwrap());
+        fork_support(&d, &header, &more).expect("an added kind's entry");
+        std::fs::write(
+            &hall,
+            r#"{"format": "souls-entry/1", "kind": "eden:hall", "owner": "place"}"#,
+        )
+        .unwrap();
+        refused(&header, &more, "a pinned entry's file changed");
+        std::fs::remove_file(&hall).unwrap();
+        refused(&header, &more, "a pinned entry's file removed");
+        std::fs::write(&hall, pinned).unwrap();
+        let other = kinds_of(&header, |k| {
+            k.pop();
+        });
+        std::fs::write(
+            d.join("boot"),
+            boot_of(&d, &other.kinds, &boot_files(&boot).unwrap()).unwrap(),
+        )
+        .unwrap();
+        refused(&header, &more, "boot changed");
+        std::fs::write(d.join("boot"), &boot).unwrap();
+        refused(&other, &more, "the header changed");
+        refused(
+            &header,
+            &header.kinds[1..],
+            "a pin of the header this build does not make",
+        );
+        let again = entries.join("again.json");
+        std::fs::write(
+            &again,
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "{}"}}"#,
+                plain(header.kinds[0].as_str())
+            ),
+        )
+        .unwrap();
+        refused(
+            &header,
+            &more,
+            "an extra file whose kind the header pins already",
+        );
+        std::fs::write(&again, "{}").unwrap();
+        refused(&header, &more, "an extra file that is no entry");
+        std::fs::remove_file(&again).unwrap();
+        fork_support(&d, &header, &more).expect("as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #6802 (A5): a creator's definition of the same plain name as a kind the release added is the world's: the
+    /// added kind is not defined beside it (the start says `kinds.added-clash`) and stays unmade here; another added
+    /// kind is defined.
+    #[test]
+    fn a_creators_kind_of_an_added_kinds_name_is_kept_and_the_added_one_is_not_defined() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Part, Rest};
+        use replica::pose::{Pose, Quat, Support};
+        let mut b = built();
+        let world = b.header.clone();
+        let place = b
+            .rules
+            .kinds
+            .values()
+            .find(|k| k.owner == "place")
+            .unwrap()
+            .clone();
+        let (sign, wave) = (pin("trial:sign", 5), pin("trial:wave", 6));
+        for p in [&sign, &wave] {
+            b.rules.kinds.insert(p.clone(), place.clone());
+        }
+        b.header = kinds_of(&b.header, |k| k.extend([sign.clone(), wave.clone()]));
+        adopt(&mut b, world.clone(), &BTreeMap::new());
+        assert_eq!(b.anew, vec![sign.clone(), wave.clone()], "both added");
+        // The creator's own `trial:sign`, as an edit commits it (`replica::edit`): a `souls:kind` node at the root.
+        let creators = replica::kinds::defined::read(
+            br#"{"format":"souls-entry/1","kind":"trial:sign","owner":"thing",
+               "geometry":{"bounds_mm":[1000,1200,1000]},"text":{"name":"sign"}}"#,
+            &|_| false,
+        )
+        .expect("a creator's record");
+        let mut copy = Replica::start(world.stored()).unwrap();
+        let root = world.zone;
+        let create = Change::Create {
+            node: Id::new(Scope([0x6c; 16]), 1).unwrap(),
+            kind: Name::new(&replica::kinds::defined::kind().0).unwrap(),
+            pose: Pose {
+                frame: Frame {
+                    node: root,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (
+                    replica::kinds::defined::NAME,
+                    Value::Text(Name::new(&creators.full).unwrap()),
+                ),
+                (
+                    replica::kinds::defined::ENTRY,
+                    Value::Bytes(creators.bytes.clone()),
+                ),
+            ]),
+        };
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: copy.tree().next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: root,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: create,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Part::read(
+            &encode(&Value::Map(
+                [
+                    (1, Value::Bytes(world.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]
+                .into(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        copy.apply(&part).expect("the creator's definition");
+        let entry = |k: &str| {
+            (
+                k.to_owned(),
+                json::parse(&format!("{{\"kind\": \"{k}\"}}")).unwrap(),
+            )
+        };
+        let define = added_kinds(
+            &mut b,
+            copy.tree(),
+            &[entry("trial:sign"), entry("trial:wave")],
+        );
+        let names: Vec<&str> = define.iter().map(Name::as_str).collect();
+        assert_eq!(names, [wave.as_str()], "the other added kind alone");
+        assert_eq!(b.anew, vec![sign], "the release's trial:sign stays unmade");
+        assert!(
+            replica::kinds::defined::defines(copy.tree(), &Name::new(&creators.full).unwrap()),
+            "the creator's is kept"
+        );
     }
 }
 
@@ -8048,8 +8504,14 @@ mod s10c_lockstep {
             let n = log.append(built.part.clone()).unwrap();
             log.wait_durable(n + 1).unwrap();
             let store = log.close();
-            let (mut town, planner) =
-                recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+            let (mut town, planner) = recovered_towns(
+                &built,
+                &initial,
+                std::slice::from_ref(&built.part),
+                &[],
+                &kinds,
+            )
+            .unwrap();
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
@@ -8454,8 +8916,14 @@ mod s10c_lockstep {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let (places, ..) = worldd::places::register(&mut town, &[]);
         let (link, door) = town
             .buildings

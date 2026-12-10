@@ -17,8 +17,10 @@ impl Unstick for Town {
     fn moved(&self, link: Id) -> Option<Micros> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
         let s = self.turns.as_ref()?.state(l)?;
-        s.timeline.last().map(|t| match *t {
-            Turn::Change { at, .. } | Turn::Grant { at, .. } => at,
+        // A turn taken back (#6911) is no move of the queue.
+        s.timeline.iter().rev().find_map(|t| match *t {
+            Turn::Change { at, .. } | Turn::Grant { at, .. } => Some(at),
+            Turn::TakenBack { .. } => None,
         })
     }
 
@@ -32,6 +34,11 @@ impl Unstick for Town {
 
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {
         let s = self.surfaces.get(&node)?;
+        exits::nearest(s.pieces(), at).map(|(_, p)| p)
+    }
+
+    fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
+        let s = self.surfaces_for(self.size_of(body))?.get(&node)?;
         exits::nearest(s.pieces(), at).map(|(_, p)| p)
     }
 

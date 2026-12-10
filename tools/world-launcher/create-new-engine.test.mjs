@@ -67,7 +67,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const failure = stub.fail.shift();
     if (failure === 'drop') return req.socket.destroy();
     if (failure === 'store') return answer(503, { refused: 'store-unreachable', detail: '' });
-    if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'This machine is full. Try again later.', retry_after: null });
+    if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'Every machine is full. Try again later.', retry_after: null });
     if (!token) return answer(401, { refused: 'token-missing' });
     // a token is good for `expireMs` from its first use, as a Clerk session token is for about a minute
     if (!stub.firstSeen.has(token)) stub.firstSeen.set(token, Date.now());
@@ -212,7 +212,7 @@ test('#5491: a full machine is told to the maker in its one line', async t => {
   const out = await create({ name: 'Crowded', template: 'hello-hamlet' }, 'Bearer dev:ada');
   assert.equal(out.status, 429);
   assert.equal(out.body.code, 'world-limit-machine');
-  assert.equal(out.body.message, 'This machine is full. Try again later.');
+  assert.equal(out.body.message, 'Every machine is full. Try again later.');
   assert.equal(stub.asks.length, 1, 'asked once: a full machine is not asked again');
 });
 
@@ -290,7 +290,9 @@ test('26 Nov: a created world answers its agents: the bootstrap the client pairs
   const token = await fetch(`${at}/v2/creator-token`, { method: 'POST', headers: { authorization: 'Bearer creator-x', 'content-type': 'application/json' }, body: '{"ask":1}' });
   assert.deepEqual([token.status, await token.json()], [200, { from: 'gatewayd' }]);
   assert.equal((await fetch(`${at}/v2/entries`, { headers: { authorization: 'Bearer soul-x' } })).status, 200);
-  assert.deepEqual(seen, [['POST', '/v2/creator-token', 'Bearer creator-x', '{"ask":1}'], ['GET', '/v2/entries', 'Bearer soul-x', '']]);
+  // (#6381: the launcher's look at whether the gateway answers is one plain GET / with no credentials, for the world list)
+  assert.deepEqual(seen.filter(([, url]) => url === '/'), [['GET', '/', null, '']], 'the create answer\'s status looked once, signed in as nobody');
+  assert.deepEqual(seen.filter(([, url]) => url !== '/'), [['POST', '/v2/creator-token', 'Bearer creator-x', '{"ask":1}'], ['GET', '/v2/entries', 'Bearer soul-x', '']]);
 
   // its socket reaches the gatewayd's /v2/ws (a replaced agent's `?free=1` too)
   const { connect } = await import('node:net');
@@ -300,7 +302,7 @@ test('26 Nov: a created world answers its agents: the bootstrap the client pairs
   });
   assert.match(await upgrade(`/w/${slug}/v2/ws`), /^HTTP\/1\.1 101/);
   assert.match(await upgrade(`/w/${slug}/v2/ws?free=1`), /^HTTP\/1\.1 101/);
-  assert.deepEqual(seen.slice(2), [['UPGRADE', '/v2/ws'], ['UPGRADE', '/v2/ws?free=1']]);
+  assert.deepEqual(seen.filter(([, url]) => url !== '/').slice(2), [['UPGRADE', '/v2/ws'], ['UPGRADE', '/v2/ws?free=1']]);
 
   // a world with no route is still not served, and its socket is refused as before
   const none = await fetch(`${base}/w/nowhere/v1/bootstrap`);

@@ -177,7 +177,7 @@ test('cors: the built-in rule when the source token may not read it; --apply set
     const after = await run('cors', { ...t.opts, applyCors: true });
     assert.equal(after.same, true);
     assert.equal(after.applied, false);
-    assert.deepEqual(after.targetOrigins, ['https://sim.eden.art', 'https://soul.game', 'https://souls.game']);
+    assert.deepEqual(after.targetOrigins, ['https://soul.game', 'https://souls.game']);
     assert.match(describe(after), /rules match/);
   } finally { t.close(); }
 });

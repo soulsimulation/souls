@@ -1,6 +1,5 @@
 // #2839 A: the creator check the launcher spawns per signed-in request (creator-auth.mjs), on the launcher's own Clerk
-// session check (clerk-session.mjs), importing nothing from apps/server. Same contract as verify-creator.mjs, which it
-// replaces: Clerk settings from the env file by path, the bearer token only on stdin, the account id (or null) as JSON
+// session check (clerk-session.mjs), importing nothing of the old world server. Clerk settings from the env file by path, the bearer token only on stdin, the account id (or null) as JSON
 // on stdout. Nothing is logged.
 import { verifiedAccount } from './clerk-session.mjs';
 let id = null;

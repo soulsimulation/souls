@@ -61,17 +61,37 @@ interruption is not required; restarting repeatedly is not a recovery action. Cl
 prove interrupted pending operations or crash replay.
 
 5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
-   stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
+   stance a parameter), follow (`souls:follow`, its target; a band behind it (parameters 1 and 2, the gap and the bound, µm: 1.2 m and 2.5 m
+   when unnamed, a gap of at least the walking clearance, 0.315 m; a leader on another node is walked after by a
+   planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
    the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
-   it names its join as the cause. Leave is always accepted and leaves the Soul free where it stands, with a load
-   it held supported by the others or safely set down. If it is the last physical holder of an unbraced standing
-   part or carried load and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
-   frees the Soul automatically without another command. If lowering cannot proceed, the world publishes why.
-   The first four expire and can be cancelled; taking part
-   lasts until leave. Each is recorded as the agent's; an order is in the log, so it survives a restart.
+   it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
+   next physically safe operation checkpoint through general activity/entry semantics, not whole-building
+   completion or merely an animation end while support still needs the member. A stalled operation needs tested
+   safe recovery or abort. The concrete boundary, files and cost must be specified before implementation; this
+   rule adds no policy field or API. Reuse pending leave, lowering, movement ownership and receipts, preserving
+   already stronger behavior. Ordinary carry and unrelated activities and commands retain their existing leave
+   semantics: a load stays supported by real holders or is safely set down; a final holder with nobody to take
+   over is released automatically after safe lowering, with a visible reason if lowering is blocked.
+   The first four expire and can be cancelled; taking part lasts until leave. Each is recorded as the agent's;
+   an order is in the log, so it survives a restart. The [V1 contract](../../docs/architecture/group-builds-v1.md)
+   requires valid recoverable physical state and exactly-once effects, rather than exact animation continuation.
+   A role held on a thing whose entry gives the role a `part` (#6482, `worldd::parts`) is taken part in the same way:
+   while the body holds the role's link, stands in the role's place and the part's `while` holds on the thing, the
+   world starts the part's act (one of the body's own forms) whenever the body does nothing else (no form run, no
+   open intent, no standing order), on the world's next beat when the part says `on_beat`. It is the lowest order:
+   any act the Soul's agent sends ends it, by the rule that a Soul's new act ends its own running one, and it starts
+   again once that act is done. When the `while` turns false or the link goes, the world ends each act it started
+   for the part, as a stop ends a run. The act runs as the body's own Soul through the forms' one start, so its
+   claims, refusals and records are a Soul's; its intent is minted from the role link and the tick (scope: the
+   link's id hashed, `worldd::parts::scope_of`; counter: the tick), so every entry it writes names the link as its
+   cause. Nothing is answered for it: a refused start is silent and asked again no sooner than 2 s later, as is an
+   act that ended at once or was cut short within 2 s; a short act that finishes starts again at once. Nothing
+   about parts is stored: they are derived each tick from the links, the entries and the fields, and again after a
+   restart.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:
    resources}`, carried by an act only and tried by the engine, in order, when the one before is refused at commit
    (`fallbacks-too-many`, `fallback-not-an-act`, `fallbacks-not-on-an-act`). A client's own retries (SA-C8, #2989,
@@ -101,7 +121,9 @@ prove interrupted pending operations or crash replay.
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
    its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
    the deadline it got on arrival), and its receipt or refusal follows by its own deadline. A walk's also carries
-   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent.
+   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
+   bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
+   that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
@@ -162,7 +184,13 @@ its own connection when a Soul's first socket signs in and its last one goes, an
 connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
 leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
 would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
-told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. Where letting go
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. A member of a
+thing (not an activity) whose own leave passes a link on (a card table's turn, #6485) is taken out the same way: that
+leave's unlinks are written by the world, the turn going to the next member, with `souls:member-gone` `{1: the thing,
+2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over, 6: a refusal's name when the link could not be passed
+on (#7028: `id-counter-exhausted`, no id left to mint the next holder's link, or `away-leave-unwritten`, the
+world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}`; its body is not
+moved and stays in its seat. Where letting go
 would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
 souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with

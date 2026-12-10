@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { build } from '../../client/served/build.mjs';
+import { standInSet } from '../../client/test/compat/stand-in-set.mjs';
 import { frozenWorld } from '../../client/test/compat/frozen-world.mjs';
 import { createOrigin } from './origin.mjs';
 
@@ -21,10 +21,8 @@ const EXACT = (have) => ({ ok: false, code: 'client.upgrade-required', message: 
 let dir, server, base;
 before(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'v2-upgrade-refusal-')));
-  for (const d of ['views', 'web', 'data', 'pkg']) mkdirSync(join(dir, d));
-  writeFileSync(join(dir, 'pkg', 'replica.js'), 'export const test = true;');
-  writeFileSync(join(dir, 'pkg', 'replica_bg.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
-  build({ out: join(dir, 'client'), version: '3.0.0', min: '3.0.0', pkg: join(dir, 'pkg') });
+  for (const d of ['views', 'web', 'data']) mkdirSync(join(dir, d));
+  standInSet({ out: join(dir, 'client'), version: '3.0.0', min: '3.0.0' });
   ({ server } = createOrigin(join(dir, 'views'), { web: join(dir, 'web'), data: join(dir, 'data'), client: join(dir, 'client') }));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${server.address().port}`;

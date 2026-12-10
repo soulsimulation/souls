@@ -1,0 +1,408 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:quiz's count (#6490): a vote raises side_a to 5, a sixth vote refused, side_b's win refused at 1, side_a's win sent by a side_b player, a vote after the end refused, and a new game clearing the count, the winner and the stage.",
+  "cases": [
+    {
+      "name": "quiz/score_to_5_win_and_new_game",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_a_score": 4,
+              "side_b_score": 1
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_a"
+          },
+          "receipt": "quiz_s1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 30,
+                "to": 5
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:voted_side_a",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_a"
+          },
+          "receipt": "quiz_s2",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 1
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "side_b_wins"
+          },
+          "receipt": "quiz_s3",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 1
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "side_a_wins"
+          },
+          "receipt": "quiz_s4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "winner",
+                "n": 29,
+                "to": "side_a"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "phase",
+                "n": 28,
+                "to": "over"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:side_a_won",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:game_over",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "vote_side_b"
+          },
+          "receipt": "quiz_s5",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 0
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "new_game"
+          },
+          "receipt": "quiz_s6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 30,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_b_score",
+                "n": 31,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "winner",
+                "n": 29,
+                "to": "none"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "phase",
+                "n": 28,
+                "to": "playing"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:quiz",
+          "fields": {
+            "side_a_score": 0,
+            "side_b_score": 0,
+            "winner": "none",
+            "phase": "playing"
+          },
+          "links": {
+            "side_a": [
+              "b1"
+            ],
+            "side_b": [
+              "b2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "quiz/side_b_reaches_5_and_wins",
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_a_score": 2,
+              "side_b_score": 4
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_b"
+          },
+          "receipt": "quiz_b1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_b_score",
+                "n": 31,
+                "to": 5
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:voted_side_b",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "actor": "b1",
+          "act": {
+            "this": "t1",
+            "form": "side_b_wins"
+          },
+          "receipt": "quiz_b2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "winner",
+                "n": 29,
+                "to": "side_b"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "phase",
+                "n": 28,
+                "to": "over"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:side_b_won",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:game_over",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:quiz",
+          "fields": {
+            "side_a_score": 2,
+            "side_b_score": 5,
+            "winner": "side_b",
+            "phase": "over"
+          },
+          "links": {
+            "side_a": [
+              "b1"
+            ],
+            "side_b": [
+              "b2"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -85,6 +85,16 @@ export const MOTION = {
   lookWide: 0.4, lookQuick: 0.45,
 };
 
+/** The cut measure (§4.8): two eyes on one subject `c` frame it clearly unlike each other when their bearings round it
+ *  differ by MOTION.cutAngle or more, or their distances by a factor of MOTION.cutSize or more. The planner's fresh shot
+ *  and Broadcast's bound 4 (#6507) both use it. */
+export function clearlyUnlike(c: readonly number[], a: readonly number[], b: readonly number[]): boolean {
+  const w = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+  const turn = Math.abs(w(Math.atan2(a[2] - c[2], a[0] - c[0]) - Math.atan2(b[2] - c[2], b[0] - c[0])));
+  const da = Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]), db = Math.hypot(b[0] - c[0], b[1] - c[1], b[2] - c[2]);
+  return turn >= MOTION.cutAngle || Math.max(da, db) >= MOTION.cutSize * Math.max(1e-3, Math.min(da, db));
+}
+
 /** Follow's cuts (§4.8): at most `cutsPerMinute` in any minute, at least `cutGap` seconds apart. One history for
  *  the camera's life: starting again does not hand out new cuts. */
 export class CutLimiter {
@@ -191,6 +201,10 @@ export class Rig {
     this.mode = 'none'; this.lift = this.vlift = 0; this.looking = false;
     this.begin(shot, 0);
   }
+
+  /** #5389: the viewer's hand changed the running shot (a drag or a zoom in Follow): its numbers are set at once, with
+   *  no blend, so the next frame shows the view the hand made. It is no cut: the limiter does not count it. */
+  steer(shot: Shot): void { this.begin(shot, 0); }
 
   /** Bearing, distance and height of the camera round the carrier as it was `dt` ago, and their speeds (this
    *  frame's step then carries the camera on from there, with no step in its speed). */

@@ -1,6 +1,6 @@
 # The chat-app connector (K31 #6082, deployed by #6198; v2/docs/runbook/mcp.md): /w/<slug>/mcp, its OAuth sign-in and
-# their .well-known documents, on loopback; the front door routes those paths here. It runs the copy each release puts
-# in /usr/local/lib/souls/mcp (install.sh mcp, release.sh move), which installs this unit, starts it, checks it answers
+# their .well-known documents, on loopback; the front door routes those paths here. It runs the pinned client release
+# (#7361) each release puts in /usr/local/lib/souls/mcp (install.sh mcp, release.sh move), which installs this unit, starts it, checks it answers
 # and enables it (install.sh apply also writes this file, and starts nothing). Each open session is a Soul's resident
 # daemon, a child of this service: MemoryMax holds the service and all of them, and --max-mb, below it, refuses a new session past that (503 sessions-full, never queued).
 # Its private folder (sessions, the sign-in key, the connectors) is the state directory, 0700, kept across restarts.
@@ -20,8 +20,8 @@ StateDirectoryMode=0700
 Environment=MCP_ORIGIN=https://soul.game MCP_MAX_MB=1536 MCP_VERSION=0.0.0
 EnvironmentFile=-/usr/local/lib/souls/mcp/version.env
 EnvironmentFile=-/etc/souls/mcp.env
-ExecStartPre=/usr/bin/env node /usr/local/lib/souls/mcp/proxy/mcp-worlds.mjs /var/lib/souls/routes/worlds.json /var/lib/souls-mcp/worlds.json
-ExecStart=/usr/bin/env node /usr/local/lib/souls/mcp/app/v2/client/src/mcp/server.mjs --listen 127.0.0.1:7360 --worlds /var/lib/souls-mcp/worlds.json --root /var/lib/souls-mcp/sessions --pkg /usr/local/lib/souls/mcp/pkg --origin ${MCP_ORIGIN} --version ${MCP_VERSION} --max-mb ${MCP_MAX_MB}
+ExecStartPre=/usr/bin/env node /usr/local/lib/souls/mcp/ops/proxy/mcp-worlds.mjs /var/lib/souls/routes/worlds.json /var/lib/souls-mcp/worlds.json
+ExecStart=/usr/bin/env node /usr/local/lib/souls/mcp/app/src/mcp/server.mjs --listen 127.0.0.1:7360 --worlds /var/lib/souls-mcp/worlds.json --root /var/lib/souls-mcp/sessions --pkg /usr/local/lib/souls/mcp/pkg --origin ${MCP_ORIGIN} --version ${MCP_VERSION} --max-mb ${MCP_MAX_MB}
 # Stop signals only the service, which closes every session (their daemons) itself; a daemon the kernel kills for
 # memory leaves the service and the other sessions serving (OOMPolicy=continue), as souls-origin does.
 KillMode=mixed

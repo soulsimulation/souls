@@ -1,7 +1,7 @@
 // K18 (#6069): Explore's live locations from the stream's named places and labelled parts (named-locations.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locationMatches, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
+import { locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
 
 const Q = 2 ** 30;
 const turn = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(Math.sin(yaw / 2) * Q), 0];
@@ -76,4 +76,23 @@ test('an imported place a creator renames stands for the published listing\'s st
   const listed = [{ id: 'context:pond-1', label: 'Pond' }, { id: 'context:mill', label: 'Mill' }];
   assert.deepEqual(withNamed(named, listed).map((l) => l.label), ['Cinema', 'Lily pond', 'Screen', 'Mill']);
   assert.equal(withNamed([], listed), listed, 'nothing named: the listing as it is');
+});
+
+test('#7415: an imported place a creator renames is found by its new name, and counted', () => {
+  const all = world();
+  // before: its import name only, which the published listing searches; nothing here finds "main platform"
+  assert.deepEqual(namedLocations(all, 'main platform'), []);
+  // the creator's rename reaches the page's nodes as the stream plays it
+  all.set('pond', { ...all.get('pond')!, placeName: 'Main Platform', aliases: 'station platform', creatorNamed: true });
+  const found = namedLocations(all, 'main platform');
+  assert.deepEqual(found.map((l) => [l.label, l.origin]), [['Main Platform', 'pond-1']]);
+  assert.deepEqual(namedLocations(all, 'station').map((l) => l.label), ['Main Platform'], 'its other names too');
+  // the published listing, searched by the new words, has no row of it: the page lists one and says "1 of 1", not "1 of 0"
+  assert.equal(withNamed(found, []).length, 1);
+  assert.equal(namedCount(found, []), 1);
+  // searched by words the old row also has, the listing holds its stale row: the named one replaces it, and adds none
+  const listed = [{ id: 'context:pond-1', label: 'Pond' }, { id: 'context:mill', label: 'Mill' }];
+  assert.equal(namedCount(found, listed), 0);
+  assert.equal(withNamed(found, listed).length, listed.length);
+  assert.equal(namedCount([], listed), 0);
 });

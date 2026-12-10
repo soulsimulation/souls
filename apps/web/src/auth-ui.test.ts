@@ -1,24 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {agentOnboarding,agentQuickstart,soulNameOk,clerkNow,clerkSignedInHint,clerkOriginRoute,homeClerkNow,unsignedPreviewAuth,worldClerkNow} from './auth-ui.ts';
+import {agentOnboarding,LOOK_ASK,soulNameOk,clerkNow,clerkSignedInHint,clerkOriginRoute,homeClerkNow,unsignedPreviewAuth,worldClerkNow} from './auth-ui.ts';
 import {readFileSync} from 'node:fs';
 await test('New Soul prompt keeps a raw clickable-world URL and exact plain clipboard sentence',()=>{
  const onboarding=agentOnboarding('https://sim.example/w/eden/');
  assert.equal(onboarding.instructionsUrl,'https://sim.example/w/eden/instructions.md');
- assert.equal(onboarding.text,'Read https://sim.example/w/eden/instructions.md and make me a Soul in Eden.');
- assert.equal(agentQuickstart('https://sim.example/w/eden/'),onboarding.text);
+ assert.equal(onboarding.text,'Read https://sim.example/w/eden/instructions.md and make me a Soul in Eden. '+LOOK_ASK);
  assert.doesNotMatch(onboarding.text,/\]\(|always.on|spending|STOP|live --|register/);
 });
 // #6565: the name rides in the sentence, never in the address; a name the directory's rule refuses is left out
 await test('#6565: the line names the Soul when given a name the rule accepts, and only then',()=>{
  const url='https://soul.game/w/eden/';
- assert.equal(agentOnboarding(url,'Eden 2026',null,'Juniper').text,'Read https://soul.game/w/eden/instructions.md and make me a Soul named Juniper in Eden 2026.');
+ assert.equal(agentOnboarding(url,'Eden 2026',null,'Juniper').text,'Read https://soul.game/w/eden/instructions.md and make me a Soul named Juniper in Eden 2026. '+LOOK_ASK);
  assert.equal(agentOnboarding(url,'Eden 2026',null,'  Juniper ').name,'Juniper','trimmed, as the directory trims');
- assert.equal(agentOnboarding(url,'Eden 2026').text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.');
- for(const none of [undefined,null,'','   '])assert.equal(agentOnboarding(url,'Eden 2026',null,none).text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.');
- for(const refused of ['x'.repeat(33),'Ju\tniper','Ju\nniper','Ju\u0007'])assert.equal(agentOnboarding(url,'Eden 2026',null,refused).text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.',JSON.stringify(refused));
+ assert.equal(agentOnboarding(url,'Eden 2026').text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026. '+LOOK_ASK);
+ for(const none of [undefined,null,'','   '])assert.equal(agentOnboarding(url,'Eden 2026',null,none).text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026. '+LOOK_ASK);
+ for(const refused of ['x'.repeat(33),'Ju\tniper','Ju\nniper','Ju\u0007'])assert.equal(agentOnboarding(url,'Eden 2026',null,refused).text,'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026. '+LOOK_ASK,JSON.stringify(refused));
  assert.equal(agentOnboarding(url,'Eden 2026',null,'Juniper').instructionsUrl,'https://soul.game/w/eden/instructions.md','the address stays as it was');
- assert.equal(agentOnboarding('https://sim.example/worlds/w/bench-hamlet','Bench Hamlet','ABCD-EFGH','Fern').text,'Read https://sim.example/worlds/w/bench-hamlet/instructions.md?for=ABCD-EFGH and make me a Soul named Fern in Bench Hamlet.');
+ assert.equal(agentOnboarding('https://sim.example/worlds/w/bench-hamlet','Bench Hamlet','ABCD-EFGH','Fern').text,'Read https://sim.example/worlds/w/bench-hamlet/instructions.md?for=ABCD-EFGH and make me a Soul named Fern in Bench Hamlet. '+LOOK_ASK);
 });
 // soulNameOk mirrors `is_name` (v2/crates/directoryd/src/pairing/mod.rs: 1 to 64 characters, none a control character) on
 // the trimmed name, as `ask_name` trims it, with the dialog's own ceiling of 32; the names are the Rust tests' own
@@ -30,7 +29,7 @@ await test('#6565: soulNameOk is the directory\'s is_name on the trimmed name, a
 });
 await test('bootstrap preserves actual world prefix and display name across worlds',()=>{
  assert.equal(agentOnboarding('http://127.0.0.1:4970/w/littlemartians').world,'Little Martians');
- const custom=agentOnboarding('https://sim.example/w/mars','Mars College');assert.equal(custom.instructionsUrl,'https://sim.example/w/mars/instructions.md');assert.ok(custom.text.endsWith(' in Mars College.'));
+ const custom=agentOnboarding('https://sim.example/w/mars','Mars College');assert.equal(custom.instructionsUrl,'https://sim.example/w/mars/instructions.md');assert.ok(custom.text.endsWith(' in Mars College. '+LOOK_ASK));
 });
 
 await test('only trusted authentication origin initializes Clerk; unsigned preview has no token or dev identity',async()=>{
@@ -107,7 +106,6 @@ await test('a prefixed launcher world (/worlds/w/<slug>) initializes Clerk and h
 await test('old worlds at the root (BASE \'\') resolve exactly as before the prefix change',async()=>{
  const {clerkOriginRoute,clerkHomeRoute,agentOnboarding}=await import('./auth-ui.ts');
  const {publicSoulLink}=await import('./soul-link.ts');
- const {connectionSetupPrompt}=await import('./connection-prompt.ts');
  const origin='https://sim.eden.art';
  for(const key of ['eden','mars','littlemartians']){
   const path='/w/'+key;
@@ -115,23 +113,18 @@ await test('old worlds at the root (BASE \'\') resolve exactly as before the pre
   for(const r of [clerkOriginRoute(origin,origin,path,'#join'),clerkOriginRoute(origin,origin,path,'#join','')])assert.deepEqual(r,{initialize:true,signInUrl:origin+path+'#join'});
   assert.equal(publicSoulLink(origin,path,'s_Avery'),origin+path+'#soul/s_Avery');
   assert.equal(publicSoulLink(origin,path,'s_Avery',''),origin+path+'#soul/s_Avery');
-  assert.ok(connectionSetupPrompt(origin+path,'s_Avery')?.includes(JSON.stringify(origin+path)));
-  assert.ok(connectionSetupPrompt(origin+path+'/','s_Avery'));
  }
  assert.deepEqual(clerkHomeRoute(origin,origin),{initialize:true,signInUrl:origin+'/'});
  assert.equal(agentOnboarding(origin+'/w/littlemartians').world,'Little Martians');
  assert.equal(agentOnboarding(origin+'/w/eden').world,'Eden');
  assert.equal(agentOnboarding(origin+'/').world,'Eden');
 });
-await test('Share Soul, the connection prompt and the onboarding name work on a prefixed launcher world',async()=>{
+await test('Share Soul and the onboarding name work on a prefixed launcher world',async()=>{
  const {publicSoulLink}=await import('./soul-link.ts');
- const {connectionSetupPrompt}=await import('./connection-prompt.ts');
  const {agentOnboarding}=await import('./auth-ui.ts');
  const origin='https://sim.eden.art',base='/worlds',path='/worlds/w/willow-hollow';
  assert.equal(publicSoulLink(origin,path,'s_Avery',base),origin+path+'#soul/s_Avery');
  assert.throws(()=>publicSoulLink(origin,path,'s_Avery'));assert.throws(()=>publicSoulLink(origin,'/w/willow-hollow','s_Avery',base));
- assert.ok(connectionSetupPrompt(origin+path,'s_Avery',undefined,base)?.includes(JSON.stringify(origin+path)));
- assert.equal(connectionSetupPrompt(origin+path,'s_Avery'),null);
  assert.equal(agentOnboarding(origin+path).world,'Willow Hollow') // V1: slug words, never the raw slug;
 });
 

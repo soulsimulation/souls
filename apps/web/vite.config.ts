@@ -4,11 +4,13 @@ import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { changelogHtml } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { createHash } from 'node:crypto';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, resolve as resolvePath } from 'node:path';
@@ -153,6 +155,29 @@ function docsSite(): Plugin {
   };
 }
 
+// #6514: the first phase's raw bytes (the early entry and every file it imports statically, code only) may not pass this
+// ceiling: 2,051,548 bytes measured on 7 Dec 2026, rounded up to the next 50 KB (41 x 51,200). Lazy code may grow; this
+// may not. Raise it only with the module table (PHASE_ONE_TABLE=1 pnpm --filter @souls/web build) and a line saying why.
+export const PHASE_ONE_CEILING = 2_099_200; // 7 Dec 2026
+type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
+export type PhaseModule = { id: string; bytes: number; file: string };
+/** The first phase: `early` and the files it imports statically, each file's raw bytes, and the modules in them by
+ *  rendered size, largest first. `total` is the files' raw bytes (a module's rendered size is before minification). */
+export function phaseOne(chunks: readonly PhaseChunk[], early: string) {
+  const byFile = new Map(chunks.map((c) => [c.fileName, c])), seen = new Set<string>([early]), order = [early];
+  for (let i = 0; i < order.length; i++) for (const f of byFile.get(order[i])?.imports ?? []) if (!seen.has(f)) { seen.add(f); order.push(f); }
+  const files = order.flatMap((f) => { const c = byFile.get(f); return c ? [{ file: f, name: c.name, bytes: Buffer.byteLength(c.code), code: c.code }] : []; });
+  const modules: PhaseModule[] = files.flatMap(({ file }) => Object.entries(byFile.get(file)!.modules).map(([id, m]) => ({ id, bytes: m.renderedLength, file })));
+  modules.sort((a, b) => b.bytes - a.bytes);
+  return { files, modules, total: files.reduce((n, f) => n + f.bytes, 0) };
+}
+/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules. */
+export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING) {
+  if (p.total <= ceiling) return;
+  const top = p.modules.slice(0, 10).map((m) => `${m.id.replace(/^.*?\/(apps|packages|mars|node_modules)\//, '$1/')} ${m.bytes} (${m.file})`);
+  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Largest modules: ${top.join('; ')}`);
+}
+
 // Lane VENDOR: the chunk graph vendorGroups promises, checked on every build. Phase one (early's static imports) loads no
 // phase-two chunk, and no stable chunk (vendor*, app-shared) imports main, whose hash changes with every app change.
 function checkChunks(): Plugin {
@@ -168,6 +193,24 @@ function checkChunks(): Plugin {
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
       if (late.length) throw Error(`vendor chunks: phase one would load ${late.join(', ')}`);
+      const p = phaseOne(chunks, early.fileName);
+      if (process.env.PHASE_ONE_TABLE === '1') {
+        // the table: each file raw and compressed; each module over 20 KB with its share of its file's raw bytes (rendered
+        // sizes are before minification, so a module's raw share is its rendered size scaled by its file's) and the
+        // shortest static import chain from the early entry that brings it in
+        const short = (id: string) => id.replace(/^.*?\/(apps\/web\/src|packages|mars\/viewer|node_modules)\//, '').replace(/^\.pnpm\/[^/]+\/node_modules\//, '');
+        const gz = (s: string) => gzipSync(s, { level: 9 }).length, br = (s: string) => brotliCompressSync(s).length;
+        const via = new Map<string, string>([[early.facadeModuleId!, '']]), queue = [early.facadeModuleId!];
+        for (let i = 0; i < queue.length; i++) for (const n of this.getModuleInfo(queue[i])?.importedIds ?? []) if (!via.has(n)) { via.set(n, queue[i]); queue.push(n); }
+        const chain = (id: string) => { const out: string[] = []; for (let m = via.get(id); m; m = via.get(m)) out.unshift(short(m).replace(/^.*\//, '')); return out.join(' > '); };
+        const scale = new Map(p.files.map((f) => [f.file, f.bytes / p.modules.filter((m) => m.file === f.file).reduce((n, m) => n + m.bytes, 0)]));
+        const rows = p.files.map((f) => `| ${f.name} | ${f.bytes} | ${gz(f.code)} | ${br(f.code)} |`);
+        const mods = p.modules.filter((m) => m.bytes * scale.get(m.file)! > 20_000).map((m) => `| ${short(m.id)} | ${Math.round(m.bytes * scale.get(m.file)!)} | ${m.bytes} | ${byFile.get(m.file)!.name} | ${chain(m.id)} |`);
+        this.info(['', `first phase: ${p.files.length} files, ${p.total} raw, ${p.files.reduce((n, f) => n + gz(f.code), 0)} gzip, ${p.files.reduce((n, f) => n + br(f.code), 0)} brotli; ceiling ${PHASE_ONE_CEILING}`,
+          '| file | raw | gzip | brotli |', '|---|---|---|---|', ...rows, '', 'modules over 20 KB raw:',
+          '| module | raw (share of its file) | rendered | file | first imported by (from the early entry) |', '|---|---|---|---|---|', ...mods].join('\n'));
+      }
+      checkPhaseOne(p);
       const inMain = new Set(Object.keys(main.modules));
       for (const c of chunks) if (['vendor', 'app-shared'].includes(c.name) && c.imports.includes(main.fileName)) {
         const edges = Object.keys(c.modules).flatMap((m) => (this.getModuleInfo(m)?.importedIds ?? []).filter((i) => inMain.has(i)).map((i) => `${m} -> ${i}`));
@@ -248,7 +291,7 @@ function vendorGroups() {
  *  (`looks.shape`) go in one data file beside the bundle (`KIND_LOOKS_URL`, not code: fetched once, the first time the
  *  page draws a world from the stream), which draws each such thing as its shape, in its state; in dev there is none.
  *  `KIND_STATE_URL`: a data file of each kind's state fields by name and number, which the page names a thing's fields by
- *  (world-state.ts), fetched with the looks. */
+ *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan. */
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
   let build = false;
@@ -257,7 +300,7 @@ export function kindBounds(): Plugin {
     configResolved(c) { build = c.command === 'build'; },
     transform(_code, id) {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
-      const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {};
+      const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
       const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
@@ -269,6 +312,8 @@ export function kindBounds(): Plugin {
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
         out[e.kind] = e.geometry.bounds_mm as number[];
+        const plan = planPlaces(e);
+        if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
         const shown = new Set(((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows));
         for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
@@ -276,11 +321,11 @@ export function kindBounds(): Plugin {
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};`, map: null };
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};`, map: null };
     },
   };
 }
@@ -339,7 +384,8 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
   plugins: [snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds()],
-  define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
+  define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: process.env.SIM_CHAT_APP_DOOR==='1',   // #6424: on once #6242 passes on the real address
+    __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
     __SIM_ASSETS_CDN_ENABLED__: process.env.SIM_ASSETS_CDN_ENABLED==='1',
     __SIM_V2_REPLICA_SERVED__: !process.env.V2_REPLICA_PKG,   // #4177: the replica is the front door's (replica-served.ts)
     // CDN4: god uploads via the pull-through Worker on cdn.soul.game/w/* (default on; needs the CDN switch above)

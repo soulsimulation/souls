@@ -260,6 +260,21 @@ fn straight(d: &Door) -> Vec<Xz> {
     ]
 }
 
+/// Where the carriers set down inside `d`, in the floor's frame: the leader at the way's end, the follower `SPAN`
+/// short of it.
+fn set_downs(d: &Door) -> [Vec3; 2] {
+    let path = straight(d);
+    let to = |p: Xz| {
+        crate::links::back(&d.frame, Vec3::new(p[0], d.inside.y, p[1]))
+            .expect("in the floor's frame")
+    };
+    let u = [path[4][0] - path[3][0], path[4][1] - path[3][1]];
+    [
+        to(path[4]),
+        to(xz(along(Vec3::new(path[4][0], 0, path[4][1]), u, -SPAN))),
+    ]
+}
+
 /// Whether every metre of the way outside is open ground a body stands on.
 fn walkable(t: &Town, path: &[Xz]) -> bool {
     let (a, b) = (path[0], path[2]);
@@ -311,7 +326,8 @@ fn setup() -> Setup {
     )
     .expect("the town");
     let fixed = Fixed::of(&town.tree, ground).expect("the fixed geometry");
-    // Step 0: the first door, in the town's order, whose straight way passes the sweep and is open ground throughout.
+    // Step 0: the narrowest door whose straight way passes the sweep and is open ground throughout, and whose floor
+    // has room to stand where each carrier sets down (#6814: a room's furniture may stand on the way's end).
     let all = doors(&town);
     let mut passed = 0;
     let mut door = None;
@@ -319,7 +335,10 @@ fn setup() -> Setup {
     let doors_n = all.len();
     for d in all {
         let p = straight(&d);
-        if sweep(&p, &fixed).is_ok() && walkable(&town, &p) {
+        let room = set_downs(&d)
+            .iter()
+            .all(|&g| town.map.spot(d.floor, g).is_some());
+        if sweep(&p, &fixed).is_ok() && walkable(&town, &p) && room {
             passed += 1;
             widths.push(d.width / 1000);
             if door.as_ref().is_none_or(|b: &Door| d.width < b.width) {
@@ -544,14 +563,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     );
 
     // The walk: each carrier its own ordinary route, the follower to SPAN short of the leader's goal.
-    let goal = s.door.frame;
-    let to = |p: Xz| {
-        crate::links::back(&goal, Vec3::new(p[0], s.door.inside.y, p[1]))
-            .expect("in the floor's frame")
-    };
-    let u = [path[4][0] - path[3][0], path[4][1] - path[3][1]];
-    let lead_goal = to(path[4]);
-    let follow_goal = to(xz(along(Vec3::new(path[4][0], 0, path[4][1]), u, -SPAN)));
+    let [lead_goal, follow_goal] = set_downs(&s.door);
     let mut r = Runner::new(TICK);
     for (b, g) in [(lb, lead_goal), (fb, follow_goal)] {
         let legs = s.town.plan(&b, s.door.floor, g).expect("planned");
@@ -949,10 +961,10 @@ mod from_entry {
         );
     }
 
-    /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
-    /// in join order, ties to the lower number; past the grips, none.
+    /// E202 (#5424, E103 D3, #7604): the side carriers hold the grips between the ends in order along the load, the
+    /// pairing nearest in sum; a tie to the grip earlier along the measure given; past the grips, none.
     #[test]
-    fn e202_sides_hold_the_free_grip_they_stand_nearest() {
+    fn e202_sides_hold_the_grips_in_order_along_the_load() {
         use super::super::pair_sides;
         let g = [-1_400_000, 0, 1_400_000];
         assert_eq!(
@@ -961,8 +973,29 @@ mod from_entry {
         );
         assert_eq!(
             pair_sides(&g, &[0, 0]),
-            [Some(1), Some(0)],
-            "the second nearest free one, the lower on a tie"
+            [Some(0), Some(1)],
+            "two at one place: in join order, the first the grip earlier along (#7604)"
+        );
+        // #7604: a crew standing 350 mm off the middle of grips 400 mm apart: each side one grip along, not the last
+        // left with the far grip (nearest-first in join order gave it the grip 1.65 m away).
+        let four = [-650_000, -250_000, 250_000, 650_000];
+        let stood: Vec<i64> = four.iter().map(|g| g + 350_000).collect();
+        assert_eq!(
+            pair_sides(&four, &stood),
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
+        // Joined in another order, and grips listed from the load's + end (taken turned round): the same holds.
+        assert_eq!(
+            pair_sides(
+                &[650_000, 250_000, -250_000, -650_000],
+                &[stood[3], stood[1], stood[0], stood[2]]
+            ),
+            [Some(0), Some(2), Some(3), Some(1)]
+        );
+        assert_eq!(
+            pair_sides(&four, &[900_000]),
+            [Some(3)],
+            "one side: the grip nearest it"
         );
         assert_eq!(
             pair_sides(&[-1, 1], &[0]),
@@ -1678,6 +1711,73 @@ mod each_step {
         );
     }
 
+    /// #7270, #7128: a place beside is asked whether the load may rest there with the heights it spans resting there, as
+    /// its landing will judge them: set aside onto a low box, on the box's top, not on the floor under it. On N2's test
+    /// world, its last sample at carrying height over a 0.3 m box: the first place tried, 100 mm aside, is still over
+    /// the box, and is asked from 300 mm up its upright side; refused there, a place off the box is asked from the floor.
+    #[test]
+    fn an_aside_is_judged_at_the_heights_it_rests_at() {
+        use std::cell::RefCell;
+        use std::collections::BTreeSet;
+
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, Fixed, HEIGHT};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let bx = (1..=40)
+            .map(|n| im.nodes[&format!("box-{n:05}")])
+            .find(|b| tree.node(tree.handle(*b).unwrap()).unwrap().parent() == Some(ground))
+            .expect("a box on the open ground");
+        let gh = tree.handle(ground).unwrap();
+        let at = crate::ground::scene::xform_to(tree, tree.handle(bx).unwrap(), gh)
+            .unwrap()
+            .pos;
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = frame();
+        carry
+            .track
+            .push((0, Vec3::new(at.x, HEIGHT, at.z), Quat::IDENTITY));
+        let fixed = Fixed::of(tree, ground).unwrap();
+        let (floor, span) = (HEIGHT - carry.load.carried, 2 * carry.load.rest);
+        let top = floor + 300_000;
+        let asked = RefCell::new(Vec::new());
+        let no_body = |_: &Quad| BTreeSet::new();
+        // Taken at the first place asked.
+        let first = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                true
+            })
+            .unwrap();
+        assert!(first.is_some(), "a place beside");
+        assert_eq!(asked.borrow()[0], [top, top + span], "on the box's top");
+        // Refused on the box (a body there, as its landing would judge it): off it, asked from the floor.
+        asked.borrow_mut().clear();
+        let off = carry
+            .clear_aside(None, &fixed, no_body, |_, band| {
+                asked.borrow_mut().push(band);
+                band[0] == floor
+            })
+            .unwrap();
+        assert!(off.is_some(), "a place off the box: {:?}", asked.borrow());
+        assert_eq!(
+            asked.borrow().last(),
+            Some(&[floor, floor + span]),
+            "on the floor"
+        );
+    }
+
     /// A take broken off on its track (#5067, review): a part that rested on the ground goes back along the track to
     /// where it lay; one taken out of a slot or a stand, unjoined as it was taken, never goes back to hang there. It
     /// goes straight down from where the node is, to rest on its carriers' floor.
@@ -2270,6 +2370,120 @@ mod turning {
             assert!(on_clock.is_err(), "panics on the clock in a debug build");
         } else {
             assert!(on_clock.is_ok_and(|n| n >= 1), "counted in a release build");
+        }
+    }
+}
+
+/// A different held frame must not enlarge physically identical yaw-held material.
+mod held_outline {
+    use replica::pose::{Quat, Vec3};
+
+    use super::super::{Fixed, Load, node_bears, node_way, outline, outline_at};
+
+    fn load() -> Load {
+        Load {
+            half: Vec3::new(1_220_000, 5_500, 610_000),
+            above: 17_000,
+            ..Load::board()
+        }
+    }
+
+    fn inverse(q: Quat) -> Quat {
+        super::super::inverse(q).unwrap()
+    }
+
+    #[test]
+    fn yaw_outline_encloses_native_material_corners_in_any_world_frame() {
+        let load = load();
+        for angle in [0, 37_000, 90_000, -131_000] {
+            let q = Quat::from_yaw_mdeg(angle).unwrap();
+            let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+            let (quad, band) = outline_at(&load, (p, q), 300_000).unwrap();
+            for x in [-load.half.x, load.half.x] {
+                for y in [-load.half.y, load.half.y] {
+                    for z in [-load.half.z, load.half.z] {
+                        let v = q.rotate(Vec3::new(x, y, z)).unwrap();
+                        assert!(quad.contains(&[p.x + v.x, p.z + v.z]));
+                        assert!((band[0]..=band[1]).contains(&(p.y + load.above + v.y - 300_000)));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equivalent_yaw_frames_preserve_outline_collision_touch_and_bearing() {
+        let plain = load();
+        let held = Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
+        let skew = Load {
+            turn: held,
+            ..plain
+        };
+        for angle in [0, 180_000] {
+            let world = Quat::from_yaw_mdeg(angle).unwrap();
+            let crew = world.then(inverse(held)).unwrap();
+            assert_eq!(crew.then(held).unwrap(), world);
+            let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+            let expected = outline_at(&plain, (p, world), 0).unwrap();
+            assert_eq!(outline_at(&skew, (p, crew), 0).unwrap(), expected);
+            let (quad, band) = expected;
+            let local_shift = world.rotate(Vec3::new(2 * plain.half.x, 0, 0)).unwrap();
+            let touching = quad.map(|v| [v[0] + local_shift.x, v[1] + local_shift.z]);
+            let fixed = Fixed::with_heights(vec![touching], vec![band]);
+            assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
+            let inward = world.rotate(Vec3::new(1, 0, 0)).unwrap();
+            let overlapping = touching.map(|v| [v[0] - inward.x, v[1] - inward.z]);
+            let fixed = Fixed::with_heights(vec![overlapping], vec![band]);
+            assert_eq!(
+                node_way(&fixed, &skew, 0, (p, crew), (p, crew))
+                    .unwrap_err()
+                    .name,
+                "part.way-blocked"
+            );
+            for (top, clear, bears) in [
+                (band[0] - 10_000, true, false),
+                (band[0], true, true),
+                (band[0] + 1, false, true),
+            ] {
+                let fixed = Fixed::with_heights(vec![quad], vec![[band[0] - 100_000, top]]);
+                for (load, q) in [(&plain, world), (&skew, crew)] {
+                    assert_eq!(node_way(&fixed, load, 0, (p, q), (p, q)).is_ok(), clear);
+                    assert_eq!(node_bears(&fixed, load, 0, (p, q)).unwrap(), bears);
+                }
+            }
+            let fixed = Fixed::with_heights(vec![quad], vec![[band[1], band[1] + 100_000]]);
+            assert!(node_way(&fixed, &skew, 0, (p, crew), (p, crew)).is_ok());
+            assert!(!node_bears(&fixed, &skew, 0, (p, crew)).unwrap());
+        }
+    }
+
+    #[test]
+    fn tilted_crew_or_material_keeps_the_conservative_outline() {
+        let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+        let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
+        for (turn, crew) in [
+            (tilt, Quat::IDENTITY),
+            (Quat::IDENTITY, tilt),
+            (inverse(tilt), tilt),
+        ] {
+            let load = Load { turn, ..load() };
+            let e = load.held_half().unwrap();
+            let u = crew.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+            let plan = Load {
+                half_length: e.x,
+                half_width: e.z,
+                ..load
+            };
+            assert_eq!(
+                outline_at(&load, (p, crew), 300_000).unwrap(),
+                (
+                    outline([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z], &plan),
+                    [
+                        p.y + load.above - 300_000 - e.y,
+                        p.y + load.above - 300_000 + e.y
+                    ]
+                )
+            );
         }
     }
 }

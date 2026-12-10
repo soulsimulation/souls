@@ -1,6 +1,6 @@
 // A playtest seat on the new engine (0.135 P1): one Soul paired as v2/client/served/e2e/world.test.mjs pairs one (the
 // new client's `pair.mjs` against the directory, approved once by a test person through the dev sign-in), then joined
-// with `life:join`, and driven only by the new client's thin command (`v2/client/src/cli/souls.mjs`). Each command and
+// with `life:join`, and driven only by the client's thin command (`src/cli/souls.mjs`, `seatClient`). Each command and
 // its JSON answer is appended to the seat's transcript (`commands.jsonl`). No model runs here: a seat is a home and a
 // command line; whoever drives it (a script, a director, an agent) chooses the words.
 //
@@ -11,9 +11,21 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
+import { pinnedClient } from '../../../lib/pinned-client.mjs';
 
-export const CLI = join(REPO_ROOT, 'v2/client/src/cli/souls.mjs');
-export const PAIR = join(REPO_ROOT, 'v2/client/src/pair/pair.mjs');
+let client = null, known = null;
+/** The client a seat runs (#7363): soul's source (`SOUL_CLIENT_SRC=<a soul checkout>/src`) where a run needs unreleased
+ *  client code, else the release the worlds serve (v2/client/release.json), fetched by its hash and unpacked once
+ *  (`pinnedClient`). Asked for when a seat first runs it, so a module that only imports this one fetches nothing.
+ *  `{src, cli, pair, god}`: the client's source folder, its thin command, `pair.mjs` and the creator's command. */
+export function seatClient() {
+  const of = (src) => ({ src, cli: join(src, 'cli/souls.mjs'), pair: join(src, 'pair/pair.mjs'), god: join(src, 'creator/souls-god.mjs') });
+  client ??= (process.env.SOUL_CLIENT_SRC ? Promise.resolve(of(resolve(process.env.SOUL_CLIENT_SRC))) : pinnedClient().then((c) => of(c.src)))
+    .then((c) => (known = c));
+  return client;
+}
+/** seatClient's answer once it has come, else null: fetches nothing. */
+export const seatClientNow = () => known;
 export const REPLICA_PKG = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 
 /** The last JSON line of a command's output, or null. */
@@ -49,7 +61,7 @@ export async function pairSeat({ world, dir, label, owner = label, name = null, 
   mkdirSync(folder, { recursive: true });
   const env = seatEnv(home, pkg);
   let asked = null;
-  const asking = runNode([PAIR, ...pairArgs(world, label)], { cwd: folder, env, timeoutMs: approveMs + 30_000,
+  const asking = runNode([(await seatClient()).pair, ...pairArgs(world, label)], { cwd: folder, env, timeoutMs: approveMs + 30_000,
     onText: (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; } });
   const until = Date.now() + approveMs;
   while (!asked && Date.now() < until) await sleep(50);
@@ -80,7 +92,7 @@ export function seatOf({ label, folder, home, soul, env, log }) {
     /** The thin command with this seat's Soul; → its JSON answer (or {ok:false, raw}) */
     async cli(...words) {
       const t = Date.now();
-      const r = await runNode([CLI, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 });
+      const r = await runNode([(await seatClient()).cli, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 });
       const answer = lastJson(r.out) ?? { ok: false, raw: (r.out + r.err).slice(-500) };
       appendFileSync(log, JSON.stringify({ at: t, ms: Date.now() - t, words, answer }) + '\n');
       return answer;

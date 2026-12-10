@@ -1,7 +1,6 @@
 // The front door's one list (Engine v2 O19, #2830): the worlds of both systems, from the directory's `GET /v1/worlds`
 // (W3) and today's `/__sim/worlds.json`. Every world opens at /w/<slug>/ on the public name; the proxy sends a slug the
 // directory lists to the new system and any other to today's launcher, so a slug both name is the new system's here too.
-// front-check.mjs reads the same two answers through this module, so the page and the check agree.
 import { worldAddress } from '../source/address.ts';
 
 export type Row = { slug: string; name: string; href: string; system: 'v2' | 'today'; note: string };

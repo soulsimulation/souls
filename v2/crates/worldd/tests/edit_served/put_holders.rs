@@ -54,7 +54,7 @@ fn settled_off(c: &StandCrew, span: i64) -> i64 {
         if settled || t0.elapsed() > Duration::from_secs(20) {
             return off;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        pass(&c.w, Duration::from_millis(250));
     }
 }
 
@@ -108,7 +108,9 @@ fn put_holders_a_back_where_the_frame_goes_is_walked_to_its_place_and_the_frame_
 /// walk to upright_a; the frame is seated.
 #[test]
 fn put_holders_a_held_up_back_is_on_its_place_at_the_next_crew_walks_end() {
-    let mut c = stand_crew_in("p5528b", 2, Some((60, -24)));
+    // #7128: held up by a post in the back's way ([`super::stand_crew_held`]), not by frame A's old place in the stand,
+    // which a take now clears from the walkers' map.
+    let (mut c, _) = stand_crew_held("p5528b", 2, Some((60, -24)));
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let (end, _) = c.led(v3(f0.x + 3 * M, 0, f0.z), span);
@@ -204,7 +206,9 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
 /// the frame is set down, and the frame lies there.
 #[test]
 fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
-    let mut c = stand_crew("p5528d");
+    // #7128: held up by a post in the back's way ([`super::stand_crew_held`]), not by frame A's old place in the stand,
+    // which a take now clears from the walkers' map.
+    let (mut c, _) = stand_crew_held("p5528d", 2, None);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let stretch = |c: &StandCrew| apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000 - span;

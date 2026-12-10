@@ -9,7 +9,7 @@ import { sleep } from '../lib/clock.mjs';
 import { readJsonl } from '../lib/jsonl.mjs';
 import { run } from '../lib/proc.mjs';
 import { createGodSeat } from '../arena/god-seat.mjs';
-import { liveHash } from '../../../apps/server/src/edge/catalog/live-delta.ts';
+import { liveHash } from '../../world-launcher/soul/live.mjs';
 import { cli, runtimeDir, refusalOf, stepVerdict, ENDED_PHASES } from './episode.mjs';
 import { httpSince, quantile } from './measure.mjs';
 

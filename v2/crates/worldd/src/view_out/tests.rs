@@ -3066,6 +3066,227 @@ fn a_still_world_is_not_projected_again_and_a_world_change_is_never_passed_by_qu
     assert_eq!(reader.state(), out.public_player().state());
 }
 
+/// #6893: on a loaded machine the clock's records reach the stream later than SETTLE_US. Told how far the world has
+/// handed its records (`reached`), an idle never cuts a stretch or says the world is still past that: a record late
+/// for its half second goes into that half second's one part, never a second part with the same span, and the pointer
+/// never called that time still before it. (Cut by the clock alone, as before, the stretch [5.0, 5.5) s was written at
+/// 5.7 s and the record at 5.4 s made a second part for the same span.)
+#[test]
+fn a_stretch_waits_for_what_the_world_has_handed_and_no_two_parts_share_a_span() {
+    let h = header();
+    let d = scratch("handed-to");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let thing = Id::new(Scope([59; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    out.reached(4_000_000);
+    out.idle(real + 4_200_000).unwrap();
+    let still = quiet(&out);
+    // A record at 5.0 s; the world has handed what it wrote up to 5.3 s, while the clock reads 5.7 s.
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    out.reached(5_300_000);
+    out.idle(real + 5_700_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        1,
+        "the half second is not cut before the world handed all of it"
+    );
+    assert_eq!(
+        quiet(&out),
+        still,
+        "nor called still past what the world handed"
+    );
+    // Its last record, at 5.4 s, comes late; then the world has handed up to 6.0 s.
+    let b = set(3, 5_400_000, 8);
+    actual.apply_bytes(&b).unwrap();
+    out.push(2, &b).unwrap();
+    out.reached(6_000_000);
+    out.idle(real + 6_200_000).unwrap();
+    out.idle(real + 7_000_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        2,
+        "one part for [5.0, 5.5) s, holding both records"
+    );
+    let spans: Vec<(i64, i64)> = (0..out.public_player().next())
+        .map(|n| {
+            let sp = StreamPart::read(&fs::read(out.generation_dir().join(n.to_string())).unwrap())
+                .unwrap();
+            (sp.from, sp.to)
+        })
+        .collect();
+    assert!(
+        spans.windows(2).all(|w| w[0].1 <= w[1].0),
+        "no two parts share a span: {spans:?}"
+    );
+    let q = quiet(&out).expect("still again");
+    assert!(
+        q >= spans.last().unwrap().1 && q <= 6_000_000,
+        "still from its part on, never past what was handed: {q}"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
+/// #6893 review: after a start the world has said nothing yet, and the log's catch-up records are queued. Until it
+/// says how far it handed, an idle cuts nothing and calls nothing still past what the recovered stream holds, so a
+/// half second whose records are still being caught up is not cut early (two parts for one span).
+#[test]
+fn after_a_restart_idle_stays_within_the_recovered_stream_until_the_world_says() {
+    let h = header();
+    let d = scratch("restart-reached");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let start = |actual: &Replica, record: u64, checkpoint| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record,
+        checkpoint,
+        text: None,
+        names: None,
+        clock_seed: Some(mapping),
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(&actual, 0, Some(cp)), &store).unwrap();
+    let thing = Id::new(Scope([61; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    drop(out);
+    let cp = w3e_checkpoint(&d.join("cp-1"), &h, &mut actual, 1);
+    let mut out = PublicWriter::open(start(&actual, 1, Some(cp)), &store).unwrap();
+    out.reached_restored();
+    let parts = out.public_player().next();
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    let still = quiet(&out);
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    // Catch-up: the half second [5.0, 5.5) s, its first record taken, the rest still queued; the clock is at 5.7 s.
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    out.idle(real + 5_700_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        parts,
+        "nothing cut before the world says how far it handed"
+    );
+    assert_eq!(quiet(&out), still, "nor called still");
+    let b = set(3, 5_400_000, 8);
+    actual.apply_bytes(&b).unwrap();
+    out.push(2, &b).unwrap();
+    out.reached(6_000_000);
+    out.idle(real + 6_200_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        parts + 1,
+        "one part for the half second, both records in it"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
 /// #3822: parts played deferred (no digest worked out each) make the same state as parts played checked, and one
 /// `verify` refuses a deferred run whose state is not the one the newest part claims.
 #[test]
@@ -3687,6 +3908,110 @@ fn i3948_a_closed_containers_contents_stay_out_of_the_public_stream_until_taken_
     let again = open(initial);
     assert_eq!(again.player.state(), &state);
     assert!(again.hides && !i3948_holds(&again.player, hidden));
+}
+
+#[test]
+/// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
+/// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
+/// entries about the held thing are published as usual.
+fn i7471_what_a_hidden_thing_holds_stays_out_of_the_public_stream() {
+    let h = header();
+    let d = scratch("i7471-held");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x74; 16]), n).unwrap();
+    let (crate_, holder, held) = (id(1), id(2), id(3));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, holder, h.zone, 3),
+            i3948_create(&h, 2, held, holder, 3),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let mut out = PublicWriter::open_hiding(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+        i3948_closed(&h),
+    )
+    .unwrap();
+    out.generation_parts = 16;
+    let gen0 = out.generation_dir();
+    let mut part = |out: &mut PublicWriter<_>, record: u64, number: u64, effects: Vec<Effect>| {
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        fs::read(gen0.join(number.to_string())).ok()
+    };
+    // A part's entries, not its rows (which may name what leaves the public state).
+    let entries = |b: &[u8]| StreamPart::read(b).unwrap().part;
+    // In the open: the held thing's entry is published.
+    let p0 = part(&mut out, 0, 0, vec![i3948_set(3, held, 1)]).unwrap();
+    assert!(i3948_names(&entries(&p0), held), "in the open, published");
+    // The holder goes into the crate, the thing in its hand.
+    let x1 = Id::new(Scope([0x75; 16]), 1).unwrap();
+    let p1 = part(&mut out, 1, 1, i3948_move(&h, 4, holder, crate_, x1));
+    assert!(p1.is_none_or(|b| {
+        let e = entries(&b);
+        !i3948_names(&e, holder) && !i3948_names(&e, held)
+    }));
+    assert!(!i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held));
+    // An entry about the held thing while hidden: not published.
+    let n = out.player.next();
+    let p2 = part(&mut out, 2, n, vec![i3948_set(6, held, 2)]);
+    assert!(
+        p2.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "what a hidden thing holds is kept out with it"
+    );
+    // A take-out whose arrive is refused: back in the crate, so what it holds stays out.
+    let x3 = Id::new(Scope([0x75; 16]), 3).unwrap();
+    let mut out_and_back = i3948_move(&h, 7, holder, h.zone, x3);
+    out_and_back.truncate(1);
+    let mut back = w3e_effect(
+        8,
+        crate_,
+        Audience::Everyone,
+        Body::Transfer(replica::effects::TransferRec::Return {
+            transfer: x3,
+            reason: replica::encode::Name::new("souls:refused").unwrap(),
+        }),
+    );
+    back.envelope.actor = Actor::World;
+    out_and_back.push(back);
+    let n = out.player.next();
+    part(&mut out, 3, n, out_and_back);
+    assert!(
+        !i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held),
+        "back in the crate"
+    );
+    let n = out.player.next();
+    let p3 = part(&mut out, 4, n, vec![i3948_set(9, held, 4)]);
+    assert!(
+        p3.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "a refused take-out stays private"
+    );
+    // Out again, with what it holds: public from then on.
+    let x2 = Id::new(Scope([0x75; 16]), 2).unwrap();
+    let n = out.player.next();
+    part(&mut out, 5, n, i3948_move(&h, 10, holder, h.zone, x2)).unwrap();
+    assert!(i3948_holds(&out.player, holder) && i3948_holds(&out.player, held));
+    let n = out.player.next();
+    let p4 = part(&mut out, 6, n, vec![i3948_set(12, held, 3)]).unwrap();
+    assert!(i3948_names(&entries(&p4), held), "out again, published");
 }
 
 /// #3948 with #4192's cuts by rows: a thing put into a closed container in the same cut as a public change leaves the
@@ -6134,4 +6459,115 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     assert_eq!(again.player.state(), &state);
     drop(again);
     fs::remove_dir_all(&d).unwrap();
+}
+
+/// #6808 A1 and A4: the public writer counts the started joint activities with two or more members, of any kind,
+/// from its own copy: a started two-member activity is one; a proposed one, a started one left with one member and a
+/// private one are not; a world with none is 0. It counts at most every 10 s of world time.
+#[test]
+fn the_started_joint_activities_with_two_members_are_counted_every_ten_seconds() {
+    use replica::activity::{Member, Node, State};
+    let h = header();
+    let d = scratch("activities");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let id = |i| Id::new(Scope([0x68; 16]), i).unwrap();
+    let member = |i| Member {
+        role: Name::new("souls:any").unwrap(),
+        body: id(100 + i),
+        soul: id(200 + i),
+        link: id(300 + i),
+        intent: id(400 + i),
+    };
+    let activity = |state, members: u64| {
+        Node {
+            revision: 1,
+            state,
+            expires: 0,
+            members: (0..members).map(member).collect(),
+            pairs: Vec::new(),
+        }
+        .fields()
+    };
+    // An activity node of the fixture's first kind (no kind is named): `fields` its activity fields.
+    let made = |seq, node, audience, fields| {
+        let mut e = w3e_create(&h, seq, node, h.zone, audience);
+        if let Body::Changes(c) = &mut e.body
+            && let Change::Create { fields: f, .. } = &mut c[0].change
+        {
+            *f = fields;
+        }
+        e
+    };
+    // The first count is at once (the writer's clock seed maps world time from the start).
+    assert_eq!(out.activities(real), Some(0), "a world with none is 0");
+    assert_eq!(
+        out.activities(real + 1_000_000),
+        None,
+        "not again within 10 s"
+    );
+    let packet = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            made(1, id(1), Audience::Everyone, activity(State::Started, 2)),
+            made(2, id(2), Audience::Everyone, activity(State::Proposed, 2)),
+            made(3, id(3), Audience::Everyone, activity(State::Started, 1)),
+            made(4, id(4), Audience::Of(id(1)), activity(State::Started, 2)),
+        ],
+    );
+    actual.apply_bytes(&packet).unwrap();
+    out.push(0, &packet).unwrap();
+    out.flush().unwrap();
+    assert_eq!(
+        out.activities(real + 9_999_999),
+        None,
+        "at most every 10 s of world time"
+    );
+    assert_eq!(out.activities(real + 10_000_000), Some(1));
+    // The one left alone is joined again: counted at the next count, not before.
+    let mut joined = w3e_effect(
+        5,
+        id(3),
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: set(id(3), replica::activity::F_MEMBERS, {
+                let mut two = activity(State::Started, 2);
+                two.remove(&replica::activity::F_MEMBERS).unwrap()
+            }),
+            rest: Rest::new(),
+        }]),
+    );
+    joined.envelope.at = 11_000_000;
+    let packet = w3e_packet(&h, vec![joined]);
+    actual.apply_bytes(&packet).unwrap();
+    out.push(1, &packet).unwrap();
+    out.flush().unwrap();
+    assert_eq!(out.activities(real + 12_000_000), None);
+    assert_eq!(out.activities(real + 20_000_000), Some(2));
 }

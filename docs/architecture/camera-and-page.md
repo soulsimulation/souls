@@ -18,10 +18,14 @@ back to the engine.
 
 | Concern | Where |
 |---|---|
-| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow` | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
-| Broadcast: the automatic director that picks a subject and a shot | `apps/web/src/WorldBroadcast.ts`; design in `docs/design/auto-camera.md` |
-| Follow: choosing the shot round one Soul (distance, keeping its sightline clear, holding the viewer's own zoom and orbit, framing a ride from outside) | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`) |
-| Follow: moving smoothly to that shot, at any frame rate | `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
+| The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow`. A page opens on Broadcast and stays there until the viewer changes it (a world with no Souls too: Broadcast shows its town views; #7530) | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
+| Broadcast: what to show (a Soul, several Souls, a town view) and for how long | `apps/web/src/WorldDirector.ts`, asked by `apps/web/src/WorldBroadcast.ts`; as built in `docs/design/auto-camera.md` |
+| Broadcast: filming a Soul or a scene (one path: the planner, beat by beat, with its pans and zooms) | `apps/web/src/camera/broadcast-page.ts`, `camera/broadcast-programme.ts`, `camera/broadcast-moves.ts`, over the planner in `camera/planner/` |
+| Broadcast: the ride shot and the town views | `apps/web/src/WorldBroadcast.ts` (`riderShot`, `tourShot`), `apps/web/src/WorldTour.ts` |
+| Follow (the default): choosing and holding the shot round one Soul, a ride, a room | `apps/web/src/camera/follow-page.ts` over `camera/planner/` (planner, shots, subject), `camera/executor.ts`, `camera/world-facts.ts`, `camera/rides.ts`, `camera/interior.ts`, `camera/space-map/` |
+| A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
+| The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
+| The stream handed to the camera (Follow's and Broadcast's planner, and the camera log) | `apps/web/src/camera/stream-tap.ts` |
 | Manual camera: drag, wheel, pinch, keys, double-click to focus | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
@@ -106,6 +110,12 @@ own kind, else the def the world's own things of its kind have, else the library
 entry's own shape (`looks.shape`, in its state: the parts its `when`s pick and its looks table moves), else a box the
 size its entry gives (`take-parts.ts`, from `source/kind-bounds.ts`, which the build fills from `content/kinds`; the
 shapes come in one data file beside the bundle, `KIND_LOOKS_URL`, fetched once, and replace the boxes when it lands).
+
+A building plan is not drawn for viewers (#5508). A kind is a plan when a place in its entry's slots lists `joins` that
+name another place of the same entry (`plan-entry.ts`); its name and tags play no part. Its marks, its frame and its
+bounds box are left out, and the parts in it are drawn in their places. A plan with its own model or kit parts
+(`geometry.parts`) is still drawn. The frame, marks or box is drawn as usual while the creator has God Mode's Build open,
+because Build picks a thing by what is drawn (`CreatorKinds.showPlans`).
 
 A thing's state (a fire lit or out, a lamp on or off, a door open, a basket's fruit) is its node's kind state fields,
 by number. `world-state.ts` names them by the thing's entry (`kind-state.json`, a second data file the build writes

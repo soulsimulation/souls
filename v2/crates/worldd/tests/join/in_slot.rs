@@ -74,6 +74,7 @@ fn lecture() -> ActivityKind {
         claims: Vec::new(),
         mv: None,
         stands: Vec::new(),
+        shape: None,
         within,
         link: Some(RoleLink {
             ty: name(r),
@@ -310,6 +311,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     b.add_place(PlaceAt {
         thing: chair(),
@@ -318,6 +320,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     b.add_place(PlaceAt {
         thing: upper_chair(),
@@ -326,6 +329,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: upstairs,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     let pose = Pose {
         frame: Frame {
@@ -336,7 +340,11 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         orientation: Quat::IDENTITY,
         support: Support::Slot,
     };
-    let refused = b.seat_placed(&Placed::from([(soul(1), (pose, Some(Stance::Stand)))]), 0);
+    let refused = b.seat_placed(
+        &Placed::from([(soul(1), (pose, Some(Stance::Stand)))]),
+        &Default::default(),
+        0,
+    );
     assert!(
         refused.is_empty(),
         "the speaker at the lectern: {refused:?}"

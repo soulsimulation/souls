@@ -140,7 +140,7 @@ async fn start(name: &str, tokens: Tokens) -> Running {
 }
 
 async fn start_with(name: &str, tokens: Tokens, receipts: Receipts) -> Running {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gw-{name}.sock"));
+    let path = std::env::temp_dir().join(format!("gw-{name}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let answered = Arc::new(AtomicUsize::new(0));
     tokio::spawn(world(UnixListener::bind(&path).unwrap(), answered.clone()));
@@ -490,6 +490,63 @@ async fn two_clients_of_a_soul_share_one_numbering() {
     assert!(r.answered.load(Ordering::SeqCst) > before);
 }
 
+/// #6901: a replaced client always gets the gateway's word and its close by name, though it is still sending when the
+/// other client signs in. A socket dropped with what its client sent still unread is reset, and the reset took the
+/// last frames with it: the client saw a dropped connection (1006), signed in again at once and took the Soul back.
+/// Thirty replacements in a row, each while the replaced client floods pings.
+#[tokio::test]
+async fn a_replaced_client_that_is_still_sending_gets_its_close_by_name() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(23));
+    let r = start("replaced-sending", tokens).await;
+    let (mut holder, o) = connect(&r.url, t.reveal(), None).await;
+    assert_eq!(o, "stream.started");
+    for round in 0..30 {
+        let (mut sink, mut stream) = holder.split();
+        let flood = tokio::spawn(async move {
+            while sink
+                .send(Message::Ping(vec![round as u8; 125].into()))
+                .await
+                .is_ok()
+            {}
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let (next_holder, o) = connect(&r.url, t.reveal(), None).await;
+        assert_eq!(o, "stream.started", "round {round}");
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut text = None;
+            loop {
+                match stream.next().await {
+                    Some(Ok(Message::Text(t))) => text = Some(t.as_str().to_owned()),
+                    Some(Ok(Message::Close(c))) => {
+                        return (
+                            text,
+                            c.map(|c| (u16::from(c.code), c.reason.to_string())),
+                            None,
+                        );
+                    }
+                    Some(Ok(_)) => continue,
+                    Some(Err(e)) => return (text, None, Some(e.to_string())),
+                    None => return (text, None, Some("ended with no close".to_owned())),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round}: no close within 10 s"));
+        flood.abort();
+        assert_eq!(
+            (told.0.as_deref(), told.1, told.2),
+            (
+                Some(r#"{"replaced":{"read":0}}"#),
+                Some((gatewayd::REPLACED, "agent.replaced".to_owned())),
+                None
+            ),
+            "round {round}"
+        );
+        holder = next_holder;
+    }
+}
+
 /// A sign-in that asks only if the Soul is free (`?free=1`, a client another took the Soul from) is closed as
 /// `agent.held` while a live socket holds it, and that socket goes on; once none holds it, the same sign-in takes it.
 #[tokio::test]
@@ -582,7 +639,7 @@ fn refusal(v: &Value) -> (Option<u64>, String) {
 #[allow(clippy::disallowed_methods)] // the test times the answers against the deadline
 #[tokio::test]
 async fn c8_an_intent_with_no_answer_by_its_deadline_is_answered_by_name() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-c8.sock");
+    let path = std::env::temp_dir().join(format!("gw-c8-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let world = tokio::spawn(mute_world(UnixListener::bind(&path).unwrap(), 2));
     let mut tokens = Tokens::default();
@@ -1056,7 +1113,7 @@ async fn o2_an_agents_sync_or_intent_wakes_a_sleeping_world_once() {
     const WAKE: Duration = Duration::from_secs(1);
     let mut tokens = Tokens::default();
     let t = issue(&mut tokens, soul(30));
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-o2.sock");
+    let path = std::env::temp_dir().join(format!("gw-o2-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let gw = Gateway::new(tokens, BUILD.to_vec(), Arc::new(|_: &str| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -1209,7 +1266,7 @@ fn kind(v: &Value) -> Option<u64> {
 #[allow(clippy::disallowed_methods)] // the test times the answers against the deadlines
 #[tokio::test]
 async fn c20_an_act_in_progress_is_answered_with_progress_not_timed_out() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-c20.sock");
+    let path = std::env::temp_dir().join(format!("gw-c20-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let busy = tokio::spawn(busy_world(UnixListener::bind(&path).unwrap(), 30_000_000));
     let mut tokens = Tokens::default();
@@ -1256,5 +1313,172 @@ async fn c20_an_act_in_progress_is_answered_with_progress_not_timed_out() {
     assert_eq!(gw.link.unanswered(), 0);
     println!(
         "C20: progress at once, the world away 11 s, then the receipt at {at:.2} s; no act.timed-out"
+    );
+}
+
+// --- The client floor (#6544) ---------------------------------------------------------------------------------------
+
+/// A gateway whose client floor is the pin file `pin` (`minVersion`), or a missing file when `None`.
+async fn start_floor(
+    name: &str,
+    pin: Option<&str>,
+    tokens: Tokens,
+    receipts: Receipts,
+) -> (Running, PathBuf) {
+    let dir = tmp(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("release.json");
+    if let Some(v) = pin {
+        std::fs::write(
+            &file,
+            format!(r#"{{"version": "0.4.2", "minVersion": "{v}", "supported": []}}"#),
+        )
+        .unwrap();
+    }
+    let r = start_with(name, tokens, receipts).await;
+    let _ = r.gw.floor.set(gatewayd::floor::Floor::open(file.clone()));
+    (r, file)
+}
+
+/// Opens a socket saying `client` as its `souls-client` header, if any, and exchanges first frames: the socket and
+/// the gateway's first frame.
+async fn open_as(url: &str, client: Option<&str>) -> (Ws, Hello) {
+    let mut req = url.into_client_request().unwrap();
+    if let Some(c) = client {
+        req.headers_mut().insert("souls-client", c.parse().unwrap());
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    put(&mut ws, hello()).await;
+    let first = Hello::read(&encode(&next(&mut ws).await.unwrap()).unwrap()).unwrap();
+    (ws, first)
+}
+
+/// Opens as [`open_as`] and signs in by message; the sign-in's outcome.
+async fn signs_in(url: &str, client: Option<&str>, token: &Token) -> String {
+    let (mut ws, first) = open_as(url, client).await;
+    assert_eq!(first.other, None, "{client:?} was refused");
+    put(&mut ws, sign_in(token.reveal(), None, None)).await;
+    next(&mut ws).await.map(|v| outcome(&v)).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a1_a_client_under_the_floor_is_refused_by_name_in_the_first_frame_and_closed() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(60));
+    let (r, _) = start_floor("floor-a1", Some("0.2.0"), tokens, Receipts::off()).await;
+    let (mut ws, first) = open_as(&r.url, Some("soul/0.1.0")).await;
+    assert_eq!(
+        first.other.as_ref().map(Name::as_str),
+        Some("client.too-old")
+    );
+    assert_eq!((first.protocol, first.refused), (PROTOCOL, None));
+    // Nothing after the first frame: a sign-in sent now is not read, and the close says why.
+    let _ = ws
+        .send(Message::Binary(sign_in(t.reveal(), None, None).into()))
+        .await;
+    let mut close = None;
+    while let Some(m) = ws.next().await {
+        match m {
+            Ok(Message::Close(c)) => {
+                close = c;
+                break;
+            }
+            Ok(Message::Binary(b)) => panic!("a frame after the refusal: {:?}", decode(&b)),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let close = close.expect("a close frame");
+    assert_eq!(
+        (u16::from(close.code), close.reason.as_str()),
+        (1008, "client.too-old")
+    );
+    assert_eq!(
+        r.gw.connected(soul(60)),
+        Some(false),
+        "the refused client never signed in"
+    );
+}
+
+#[tokio::test]
+async fn a2_at_or_above_the_floor_no_header_or_nonsense_all_sign_in() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(61));
+    let (r, file) = start_floor("floor-a2", Some("0.2.0"), tokens, Receipts::off()).await;
+    for client in [
+        Some("soul/0.2.0"),
+        Some("soul/0.3.0"),
+        Some("soul/0.10.0"),
+        None,
+        Some("nonsense"),
+        Some("soul/0.1"),
+    ] {
+        assert_eq!(
+            signs_in(&r.url, client, &t).await,
+            "stream.started",
+            "{client:?}"
+        );
+    }
+    // A new floor is read when the file changes, with no restart.
+    std::fs::write(&file, r#"{"minVersion": "0.4.0"}"#).unwrap();
+    let (_, first) = open_as(&r.url, Some("soul/0.3.0")).await;
+    assert_eq!(
+        first.other.as_ref().map(Name::as_str),
+        Some("client.too-old")
+    );
+    let lines = r.lines.lock().unwrap().clone();
+    assert!(lines.iter().any(|l| l == "client floor 0.4.0"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a2_with_no_pin_file_nobody_is_refused_and_the_log_says_so_once() {
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(62));
+    let (r, file) = start_floor("floor-a2-none", None, tokens, Receipts::off()).await;
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    // An unreadable file is no floor too.
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(
+        signs_in(&r.url, Some("soul/0.0.1"), &t).await,
+        "stream.started"
+    );
+    let lines = r.lines.lock().unwrap().clone();
+    let said = lines
+        .iter()
+        .filter(|l| l.starts_with("no client floor"))
+        .count();
+    assert_eq!(
+        said, 2,
+        "once for no file, once for the unreadable one: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a4_the_receipts_file_names_the_clients_version() {
+    let root = tmp("floor-a4-receipts");
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(63));
+    let (r, _) = start_floor(
+        "floor-a4",
+        Some("0.2.0"),
+        tokens,
+        Receipts::to_dir(root.clone()),
+    )
+    .await;
+    let mut ws = connect_as(&r.url, &t, "soul/0.3.0").await;
+    put(&mut ws, intent(soul(63), 1)).await;
+    next(&mut ws).await.unwrap();
+    let lines = receipt_lines(&root, 1).await;
+    assert!(
+        lines[0].contains("\"client\":\"soul/0.3.0\""),
+        "{}",
+        lines[0]
     );
 }

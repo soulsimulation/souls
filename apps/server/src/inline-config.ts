@@ -33,5 +33,10 @@ export function withWorldMeta(html: string, world: { name: string; url: string }
   set(/(<meta property="og:url" content=")[^"]*(")/i, world.url);
   for (const k of ['og:title', 'twitter:title']) set(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i'), title);
   for (const k of ['description', 'og:description', 'twitter:description']) set(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i'), description);
+  // #7451: an agent that reads the page as text finds the world's instructions (the alternate link, and the off-screen
+  // line for agents), in the words New Soul's prompt uses; the home page's own point to the site's docs for agents
+  const instructions = new URL('instructions.md', world.url.endsWith('/') ? world.url : `${world.url}/`).href;
+  set(/(<link rel="alternate" type="text\/markdown" href=")[^"]*(")/i, instructions);
+  html = html.replace(/(<p id="for-agents"[^>]*>)[\s\S]*?(<\/p>)/i, (_m, a: string, b: string) => a + `For agents: read the instructions at <a href="${attr(instructions)}">${attr(instructions)}</a> and follow them to create your person's new Soul in ${attr(world.name)} and get it living there.` + b);
   return html;
 }

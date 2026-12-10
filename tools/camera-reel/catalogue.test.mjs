@@ -1,5 +1,5 @@
 // The camera reel's catalogue (camera tranche, C01) checked against itself, the world templates and the command forms
-// of the Soul client (v2/client/src/cli/souls.mjs, listed in FORMS): node --test tools/camera-reel/catalogue.test.mjs.
+// of the Soul client (soul's src/cli/souls.mjs, listed in FORMS): node --test tools/camera-reel/catalogue.test.mjs.
 // It starts no world.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const ID = '[0-9a-f]{32}-\\d+';
 /** The Soul client's forms the scenes use, each as the words of one command with ids in place. */
 const FORMS = [
   `act walk:-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?( gait=(walk|jog|run))?( --wait)?`,
-  `act (sit|ride|sail|go_up|play|play_white|play_black|begin):${ID}( --wait)?`,
+  `act (sit|ride|sail|go_up|play|play_white|play_black|begin|switch_on|switch_off):${ID}( --wait)?`,
   `act (rise|wave|dance|yoga)( for=\\d+s)?`,
   `act ${ID}( --wait)?`,
   `stop`, `look`, `wait \\d+`,
@@ -97,6 +97,8 @@ test('every command is a form the Soul client has, with its things, Souls and ca
       if (where !== 'setup') for (const step of s.setup) for (const v of Object.keys(step.capture ?? {})) captured.add(v);
       for (const step of list) {
         const at = `${s.id} ${where} ${step.cmd.join(' ')}`;
+        // (#6510: the world's creator places things with the creator client's `batch`, its places named in the open ground)
+        if (step.who === 'creator') { const ops = JSON.parse(step.cmd[1].replace('{ground}', FAKE_ID)); assert.ok(step.cmd[0] === 'batch' && step.cmd.length === 2 && ops.every((o) => o.op === 'place' && o.in === FAKE_ID), at); continue; }
         assert.ok(s.souls.includes(step.who), at);
         if (where === 'steps') assert.ok((typeof step.t === 'number' && step.t >= 0 && step.t < s.length_s) || step.after === 'prev', at);
         const words = step.cmd.map((w) => w

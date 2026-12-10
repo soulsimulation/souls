@@ -41,7 +41,12 @@ export {REGION_PLACES} from './places.ts';
 export {REGION_EXPLORE} from './explore.ts';
 export const FAR_CLEAR=35;
 const inDistrict=(x:number,z:number,m=0)=>REGION_DISTRICTS.some(d=>x>d.bounds[0]-m&&x<d.bounds[2]+m&&z>d.bounds[1]-m&&z<d.bounds[3]+m);
-export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():void;stats:{draws:number;triangles:number};sampleVisualGround:Ground;authoredBoundaries:AuthoredBoundaryBox[]}|null{
+export type EdenRegions={group:THREE.Group;dispose():void;stats:{draws:number;triangles:number};sampleVisualGround:Ground;authoredBoundaries:AuthoredBoundaryBox[]};
+/** The regions at once (one task). */
+export function createEdenRegions(ground:Ground):EdenRegions|null{const steps=buildEdenRegions(ground);for(;;){const step=steps.next();if(step.done)return step.value;}}
+/** The same regions in a few steps (#7034): each `yield` is a point where the page's builder may hand the main thread
+ * back. Abandoned (return()) or failed between steps, what was built is disposed. */
+export function* buildEdenRegions(ground:Ground):Generator<void,EdenRegions|null>{
  if(typeof ground!=='function')return null;
  FOOTPRINTS.length=0;CHIMNEYS.length=0;LIGHTS.length=0;
  const edge=(x:number,z:number)=>{const y=ground(Math.min(Math.max(x,INNER[0]+.01),INNER[2]-.01),Math.min(Math.max(z,INNER[1]+.01),INNER[3]-.01));return typeof y==='number'&&Number.isFinite(y)?y:0;};
@@ -49,12 +54,13 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
  const motion=new DecorativeMotion(),motionMaterials:THREE.Material[]=[];
  const mats=new Materials(),geos:THREE.BufferGeometry[]=[];let tris=0,closed=false;
  const dispose=()=>{if(closed)return;closed=true;group.removeFromParent();for(const g of geos)g.dispose();mats.dispose();for(const m of motionMaterials)m.dispose();group.clear();};
+ let built=false;
  try{
   const t=new Terrain(edge),trees=new Trees();// far forests + every district's distant trees
   // Distant parts never stop the camera (cheaper rays), except enterable buildings: Follow goes into the seafront hotels'
   // lobbies, stairs and rooms, and walls it cannot see stop the camera only when they are in its rays.
   const farB=new Builder('legacy'),winB=new Builder('legacy'),isFar=(x:number,z:number)=>outside(x,z)>FAR_CLEAR+6&&!inSeafrontHotel(x,z,.5);
-  canalPads(t);countryPads(t);hillPads(t);southPads(t);northPads(t);resortPads(t);abbeyPads(t);suburbPads(t);botanicPads(t);riverPads(t);cliffPads(t);crossPads(t);golfPads(t);fairPads(t);alpinePads(t);
+  canalPads(t);countryPads(t);hillPads(t);southPads(t);northPads(t);resortPads(t);abbeyPads(t);suburbPads(t);botanicPads(t);riverPads(t);cliffPads(t);crossPads(t);golfPads(t);fairPads(t);alpinePads(t);yield;
   // Districts are authored separately but drawn per SECTOR (north/south/east/west of the inhabited rectangle):
   // a few shared draws and ray objects instead of a dozen per district. Distant parts and window glass go to
   // their own shared sinks.
@@ -63,23 +69,27 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
   const district=(name:string,fn:(b:Builder,tr:Trees)=>void)=>{const b=new Builder('legacy'),tr=new Trees();fn(b,tr);b.drain((x,z,k)=>k==='glass'?winB:isFar(x,z)?farB:sectors[sectorOf(x,z)]);
    for(const tt of tr.list)(isFar(tt.x,tt.z)?trees:sectorTrees[sectorOf(tt.x,tt.z)]).list.push(tt);void name;};
   district('Canal quarter (scenery only)',(b,tr)=>buildCanalQuarter(b,t,tr));
+  yield;
   district('Old town plaza and market street (scenery only)',(b,tr)=>buildOldTown(b,t,tr));
   district('Hillside village and lookout temple (scenery only)',(b,tr)=>buildHillVillage(b,t,tr));
   district('South avenue (scenery only)',(b,tr)=>buildSouthAvenue(b,t,tr));
   district('Park with pond, gazebo and playground (scenery only)',(b,tr)=>buildPark(b,t,tr,motion.sink));
   district('Sports ground and courts (scenery only)',(b,tr)=>buildSports(b,t,tr));
   district('Farm hamlet with silos (scenery only)',(b,tr)=>buildFarm(b,t,tr));
+  yield;
   district('Harbour boardwalk, beach and lighthouse (scenery only)',(b,tr)=>buildHarbour(b,t,tr));
   district('North avenue (scenery only)',(b,tr)=>buildNorthAvenue(b,t,tr));
   district('Vineyard and orchard terraces with hill villa (scenery only)',(b,tr)=>buildVineyard(b,t,tr));
   district('Campus quad and library annex (scenery only)',(b,tr)=>buildCampus(b,t,tr));
   district('Artists village (scenery only)',(b,tr)=>buildArtists(b,t,tr));
+  yield;
   district('Seaside resort, ferris wheel and marina (scenery only)',(b,tr)=>buildResort(b,t,tr,motion.sink));
   district('West lake shore hamlet and boathouses (scenery only)',(b,tr)=>buildLakeShore(b,t,tr));
   district('Forest campsite and lodge (scenery only)',(b,tr)=>buildCampsite(b,t,tr));
   district('Railway, station and parked train (scenery only)',(b,tr)=>buildRailway(b,t,tr));
   district('Country roads, farmsteads and wind turbines (scenery only)',(b,tr)=>buildCountry(b,t,tr,(x,z)=>!inDistrict(x,z,12)));
   district('Old town cafe tables, bikes and planters (scenery only)',(b,tr)=>buildTownLife(b,t,tr));
+  yield;
   district('Abbey on the knoll with cloister and lavender (scenery only)',(b,tr)=>buildAbbey(b,t,tr));
   district('Courtyard-house quarter (scenery only)',(b,tr)=>buildCourtyards(b,t,tr));
   district('Makers yard, water tower and greenhouses (scenery only)',(b,tr)=>buildMakersYard(b,t,tr));
@@ -87,6 +97,7 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
   district('Castle ruin on the north-west crag (scenery only)',(b,tr)=>buildCastle(b,t,tr));
   district('Botanic garden: Japanese garden, pagoda, tea house, palm house (scenery only)',(b,tr)=>buildBotanic(b,t,tr));
   district('Observatory above the vineyard (scenery only)',(b,tr)=>buildObservatory(b,t,tr));
+  yield;
   district('Bunting, laundry, parked cars and boats at sea (scenery only)',b=>buildLife(b,t,motion.sink));
   district('West river, watermill, stone bridge and fishing hamlet (scenery only)',(b,tr)=>buildRiver(b,t,tr));
   district('Whitewashed cliff village, chapel, windmills and harbour (scenery only)',(b,tr)=>buildCliffVillage(b,t,tr));
@@ -94,6 +105,7 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
   district('Golf course and clubhouse (scenery only)',(b,tr)=>buildGolf(b,t,tr));
   district('Festival meadow: big top, helter-skelter, balloons (scenery only)',(b,tr)=>buildFairground(b,t,tr));
   district('Alpine chalets and cable car (scenery only)',(b,tr)=>buildAlpine(b,t,tr));
+  yield;
   // Countryside and far forests outside the districts.
   const r=rng(424242);
   for(let i=0;i<5200&&trees.list.length<850;i++){const x=-330+r()*700,z=-300+r()*560,d=outside(x,z);if(d<14||inDistrict(x,z,6))continue;const h=t.height(x,z);if(h<.2||h>58)continue;
@@ -104,10 +116,10 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
    const m=new THREE.Mesh(g,mats.windows());m.name='Regions window glass and lamp heads (night-lit)';m.userData.cameraTransparent=true;m.matrixAutoUpdate=false;fg.add(m);tris+=W.p.length/9;}}
   tris+=motion.emit(group,mats,geos,motionMaterials);
   const tg=new THREE.Group();tg.name='Regions trees and far forests (scenery only)';group.add(tg);
-  tris+=trees.emit(tg,mats,geos,true);
+  tris+=trees.emit(tg,mats,geos,true);yield;
   // Terrain and open water last (largest meshes).
   const land=new THREE.Group();land.name='Regions terrain and open water (scenery only)';group.add(land);
-  tris+=t.build(land,mats,geos);
+  tris+=t.build(land,mats,geos);yield;
   const wb=new Builder('legacy');
   // Open sea to the horizon (the camera sees ~2 km); beyond the districts it reaches into the coves of the outer coast.
   wb.quad('water',[-300,WATER.bay,138],[300,WATER.bay,138],[300,WATER.bay,4000],[-300,WATER.bay,4000],'#4d7f93');
@@ -137,6 +149,7 @@ export function createEdenRegions(ground:Ground):{group:THREE.Group;dispose():vo
   let draws=0;group.traverse(o=>{if((o as THREE.Mesh).isMesh)draws++;});
   group.userData.stats={draws,triangles:tris};
   const authoredBoundaries:AuthoredBoundaryBox[]=[],seen=new Set<string>();group.traverse(o=>{for(const b of o.userData.edenAuthoredBoundaries??[]){if(!validAuthoredBoundary(b)||seen.has(b.id))throw Error('regions.invalid-authored-boundary');seen.add(b.id);authoredBoundaries.push({...b,c:[...b.c],half:[...b.half]});}});authoredBoundaries.sort((a,b)=>a.id.localeCompare(b.id));group.userData.edenAuthoredBoundaries=authoredBoundaries;
+  built=true;
   return {group,dispose,stats:{draws,triangles:tris},sampleVisualGround:(x,z)=>closed?null:t.sampleRenderedGround(x,z),authoredBoundaries};
- }catch(e){dispose();throw e;}
+ }finally{if(!built)dispose();}
 }

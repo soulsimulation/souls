@@ -90,6 +90,41 @@ function tableSpecs(def: unknown): SoundSpec[] {
   }
   return out;
 }
+/** #6484: what a tune row plays: a tune of the tunes list (by id, or the one its mood picks for `salt`), or, from a state
+ *  field (`tune_from`), the piece its value names: a tune's id, else a piece by its place in the field's list (as a record
+ *  player's records are, piano-score.ts `recordNotes`); null when it names none. */
+export type Piece<T> = { tune: T } | { record: string; list: readonly string[] };
+export function pieceOf<T extends { id: string }>(row: { tune?: string; mood?: string; tune_from?: string }, state: Record<string, unknown>,
+  values: (field: string) => readonly string[] | undefined, tunes: readonly T[], pick: (mood: string) => T | undefined): Piece<T> | null {
+  if (row.tune_from !== undefined) {
+    const v = state[row.tune_from], list = values(row.tune_from);
+    if (typeof v !== 'string') return null;
+    const t = tunes.find((x) => x.id === v);
+    return t ? { tune: t } : list?.includes(v) ? { record: v, list } : null;
+  }
+  const t = row.tune !== undefined ? tunes.find((x) => x.id === row.tune) : pick(row.mood ?? '');
+  return t ? { tune: t } : null;
+}
+/** #6484 (#6832): who plays with whom, from the links the world publishes. `ends`: the bodies at the other end of a
+ *  thing's links of a name (null when the page does not know the thing); `holders`: the bodies holding a thing. */
+export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null };
+/** The bodies at the ends of every tune row that names a link, for the things given (`table` reads a thing's rows). */
+export function tuneEnds(things: Iterable<string>, table: (thing: string) => readonly LookRow[], E: LinkEnds): Set<string> {
+  const out = new Set<string>();
+  for (const id of things) for (const r of table(id)) if (r.do === 'sound' && r.sound === 'tune' && typeof r.link === 'string') for (const b of E.ends(id, r.link) ?? []) out.add(b);
+  return out;
+}
+/** A thing held by a body at the end of a tune row's link gives way: its own tune rows are silent, and it is heard
+ *  playing that row's piece, from the ends, on the one world clock. An instrument played alone keeps its own. */
+export const givesWay = (thing: string, ends: ReadonlySet<string>, E: LinkEnds) => ends.size > 0 && E.holders(thing).some((b) => ends.has(b));
+/** How loud a row that names a link is at (x, y, z): it is heard at each of its ends (a body's place), as loud as at the
+ *  nearest; null when the page does not know its ends (it is heard at the thing, as any row). */
+export function endsGain(ends: readonly string[] | null, E: LinkEnds, x: number, y: number, z: number, radius: number, volume: number): number | null {
+  if (ends === null) return null;
+  let g = 0;
+  for (const b of ends) { const p = E.at(b); if (p) g = Math.max(g, falloff(Math.hypot(p[0] - x, p[1] - y, p[2] - z), radius, volume)); }
+  return g;
+}
 /** A def's sound specs: `components.sound` and its `also` list (at most 4 in all). Unknown kinds are dropped. */
 export function specsOf(def: Pick<StoredDef, 'components'> | undefined): SoundSpec[] {
   const raw = (def?.components as { sound?: unknown } | undefined)?.sound;

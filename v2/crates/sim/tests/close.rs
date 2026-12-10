@@ -866,6 +866,11 @@ fn a_carrier_turns_with_its_front_a_quarter_turn_keeping_its_distance() {
         (half[0] - half[1]).abs() <= 2,
         "half way, half turned: {half:?}"
     );
+    // #7181: a place that goes farther without turning goes by the same share.
+    let (near, far_out) = ([-3_480_000, 0], [-3_880_000, 0]);
+    assert_eq!(swung(near, far_out, 0, 10), near);
+    assert_eq!(swung(near, far_out, 10, 10), far_out);
+    assert_eq!(swung(near, far_out, 5, 10), [-3_680_000, 0]);
     let start = Vec3::new(0, 0, 10_000_000);
     let goal = [5_000_000, 10_000_000];
     let mut f = Follow::turning(id(2), from, goal, to, None);

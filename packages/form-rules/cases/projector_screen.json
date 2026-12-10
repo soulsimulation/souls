@@ -1,0 +1,75 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:projector_screen (#6631): words shown on the screen from where one stands, and cleared.",
+  "cases": [
+    {
+      "name": "projector_screen_show_words",
+      "act": {
+        "this": "t1",
+        "form": "show",
+        "args": {
+          "words": "w_soup"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:projector_screen"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "projector_screen_clear",
+      "act": {
+        "this": "t1",
+        "form": "clear"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:projector_screen"
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    }
+  ]
+}

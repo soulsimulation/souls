@@ -1,0 +1,228 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "A notice posted, come to, and taken down (#3703; #6483's revision): Ana posts it; Ben says he will come and then that he will not; Ben cannot take it down; Ana takes it down, which clears who was coming and its words. Its part_of link, made by a creator's edit, is left as it is.",
+ "cases": [
+  {
+   "name": "posted_come_to_taken_down",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "t1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [
+        "p1"
+       ],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "post",
+      "args": {
+       "words": "w_party",
+       "start": 1000,
+       "end": 2000
+      }
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "poster",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "words",
+        "n": 30,
+        "to": {
+         "text": "w_party"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "start",
+        "n": 28,
+        "to": 1000
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "end",
+        "n": 29,
+        "to": 2000
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "show_interest"
+     },
+     "actor": "b2",
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "interested",
+        "n": 3,
+        "end": "b2"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "drop_interest"
+     },
+     "actor": "b2",
+     "receipt": "r3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "interested",
+        "n": 3,
+        "end": "b2"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_down"
+     },
+     "actor": "b2",
+     "receipt": "r4",
+     "expect": {
+      "verdict": "no",
+      "need": 0,
+      "reason": "not_linked",
+      "says": "not_your_notice"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "show_interest"
+     },
+     "actor": "b2",
+     "receipt": "r5",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_down"
+     },
+     "receipt": "r6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "interested",
+        "n": 3,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "poster",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "words",
+        "n": 30
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:calendar_entry",
+     "links": {
+      "poster": [],
+      "interested": [],
+      "part_of": [
+       "p1"
+      ],
+      "place": []
+     },
+     "fields": {
+      "start": 1000,
+      "end": 2000
+     }
+    }
+   }
+  }
+ ]
+}

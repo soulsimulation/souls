@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { cdnCacheEligible, cdnRuleExpression, originCacheClass, originCacheProblem } from './origin-cache.mjs';
 import { checkSoulGame } from '../world-launcher/deploy/caddy/check-soul-game.mjs';
-import { EDGE_SNAPSHOT_CACHE } from '../../apps/server/src/edge-snapshot.ts';
+// The keyed world snapshot's Cache-Control, as the old world served it.
+const EDGE_SNAPSHOT_CACHE = 'public, max-age=0, s-maxage=86400';
 
 const IMM = 'public, max-age=31536000, immutable', DAYSWR = 'public, max-age=86400, stale-while-revalidate=604800';
 const r = (path, cc, cf = 'HIT', status = 200) => ({ path, status, headers: { ...(cc ? { 'cache-control': cc } : {}), ...(cf ? { 'cf-cache-status': cf } : {}) } });

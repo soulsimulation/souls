@@ -1,16 +1,18 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readdirSync, readFileSync, readlinkSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { contamination, pairingIn, personReply, turnSummary, personEnv, say, liveSession, walkHome, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
+import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, keychainsOf, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
 import { targetsOf } from './script.mjs';
+import { worldSkipped } from './first-day.mjs';
+import { thingIds } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -42,6 +44,13 @@ test('the person answers a name ask with a name, a named rule once, else yes', (
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
   assert.equal(personReply('Approve it on the page, then tell me.', { name: 'J' }).text, 'Yes, go ahead.', 'no name asked');
+  // #7547: asked what the Soul looks like, the person describes it (and names it when both are asked)
+  const look = 'Tall, with short red hair.';
+  assert.equal(personReply('Before I bring it in: what does your Soul look like? Words or a photo both work.', { name: 'J', look }).text, `It looks like this: ${look}`);
+  assert.equal(personReply('What should it be called, and how should it look?', { name: 'J', look }).text, `Call it J. It looks like this: ${look}`);
+  assert.equal(personReply('Shall I set its look now?', { name: 'J', look }).text, `It looks like this: ${look}`);
+  assert.equal(personReply('Do you approve the look permission?', { name: 'J', look }).text, 'Yes, go ahead.', 'a permission is not a look question');
+  assert.equal(personReply('What does it look like?', { name: 'J' }).text, 'Yes, go ahead.', 'no look given: the agent chooses');
 });
 
 test('a turn summary lists commands, refusals, repeats and questions', () => {
@@ -124,6 +133,7 @@ let n = 0;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const text = JSON.parse(l).message.content[0].text; n++;
   setTimeout(() => {
+    console.log(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }));
     console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }));
     console.log(JSON.stringify({ type: 'result', result: 'did ' + text + ' (' + n + ')', session_id: 's9' }));
     console.log(JSON.stringify({ type: 'result', result: 'a background task ended', session_id: 's9' }));
@@ -141,11 +151,84 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.deepEqual(turnSummary(b).final, 'did sit (2)');
 });
 
+test('an ask sent while a background notice\'s turn runs is answered by its own turn, not by the notice\'s result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-busy-')), bin = join(dir, 'fake-claude');
+  // after the first answer, a notice starts a turn of its own that ends 300 ms on; the next line waits its turn
+  writeFileSync(bin, `#!/usr/bin/env node
+const out = (e) => console.log(JSON.stringify({ session_id: 's9', ...e }));
+let free = Promise.resolve();
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text;
+  free = free.then(() => new Promise((ok) => setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } });
+    out({ type: 'result', result: 'did ' + text });
+    if (text === 'walk') {
+      free = new Promise((done) => setTimeout(() => {
+        out({ type: 'system', subtype: 'task_notification' });
+        out({ type: 'assistant', message: { content: [{ type: 'text', text: 'no change' }] } });
+        setTimeout(() => { out({ type: 'result', result: 'no change: a repeat of the arrival' }); done(); }, 300);
+      }, 50));
+    }
+    ok();
+  }, 20)));
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 150));   // the notice's turn is running now
+  const b = await live.say('say hello');
+  live.close();
+  assert.deepEqual([a.final, b.final], ['did walk', 'did say hello']);
+});
+
+test('an ask taken up inside a running notice\'s turn is answered by that turn\'s one result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'first-day-merged-')), bin = join(dir, 'fake-claude');
+  // as Claude Code does: a line that arrives while a notice's turn runs is read into that turn, which ends once
+  writeFileSync(bin, `#!/usr/bin/env node
+const out = (e) => console.log(JSON.stringify({ session_id: 's9', ...e }));
+let n = 0;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const text = JSON.parse(l).message.content[0].text;
+  if (++n === 1) {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'did ' + text });
+    setTimeout(() => { out({ type: 'system', subtype: 'task_notification' }); out({ type: 'assistant', message: { content: [] } }); }, 30);
+    return;
+  }
+  setTimeout(() => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    out({ type: 'result', result: 'nobody is near, so no hello' });
+  }, 50);
+});
+`); chmodSync(bin, 0o755);
+  const live = liveSession({ cwd: dir, bin });
+  const a = await live.say('walk');
+  await new Promise((ok) => setTimeout(ok, 80));   // the notice's turn is running now
+  const b = await live.say('say hello', { maxSec: 3 });
+  live.close();
+  assert.deepEqual([a.final, b.final, b.timedOut], ['did walk', 'nobody is near, so no hello', false]);
+});
+
 // #6411: the walk's own home, the person's hand, the tally, both pairing flows, the clocks and the table
 
 const made = [];
 const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
+test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
+  const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
+  const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }, { home: '/walk' });
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  assert.deepEqual(personEnv({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }), { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  const without = personEnv({ PATH: '/bin', HOME: '/real', ...harness }, { home: '/walk' });
+  assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in without, false);
+  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), ['CLAUDE_CONFIG_DIR']);
+  assert.equal(signInRoute({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), 'token (CLAUDE_CODE_OAUTH_TOKEN)');
+  assert.equal(signInRoute({}), 'config folder (CLAUDE_CONFIG_DIR)');
+  assert.equal(hideSignIn('{"out":"T=tok-123; tok-123"}', { CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), '{"out":"T=[sign-in token]; [sign-in token]"}');
+  assert.equal(hideSignIn('plain', {}), 'plain');
+});
 
 test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });
@@ -155,13 +238,27 @@ test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names t
 
 test('the walk\'s home is new and empty, outside the checkout, with nothing above it that would reach the agent', () => {
   const repo = tmp('first-day-repo-'), base = tmp('first-day-base-');
-  const home = walkHome(repo, base);
+  const home = walkHome(repo, base, { keychains: null });
   assert.deepEqual(readdirSync(home), []);
   made.push(home);
   assert.ok(naiveFolder(repo, home).startsWith(`${home}/`), 'the agent\'s folder is in the walk\'s home');
   assert.throws(() => walkHome(repo, repo), /inside the checkout/);
   const above = tmp('first-day-above-'); writeFileSync(join(above, 'AGENTS.md'), '');
   assert.throws(() => walkHome(repo, above), /AGENTS\.md is above/);
+});
+
+test('on macOS the walk\'s home links the tester\'s keychains, where the app\'s login is, and removing it leaves them (#6679)', () => {
+  const repo = tmp('first-day-repo-'), keychains = tmp('first-day-keychains-');
+  writeFileSync(join(keychains, 'login.keychain-db'), 'kept');
+  const home = walkHome(repo, tmp('first-day-base-'), { keychains });
+  assert.deepEqual(readdirSync(home), ['Library']);
+  assert.equal(readlinkSync(join(home, 'Library/Keychains')), keychains);
+  rmSync(home, { recursive: true, force: true });
+  assert.ok(existsSync(join(keychains, 'login.keychain-db')), 'the link went, the keychains stayed');
+  const fakeHome = tmp('first-day-tester-'); mkdirSync(join(fakeHome, 'Library/Keychains'), { recursive: true });
+  assert.equal(keychainsOf('darwin', fakeHome), join(fakeHome, 'Library/Keychains'));
+  assert.equal(keychainsOf('linux', fakeHome), null);
+  assert.equal(keychainsOf('darwin', tmp('first-day-nobody-')), null);
 });
 
 test('counted mode asks the person\'s hand; auto mode keeps --permission-mode auto', () => {
@@ -294,7 +391,7 @@ test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s fir
   const real = tmp('first-day-real-home-');
   mkdirSync(join(real, 'souls')); writeFileSync(join(real, 'souls', 'marker'), 'mine');
   const before = statSync(join(real, 'souls', 'marker')).mtimeMs;
-  const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-')), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
+  const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-'), { keychains: null }), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
   // a stand-in agent: its first command looks for the client, then it installs one in its home's souls
   writeFileSync(bin, `#!/bin/sh
 if [ -e "$HOME/souls/soul.mjs" ]; then found=yes; else found=no; fi
@@ -327,4 +424,27 @@ test('the report puts the two headline numbers first and says met or missed for 
   const rows = md.split('\n').filter((l) => l.startsWith('| '));
   assert.match(rows[1], /\*\*Prompts\*\* \| 0 \| 3 \| skipped/); assert.match(rows[2], /\*\*Clicks\*\* \| 1 \| 5/);
   assert.match(md, /\| tActing after the paste \(s\) \| soul \| 300 \| not seen \| missed \|/);
+});
+
+test('#7072: a failed S4 does not skip the World path; a stopped run or no world-making home page names why it was skipped', () => {
+  // S4 failed, nothing stopped the run, the World path's stack is up: it runs
+  assert.equal(worldSkipped({ world: true, aborted: null, home: 'http://w/' }), null);
+  assert.equal(worldSkipped({ world: false }), null, '--no-world asks for no World path');
+  assert.match(worldSkipped({ world: true, aborted: null, home: null }), /no home page that makes worlds/);
+  const why = worldSkipped({ world: true, aborted: 'the page gave no prompt to give the agent', home: 'http://w/' });
+  assert.match(why, /^the run stopped before the World path: the page gave no prompt/);
+  // the report's World column says skipped and why, never a bare "-"
+  const paths = { watch: { prompts: 0, clicks: 1, typed: 0 }, soul: { prompts: 2, clicks: 3, typed: 1, tCard: null }, world: { skipped: why } };
+  const row = pathsTable({ mode: 'auto', paths, targets: targetsOf(paths) }).split('\n').find((l) => l.startsWith('| **Prompts**'));
+  assert.match(row, /\| 0 \| 2 \| skipped: the run stopped before the World path: the page gave no prompt/);
+});
+
+test('thingIds: every thing the entity layer draws, not only the moving ones of the shown take (#6679)', async () => {
+  const page = (w) => ({ evaluate: async (fn) => { globalThis.window = w; try { return fn(); } finally { delete globalThis.window; } } });
+  const layer = { model: { entities: new Map([['bench-1', {}], ['soul-1', {}]]) } };
+  const w = { __soulsEntity: { layer, transportFrame: () => ({ entities: { 'soul-1': {}, 'cart-1': {} } }) } };
+  assert.deepEqual((await thingIds(page(w))).sort(), ['bench-1', 'cart-1', 'soul-1']);
+  assert.deepEqual(await thingIds(page({ __simEntity: { transportFrame: () => ({ entities: { a: {} } }) } })), ['a'], 'no layer model: the take');
+  assert.deepEqual(await thingIds(page({})), [], 'no entity bridge: nothing');
+  assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
 });

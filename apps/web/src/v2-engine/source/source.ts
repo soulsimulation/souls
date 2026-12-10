@@ -26,7 +26,8 @@ export type NodeRec = {
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
   /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
-   *  to its activity's node and `souls:reserves` to the thing it is using. Absent when it has none. */
+   *  to its activity's node and `souls:reserves` to the thing it is using; and (#6484) its kinds' own links (a band's
+   *  `eden:player`), which the soundscape reads. Absent when it has none. */
   links?: [string, string][];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
@@ -148,7 +149,14 @@ export type MoveRec = { body: string; name: string; start: number; ends: number[
   /** Recorded resource names and target point name; no inferred hand or point coordinates. */
   limbs?: string[]; contact?: string;
   /** The move's authoritative field9 release, when present; time is world µs. */
-  ended?: { at: number; how: string } };
+  ended?: { at: number; how: string };
+  /** Field 10 (#6951): where and when the glide its contact began lands (world µs; `on` the node, position µm in its frame). */
+  land?: { at: number; on: string; position: [number, number, number] };
+  /** Field 11 (#7373): the line of holds a climb passes and when each limb takes one (`hold` its index in `line`) or lets
+   *  go (no `hold`); world µs, `line` µm in `on`'s frame, foot to top, its last point the place. */
+  holds?: HoldLineRec };
+/** A climb's line of holds and its contacts as the world publishes them (`replica::moves::HoldLine`). */
+export type HoldLineRec = { on: string; line: [number, number, number][]; contacts: { at: number; limb: string; hold?: number }[] };
 export type RunEndRec = { body: string; at: number; how: string; run?: string };
 
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every
@@ -208,15 +216,16 @@ export function publicSoul(links: unknown): string | null {
 /** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
 export const WORLD_LINKS = new Set(['souls:member', 'souls:reserves']);
 
-/** C05: the public links of `WORLD_LINKS` types in a query node's key 9, `[type, other end]` (the other end as `key`
- *  names a node); undefined when there are none. A row not readable, or not for everyone, says nothing. */
+/** C05: the public links of `WORLD_LINKS` types and (#6484) of kinds' own (`<namespace>:<link>`, a band's `player`) in a
+ *  query node's key 9, `[type, other end]` (the other end as `key` names a node); undefined when there are none. A row not
+ *  readable, or not for everyone, says nothing. */
 export function publicLinks(links: unknown, key: (id: unknown) => string): [string, string][] | undefined {
   if (!Array.isArray(links)) return undefined;
   let out: [string, string][] | undefined;
   for (const link of links) {
     if (!Array.isArray(link) || typeof link[1] !== 'string') continue;
     const type = link[1].split('@')[0], audience = link[3];
-    if (!WORLD_LINKS.has(type) || !(audience instanceof Map) || audience.size !== 1 || audience.get(1) !== 1) continue;
+    if ((!WORLD_LINKS.has(type) && type.startsWith('souls:')) || !(audience instanceof Map) || audience.size !== 1 || audience.get(1) !== 1) continue;
     try { (out ??= []).push([type, key(link[2])]); } catch { /* an end the page cannot name says nothing */ }
   }
   return out;

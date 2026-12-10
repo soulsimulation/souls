@@ -19,6 +19,8 @@ use replica::effects::{Body, Change, Effect, TransferRec};
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Support};
 use replica::tree::Tree;
+use replica::world_model::plain;
+use sim::ground::scene::{FLOOR, GROUND};
 use sim::index::Index;
 
 /// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther: the rule speech shares (B11).
@@ -42,6 +44,9 @@ pub struct Places {
     poses: BTreeMap<Id, Pose>,
     /// The bodies resting in a slot now.
     slotted: BTreeSet<Id>,
+    /// The world's surface nodes, by kind as the log has them: the open ground and every floor (#6851: the nodes a
+    /// seated body is carried up to, as the engine's `View::on_floor` carries a point to the first node with a surface).
+    floors: BTreeSet<Id>,
 }
 
 impl Places {
@@ -64,22 +69,32 @@ impl Places {
 
     /// Where body `id` is over a floor (#5788): one standing, the surface it stands on; one in a slot (a bench, a
     /// lectern, a ride's seat), carried up through the thing it rests in (and what that rests in, while it too rests
-    /// in a slot) to that thing's place: the surface it stands on, else its frame, as the engine's reach measures a
-    /// seated body's feet (`engine.rs` `feet_of`). By the poses as the log has them now; the thing's own place stands
-    /// for its slot's point, which the log does not hold. `None` when a thing's pose is not known.
+    /// in a slot) to that thing's place, as the engine's reach measures a seated body's feet (`engine.rs` `feet_of`).
+    /// A thing that stands on a frame inside a floor (a bench on a room, which is placed in its floor with no support
+    /// of its own) is carried on up to the first of the world's surface nodes above it, the open ground or a floor
+    /// (#6851, as `sim::walk::town::View::on_floor`), so a seated body and a standing one in the same room are measured
+    /// on one node; with no surface node above it, the thing's own place. By the poses as the log has them now; the
+    /// thing's own place stands for its slot's point, which the log does not hold. `None` when a thing's pose is not
+    /// known.
     pub fn on_floor(&self, id: Id) -> Option<(Id, [i64; 2])> {
         let mut p = self.poses.get(&id)?;
         let mut at = p.position;
+        let mut first = None;
         for _ in 0..16 {
             if p.support != Support::Slot {
                 let (node, _) = place(p);
-                return Some((node, [at.x, at.z]));
+                if self.floors.contains(&node) {
+                    return Some((node, [at.x, at.z]));
+                }
+                first.get_or_insert((node, [at.x, at.z]));
             }
-            let up = self.poses.get(&p.frame.node)?;
+            let Some(up) = self.poses.get(&p.frame.node) else {
+                break;
+            };
             at = up.position.plus(up.orientation.rotate(at).ok()?).ok()?;
             p = up;
         }
-        None
+        first
     }
 
     /// The bodies resting in a slot now, in id order.
@@ -90,6 +105,13 @@ impl Places {
     /// Notes node `id`'s pose, a body's or a thing's.
     fn note(&mut self, id: Id, p: &Pose) {
         self.poses.insert(id, *p);
+    }
+
+    /// Notes whether node `id`, of kind `kind`, is one of the world's surface nodes.
+    fn kind_of(&mut self, id: Id, kind: &str) {
+        if matches!(plain(kind), FLOOR | GROUND) {
+            self.floors.insert(id);
+        }
     }
 
     fn put(&mut self, id: Id, p: &Pose) {
@@ -109,6 +131,7 @@ impl Places {
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
             let Some(n) = tree.node(h) else { continue };
+            self.kind_of(n.id(), n.kind().as_str());
             let (Some(parent), Some(at)) = (n.parent(), n.place()) else {
                 continue;
             };
@@ -144,8 +167,12 @@ impl Places {
                         Change::Remove { node } => {
                             self.poses.remove(node);
                             self.slotted.remove(node);
+                            self.floors.remove(node);
                         }
                         _ => {}
+                    }
+                    if let Change::Create { node, kind, .. } = &c.change {
+                        self.kind_of(*node, kind.as_str());
                     }
                     match &c.change {
                         Change::Create {

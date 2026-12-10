@@ -131,6 +131,8 @@ as its last tick left them, written every 2 s) under `DIRECTORYD_WORLDS_ROOT` (t
 `/var/lib/souls/worlds/worlds`), at most every 30 s, outside its lock; a world with no such file on that machine, or
 one not written for 2 minutes (not running there now), lists `souls: null`, and its card shows no number. The homepage
 keeps the list's order (featured, then the most Souls, then the newest); it no longer re-sorts by "things".
+`activities` (#6808) takes the same path: the started joint activities with two or more members in the world's public
+copy, counted by worldd's public stream every 10 s of world time into `health.json`, `null` under the same rules.
 
 Locally (fake minds; never against production): a launcher started with `SOULS_CUTOVER_BINDING=<abs file>`, a v2 world
 from `worldd seed` and `worldd serve`, `v2/tools/origin/origin.mjs` serving its stream, and Caddy on one port sending

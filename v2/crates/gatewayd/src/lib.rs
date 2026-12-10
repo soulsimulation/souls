@@ -75,8 +75,10 @@ pub mod bulk;
 pub mod control;
 pub mod creator;
 pub mod entries;
+pub mod floor;
 pub mod gate;
 pub mod inbox;
+pub mod listed;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;
@@ -142,6 +144,10 @@ pub struct Gateway {
     pub view_key: std::sync::OnceLock<token::ViewKey>,
     /// The directory's mailbox (`--mailbox`), set once at start; off if unset.
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
+    /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
+    pub mailbox_calls: mailbox::Calls,
+    /// Woken when a page's message was put (#7156): the open messages are read at once, not at the next [`mailbox::POLL`].
+    pub mailbox_put: tokio::sync::Notify,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -152,6 +158,8 @@ pub struct Gateway {
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
     pub uploads: std::sync::OnceLock<uploads::Uploads>,
+    /// The oldest Soul client the world accepts, from the pin file (`GATEWAYD_CLIENT_PIN`, #6544); unset, no floor.
+    pub floor: std::sync::OnceLock<floor::Floor>,
     /// Set once when the gateway stops: every signed-in socket closes with [`RESTART`].
     pub closing: tokio::sync::watch::Sender<bool>,
     hub: Mutex<Hub>,
@@ -196,7 +204,7 @@ pub const FREE: &str = "free=1";
 
 /// How long a grant with no socket signed in is kept for a resume, µs: 10 min, twice the longest a client waits
 /// before it signs in again by itself (a dropped socket within 5 s; a replaced one asks every 5 min whether the Soul
-/// is free, `REPLACED_RETRY_MS` in `v2/client/src/daemon`). Counted from its last socket or frame, and only once the
+/// is free, `REPLACED_RETRY_MS` in soul's `src/daemon`). Counted from its last socket or frame, and only once the
 /// link holds none of its intents: an act still going keeps its grant. A client back later is told
 /// `stream.cannot-resume` and compares by hash, as after a gateway restart.
 pub const RESUME_WINDOW: u64 = 600_000_000;
@@ -205,6 +213,8 @@ pub const RESUME_WINDOW: u64 = 600_000_000;
 pub const TIDY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Every how many [`TIDY`]s the hub's gauge is logged (5 min).
 pub const GAUGE_EVERY: u64 = 10;
+/// Every how many [`TIDY`]s the mailbox's refused frames are logged, when there were any (1 min, #6585).
+pub const MAILBOX_GAUGE_EVERY: u64 = 2;
 
 #[derive(Default)]
 struct Hub {
@@ -400,11 +410,14 @@ impl Gateway {
             receipts,
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
+            mailbox_calls: mailbox::Calls::default(),
+            mailbox_put: tokio::sync::Notify::new(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
+            floor: std::sync::OnceLock::new(),
             closing: tokio::sync::watch::channel(false).0,
             hub: Mutex::new(Hub::default()),
             watchers: Mutex::new(BTreeMap::new()),
@@ -948,7 +961,11 @@ impl Gateway {
             bytes >> 10,
             hub.let_go,
             hub.gone.len(),
-        )
+        ) + &self
+            .inbox
+            .get()
+            .map(|inbox| format!("; {}", inbox.gauge()))
+            .unwrap_or_default()
     }
 
     /// Queues `frame` to the sockets `to` of `held`; one whose queue is full (or closed) is let go.
@@ -1013,6 +1030,12 @@ pub async fn tidy(gw: Arc<Gateway>) {
     for n in 1u64.. {
         tokio::time::sleep(TIDY).await;
         gw.let_go_idle(times::stamp());
+        // #6585: once a minute, how many mailbox frames were refused over a socket's or the gateway's bounds.
+        if n % MAILBOX_GAUGE_EVERY == 0
+            && let Some(line) = gw.mailbox_calls.minute_line()
+        {
+            (gw.log)(&line);
+        }
         if n % GAUGE_EVERY == 0 {
             let let_go = gw.hub.lock().unwrap_or_else(|e| e.into_inner()).let_go;
             if let_go > given_back {

@@ -179,6 +179,7 @@ fn bodies_ticked(
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -978,10 +979,10 @@ fn malformed_words_are_refused_and_the_world_restarts() {
     // `sit_down:undefined` is no form here, and its row logs the intent as bytes; a text that passes every check
     // is refused `intent.text-not-a-name` before anything is written.
     let malformed = [
-        // As on Saturn, with no node: its own refusal, the row logging the intent as bytes.
+        // As on Saturn, with no node: a bare act word since #7290, which passes every intake check: the backstop.
         (
             intent(body, 1, "sit_down:undefined", None, None),
-            "intent.not-a-form-on-a-node",
+            "intent.text-not-a-name",
         ),
         // On a node it passes every intake check: the backstop.
         (

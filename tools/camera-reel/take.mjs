@@ -5,7 +5,8 @@
 //
 // The take also keeps the page's camera log (`?camera-log=1`, C03: one row per drawn frame with its world tick),
 // drained every 20 s and at the end, and the tick the page shows (`data-viewer-tick`) as it changes. It drives
-// nothing: it puts the camera on the scene's subject (as Follow does) and holds the take open until it is stopped.
+// nothing but the camera: it puts it on the scene's subject (as Follow does), with `seek` goes back to a past tick on the
+// time panel's bar as a viewer does (run.mjs --past, #5365), and holds the take open until it is stopped.
 //
 // Written to <dir>: <name>.frames/<n>.jpg, <name>.take.json ({url, viewport, gl, startedAt, faults, frames: [{f, at,
 // y}]}, `at` epoch ms, `y` the frame's mean luma), <name>.camera-log.json (the drains joined, the last drain's tables, `origin_ms` the epoch ms of the log's
@@ -80,7 +81,7 @@ export function faultsOf({ errors, contexts, frames }, startMs) {
 
 /** Opens one take. → {ready: Promise (the page plays steadily and frames are being captured), stop(): Promise<meta>,
  *  kill(), tick(): Promise<the world tick the page shows now>} */
-export function openTake({ url, name, dir, viewport = 'desktop', follow = null, software = false, gpu = null, arrivalMs = 180_000 }) {
+export function openTake({ url, name, dir, viewport = 'desktop', follow = null, software = false, gpu = null, arrivalMs = 180_000, seek = null }) {
   const vp = VIEWPORTS[viewport], framesDir = join(dir, `${name}.frames`), f = (ext) => join(dir, `${name}${ext}`);
   rmSync(framesDir, { recursive: true, force: true });
   mkdirSync(framesDir, { recursive: true });
@@ -115,6 +116,27 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     }, null, { timeout: arrivalMs, polling: 250 });
     if (follow) await page.evaluate((id) => window.dispatchEvent(new CustomEvent('sim:follow-soul', { detail: { soulId: id } })), follow);
     origin = await page.waitForFunction(() => window.__soulsCameraLog && performance.timeOrigin + window.__soulsCameraLog.start, null, { timeout: 60_000, polling: 250 }).then((h) => h.jsonValue());
+    if (seek !== null) {
+      // #5365 (run.mjs --past): back to tick `seek` as a viewer goes, on the time panel's bar, Follow kept; the live
+      // frames before are dropped from the log, so the take starts in the past
+      // Follow on first, every flight to the Soul ended (the chip says Following during a flight too; a seek during one
+      // ends it in the past and leaves the camera free; the page's link and the take each ask for one): the camera log
+      // in Follow mode (1) for the last 5 s, counted from a second after the take's own ask (its flight starts a frame later)
+      await page.waitForTimeout(1000);
+      await page.waitForFunction(() => {
+        const d = window.__soulsCameraLog?.peek(), m = d?.frame.indexOf('mode'), t = d?.frame.indexOf('t'), rows = d?.rows ?? [], last = rows.at(-1);
+        if (!last || last[t] - rows[0][t] < 5000) return false;
+        for (let i = rows.length - 1; i >= 0 && last[t] - rows[i][t] <= 5000; i--) if (rows[i][m] !== 1) return false;
+        return true;
+      }, null, { timeout: 90_000, polling: 500 });
+      await page.locator('button.time-pill').click();
+      const bar = page.locator('input[aria-label="Every moment since the world began"]');
+      await bar.waitFor({ timeout: 60_000 });
+      await bar.fill(String(seek));
+      await page.waitForFunction((t) => { const k = window.__reelTicks?.at(-1)?.tick; return k != null && k >= t && k < t + 200; }, seek, { timeout: arrivalMs, polling: 250 });
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.__soulsCameraLog?.drain());
+    }
     cdp = await page.context().newCDPSession(page);
     cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
       const file = `${String(frames.length).padStart(5, '0')}.jpg`;
@@ -127,6 +149,18 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     await drain();
     timer = setInterval(() => { drain(); }, 20_000);
   })();
+  /** #5389: the viewer's hand on the page (run.mjs `--hand`): a left-button drag from the middle of the frame by
+   *  `by` = [dx, dy] pixels over half a second, or the wheel turned by `by` pixels in steps of 100. */
+  const hand = async ({ kind, by }) => {
+    if (!page) return;
+    const { width, height } = vp.viewport, x = width / 2, y = height / 2;
+    await page.mouse.move(x, y);
+    if (kind === 'drag') {
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) { await page.mouse.move(x + (by[0] * i) / 15, y + (by[1] * i) / 15); await page.waitForTimeout(33); }
+      await page.mouse.up();
+    } else for (let left = by; Math.abs(left) > 0.5; left -= Math.sign(left) * Math.min(100, Math.abs(left))) { await page.mouse.wheel(0, Math.sign(left) * Math.min(100, Math.abs(left))); await page.waitForTimeout(50); }
+  };
   /** The world tick the page shows now (its tick attribute), or null. */
   const tick = () => page?.evaluate(() => window.__reelTicks?.at(-1)?.tick ?? null).catch(() => null) ?? null;
   const kill = async () => { killed = true; clearInterval(timer); await browser?.close().catch(() => {}); };
@@ -150,5 +184,5 @@ export function openTake({ url, name, dir, viewport = 'desktop', follow = null, 
     writeFileSync(f('.take.json'), JSON.stringify(meta));
     return meta;
   };
-  return { ready, stop, kill, tick };
+  return { ready, stop, kill, tick, hand };
 }

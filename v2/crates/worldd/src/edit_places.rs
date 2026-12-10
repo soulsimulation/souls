@@ -15,13 +15,14 @@ use sim::slots::{PlaceAt, Slots};
 
 /// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
 /// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does).
+/// its seats do not move, the thing does), and each of its places' line of holds (#7373).
 type Delta = (
     Ref,
     Vec<(PlaceAt, Ref)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
+    Vec<(u64, Vec<Vec3>)>,
 );
 
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
@@ -127,15 +128,24 @@ impl Projection {
             let mut own = Vec::new();
             let mut runs = Vec::new();
             let mut trips = Vec::new();
+            let mut holds = Vec::new();
             if let Some(n) = preview
                 .tree()
                 .handle(thing)
                 .and_then(|h| preview.tree().node(h))
             {
                 // The entry the thing names in field 27 (a Mars seat borrows `eden:chair`), else its kind's: a moved
-                // seat keeps its places as start-up gave them, at its own slots.
+                // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
+                // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
                 let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                if let Some(entry) = entries.get(entry_kind) {
+                let record = entries
+                    .get(entry_kind)
+                    .is_none()
+                    .then(|| {
+                        replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
+                    })
+                    .flatten();
+                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
                     let slots = import_eden::body_slots_of(
                         thing,
                         n.kind().as_str(),
@@ -151,8 +161,10 @@ impl Projection {
                         if own.is_empty() {
                             own = crate::places::footprint(preview.tree(), thing, floor);
                         }
+                        holds.push((slot.slot, slot.holds.clone()));
                         places.push((
                             PlaceAt {
+                                turns: slot.turns,
                                 thing,
                                 place: replica::moves::Place {
                                     slot: slot.slot,
@@ -206,16 +218,20 @@ impl Projection {
                     }
                 }
             }
-            deltas.push((named(thing), places, own, runs, trips));
+            deltas.push((named(thing), places, own, runs, trips, holds));
         }
         Ok(Self(deltas, refresh))
     }
 
-    /// Rechecked on the commit tick, before any replica or slot mutation.
-    pub fn check(&self, slots: &Slots) -> Result<(), Refused> {
+    /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
+    /// line of holds of (#7373: `c`'s carry not yet landed), is in use.
+    pub fn check(&self, slots: &Slots, c: &sim::controller::Controller) -> Result<(), Refused> {
         for (thing, ..) in &self.0 {
             if let Ref::Node(id) = thing
-                && slots.holder(*id).is_some()
+                && slots
+                    .holder(*id)
+                    .or_else(|| slots.climbing_on(c, *id))
+                    .is_some()
             {
                 return Err(Refused {
                     op: None,
@@ -252,7 +268,7 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
-        for (thing, places, own, runs, trips) in self.0 {
+        for (thing, places, own, runs, trips, holds) in self.0 {
             let thing = id(thing);
             slots.footprint(thing, own);
             let floor = places.first().map(|(_, f)| id(*f));
@@ -275,6 +291,9 @@ impl Projection {
                 }
             }
             slots.replace(thing, places)?;
+            for (slot, line) in holds {
+                slots.set_holds(thing, slot, line);
+            }
             if !trips.is_empty() {
                 slots.trip_ends(thing, trips);
             }
@@ -371,12 +390,14 @@ mod tests {
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
+            turns: Vec::new(),
         };
         let projected = || {
             Projection(
                 vec![(
                     Ref::Node(thing),
                     vec![(place.clone(), Ref::Node(ground))],
+                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
@@ -436,6 +457,7 @@ mod tests {
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
+                turns: Vec::new(),
             };
             let registered = BTreeMap::from([(1, place.clone())]);
             let runs = sim::courses::rides::seat_runs(
@@ -453,6 +475,7 @@ mod tests {
                     vec![(place, Ref::Node(ground))],
                     Vec::new(),
                     runs,
+                    Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),

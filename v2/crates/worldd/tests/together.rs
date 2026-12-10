@@ -66,6 +66,32 @@ fn hold_at() -> ActivityKind {
 /// Content's own touch `file` (`content/kinds/together/<file>.json`) as a test kind whose roles name move `mv`: the
 /// giver stands where the entry's slot `one` stands a member, the taker at `other` (each slot's stand point, mm to
 /// µm, with its facing), as `serve::activity_kinds` reads them (0.134 item 5).
+/// #7534: content's open-ground activity `content/kinds/<file>.json` as `worldd::activity_kinds` reads it, named `plain`:
+/// its roles, their moves, its members' shape and its link's `most`, all from the entry.
+fn content_shaped(plain: &str, file: &str) -> ActivityKind {
+    let path = format!(
+        "{}/../../../content/kinds/{file}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let entry = parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let kind = entry.get("kind").and_then(Json::str).unwrap().to_owned();
+    let mut k = worldd::activity_kinds::activity_kinds(&[(kind, entry)])
+        .unwrap()
+        .remove(0);
+    k.name = name(&full(plain));
+    k
+}
+
+/// The role activity `plain`'s starter offers it as: its first ([`GIVER`] for the kinds built here).
+fn offerer(plain: &str) -> String {
+    let k = match plain {
+        C_JUMPS => content_shaped(C_JUMPS, "calisthenics/group_jumps"),
+        C_DANCE => content_shaped(C_DANCE, "together/dance_together"),
+        _ => return GIVER.to_owned(),
+    };
+    k.roles[0].name.as_str().to_owned()
+}
+
 fn content_touch(plain: &str, file: &str, mv: &str) -> ActivityKind {
     let path = format!(
         "{}/../../../content/kinds/together/{file}.json",
@@ -170,6 +196,66 @@ fn group_at() -> ActivityKind {
     k
 }
 
+/// [`dance`] (its move on the beat, as the story ring's and the jumping jacks' are) whose second role stands in a ring
+/// sized by its count (#6481), facing its middle, the first on it too: up to 30, as `oral_story_circle.json`'s link says.
+fn ring() -> ActivityKind {
+    let mut k = ActivityKind {
+        name: name(&full(RING)),
+        proposal_lasts: 180_000_000,
+        most: 30,
+        ..dance()
+    };
+    if let Some(link) = &mut k.roles[1].link {
+        link.most = Some(29);
+    }
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Ring,
+        apart: Some(900_000),
+        row: None,
+        facing: replica::arrange::Facing::Centre,
+    });
+    k
+}
+
+/// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
+/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each holding its partner's hand on the beat.
+fn pairs() -> ActivityKind {
+    let mut k = others(ActivityKind {
+        most: 12,
+        beat: true,
+        proposal_lasts: 180_000_000,
+        ..touch(PAIRS, 60_000_000, "souls:hold_hand")
+    });
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Pairs,
+        apart: Some(800_000),
+        row: Some(600_000),
+        facing: replica::arrange::Facing::Partner,
+    });
+    k
+}
+
+/// #6481 A2: [`dance`] (its move on the beat, as the jumping jacks' is) whose second role stands in rows 1.5 m apart,
+/// facing the slot's way, as `group_jumping_jacks.json` says (`shape: rows, apart_mm: 1500`), up to its link's 30.
+fn rows() -> ActivityKind {
+    let mut k = ActivityKind {
+        name: name(&full(ROWS)),
+        proposal_lasts: 180_000_000,
+        most: 30,
+        ..dance()
+    };
+    if let Some(link) = &mut k.roles[1].link {
+        link.most = Some(29);
+    }
+    k.roles[1].shape = Some(replica::arrange::Arrange {
+        shape: replica::arrange::Shape::Rows,
+        apart: Some(1_500_000),
+        row: None,
+        facing: replica::arrange::Facing::Front,
+    });
+    k
+}
+
 /// A conversation: two members and no moves, as content's.
 fn talk() -> ActivityKind {
     let mut k = touch(TALK, 60_000_000, "souls:none");
@@ -198,6 +284,19 @@ const TALK: &str = "souls:conversation";
 /// stand on [`dance_at`]'s 1 m ring, walked there only from within 0.5 m of its middle.
 const GROUP: &str = "test:group";
 const GROUP_AT: &str = "test:group_at";
+/// A group whose second role stands in a ring sized by its count, 0.9 m apart, the first role on it too (#6481).
+const RING: &str = "test:ring";
+/// #6491: a partner dance, its members in pairs.
+const PAIRS: &str = "test:partner_dance";
+/// #6481 A2: content's group jumping jacks (`calisthenics/group_jumping_jacks.json`): its participants in rows 1.5 m
+/// apart, its move on the beat.
+const ROWS: &str = "test:rows";
+/// #7534: content's group jumps (`calisthenics/group_jumps.json`, rows 1.6 m apart) and dancing together
+/// (`together/dance_together.json`, a ring 1 m apart facing its middle), as `worldd::activity_kinds` reads them.
+const C_JUMPS: &str = "test:c_group_jumps";
+const C_DANCE: &str = "test:c_dance_together";
+/// The most Souls a test world holds (#6481 A2: twenty in rows); [`serve`]'s world has the first four.
+const MOST_SOULS: u64 = 20;
 /// Content's handshake, hug, high-five and holding hands, standing where their entries place them (0.134 item 5).
 const W_HANDSHAKE: &str = "test:w_handshake";
 const W_HUG: &str = "test:w_hug";
@@ -245,6 +344,11 @@ fn kinds() -> Vec<(&'static str, String)> {
         (TALK, pinned(TALK, 21)),
         (GROUP, pinned(GROUP, 22)),
         (GROUP_AT, pinned(GROUP_AT, 23)),
+        (RING, pinned(RING, 24)),
+        (PAIRS, pinned(PAIRS, 25)),
+        (ROWS, pinned(ROWS, 26)),
+        (C_JUMPS, pinned(C_JUMPS, 27)),
+        (C_DANCE, pinned(C_DANCE, 28)),
     ]
 }
 
@@ -266,6 +370,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         claims: vec![Want::One(Class::Manipulator)],
         mv: Some(name(mv)),
         stands: Vec::new(),
+        shape: None,
         within: None,
         link: None,
         least: 1,
@@ -321,6 +426,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                     v.get("move").and_then(Json::str).unwrap()
                 ))),
                 stands: vec![(Vec3::new(mm(a.first()), mm(a.get(1)), mm(a.get(2))), yaw)],
+                shape: None,
                 within: Some(mm(places.get("within_mm"))),
                 link: None,
                 least: 1,
@@ -426,6 +532,15 @@ fn soul(n: u64) -> Id {
 /// Where the bodies stand on the test world's open ground, west of the square, µm: Souls 1 and 2 0.6 m apart, as a
 /// handshake's roles place them, and Soul 3 2 m on; Soul 4 a dancer 1.5 m north of them.
 fn at(n: u64) -> Vec3 {
+    // #6481 A2: Souls 5 to 20 two lines of eight, 0.8 m apart, south of the first four.
+    if n >= 5 {
+        let k = i64::try_from(n - 5).unwrap();
+        return Vec3::new(
+            -40_000_000 - (k % 8) * 800_000,
+            0,
+            31_600_000 + (k / 8) * 800_000,
+        );
+    }
     let x = match n {
         1 => -40_000_000,
         2 => -40_600_000,
@@ -497,6 +612,11 @@ fn tree_rules() -> TreeRules {
                         TALK,
                         GROUP,
                         GROUP_AT,
+                        RING,
+                        PAIRS,
+                        ROWS,
+                        C_JUMPS,
+                        C_DANCE,
                     ],
                 ),
             ),
@@ -522,18 +642,23 @@ fn tree_rules() -> TreeRules {
             (full(TALK), k("activity", &[])),
             (full(GROUP), k("activity", &[])),
             (full(GROUP_AT), k("activity", &[])),
+            (full(RING), k("activity", &[])),
+            (full(PAIRS), k("activity", &[])),
+            (full(ROWS), k("activity", &[])),
+            (full(C_JUMPS), k("activity", &[])),
+            (full(C_DANCE), k("activity", &[])),
         ]),
-        souls: [soul(1), soul(2), soul(3), soul(4)].into(),
+        souls: (1..=MOST_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
     }
 }
 
-/// The world as built: three walkers on the ground.
-fn world() -> Replica {
+/// The world as built: Souls 1 to `souls`, walkers on the ground.
+fn world_of(souls: u64) -> Replica {
     let g = ground();
     let h = header(g);
     let mut r = Replica::start(h.stored()).expect("a replica");
-    let effects: Vec<Value> = (1..=4)
+    let effects: Vec<Value> = (1..=souls)
         .map(|n| {
             Effect {
                 envelope: Envelope {
@@ -594,8 +719,21 @@ fn indoors(n: u64) -> Vec3 {
     Vec3::new(if n == 1 { 200_000 } else { 800_000 }, 0, -3_000_000)
 }
 
-/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]).
-fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
+/// The bodies; `indoor`, Souls 1 and 2 on the building's ground floor ([`indoors`]). Each is where the log last had
+/// it standing (`placed`, a restart), else at its start point.
+fn bodies_on(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+) -> Result<Bodies, replica::effects::Refusal> {
+    bodies_of(indoor, placed, 4)
+}
+
+/// [`bodies_on`] with Souls 1 to `souls` (#6481 A2).
+fn bodies_of(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+    souls: u64,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
@@ -603,10 +741,10 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         let frame = Frame { node, slot: None };
         town.surfaces[&node].place(soul(n), frame, p, Quat::IDENTITY)
     };
-    let placed = (1..=4).map(on).collect::<Result<Vec<_>, _>>()?;
+    let starts = (1..=souls).map(on).collect::<Result<Vec<_>, _>>()?;
     let mut b = Bodies::new(town, 50_000)?;
-    for p in placed {
-        b.add_body(humanoid(), p)?;
+    for p in starts {
+        b.add_body_at(humanoid(), p, placed)?;
     }
     // 0.135 R1: a chair north-west of the Souls, out of every other test's way, facing +z.
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
@@ -617,6 +755,7 @@ fn bodies_on(indoor: bool) -> Result<Bodies, replica::effects::Refusal> {
         facing: Quat::IDENTITY,
         floor: ground,
         more: Vec::new(),
+        turns: Vec::new(),
     })?;
     Ok(b)
 }
@@ -738,8 +877,17 @@ fn serve_with(tag: &str, store: Mem, indoor: bool) -> Run {
 
 /// [`serve_with`] where a Soul's client away `gone_after` leaves its activities (#5378).
 fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
-    let (cfg, rules) = config(indoor, gone_after);
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    serve_souls(tag, store, indoor, gone_after, 4)
+}
+
+/// [`serve_gone`] with Souls 1 to `souls` on the ground (#6481 A2).
+fn serve_souls(tag: &str, store: Mem, indoor: bool, gone_after: Micros, souls: u64) -> Run {
+    let (mut cfg, rules) = config(indoor, gone_after);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_of(indoor, placed, souls)
+    }));
+    let world =
+        answers::start(world_of(souls), rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("t1-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -758,8 +906,8 @@ fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
 fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.gone_after = gone_after;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        bodies_on(indoor)
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_on(indoor, placed)
     }));
     cfg.engine = Some((
         tree_rules(),
@@ -777,6 +925,11 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
             talk(),
             group(),
             group_at(),
+            ring(),
+            pairs(),
+            rows(),
+            content_shaped(C_JUMPS, "calisthenics/group_jumps"),
+            content_shaped(C_DANCE, "together/dance_together"),
             content_touch(W_HANDSHAKE, "handshake", "souls:handshake"),
             content_touch(W_HUG, "hug", "souls:hug"),
             content_touch(W_HIGH_FIVE, "high_five", "souls:high_five"),
@@ -843,6 +996,11 @@ impl Run {
                             TALK,
                             GROUP,
                             GROUP_AT,
+                            RING,
+                            PAIRS,
+                            ROWS,
+                            C_JUMPS,
+                            C_DANCE,
                         ]
                         .iter()
                         .any(|k| kind.as_str() == full(k))
@@ -2429,10 +2587,18 @@ fn intent_bytes(n: u64, sequence: u64, verb: &str, target: Id, p: &[(u64, Value)
 
 /// A lockstep world of the test's kinds on `store` (a restart when it holds a log), a Soul gone after 1 s away.
 fn lockstep(store: Mem) -> answers::World {
-    let (mut cfg, rules) = config(false, 1_000_000);
+    lockstep_of(store, 4, 1_000_000)
+}
+
+/// [`lockstep`] with Souls 1 to `souls` on the ground, a Soul gone after `gone_after` away (#6481 A2).
+fn lockstep_of(store: Mem, souls: u64, gone_after: Micros) -> answers::World {
+    let (mut cfg, rules) = config(false, gone_after);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_of(false, placed, souls)
+    }));
     cfg.lockstep = true;
     cfg.measures = false;
-    answers::start(world(), rules, store, cfg).expect("the world starts")
+    answers::start(world_of(souls), rules, store, cfg).expect("the world starts")
 }
 
 /// Runs a lockstep world to the end of tick `tick`.
@@ -2799,5 +2965,595 @@ fn a_member_left_where_it_stands_faces_its_groups_middle() {
         );
         assert!(d <= 5.0, "Soul {n} faces the middle: {d:.1} degrees off");
     }
+    run.stop();
+}
+
+/// #6481 A1 and A3 on a served world: a ring of three (a lead and two) stands round one middle facing it; a fourth
+/// joins after it started and all four take their places again on the ring for four; the world restarts and each keeps
+/// where it stands, the ring still on; then one leaves and the three left close up on the ring for three, its frame and
+/// order derived again where they stand. Each place is walked to (never more than 0.2 m a tick).
+#[test]
+fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart() {
+    let run = serve("ring");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1).take(2) {
+        cl.act("activity:accept", Some(ring), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(4_000));
+    // A ring of `who`, `radius` µm round `middle` (their middle, once known), each facing it, no two nearer than a
+    // body's clearance.
+    let check = |run: &Run, who: &[u64], radius: i64, middle: Option<Vec3>| -> Vec3 {
+        let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
+        let k = ps.len() as i64;
+        let m = middle.unwrap_or_else(|| {
+            let s = ps.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+            Vec3::new(s.0 / k, 0, s.1 / k)
+        });
+        for (n, (p, q)) in who.iter().zip(&ps) {
+            let r = apart(*p, m);
+            let f = ahead(*q);
+            let inward =
+                i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
+            println!(
+                "i6481: {} of {k}: Soul {n} {r} µm from the middle, facing {f:?}",
+                who.len()
+            );
+            assert!(
+                (r - radius).abs() <= 60_000,
+                "Soul {n} on the ring of {radius}: {r} µm"
+            );
+            assert!(
+                inward > i128::from(r) * 900_000,
+                "Soul {n} faces the middle: {f:?}"
+            );
+        }
+        for (i, (a, _)) in ps.iter().enumerate() {
+            for (b, _) in &ps[i + 1..] {
+                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+            }
+        }
+        m
+    };
+    let middle = check(&run, &[1, 2, 3], 600_000, None);
+    // A fourth joins: all four take their places again.
+    c[3].act("activity:accept", Some(ring), &[])
+        .expect("the fourth");
+    let from = run.poses().len();
+    std::thread::sleep(Duration::from_millis(4_000));
+    check(&run, &[1, 2, 3, 4], 600_000, Some(middle));
+    let walked = |run: &Run, from: usize| {
+        let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+        let mut step = 0;
+        for (b, p) in run.poses().into_iter().skip(from) {
+            if let Some(l) = last.insert(b, p.position) {
+                step = step.max(apart(p.position, l));
+            }
+        }
+        assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    };
+    walked(&run, from);
+    // The restart: each is set down where it stood, and the activity moves nobody.
+    let before: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let lefts = run.lefts();
+    let store = run.store.clone();
+    drop(c);
+    run.stop();
+    let run = serve_on("ring-2", store);
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    // Each client's intents go on from past the ones the log already holds (as the other restart tests do).
+    for cl in &mut c {
+        cl.2 = 100;
+    }
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(run.lefts(), lefts, "the ring is still on after the restart");
+    for n in 1..=4u64 {
+        let d = apart(run.last(n).0, before[n as usize - 1]);
+        assert!(
+            d <= 20_000,
+            "Soul {n} kept its place over the restart: {d} µm off"
+        );
+    }
+    // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
+    let from = run.poses().len();
+    c[1].act("activity:leave", Some(ring), &[]).expect("left");
+    std::thread::sleep(Duration::from_millis(4_000));
+    assert_eq!(run.lefts(), lefts + 1, "Soul 2 left");
+    check(&run, &[1, 3, 4], 600_000, None);
+    walked(&run, from);
+    run.stop();
+}
+
+/// #6481: a ring whose members stand clustered where they accepted. Four Souls stand on the corners of a 0.7 m square,
+/// then make a ring of four (0.6 m round their middle): every ring place lies within a body's clearance (560 mm) of a
+/// co-member still at rest on its corner, and each still walks to its place, the ring formed.
+#[test]
+fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
+    let run = serve("ring-cluster");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let corners = [
+        (-41_350_000, 29_650_000),
+        (-40_650_000, 29_650_000),
+        (-40_650_000, 30_350_000),
+        (-41_350_000, 30_350_000),
+    ];
+    for (cl, (x, z)) in c.iter_mut().zip(corners) {
+        cl.act("eden:walk", Some(ground()), &[(1, walk_to(x, z))])
+            .expect("walked to its corner");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let stood: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    println!("i6481 cluster: stood {stood:?}");
+    let asked = Value::Array((2..=4).map(|n| soul(n).to_value()).collect());
+    let offered = c[0]
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(RING)))),
+                (2, Value::Text(name(GIVER))),
+                (3, asked),
+            ],
+        )
+        .expect("offered to three");
+    let ring = run.created(&offered);
+    for cl in c.iter_mut().skip(1) {
+        cl.act("activity:accept", Some(ring), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let ps: Vec<Vec3> = (1..=4).map(|n| run.last(n).0).collect();
+    let m = Vec3::new(
+        ps.iter().map(|p| p.x).sum::<i64>() / 4,
+        0,
+        ps.iter().map(|p| p.z).sum::<i64>() / 4,
+    );
+    let moved: Vec<i64> = ps.iter().zip(&stood).map(|(p, s)| apart(*p, *s)).collect();
+    let radii: Vec<i64> = ps.iter().map(|p| apart(*p, m)).collect();
+    println!("i6481 cluster: moved {moved:?} µm; from the middle {radii:?} µm");
+    for (n, r) in radii.iter().enumerate() {
+        assert!(
+            (r - 600_000).abs() <= 60_000,
+            "Soul {} on the ring of 600 mm: {r} µm (moved {moved:?})",
+            n + 1
+        );
+    }
+    run.stop();
+}
+
+/// #6481 A1: twelve Souls make a story ring, four leave and it closes. Soul 1 offers the ring (the story circle's: 0.9 m
+/// apart, facing its middle, up to 30) to eleven, who accept one a second, none refused `activity-full`. All twelve
+/// stand on one ring of 1.72 m (`replica::arrange`: 0.9 m times twelve round) facing its middle; then Souls 2, 5, 8 and
+/// 11 leave, one a second, and the eight who stay close up on the ring for eight (1.15 m), facing its middle. Each
+/// place is walked to (never more than 0.2 m a tick). A lockstep world, the intents at set ticks (#7470).
+#[test]
+fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
+    const N: u64 = 12;
+    const SECOND: i64 = 20;
+    let store = Mem::with(Vec::new());
+    let w = lockstep_of(store.clone(), N, worldd::away::GONE_AFTER);
+    let run = Run {
+        world: w,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    let w = &run.world;
+    let arrive = |tick: i64, bytes: Vec<u8>| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    // The answer: a receipt, or the refusal's name.
+    let answer = |rx: &std::sync::mpsc::Receiver<Vec<u8>>, what: &str| -> Result<(), String> {
+        let f = rx
+            .try_recv()
+            .unwrap_or_else(|_| panic!("{what}: no answer"));
+        let Value::Map(m) = decode(&f).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => Ok(()),
+            (_, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            other => panic!("{what}: {other:?}"),
+        }
+    };
+    let asked = Value::Array((2..=N).map(|n| soul(n).to_value()).collect());
+    let offer = [
+        (1, Value::Text(name(&full(RING)))),
+        (2, Value::Text(name(GIVER))),
+        (3, asked),
+    ];
+    let offered = arrive(2, intent_bytes(1, 1, "activity:offer", ground(), &offer));
+    run_to(w, 4);
+    answer(&offered, "offered to eleven").expect("offered");
+    let ring = run
+        .entries()
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str() == full(RING) => Some(*node),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the ring offered");
+    // Eleven accept, one a second.
+    let mut tick = 5;
+    for n in 2..=N {
+        let rx = arrive(tick, intent_bytes(n, 1, "activity:accept", ring, &[]));
+        run_to(w, tick + 1);
+        assert_eq!(answer(&rx, "accepted"), Ok(()), "Soul {n} joins the ring");
+        tick += SECOND;
+    }
+    // 20 s for every place to be walked to.
+    tick += 20 * SECOND;
+    run_to(w, tick);
+    // A ring of `who`, `radius` µm round their middle, each facing it, no two nearer than a body's clearance.
+    let check = |who: &[u64], radius: i64| {
+        let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
+        let k = ps.len() as i64;
+        let s = ps.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+        let m = Vec3::new(s.0 / k, 0, s.1 / k);
+        for (n, (p, q)) in who.iter().zip(&ps) {
+            let (r, f) = (apart(*p, m), ahead(*q));
+            let inward =
+                i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
+            println!(
+                "i6481 a1: {k} on the ring: Soul {n} {r} µm from the middle, off it by {:.1} degrees",
+                off(*q, *p, m)
+            );
+            assert!(
+                (r - radius).abs() <= 60_000,
+                "Soul {n} on the ring of {radius} µm for {k}: {r} µm"
+            );
+            assert!(
+                inward > i128::from(r) * 900_000,
+                "Soul {n} faces the middle: {f:?}"
+            );
+        }
+        for (i, (a, _)) in ps.iter().enumerate() {
+            for (b, _) in &ps[i + 1..] {
+                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+            }
+        }
+    };
+    let all: Vec<u64> = (1..=N).collect();
+    check(&all, 900_000 * 12 * 1000 / 6283);
+    // Four leave, one a second; the eight who stay close up.
+    let leavers = [2, 5, 8, 11];
+    let from = run.poses().len();
+    // Each at a tick the world has not run yet.
+    tick += 1;
+    let mut left = Vec::new();
+    for n in leavers {
+        left.push((
+            n,
+            arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[])),
+        ));
+        tick += SECOND;
+        run_to(w, tick - 1);
+    }
+    tick += 20 * SECOND;
+    run_to(w, tick);
+    for (n, rx) in &left {
+        assert_eq!(answer(rx, "left"), Ok(()), "Soul {n} leaves");
+    }
+    let stay: Vec<u64> = all
+        .iter()
+        .copied()
+        .filter(|n| !leavers.contains(n))
+        .collect();
+    check(&stay, 900_000 * 8 * 1000 / 6283);
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut step = 0;
+    for (b, p) in run.poses().into_iter().skip(from) {
+        if let Some(l) = last.insert(b, p.position) {
+            step = step.max(apart(p.position, l));
+        }
+    }
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    run.stop();
+}
+
+/// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
+/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and each pair on one beat holds
+/// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
+/// and 2 hold on, and Soul 3 stays a member where it stands. Soul 4 walks off and joins again: it walks to the free
+/// place facing Soul 3 and the two hold hands.
+#[test]
+fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
+    let run = serve("pairs");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    let dance = run.created(&offer_to_three(&mut c[0], PAIRS));
+    for cl in c.iter_mut().skip(1) {
+        cl.act("activity:accept", Some(dance), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(6_000));
+    let facing = |run: &Run, a: u64, b: u64| {
+        let ((pa, qa), (pb, qb)) = (run.last(a), run.last(b));
+        let d = apart(pa, pb);
+        let (oa, ob) = (off(qa, pa, pb), off(qb, pb, pa));
+        println!(
+            "i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees"
+        );
+        assert!(
+            (d - 600_000).abs() <= 100_000,
+            "Souls {a} and {b}: {d} µm apart"
+        );
+        assert!(
+            oa <= 10.0 && ob <= 10.0,
+            "Souls {a} and {b} face each other: {oa:.1}, {ob:.1}"
+        );
+    };
+    facing(&run, 1, 2);
+    facing(&run, 3, 4);
+    let holds = |run: &Run| -> BTreeSet<(Id, Id)> {
+        run.touches()
+            .iter()
+            .filter(|t| t.1 == "souls:hold_hand")
+            .map(|t| (t.0, t.2))
+            .collect()
+    };
+    let pairs = BTreeSet::from([
+        (soul(1), soul(2)),
+        (soul(2), soul(1)),
+        (soul(3), soul(4)),
+        (soul(4), soul(3)),
+    ]);
+    assert_eq!(holds(&run), pairs, "each holds its partner's hand");
+    // On the world's beat: each pair's holds start together, on a whole beat (a pair whose partner is still walking
+    // to its place starts on the next beat after it arrives, as any later joiner does, 0.135 G3).
+    let line = replica::time::Timeline::start(
+        replica::time::Mapping::new(0, 0, 1, 1).unwrap(),
+        replica::time::TickRate::new(0, 0, 20).unwrap(),
+        replica::time::Tempo::per_minute(0, 0, 120).unwrap(),
+    )
+    .unwrap();
+    let on_beat = |t: Micros| line.beat_of(t).and_then(|k| line.beat_time(k)) == Ok(t);
+    let together = |starts: &[(Id, Micros)], a: u64, b: u64| {
+        let at = |n: u64| starts.iter().find(|s| s.0 == soul(n)).map(|s| s.1);
+        assert!(
+            at(a).is_some() && at(a) == at(b),
+            "Souls {a} and {b} on one beat: {starts:?}"
+        );
+        assert!(on_beat(at(a).unwrap_or(1)), "a whole beat: {starts:?}");
+    };
+    let starts = run.starts(dance);
+    assert_eq!(starts.len(), 4, "one hold each: {starts:?}");
+    together(&starts, 1, 2);
+    together(&starts, 3, 4);
+    assert!(run.ended().is_empty(), "held while all stay");
+
+    // Soul 4 leaves: only Soul 3's hand is let go with its own, at once; Soul 3 stays, where it stands.
+    let (stood3, stood4) = (run.last(3).0, run.last(4).0);
+    c[3].act("activity:leave", Some(dance), &[])
+        .expect("Soul 4 leaves");
+    std::thread::sleep(Duration::from_millis(1_000));
+    let freed: BTreeSet<Id> = run
+        .ended()
+        .into_iter()
+        .filter(|(_, how)| how == "released")
+        .map(|(b, _)| b)
+        .collect();
+    assert_eq!(
+        freed,
+        BTreeSet::from([soul(3), soul(4)]),
+        "the pair's hands only"
+    );
+    assert_eq!(run.lefts(), 1, "Soul 3 stays a member");
+    assert_eq!(run.last(3).0, stood3, "Soul 3 waits where it stands");
+
+    // Soul 4 walks 1.5 m off and joins again: it takes the free place facing Soul 3, and the two hold hands.
+    c[3].act(
+        "eden:walk",
+        Some(ground()),
+        &[(1, walk_to(stood4.x + 1_500_000, stood4.z))],
+    )
+    .expect("Soul 4 walks off");
+    std::thread::sleep(Duration::from_millis(3_000));
+    let touched = run.touches().len();
+    let started = run.starts(dance).len();
+    c[3].act(
+        "activity:join",
+        Some(dance),
+        &[(1, Value::Text(name("souls:any")))],
+    )
+    .expect("Soul 4 joins again");
+    std::thread::sleep(Duration::from_millis(6_000));
+    assert!(
+        apart(run.last(4).0, stood4) <= 100_000,
+        "Soul 4 at the free place: {:?}",
+        run.last(4).0
+    );
+    facing(&run, 3, 4);
+    let again: BTreeSet<(Id, Id)> = run.touches()[touched..]
+        .iter()
+        .map(|t| (t.0, t.2))
+        .collect();
+    assert_eq!(
+        again,
+        BTreeSet::from([(soul(3), soul(4)), (soul(4), soul(3))]),
+        "the new pair holds hands"
+    );
+    together(&run.starts(dance)[started..], 3, 4);
+    run.stop();
+}
+
+/// #6481 A2: twenty Souls do jumping jacks in rows on one beat. One offers content's group jumping jacks (rows 1.5 m
+/// apart, its move on the beat) to the other nineteen, who all accept; each walks to its place in the rows (never more
+/// than 0.2 m a tick), no two nearer than the rows' 1.5 m, and every member's first move starts on the same beat.
+/// Prints each member's place and first start tick. A lockstep world, the intents at set ticks: what it shows is the
+/// world's, never a loaded machine's timing (#7470).
+#[test]
+fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
+    twenty_in_rows(ROWS, 1_500_000, |_| 5);
+}
+
+/// [`i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat`] with the accepts spread over the ticks, as a loaded machine
+/// or nineteen agents spread them (#7475): the rows end the same, 1.5 m apart, every member on one beat. One accept
+/// every two ticks left members 1.41 m apart before each walk to a place ended on it.
+#[test]
+fn i7475_staggered_accepts_end_in_the_same_rows() {
+    twenty_in_rows(ROWS, 1_500_000, |n| 5 + 2 * (n as i64 - 2));
+}
+
+/// #7534: content's group jumps, read from its entry, takes twenty, past the eight its list of stands held: the rows end
+/// 1.6 m apart, every member on one beat.
+#[test]
+fn i7534_twenty_do_content_group_jumps_in_rows() {
+    twenty_in_rows(C_JUMPS, 1_600_000, |_| 5);
+}
+
+/// #7534: content's dancing together, read from its entry, takes twenty, past the eight its list of stands held: a ring
+/// of twenty whose neighbours stand 1 m apart round its middle, every member on one beat.
+#[test]
+fn i7534_twenty_dance_together_in_a_ring() {
+    twenty_in_rows(C_DANCE, 1_000_000, |_| 5);
+}
+
+/// Twenty Souls in activity `plain`, its members' places `spacing` µm from their nearest neighbour, Soul `n`'s accept at
+/// tick `accept_at(n)` (#6481 A2, #7475, #7534).
+fn twenty_in_rows(plain: &str, spacing: i64, accept_at: impl Fn(u64) -> i64) {
+    const N: u64 = MOST_SOULS;
+    const TICK: Micros = 50_000;
+    let store = Mem::with(Vec::new());
+    let w = lockstep_of(store.clone(), N, worldd::away::GONE_AFTER);
+    let run = Run {
+        world: w,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    let w = &run.world;
+    let arrive = |tick: i64, bytes: Vec<u8>| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    // The answer's kind: 1 a receipt, 2 a refusal.
+    let receipt = |rx: &std::sync::mpsc::Receiver<Vec<u8>>, what: &str| {
+        let f = rx
+            .try_recv()
+            .unwrap_or_else(|_| panic!("{what}: no answer"));
+        let Value::Map(m) = decode(&f).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "{what}: {a:?}");
+    };
+    let start: BTreeMap<Id, Vec3> = (1..=N).map(|n| (soul(n), at(n))).collect();
+    let asked = Value::Array((2..=N).map(|n| soul(n).to_value()).collect());
+    let offer = [
+        (1, Value::Text(name(&full(plain)))),
+        (2, Value::Text(name(&offerer(plain)))),
+        (3, asked),
+    ];
+    let offered = arrive(2, intent_bytes(1, 1, "activity:offer", ground(), &offer));
+    run_to(w, 4);
+    receipt(&offered, "offered to nineteen");
+    let rows = run
+        .entries()
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str() == full(plain) => Some(*node),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the rows offered");
+    let accepts: Vec<_> = (2..=N)
+        .map(|n| {
+            let bytes = intent_bytes(n, 1, "activity:accept", rows, &[]);
+            arrive(accept_at(n), bytes)
+        })
+        .collect();
+    let accepted = (2..=N).map(&accept_at).max().unwrap() + 1;
+    run_to(w, accepted);
+    for a in &accepts {
+        receipt(a, "accepted");
+    }
+    // Until every member has made a move, or 40 s of world time; then 2 s more.
+    let mut tick = accepted;
+    while tick < accepted + 800 {
+        let moved: BTreeSet<Id> = run.starts(rows).into_iter().map(|s| s.0).collect();
+        if moved.len() == N as usize {
+            break;
+        }
+        tick += 10;
+        run_to(w, tick);
+    }
+    run_to(w, tick + 40);
+    let mut step = 0;
+    let mut last = start.clone();
+    for (b, p) in run.poses() {
+        if let Some(l) = last.get_mut(&b) {
+            step = step.max(apart(p.position, *l));
+            *l = p.position;
+        }
+    }
+    let starts = run.starts(rows);
+    let mut first: BTreeMap<Id, Micros> = BTreeMap::new();
+    for (b, t) in &starts {
+        first.entry(*b).or_insert(*t);
+    }
+    let placed: Vec<(u64, Vec3)> = (1..=N).map(|n| (n, run.last(n).0)).collect();
+    let nearest = |n: u64, p: Vec3| {
+        placed
+            .iter()
+            .filter(|(m, _)| *m != n)
+            .map(|(_, q)| apart(p, *q))
+            .min()
+            .unwrap()
+    };
+    println!("a2: | Soul | place x, z (m) | nearest other (m) | first jump start (tick) |");
+    for (n, p) in &placed {
+        println!(
+            "a2: | {n} | {:.2}, {:.2} | {:.2} | {} |",
+            p.x as f64 / 1e6,
+            p.z as f64 / 1e6,
+            nearest(*n, *p) as f64 / 1e6,
+            first
+                .get(&soul(*n))
+                .map_or("none".to_owned(), |t| (t / TICK).to_string())
+        );
+    }
+    let ticks: BTreeSet<Micros> = first.values().map(|t| t / TICK).collect();
+    let spread = ticks.last().zip(ticks.first()).map(|(a, b)| a - b);
+    let gaps: Vec<i64> = placed.iter().map(|(n, p)| nearest(*n, *p)).collect();
+    let (near, far) = (gaps.iter().min().unwrap(), gaps.iter().max().unwrap());
+    println!(
+        "a2: {} of {N} jumped; first starts at ticks {ticks:?} (spread {spread:?} ticks); nearest neighbour {near} to {far} µm; largest step {step} µm",
+        first.len()
+    );
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    assert_eq!(first.len(), N as usize, "all twenty jump: {first:?}");
+    assert_eq!(spread, Some(0), "on one beat: ticks {ticks:?}");
+    assert!(
+        *near >= spacing - 50_000 && *far <= spacing + 50_000,
+        "{spacing} µm apart: nearest neighbour {near} to {far} µm"
+    );
     run.stop();
 }
