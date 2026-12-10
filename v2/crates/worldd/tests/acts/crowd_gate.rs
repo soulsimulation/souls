@@ -9,8 +9,8 @@
 //! Three scenes, ten minutes of world time each, three fixed seeds a scene:
 //! - `mingle-24`: each body walks to a thing within 150 m, waits 10 to 20 s, and goes again;
 //! - `event-60`: as mingle, and every 60 to 120 s a third are sent to one meetup point: the bandstand, then the dome;
-//! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library), sits, rises after 20
-//!   to 40 s, and goes again.
+//! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library) that its class can take
+//!   (the world's `souls-seat-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again.
 //!
 //! At the end every body is sent 5 m away, to a point a short walk reaches (#7351). The measures and their bars are [`BARS`]; a bar changes only with one line
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
@@ -293,6 +293,52 @@ struct Places {
     meetups: Vec<(String, Id)>,
     /// The seats of the named rooms: `(room name, thing)`, each thing a registered place to sit.
     seats: Vec<(String, Id)>,
+    /// The things with a seat a class cannot take, by the world's published fact (#7671, `souls-seat-classes/1`): the
+    /// thing as the fact names it, and the class's name.
+    not_for: BTreeSet<(String, String)>,
+}
+
+impl Places {
+    /// Whether every seat of `thing` takes a body of class `size`, as the world's fact says: a thing is offered only
+    /// when whichever of its seats the sit takes, the body can walk to it.
+    fn takes(&self, thing: Id, size: Size) -> bool {
+        let named = format!("{}-{}", to_hex(&thing.scope().0), thing.counter());
+        !self.not_for.contains(&(named, size.name().to_owned()))
+    }
+
+    /// The free seats of `room` a body of class `size` can take: not taken, and taken by its class.
+    fn offered(&self, room: &str, size: Size, taken: &BTreeSet<Id>) -> Vec<Id> {
+        self.seats
+            .iter()
+            .filter(|(r, th)| r == room && !taken.contains(th) && self.takes(*th, size))
+            .map(|(_, th)| *th)
+            .collect()
+    }
+}
+
+/// The things with a seat a judged class cannot take, read from the world's `souls-seat-classes/1` fact.
+fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
+    let names = |v: Option<&Json>| -> Vec<String> {
+        v.and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| c.str().map(str::to_owned))
+            .collect()
+    };
+    let classes = names(fact.get("classes"));
+    let mut out = BTreeSet::new();
+    for seat in fact.get("seats").and_then(Json::arr).unwrap_or(&[]) {
+        let (Some(thing), takes) = (
+            seat.get("thing").and_then(Json::str),
+            names(seat.get("takes")),
+        ) else {
+            continue;
+        };
+        for c in classes.iter().filter(|c| !takes.contains(c)) {
+            out.insert((thing.to_owned(), c.clone()));
+        }
+    }
+    out
 }
 
 /// Where the bodies start: within 60 m of the bandstand, each on its class's ground and both radii from the others.
@@ -386,7 +432,7 @@ fn things_named(e: &Eden, pattern: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt]) -> Places {
+fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt], fact: &Json) -> Places {
     let tree = &town.tree;
     let gh = tree.handle(e.ground).expect("the ground");
     let mut names: BTreeMap<String, String> = BTreeMap::new();
@@ -465,6 +511,7 @@ fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt]) -> Places {
         things,
         meetups,
         seats: seat_list,
+        not_for: not_for(fact),
     }
 }
 
@@ -508,7 +555,9 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
     let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
     worldd::places::register(&mut check, &e.kinds);
     let runs = worldd::places::runs(&town, &e.kinds, &seats);
-    let places = places(e, &town, &seats);
+    // The seats' body classes as `worldd serve` publishes them (#7671), the scene's seat choice read from the fact.
+    let fact = worldd::seat_classes::SeatClasses::of(&mut town, &e.kinds, &seats).to_json();
+    let places = places(e, &town, &seats, &fact);
     let centre = things_named(e, &["eden-bandstand"])
         .first()
         .and_then(|(id, _)| {
@@ -881,16 +930,10 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 Doing::Idle(at) if ordering && at <= t => {
                     let size = class_of(k);
                     if scene == "indoors-12" {
-                        // The next room in turn, and a free seat in it.
+                        // The next room in turn, and a free seat in it its class can take (#7671).
                         let room = &rooms[room_turn[k] % rooms.len().max(1)];
                         room_turn[k] += 1;
-                        let free: Vec<Id> = s
-                            .places
-                            .seats
-                            .iter()
-                            .filter(|(r, th)| r == room && !taken.contains(th))
-                            .map(|(_, th)| *th)
-                            .collect();
+                        let free = s.places.offered(room, size, &taken);
                         if free.is_empty() {
                             doing[k] = Doing::Idle(t + 2 * TPS);
                             continue;
@@ -2045,6 +2088,51 @@ fn crowd_gate() {
 }
 
 /// A smoke run for the harness itself: one short mingle (`CROWD_GATE_SMOKE_TICKS`).
+/// #7671: the cafe seat a large body was sent to in indoors-12 (seed 1, `cd:8450`), whose sit was refused
+/// `souls:no-way` (no ground for the large class at its stand point), is not offered to a large body, by the world's
+/// published fact (`souls-seat-classes/1`), and is offered to a medium one.
+#[test]
+#[ignore = "needs Eden's facts"]
+fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
+    let e = eden();
+    let mut live = Replica::start(e.header.stored()).expect("a replica");
+    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
+        .expect("Eden as imported");
+    let next = live.tree().next();
+    let (mut town, _) = towns(&e, live.tree().frozen(), next);
+    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
+    let fact = worldd::seat_classes::SeatClasses::of(&mut town, &e.kinds, &seats).to_json();
+    let p = places(&e, &town, &seats, &fact);
+    let (room, seat) = p
+        .seats
+        .iter()
+        .find(|(_, th)| replica::world_model::show(*th) == "cd:8450")
+        .cloned()
+        .expect("the cafe seat cd:8450 among the named rooms' seats");
+    assert_eq!(room, "int-cafe");
+    let none = BTreeSet::new();
+    assert!(
+        !p.offered(&room, Size::Large, &none).contains(&seat),
+        "a large body is offered cd:8450"
+    );
+    assert!(
+        p.offered(&room, Size::Medium, &none).contains(&seat),
+        "a medium body is not offered cd:8450"
+    );
+    assert!(
+        p.offered(&room, Size::Standard, &none).contains(&seat),
+        "a standard body is not offered cd:8450"
+    );
+    let left = |size: Size| p.seats.iter().filter(|(_, th)| !p.takes(*th, size)).count();
+    println!(
+        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}",
+        left(Size::Large),
+        left(Size::Medium),
+        left(Size::Standard),
+        p.seats.len()
+    );
+}
+
 #[test]
 #[ignore = "needs Eden's facts"]
 fn crowd_gate_smoke() {

@@ -30,6 +30,7 @@ pub mod parts;
 pub mod places;
 pub mod removal;
 pub mod said;
+pub mod seat_classes;
 pub mod setdown;
 pub mod shipping;
 pub mod start;

@@ -4520,6 +4520,13 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
+    /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
+    /// want of one (#7671). One lookup, no route search.
+    pub fn on_map(&self, node: Id, at: Vec3) -> bool {
+        self.map.spot_for(node, at, 0).is_some()
+    }
+
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
     /// [`crate::spots::within`] over this town's ground.
     pub fn stand_near(&self, node: Id, at: Vec3, reach: i64, from: Option<&Body>) -> Option<Vec3> {

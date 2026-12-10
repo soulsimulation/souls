@@ -4382,6 +4382,18 @@ fn serve(args: &[String]) -> R<()> {
         worldd::no_reach::NOT_REACHED
     );
     stamp("walk points judged");
+    // #7671: which body classes each seat takes, published beside the entries so an agent knows before it walks.
+    let seat_classes = worldd::seat_classes::SeatClasses::of(&mut town, &kinds, &places);
+    let (unseated, by_class) = seat_classes.counts();
+    println!(
+        "seats some class cannot take: {unseated} ({})",
+        by_class
+            .iter()
+            .map(|(size, n)| format!("{} {n}", size.name()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    stamp("seat classes judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
@@ -4642,6 +4654,11 @@ fn serve(args: &[String]) -> R<()> {
     std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
     std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
     cfg.no_reach = Arc::new(no_reach);
+    // Which body classes each seat takes (#7671), which the gateway hands out after the entries too.
+    let seat_classes_path = dir.join(worldd::seat_classes::FILE);
+    let tmp = seat_classes_path.with_extension("json.tmp");
+    std::fs::write(&tmp, seat_classes.to_json().to_json()).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &seat_classes_path).map_err(io(&seat_classes_path))?;
 
     let ground = built.ground;
     cfg.join = Some(Join {
