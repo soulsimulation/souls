@@ -16,6 +16,11 @@
 //!   <grant>` for each retired Soul, `words <grant> <name hex> <description hex>` (`-` for one not saved) for each
 //!   other Soul with words. The world reads it at its start and on each change (`worldd::directory`): it retires
 //!   the body, or gives it the words as its own describe.
+//! - **A look at pairing** (#7561): a new Soul's request may carry `look`, a humanoid look's params (one JSON object,
+//!   at most [`LOOK_MOST`] bytes as text). It is kept with the request ([`Pairing::ask_look`]); one that is not a look
+//!   is refused by name in the request's answer, and the request stands. At the approval it becomes the Soul's
+//!   ([`Pairing::note_look`]), and the Souls file says `look <grant> <params hex>` for each unretired Soul with one, so
+//!   the world births its body wearing it. Only the params travel: never a picture.
 
 use super::{Pairing, is_creator_grant, is_name, is_soul_grant};
 use replica::encode::to_hex;
@@ -29,6 +34,26 @@ pub const PICTURE_BYTES: u64 = 262_144;
 pub const PICTURE_SIDE: u64 = 512;
 /// The most characters a description may have.
 pub const DESCRIPTION_MOST: usize = 280;
+/// The most bytes a look's params take as text (#7561): the world's own limit, `skills::wear::LOOK_MOST`.
+pub const LOOK_MOST: usize = 2048;
+
+/// A look's params as asked at pairing (#7561), as kept: an object's text as it is sent, or a JSON object written out;
+/// refused by name when it is neither, or longer than [`LOOK_MOST`] bytes.
+pub fn look_text(look: &serde_json::Value) -> Result<String, &'static str> {
+    let text = match look {
+        serde_json::Value::String(t) => t.clone(),
+        serde_json::Value::Object(_) => look.to_string(),
+        _ => return Err("look-malformed"),
+    };
+    if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object()) {
+        return Err("look-malformed");
+    }
+    if text.len() > LOOK_MOST {
+        return Err("look-too-long");
+    }
+    Ok(text)
+}
+
 /// How long a pending request shows on the world page of a signed-in person asking from its address (seconds).
 pub const WAITING_WITHIN: u64 = 600;
 
@@ -37,6 +62,8 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS pair_request_worlds_v1(code TEXT PRIMARY KEY, world TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_formers_v1(code TEXT PRIMARY KEY, former TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_names_v1(code TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pair_request_looks_v1(code TEXT PRIMARY KEY, look TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS soul_looks_v1(grant_text TEXT PRIMARY KEY, look TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
     CREATE TABLE IF NOT EXISTS soul_pictures_v1(grant_text TEXT PRIMARY KEY, format TEXT NOT NULL, hash TEXT NOT NULL,
@@ -306,6 +333,78 @@ impl Pairing {
             params![code, name],
         ))
         .map(|_| ())
+    }
+
+    /// Keeps the look a new Soul's pending request (by its code) asks for (#7561, `souls.mjs pair --look`): its params'
+    /// text, as [`look_text`] checks it. A look that is not one is refused by name and not kept; the request stands.
+    pub fn ask_look(&self, code: &str, look: &serde_json::Value) -> Result<(), &'static str> {
+        let text = look_text(look)?;
+        store(self.db.lock().expect("the store").execute(
+            "INSERT OR REPLACE INTO pair_request_looks_v1(code, look) VALUES (?1, ?2)",
+            params![code, text],
+        ))
+        .map(|_| ())
+    }
+
+    /// At an approval: the Soul `grant` takes the look its request (by its code) asked for (#7561), and the world hears
+    /// of it in the Souls file, so its body is born wearing it.
+    pub(super) fn note_look(&self, code: &str, grant: &str) -> Result<(), &'static str> {
+        let db = self.db.lock().expect("the store");
+        let look: Option<String> = store(
+            db.query_row(
+                "SELECT look FROM pair_request_looks_v1 WHERE code = ?1",
+                params![code],
+                |r| r.get(0),
+            )
+            .optional(),
+        )?;
+        let Some(look) = look else {
+            return Ok(());
+        };
+        store(db.execute(
+            "INSERT OR REPLACE INTO soul_looks_v1(grant_text, look) VALUES (?1, ?2)",
+            params![grant, look],
+        ))?;
+        let worlds = Self::worlds_of(&db, grant)?;
+        // A file not written now never undoes the approval: the look is kept, and the next write of the file has it.
+        let _ = self.publish(&db, &worlds, || {
+            self.write_souls(&db).map_err(|_| "souls-file")
+        });
+        drop(db);
+        let _ = self.flush_worlds(&worlds, false);
+        Ok(())
+    }
+
+    /// The `look` lines of the Souls file (#7561): each unretired Soul with a look, in `world` when one is named
+    /// (`in_world` tells whether a Soul's world name is that world), else every one.
+    fn look_lines(
+        db: &rusqlite::Connection,
+        in_world: &dyn Fn(Option<&String>) -> bool,
+    ) -> std::io::Result<String> {
+        let mut q = db
+            .prepare(
+                "SELECT l.grant_text, p.world, l.look FROM soul_looks_v1 l
+                 LEFT JOIN soul_profiles_v1 p ON p.grant_text = l.grant_text
+                 WHERE p.retired_at IS NULL ORDER BY 1",
+            )
+            .map_err(std::io::Error::other)?;
+        let rows = q
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(std::io::Error::other)?;
+        let mut text = String::new();
+        for row in rows {
+            let (grant, world, look) = row.map_err(std::io::Error::other)?;
+            if in_world(world.as_ref()) {
+                text.push_str(&format!("look {grant} {}\n", to_hex(look.as_bytes())));
+            }
+        }
+        Ok(text)
     }
 
     /// The name a request (by its code) asks for, if it asked for one.
@@ -607,6 +706,11 @@ impl Pairing {
                 ));
             }
         }
+        text.push_str(&Self::look_lines(db, &|world| {
+            world
+                .and_then(|world| rows.get(world))
+                .is_some_and(|bound| bound.world == authority.world)
+        })?);
         self.queue(authority, "tokens.souls", text, None);
         Ok(())
     }
@@ -623,7 +727,7 @@ impl Pairing {
         name.push(".souls");
         let file = tokens.with_file_name(name);
         let mut text = String::from(
-            "# Written by directoryd (W11b): retired <grant> | words <grant> <name hex> <description hex>\n",
+            "# Written by directoryd (W11b): retired <grant> | words <grant> <name hex> <description hex> | look <grant> <params hex>\n",
         );
         let mut q = db
             .prepare(
@@ -654,6 +758,7 @@ impl Pairing {
                 ));
             }
         }
+        text.push_str(&Self::look_lines(db, &|_| true)?);
         let tmp = file.with_extension("souls-tmp");
         crate::durable::replace(&file, &tmp, text.as_bytes())
     }
