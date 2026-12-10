@@ -24,10 +24,12 @@ const POS_Q = 1000, ANG_Q = 1000, SPEED_Q = 100;
 /** Slower than this (m/s) a body stands. */
 const WALKING = 0.05;
 
-/** A body sample in the world frame: world time µs, position mm; `seat` while it is in a slot (take-bodies.ts), its
- *  position then the floor under the seat. K4 (0.135): `on` while its frame moves on a course (a balloon's rider): its
- *  world position (mm) at a later time, until its next sample; `p` is where it was at `at`. */
-export type WorldSample = { at: number; p: [number, number, number]; seat?: Seat; on?: (t: number) => [number, number, number] | null };
+/** A body sample in the world frame: world time µs, position mm; `seat` while it is in a seat or bed (take-bodies.ts),
+ *  its position then the floor under the seat. #7796: `atSlot` while the world holds it at a slot's point, a standing
+ *  place's too (not a ride's): its position is then the slot's, with no hover. K4 (0.135): `on` while its frame moves
+ *  on a course (a balloon's rider): its world position (mm) at a later time, until its next sample; `p` is where it was
+ *  at `at`. */
+export type WorldSample = { at: number; p: [number, number, number]; seat?: Seat; atSlot?: true; on?: (t: number) => [number, number, number] | null };
 /** The world turned a standing body at world time `at` (µs), from one heading to another (radians, atan2(dz, dx)). */
 export type Turn = { at: number; from: number; to: number };
 /** A declared standing slot's front in its native parent frame at world time µs; null releases that authority. */
@@ -462,7 +464,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let juggleKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
+    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     const climbs = climbsOf(b.samples, ladders);
     let on: string | null | undefined, way = 1, holdKey: string | undefined;
@@ -528,12 +530,13 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
       const nextSeatIn = seatAt(b.samples, t)?.in ?? null;
       if (k < ticks && nextSeatIn !== (seatIn ?? null) && (nextSeatIn !== null || seatIn !== undefined)) { changes.push([k, b.entity, 'seatIn', nextSeatIn]); seatIn = nextSeatIn; }
-      // #5979: whether the world's newest sample holds the body in a seat (a ride's place is not one), which says which
-      // height its pose carries (recorded-body.ts poseLift). The world moves it into or out of the seat in one tick and
+      // #5979, #7796: whether the world's newest sample holds the body at a slot's point, a seat's or a standing place's
+      // (a ride's place is not one), which says which height its pose carries (recorded-body.ts poseLift): the slot's,
+      // not its hover. The world moves it into or out of the slot in one tick and
       // the page blends the track between ticks, so this is a keyframe of 0 or 1 that the page blends the same way
       // (INTERP_FIELDS): the tick before a change holds the old value, and the drawn ground point never steps.
-      const nowIn = seatedAt(b.samples, t), nextIn = seatedAt(b.samples, t + TICK_US);
-      if (k < ticks && (nowIn !== inSeat || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSeat', nowIn]); inSeat = nowIn; }
+      const nowIn = atSlotAt(b.samples, t), nextIn = atSlotAt(b.samples, t + TICK_US);
+      if (k < ticks && (nowIn !== inSlot || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSlot', nowIn]); inSlot = nowIn; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
       if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }
@@ -643,10 +646,12 @@ export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: numb
   return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
 }
 
-/** #5979: 1 when the newest sample at or before t holds the body in a seat that is not a ride's, else 0. */
-function seatedAt(s: readonly WorldSample[], t: number): number {
-  const seat = seatAt(s, t);
-  return seat && !seat.ride ? 1 : 0;
+/** #5979, #7796: 1 when the newest sample at or before t holds the body at a slot's point (a seat's, a bed's or a
+ *  standing place's; not a ride's), else 0. */
+function atSlotAt(s: readonly WorldSample[], t: number): number {
+  let x: WorldSample | undefined;
+  for (const y of s) { if (y.at > t) break; x = y; }
+  return x && (x.atSlot || (x.seat && !x.seat.ride)) ? 1 : 0;
 }
 
 /** The seat of the newest sample at or before t (none before the first). */
