@@ -57,7 +57,10 @@ registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL
 type Gen = { id: string; first: number; count: number; head?: [number, number][] };
 const baselineOf = (first: number, head: [number, number][] = []) => encode(new Map<number, unknown>([...head, [3, new Map([[1, first]])]]));
 const gen = (first: number, count: number, head?: [number, number][]): Gen => ({ id: createHash('sha256').update(baselineOf(first, head)).digest('hex'), first, count, head });
-const base = 'https://stream.example.invalid/a/b/c/d/';
+// #7653: each viewer reads its own stream host. A viewer whose install failed keeps trying in the background (a
+// growing wait, at least POLL_MS) through the global fetch and crypto; on a loaded machine one such try landed inside a
+// later test and read that test's files and digest (its `calls` counted 3, not 1). Another host's reads are refused.
+let viewers = 0;
 const pointerOf = (g: Gen, newest: number, from?: Gen) => JSON.stringify({
   newest, newestTo: (newest + 1) * PERIOD_US, period: PERIOD_US, anchorWorld: (newest + 1) * PERIOD_US, anchorWallMs: Date.now(),
   header: 'h', baseline: g.id, generation: g.id,
@@ -66,6 +69,7 @@ const pointerOf = (g: Gen, newest: number, from?: Gen) => JSON.stringify({
 
 async function viewer(gens: Gen[], steps: string[], options: { subtle?: Pick<SubtleCrypto, 'digest'> | null; corruptBaseline?: boolean } = {}) {
   const fetched: string[] = [], parts: PartRec[] = [], errors: string[] = [], formats: number[] = [], polls: (() => Promise<void>)[] = [];
+  const host = `v${++viewers}.stream.example.invalid`, base = `https://${host}/a/b/c/d/`;
   let snapshots = 0, pointer = steps[0];
   const files = (path: string): Uint8Array | string | null => {
     if (path === '/a/b/c/d/pointer') return pointer;
@@ -84,7 +88,8 @@ async function viewer(gens: Gen[], steps: string[], options: { subtle?: Pick<Sub
   try {
     if (options.subtle !== undefined) Object.defineProperty(globalThis, 'crypto', { configurable: true, value: options.subtle === null ? {} : { subtle: options.subtle } });
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname;
+      const url = new URL(String(input)), path = url.pathname;
+      if (url.host !== host) return new Response(null, { status: 403 });
       // #4535: a ranged fetch (a baseline's head) is recorded as `<path>#head` and answered with its first 16 bytes
       const head = (init?.headers as Record<string, string> | undefined)?.Range === 'bytes=0-15';
       fetched.push(head ? `${path}#head` : path);
