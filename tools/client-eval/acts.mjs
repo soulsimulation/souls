@@ -27,11 +27,11 @@ export const TEMPLATE = 'worlds/templates/eden-district.json';
 /** The house the errands happen in and around (short walks keep the battery under ten minutes). */
 const HOUSE = 'eden-house-3';
 const ACCEPTED = new Set(['accepted-first', 'accepted-rank-unstated']);
-/** The client's closed list of first-send causes (v2/client/src/stats/stats.mjs `CAUSES`; read as data, never
+/** The client's closed list of first-send causes (soul's src/stats/stats.mjs `CAUSES`; read as data, never
  *  imported: nothing outside v2/ imports from it). acts.test.mjs checks the two agree. */
 export const CAUSES = ['accepted-first', 'accepted-rank-unstated', 'stopped-locally', 'refused-stale', 'refused-never', 'refused-load', 'expired'];
 
-/** The client's own trace of a Soul in `home` (v2/client/src/stats/trace.mjs: `<home>/souls/<soul>/runtime/`,
+/** The client's own trace of a Soul in `home` (soul's src/stats/trace.mjs: `<home>/souls/<soul>/runtime/`,
  *  `trace.old.jsonl` then `trace.jsonl`), read as the files it writes. */
 export function readTrace(home, soul) {
   const dir = join(home, 'souls', soul, 'runtime');

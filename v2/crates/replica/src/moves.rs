@@ -101,6 +101,10 @@ pub struct Move {
     /// (`sim::forms`), since the slot keeps it on its feet. Written `{11: 1}`, and only when set, so a move without it
     /// keeps its hash.
     pub ground: bool,
+    /// Made with what the hand holds (#7243: a toast raises what is held): a one-hand move takes a hand that holds a thing
+    /// when one does and its empty hands are known (`sim::moves`), never an empty one in its place. Written `{12: 1}`, and only when set, so a move
+    /// without it keeps its hash.
+    pub uses_held: bool,
 }
 
 fn class(v: &Value) -> R<Class> {
@@ -147,7 +151,7 @@ impl Move {
         let Value::Map(m) = v else {
             return refuse("not-a-move", "a move is a map");
         };
-        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 11) {
+        if let Some(k) = m.keys().find(|k| **k == 0 || **k > 12) {
             return refuse("not-a-move", format!("field {k}"));
         }
         let name = text(m.get(&1), "the name")?;
@@ -245,6 +249,16 @@ impl Move {
             Some(Value::Uint(1)) => true,
             Some(_) => return refuse("not-a-move", "a move done on the ground is {11: 1}"),
         };
+        let uses_held = match m.get(&12) {
+            None => false,
+            Some(Value::Uint(1)) => true,
+            Some(_) => {
+                return refuse(
+                    "not-a-move",
+                    "a move made with what the hand holds is {12: 1}",
+                );
+            }
+        };
         Ok(Move {
             name,
             revision,
@@ -257,6 +271,7 @@ impl Move {
             contact,
             seated,
             ground,
+            uses_held,
         })
     }
 
@@ -318,6 +333,9 @@ impl Move {
         }
         if self.ground {
             m.insert(11, Value::Uint(1));
+        }
+        if self.uses_held {
+            m.insert(12, Value::Uint(1));
         }
         Value::Map(m)
     }
@@ -405,6 +423,7 @@ impl Move {
             contact: entry_name("souls:contact")?,
             seated: matches!(e.get("seated"), Some(J::Bool(true))),
             ground: matches!(e.get("ground"), Some(J::Bool(true))),
+            uses_held: matches!(e.get("uses_held"), Some(J::Bool(true))),
         };
         Move::from_value(&mv.to_value())
     }
@@ -550,9 +569,57 @@ pub struct Landing {
     pub position: crate::pose::Vec3,
 }
 
+/// A line of holds a body climbs (#7373): the points of the holds, foot to top, in one node's frame, and when each of
+/// the body's limbs takes or lets go of one. What the world publishes so a page puts each hand and foot where the world
+/// says it touches. `on` the node whose frame `line` (µm) is in; its last point is the place the line leads to (the
+/// slot's point), or, climbing down, the point it stands on at the foot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoldLine {
+    pub on: Id,
+    pub line: Vec<crate::pose::Vec3>,
+    pub contacts: Vec<Contact>,
+}
+
+/// One limb taking a hold of a [`HoldLine`] at a world time, or letting go (`hold` none: off the line, on the floor or
+/// the place it reached). `limb` is the body's own resource name (a hand or a leg of its family).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contact {
+    pub at: Micros,
+    pub limb: Name,
+    pub hold: Option<u32>,
+}
+
+impl HoldLine {
+    /// `{1: on, 2: [[x, y, z], ...], 3: [[at, limb, hold?], ...]}`: a contact with no hold is `[at, limb]`.
+    pub fn to_value(&self) -> Value {
+        let line = self
+            .line
+            .iter()
+            .map(|p| Value::Array(vec![int(p.x), int(p.y), int(p.z)]))
+            .collect();
+        let contacts = self
+            .contacts
+            .iter()
+            .map(|c| {
+                let mut row = vec![int(c.at), Value::Text(c.limb.clone())];
+                if let Some(h) = c.hold {
+                    row.push(Value::Uint(u64::from(h)));
+                }
+                Value::Array(row)
+            })
+            .collect();
+        Value::Map(BTreeMap::from([
+            (1, self.on.to_value()),
+            (2, Value::Array(line)),
+            (3, Value::Array(contacts)),
+        ]))
+    }
+}
+
 /// What the log carries of one move: which move and revision, the limbs it holds, the thing it acts on and the
 /// contact point, when it started and when each phase ends (the first is contact), once over, how it ended, and, once
-/// its contact began a glide of its body, where and when that glide lands.
+/// its contact began a glide of its body, where and when that glide lands; for a move that climbs a line of holds into
+/// or out of a place, the line and its contacts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveRecord {
     pub body: Id,
@@ -565,6 +632,7 @@ pub struct MoveRecord {
     pub ends: Vec<Micros>,
     pub ended: Option<Ended>,
     pub land: Option<Landing>,
+    pub holds: Option<HoldLine>,
 }
 
 impl MoveRecord {
@@ -591,6 +659,7 @@ impl MoveRecord {
             ends,
             ended: None,
             land: None,
+            holds: None,
         }
     }
 
@@ -600,7 +669,8 @@ impl MoveRecord {
     }
 
     /// `{1: body, 2: move, 3: revision, 4: [limb, ...], 5: target, 6: contact point, 7: start, 8: [phase end, ...],
-    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}}`, 9 only once it has ended, 10 only once it has a landing.
+    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}, 11: line of holds}`, 9 only once it has ended, 10 only once
+    /// it has a landing, 11 only for a climb along a line of holds ([`HoldLine::to_value`]).
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::from([
             (1, self.body.to_value()),
@@ -634,6 +704,9 @@ impl MoveRecord {
                     (3, Value::Array(vec![int(p.x), int(p.y), int(p.z)])),
                 ])),
             );
+        }
+        if let Some(h) = &self.holds {
+            m.insert(11, h.to_value());
         }
         Value::Map(m)
     }

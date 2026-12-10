@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 // `checkout` is the frozen helper tree the native gateway was built from; the consumer is the client the worlds serve
-// (#7364: the pinned release, v2/client/release.json, never v2/client/src). The caller clears the environment, so fetch it
+// (#7364: the pinned release, v2/client/release.json). The caller clears the environment, so fetch it
 // first (node v2/client/pin.mjs fetch) or keep GH_TOKEN where gh finds it.
 const [checkout, pkg, home] = process.argv.slice(2).map(p => resolve(p));
 let src;

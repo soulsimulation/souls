@@ -10,7 +10,7 @@ const secret = text => /sacct_[A-Za-z0-9_-]+|soul-[a-f0-9]{32}-\d+\.[a-f0-9]{64}
 const delay = (ms, signal) => new Promise((ok, reject) => { const stop = () => { clearTimeout(timer); reject(signal.reason); }; const timer = setTimeout(() => { signal.removeEventListener('abort', stop); ok(); }, ms); signal.addEventListener('abort', stop, { once: true }); if (signal.aborted) stop(); });
 async function command(args) {
   const s = owned; s.signal.throwIfAborted();
-  const cli = (await pinnedClient()).cli;   // the client the worlds serve (#7364), never v2/client/src
+  const cli = (await pinnedClient()).cli;   // the client the worlds serve (#7364)
   const result = await new Promise(ok => {
     const child = execFile(process.execPath, [cli, ...args], { cwd: s.recipe.checkout,
       env: { ...process.env, BRAIN_MODE: 'fake', SOULS_HOME: s.recipe.home, SOULS_REPLICA_PKG: s.recipe.pkg }, signal: s.signal, timeout: 5000, maxBuffer: 1 << 20 },

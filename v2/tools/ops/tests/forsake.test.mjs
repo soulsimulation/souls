@@ -6,7 +6,7 @@
 // body). A creator hands the world on with a one-use link that a signed-in person accepts, and the gateway follows the
 // new creator; then the new creator archives it, which queues the stop and deletes nothing. Run from v2/ after
 // `cargo build -p gatewayd -p worldd -p directoryd --bins --locked`. World-side since #6591: it checks the directory and
-// the gateway, no client code; the carried copy under v2/client/src/creator is soul's and no longer runs here.
+// the gateway, no client code; the creator's code is soul's and runs in its CI.
 
 import { strict as assert } from 'node:assert';
 import { execFile, spawn } from 'node:child_process';

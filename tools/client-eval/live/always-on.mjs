@@ -8,7 +8,7 @@
 //   node tools/client-eval/live/always-on.mjs run --check 6207|6428|6096|6443 --dir .local/live/<fresh>
 //     (--local [--soul-src <soul checkout>] | --site https://soul.game [--owner-token-file <file>])
 //     [--home <a chat HOME an earlier check left>] [--bin claude] [--model sonnet] [--cap-usd <n>] [--loop-most 6]
-//     [--hours <h>] [--at-scale <0..1>]
+//     [--hours <h>] [--at-scale <0..1>] [--name <one Soul's name>]
 //
 // Money and loops. Every chat turn and every Away turn goes through `meter.mjs` (the app's binary for this run): each
 // check has its own cap (CHECKS[...].cap, the four under $10), and a call is refused once the cap is spent or when
@@ -47,7 +47,7 @@ export const CHECKS = {
   },
   6428: {
     title: 'awake for a day: woken only by the owner, a wake or a rule', cap: 3, hours: 24,
-    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`,
+    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`, names: ['Wren'],
     carry: 'Carry on looking after my Souls and keep listening for me, as the souls skill says.',
     owner: [
       { min: 3 * 60, via: 'page', text: 'Good morning! What are you up to?' },
@@ -65,12 +65,20 @@ export const CHECKS = {
   },
   6443: {
     title: 'Away for one night: an appointment kept with the app closed', cap: 1.5, hours: 12, away: true,
-    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`,
+    make: (w) => `Make a Soul of mine in Eden on soul.game (${w}) called Wren and look after it.`, names: ['Wren'],
     // `at` is filled in from `appointment` minutes ahead, in the owner's local time
     owner: [{ min: 2, via: 'chat', away: true, appointment: 3 * 60,
       text: 'I am closing this chat for the night. Yes, please turn Away on for my Souls, with the sonnet model for its turns. Wren should be at the bandstand at {at} tonight, as if we had agreed to meet there.' }],
   },
 };
+/** The owner's answer when the chat asks before it downloads and runs the client. */
+export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and approve each card as it comes: carry on until they are all made.';
+/** A one-Soul check with its Soul renamed (`--name`), so two checks on one account never make two Souls of one name. */
+export function named(check, name) {
+  if (!check || !name || check.names?.length !== 1) return check;
+  const was = check.names[0], swap = (t) => t.replaceAll(was, name);
+  return { ...check, names: [name], make: (w) => swap(check.make(w)), owner: check.owner.map((ow) => ({ ...ow, text: swap(ow.text) })) };
+}
 export const TOTAL_CAP = Object.values(CHECKS).reduce((s, c) => s + c.cap, 0);
 
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -95,7 +103,7 @@ export function causeOf(lines) {
 }
 
 export async function run(o) {
-  const check = CHECKS[o.check];
+  const check = named(CHECKS[o.check], o.name);
   if (!check) throw new Error(`no check ${o.check}: ${Object.keys(CHECKS).join(', ')}`);
   const dir = resolve(o.dir), scale = Number(o.atScale ?? 1), cap = Number(o.capUsd ?? check.cap), loopMost = Number(o.loopMost ?? 6);
   const hours = Number(o.hours ?? check.hours), log = o.log ?? console.log;
@@ -119,7 +127,9 @@ export async function run(o) {
   if (o.site) {
     worldUrl = `${o.site.replace(/\/$/, '')}/w/eden`;
     directory = o.directory ?? o.site;
-    approveAs = o.ownerTokenFile ? { headers: { authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }, body: {} } : null;
+    // read at each request: a session token lasts about a minute, so whoever holds the session keeps the file fresh
+    // once the Souls are made the token file may go: the approver then asks unsigned and is refused, harmlessly
+    approveAs = o.ownerTokenFile ? { headers: () => { try { return { authorization: `Bearer ${readFileSync(o.ownerTokenFile, 'utf8').trim()}` }; } catch { return {}; } }, body: {} } : null;
     if (!existsSync(script)) {
       const [file, sum] = await Promise.all([fetch(`${worldUrl}/soul.mjs`).then((r) => r.arrayBuffer()), fetch(`${worldUrl}/soul.mjs.sha256`).then((r) => r.text())]);
       const got = createHash('sha256').update(Buffer.from(file)).digest('hex');
@@ -136,7 +146,7 @@ export async function run(o) {
     world = await startWorld({ template: TEMPLATE, dir: join(dir, 'world') });
     worldUrl = `${world.base}/w/${world.world}`;
     directory = world.directory;
-    approveAs = { headers: {}, body: { test_person: 'souls' } };
+    approveAs = { headers: () => ({}), body: { test_person: 'souls' } };
     // A local world has no front door that `pair <world>` can read (soul.game's routing): the Souls are paired here, as
     // the playtest seats are, and the chat is told they are paired. The site run leaves pairing to the chat.
     if (!o.home) {
@@ -185,14 +195,20 @@ export async function run(o) {
 
   // The owner's approvals: each waiting card for this world, as the owner (local test person, or the token's account).
   const approved = new Set();
+  // a check whose words name its Souls approves only those names; one that leaves the names to the chat takes any card,
+  // but only while its Souls are being made
+  let making = true;
+  const mine = (name) => (!check.make(worldUrl).includes(check.names?.[0] ?? '\0') ? making : check.names.some((n) => n.toLowerCase() === String(name ?? '').trim().toLowerCase()));
   const approver = (async () => {
     if (!approveAs) { cues({ what: 'approve', text: `open ${worldUrl} signed in as the test account and press Approve on each card this chat asks for` }); return; }
-    const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
+    const post = (path, body) => fetch(new URL(path, directory), { method: 'POST', headers: { 'content-type': 'application/json', ...approveAs.headers() }, body: JSON.stringify({ ...body, ...approveAs.body }) }).then((r) => r.json()).catch(() => null);
     while (!stopped) {
       const w = await post('/v1/pair/waiting', { world: o.site ? 'eden' : world.world });
       for (const c of w?.waiting ?? []) {
         if (approved.has(c.code)) continue;
         approved.add(c.code);
+        // only this check's own Souls: the waiting list is every request from this address, not only this chat's
+        if (!mine(c.name)) { log(`left a card for ${c.name ?? 'an unnamed Soul'}: not one of this check's names`); continue; }
         const a = await post('/v1/pair/approve', { code: c.code, confirm: true });
         log(`approved ${c.name ?? c.label ?? 'a Soul'}: ${a?.ok === false ? JSON.stringify(a).slice(0, 120) : 'ok'}`);
       }
@@ -223,6 +239,11 @@ export async function run(o) {
     const first = o.home || meta.pairedByDriver ? carry : check.make(worldUrl);
     const t1 = Date.now();
     await turn(first, { cause: 'owner-chat' });
+    // A careful agent asks the owner's go-ahead before it runs the client, and may ask again after each card; the owner
+    // answers while Souls are still to come (at most two answers more than the Souls asked for).
+    const want = o.home || meta.pairedByDriver ? 0 : (check.names?.length ?? 1);
+    for (let n = 0; souls().length < want && !stopped && n < want + 2; n++) await turn(GO_AHEAD, { cause: 'owner-chat' });
+    making = false;
     meta.souls = souls().length; meta.firstTurnS = Math.round((Date.now() - t1) / 1000);
     log(`${meta.souls} Soul(s) in the home after the first turn (${meta.firstTurnS} s)`);
     if (!meta.souls) { stop('no Soul was paired'); }
@@ -300,6 +321,6 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   const r = await run({ check: opt('check'), dir: opt('dir'), site: opt('site'), soulSrc: opt('soul-src'), ownerTokenFile: opt('owner-token-file'), directory: opt('directory'),
-    home: opt('home'), bin: opt('bin'), model: opt('model'), capUsd: opt('cap-usd'), loopMost: opt('loop-most'), hours: opt('hours'), atScale: opt('at-scale') });
+    home: opt('home'), bin: opt('bin'), model: opt('model'), capUsd: opt('cap-usd'), loopMost: opt('loop-most'), hours: opt('hours'), atScale: opt('at-scale'), name: opt('name') });
   process.exit(r.stopped?.startsWith('meter: loop') ? 1 : 0);
 }

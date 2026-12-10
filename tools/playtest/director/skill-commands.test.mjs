@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { pinnedClient } from '../../lib/pinned-client.mjs';
 
-// the client the worlds serve (#7363), not the old copy in v2/client/src
+// the client the worlds serve (#7363), not an old copy (#7364 deleted it)
 const client = readFileSync((await pinnedClient()).cli, 'utf8');
 const has = new Set([...client.matchAll(/^\/\/\s+souls\.mjs ([a-z][a-z-]*)/gm)].map((m) => m[1]));
 

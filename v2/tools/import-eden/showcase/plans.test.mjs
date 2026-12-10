@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
-// #6739: the client the world serves, the pinned release, never v2/client/src.
+// #6739: the client the world serves, the pinned release, never an older copy.
 const client = await pinnedClient();
 const { request } = await client.module('daemon/client.mjs');
 const { runtimeOf } = await client.module('home/home.mjs');

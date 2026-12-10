@@ -1,5 +1,5 @@
 // The pinned client's own files (#6739): the world-side tests of the `v2-client` leg drive the client people are served,
-// the `soul` release v2/client/release.json pins, never the copy of an older client left under v2/client/src. The
+// the `soul` release v2/client/release.json pins, never an older copy. The
 // release is fetched by its hash through pin.mjs's served set (pin.mjs `served`: checked file by file, its kit's protocol
 // the world's), and its client is unpacked once, by that hash, the way it unpacks for a person: its own `soul.mjs`, run
 // in an empty home, writes `bin/client/<version>-<digest>/` (the client's `src/` and its `node_modules/`). The set holds
