@@ -62,8 +62,14 @@ fn a_launch_refused_for_good_is_not_restarted() {
         .iter()
         .flat_map(|v| v.split_whitespace())
         .collect();
-    assert!(prevent.contains(&"75"), "a sleep is not restarted: {prevent:?}");
-    assert!(prevent.contains(&held.as_str()), "a launch refused for good is not restarted: {prevent:?}");
+    assert!(
+        prevent.contains(&"75"),
+        "a sleep is not restarted: {prevent:?}"
+    );
+    assert!(
+        prevent.contains(&held.as_str()),
+        "a launch refused for good is not restarted: {prevent:?}"
+    );
 }
 
 #[test]

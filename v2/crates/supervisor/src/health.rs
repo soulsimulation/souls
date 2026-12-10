@@ -323,17 +323,33 @@ mod tests {
     #[test]
     fn exit_76_is_held_with_its_reason() {
         assert_eq!(ended("exit-code", "exited", "76"), Event::Held);
-        let root = std::env::temp_dir().join(format!("supervisor-held-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("supervisor-held-record-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for k in 0..LOOP_STARTS as i64 {
             record(&root, "w", k * 100, Event::Start).unwrap();
-            record(&root, "w", k * 100 + 10, Event::Exit("pin.missing (exited 77)".into())).unwrap();
+            record(
+                &root,
+                "w",
+                k * 100 + 10,
+                Event::Exit("pin.missing (exited 77)".into()),
+            )
+            .unwrap();
         }
         record(&root, "w", 1_000, Event::Start).unwrap();
-        record(&root, "w", 1_010, Event::Exit("held: pin.missing: record-missing: w/x".into())).unwrap();
+        record(
+            &root,
+            "w",
+            1_010,
+            Event::Exit("held: pin.missing: record-missing: w/x".into()),
+        )
+        .unwrap();
         let h = record(&root, "w", 1_020, Event::Held).unwrap();
         assert_eq!(h.state, "held");
-        assert_eq!(h.last_exit.as_deref(), Some("held: pin.missing: record-missing: w/x"));
+        assert_eq!(
+            h.last_exit.as_deref(),
+            Some("held: pin.missing: record-missing: w/x")
+        );
         assert_eq!(h.next_try, None, "no restart follows");
         assert_eq!(read(&root, "w").last(), Some(&(1_020, Event::Held)));
         let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();

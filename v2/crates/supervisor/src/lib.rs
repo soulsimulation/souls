@@ -437,7 +437,10 @@ mod tests {
         store.set_reachable(false);
         let away = pin(&store, &dir, &w).unwrap_err();
         assert!(away.starts_with("pin.missing"), "{away}");
-        assert!(!held_refusal(&away), "a store out of reach is retried: {away}");
+        assert!(
+            !held_refusal(&away),
+            "a store out of reach is retried: {away}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

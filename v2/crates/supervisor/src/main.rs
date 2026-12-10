@@ -36,8 +36,8 @@ use supervisor::folder::Folder;
 use supervisor::health::{self, Event};
 use supervisor::wake::{Daemon, Program, Systemd, Waker};
 use supervisor::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, World, build_hash, build_path,
-    held_refusal, pin, set_pin,
+    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, World, build_hash,
+    build_path, held_refusal, pin, set_pin,
 };
 use supervisor::{alarm, sleep};
 
