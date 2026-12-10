@@ -88,7 +88,9 @@
 #                                  made once, 0600; `--mailbox-key` in directory.args; `--mailbox <directory>
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
-#                                  accepted. move applies before the gateways restart and checks after the directory
+#                                  accepted. move applies before the gateways restart and checks after the directory.
+#                                  A world stopped, fenced, left or asleep is not asked, save the move's canary
+#                                  (RELEASE_CANARY) asleep; gateways here and none asked fails the check (#6586)
 #   inbox plan|apply               words kept for an away Soul (#6535): plan prints each gateway-<world>.env without
 #                                  `--inbox-dir` (the folder of its --tokens, plus inbox), apply adds it at the end;
 #                                  move applies it after the mailbox, before the gateways restart
@@ -614,16 +616,19 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   };
 });
 (async () => {
-  let bad = 0;
+  let bad = 0, asked = 0;
   if (!files.length) console.log("mailbox: no gateway here to check");
   for (const f of files) {
     const world = f.slice(8, -4), v = fs.readFileSync(path.join(etc, f), "utf8").match(/^\s*(?:export\s+)?GATEWAYD_ARGS=(.*)$/m)?.[1] ?? "";
     if (off.has(world)) { console.log(`mailbox: ${world}: not asked, ${off.get(world)}`); continue; }
+    asked++;
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
     if (!got.startsWith("accepted")) bad++;
     console.log(`mailbox: ${world}: an owner send ${got.startsWith("accepted") ? `is ${got}` : `was not accepted (${got})`}`);
   }
+  // #6586: gateways here and none asked is no check at all
+  if (files.length && !asked) { console.log("mailbox: no gateway was asked: every world here was set aside"); bad++; }
   process.exit(bad ? 1 : 0);
 })();'
 
@@ -647,7 +652,7 @@ mailbox() {
         if archiving "$w"; then off+=("$w" "its archive fence is set (archived, or being archived)")
         elif [ -n "${LEFT:-}" ] && [ -f "$LEFT/$w" ]; then off+=("$w" "$(cat "$LEFT/$w")")
         elif stopped "$w"; then off+=("$w" "stopped on purpose (worldd@$w is disabled)")
-        elif asleep "$w"; then off+=("$w" "asleep (#6586): the release asks an awake world"); fi
+        elif asleep "$w" && [ "$w" != "${RELEASE_CANARY:-}" ]; then off+=("$w" "asleep (#6586): the release asks an awake world"); fi
       done
       node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
       ;;
@@ -802,6 +807,8 @@ move() {
     for w in $all; do asleep "$w" || { canary=$w; break; }; done
   fi
   canary=${canary:-$(head -1 <<< "$all")}
+  # the mailbox check asks the canary even asleep: it is the one world a release may wake (#6586)
+  RELEASE_CANARY=$canary
   [ ! -f "$LEFT/$canary" ] || refuse "release.canary-not-serving: $canary does not serve before the move; name another canary"
   grep -qxF -- "$canary" <<< "$all" || refuse "release.no-such-world: $canary"
   order=("$canary")

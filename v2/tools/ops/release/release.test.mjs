@@ -602,15 +602,29 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   assert.match(oneOff.stdout, /mailbox: a: not asked, stopped on purpose \(worldd@a is disabled\)/);
   assert.match(oneOff.stdout, /mailbox: b: an owner send was not accepted \(not-reachable\)/);
   assert.doesNotMatch(oneOff.stderr, /RangeError/, 'a socket that fails ends once');
+  // #6586: gateways here and none asked is no check: it fails, named
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
-  assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
+  assert.equal(bothOff.status, 1, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+  assert.match(bothOff.stdout, /mailbox: no gateway was asked: every world here was set aside$/m);
   // #7498: a world whose archive fence is set is not asked either, and the check says so
   mkdirSync(join(etc, 'placement-data/archived'), { recursive: true });
   writeFileSync(join(etc, 'placement-data/archived/b'), '{}\n');
   const fencedOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
-  assert.equal(fencedOff.status, 0, fencedOff.stdout + fencedOff.stderr);
+  assert.equal(fencedOff.status, 1, fencedOff.stdout + fencedOff.stderr);
   assert.match(fencedOff.stdout, /mailbox: b: not asked, its archive fence is set \(archived, or being archived\)/);
+  assert.match(fencedOff.stdout, /mailbox: no gateway was asked/);
+  rmSync(join(etc, 'placement-data/archived/b'));
+  // #6586: a world asleep is not asked, save the move's canary: an all-asleep machine still asks its canary
+  exe(join(shim, 'systemctl'), ['case "$1" in is-enabled) echo enabled; exit 0 ;; is-active) exit 3 ;;',
+    '  show) w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac ;; esac'].join('\n'));
+  const allAsleep = run(['mailbox', 'check'], { ...shimmed, ASLEEP: 'a b' });
+  assert.equal(allAsleep.status, 1, allAsleep.stdout + allAsleep.stderr);
+  assert.match(allAsleep.stdout, /mailbox: a: not asked, asleep[\s\S]*mailbox: b: not asked, asleep[\s\S]*no gateway was asked/);
+  const canaryAsked = run(['mailbox', 'check'], { ...shimmed, ASLEEP: 'a b', RELEASE_CANARY: 'a' });
+  assert.match(canaryAsked.stdout, /mailbox: a: an owner send was not accepted \(not-reachable\)/, 'the canary is asked, asleep or not');
+  assert.match(canaryAsked.stdout, /mailbox: b: not asked, asleep/);
+  assert.doesNotMatch(canaryAsked.stdout, /no gateway was asked/);
 });
 
 test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {
