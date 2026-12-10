@@ -4369,7 +4369,9 @@ fn serve(args: &[String]) -> R<()> {
         ),
         None => println!("main ground: no dry ground at the entry; no ground is sealed"),
     }
+    stamp("main ground");
     let (places, things, all, left, moved) = worldd::places::register(&mut town, &kinds);
+    stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
     let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
