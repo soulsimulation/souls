@@ -1995,7 +1995,8 @@ fn i7591_a_list_is_answered_while_another_request_waits_on_a_record_read() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let (done, answered) = mpsc::channel();
-        s.spawn(|| {
+        let w = &w;
+        s.spawn(move || {
             let _ = done.send(w.list_for(None).map(|l| l["worlds"].clone()));
         });
         let second = answered.recv_timeout(Duration::from_secs(3));
