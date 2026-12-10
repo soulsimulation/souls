@@ -31,11 +31,6 @@ fn holds_of(w: &Seeded, crew: Id) -> Vec<Holds> {
 async fn walk_all(s: &Site<'_>, souls: &mut [&mut GwSoul], to: &[Vec3], what: &str) {
     for (a, p) in souls.iter_mut().zip(to) {
         a.send("eden:walk", s.g, to_point(*p)).await;
-        if std::env::var("SIXBEAM_STAGGER").is_ok() {
-            let ms = (u64::from(std::process::id()) * 2_654_435_761 + p.z.unsigned_abs() + p.x.unsigned_abs()) % 400;
-            println!("probe stagger {what}: {ms} ms");
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
     }
     for (k, a) in souls.iter_mut().enumerate() {
         let got = a.end().await;
@@ -126,7 +121,8 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 10, (52, -30), Some(&d.join("entries")));
     let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
+    // #7580: on the test clock, so each walk ends on a named tick and the six stand where they stand in every run.
+    let served = serve_clocked(&w, &socket);
     served.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let n = |k: &str| im.nodes[k];
@@ -211,26 +207,10 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     let six: &mut [&mut GwSoul] =
         &mut [&mut *s5, &mut *s6, &mut *s7, &mut *s8, &mut *s9, &mut *s10];
     // E209: the front and the back inside its end grips from the take on, clear of the frames' holders at the mouth.
-    let asked = places(at, &l, 6, BEAM_END);
-    walk_all(&s, six, &asked, "six gather").await;
-    for (k, a) in six.iter().enumerate() {
-        println!("probe six gathered: carrier {k} at {:?}, asked {:?}", where_is(&w, body_of(&w, a.soul)).2, asked[k]);
-    }
-    {
-        let (copy, _) = served_copy(&w);
-        let t = copy.tree();
-        let n = t.node(t.handle(beam).unwrap()).unwrap();
-        println!("probe beam before the six: parent {:?} place {:?}", n.parent(), n.place());
-    }
+    walk_all(&s, six, &places(at, &l, 6, BEAM_END), "six gather").await;
     let c = crew_all(&s, six).await;
-    for (k, a) in six.iter().enumerate() {
-        println!("probe six crewed: carrier {k} at {:?}", where_is(&w, body_of(&w, a.soul)).2);
-    }
     let got = six[0].act("part:take", c, part_of(beam)).await;
     println!("six take the beam: {got:?}");
-    for (k, a) in six.iter().enumerate() {
-        println!("probe six at the take: carrier {k} {:?} at {:?}", body_of(&w, a.soul), where_is(&w, body_of(&w, a.soul)).2);
-    }
     assert_eq!(got.kind, 1, "six take the beam");
     let slot = v3(m_hl.x, 0, m_hl.z);
     let west = v3(slot.x - 2_500_000, 0, slot.z);
