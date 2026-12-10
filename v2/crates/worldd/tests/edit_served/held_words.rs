@@ -194,7 +194,8 @@ fn spot_of(w: &Seeded, id: Id) -> Spot {
 #[test]
 fn i7607_a_creator_tints_and_moves_a_thing_a_soul_holds_then_it_is_set_down() {
     let mut h = Held::new("i7607");
-    // A tint, as `souls-god recolor` sends it: rows [part, rgb].
+    // A tint, as `souls-god recolor` sends it: rows [part, rgb]. The map takes it; the safety rule (G2, #6905) then
+    // refuses it by name, as any change but words to a thing a Soul uses: never the map's `child-not-admitted`.
     let red = Value::Array(vec![Value::Array(vec![
         Value::Text(Name::new(replica::tint::WHOLE).unwrap()),
         Value::Uint(0xff0000),
@@ -202,21 +203,15 @@ fn i7607_a_creator_tints_and_moves_a_thing_a_soul_holds_then_it_is_set_down() {
     let got = h.edit(vec![Op::Set {
         node: Ref::Node(h.beam),
         field: replica::tint::F_TINT,
-        to: red.clone(),
+        to: red,
     }]);
     println!("the creator tints the held beam: {got:?}");
-    assert_eq!(got.kind, 1, "the tint is set: {got:?}");
-    let (copy, _) = served_copy(&h.w);
-    let t = copy.tree();
     assert_eq!(
-        t.node(t.handle(h.beam).unwrap())
-            .unwrap()
-            .fields()
-            .get(&replica::tint::F_TINT),
-        Some(&red),
-        "the beam is red"
+        (got.kind, got.reason.as_str()),
+        (2, replica::edit::IN_USE),
+        "the tint is judged by the safety rule, not refused by the map: {got:?}"
     );
-    // A move in the hand: the same slot, 10 mm along.
+    // A move in the hand: the same slot, 10 mm along. The same.
     let mut at = spot_of(&h.w, h.beam);
     at.position.x += 10_000;
     let got = h.edit(vec![Op::Move {
@@ -224,11 +219,10 @@ fn i7607_a_creator_tints_and_moves_a_thing_a_soul_holds_then_it_is_set_down() {
         at,
     }]);
     println!("the creator moves the held beam: {got:?}");
-    assert_eq!(got.kind, 1, "the move is applied: {got:?}");
     assert_eq!(
-        spot_of(&h.w, h.beam).position,
-        at.position,
-        "the beam is where the creator put it"
+        (got.kind, got.reason.as_str()),
+        (2, replica::edit::IN_USE),
+        "the move is judged by the safety rule, not refused by the map: {got:?}"
     );
     assert_eq!(
         where_is(&h.w, h.beam).0,
@@ -245,4 +239,16 @@ fn i7607_a_creator_tints_and_moves_a_thing_a_soul_holds_then_it_is_set_down() {
         Some(h.floor),
         "the beam is on the floor the Soul stands on"
     );
+    // Down, it is the creator's to tint.
+    let red = Value::Array(vec![Value::Array(vec![
+        Value::Text(Name::new(replica::tint::WHOLE).unwrap()),
+        Value::Uint(0xff0000),
+    ])]);
+    let got = h.edit(vec![Op::Set {
+        node: Ref::Node(h.beam),
+        field: replica::tint::F_TINT,
+        to: red,
+    }]);
+    println!("the creator tints the beam set down: {got:?}");
+    assert_eq!(got.kind, 1, "the tint is set: {got:?}");
 }
