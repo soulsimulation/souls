@@ -569,6 +569,9 @@ impl Skill for Route {
         };
         // A new route from the world (N10's reroute): walked from its first leg.
         if let Some((n, legs)) = route_of(host.field(body, F_ROUTE), self.route) {
+            if std::env::var_os("PROBE_7549").is_some() {
+                eprintln!("probe route {body:?} n {n} crossing {:?} carried {} leg {} of {} at {p:?}", self.crossing.is_some(), host.field(body, F_CROSSING).is_some(), self.leg, self.legs.len());
+            }
             (self.route, self.legs, self.leg) = (n, legs, 0);
             (self.crossing, self.last, self.crowd) = (None, None, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
@@ -889,6 +892,9 @@ impl Skill for Route {
                     from: body,
                     to: leg.to,
                 }) else {
+                    if std::env::var_os("PROBE_7549").is_some() {
+                        eprintln!("probe no-way {body:?} crossing {:?} carried {} leg {} of {} to {:?} at {p:?}", self.crossing.is_some(), host.field(body, F_CROSSING).is_some(), self.leg, self.legs.len(), leg.to);
+                    }
                     return Progress::Failed(name("souls:no-way"));
                 };
                 aim
