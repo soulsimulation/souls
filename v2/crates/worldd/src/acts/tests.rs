@@ -1007,7 +1007,6 @@ fn a_gateway_walk_is_watched_against_its_legs_end_not_its_granted_place() {
         id,
         Id::new(Scope([0xc9; 16]), 2).unwrap(),
         crate::bodies::WALK,
-        None,
     );
     let mut corners = BTreeSet::new();
     for t in 0..2_000i64 {
