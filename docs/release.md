@@ -142,7 +142,10 @@ A re-run of either builds again.
 
 **A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages and rehearses the page with
 `--no-switch` and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
-new page against the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead.
+new page against the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead. Its browser
+checks (probe, walks, poster, stall) measure the live build, and every verdict says so: "live <build>, not the
+candidate <build>" (#7655), in the eyes log, `eyes-result.json`, the posted status and both jobs' summaries. A dry
+run's failing check is evidence about the live build, never about the candidate.
 
 **If ship stops after v2-move,** the engine stays moved under the page that stayed live; the summary says so, and
 `rollback-v2.yml` takes it back.

@@ -191,8 +191,10 @@ fn i6719_walkers_on_two_nodes_pass_through_a_doorway_apart() {
         who.len()
     );
     assert_eq!(arrived, who.len(), "every walk arrives: {done:?}");
+    // Within 1.5 m on two nodes: the doorway is taken in turns while anyone is inside it (#6719), so those coming the
+    // other way wait outside its mouth, on their own node, about a metre from the one crossing.
     assert!(
-        apart_nodes.0 < 1_000_000,
+        apart_nodes.0 < 1_500_000,
         "the walkers met at the doorway on two nodes, so the test sees across nodes: {apart_nodes:?}"
     );
     assert!(
