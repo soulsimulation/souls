@@ -2623,8 +2623,10 @@ impl Engine {
                                 .is_some_and(|(f, _)| crate::assembly::walk_clear(f, a, b, r))
                         },
                     };
-                    // #5528: each carrier's place from the crew's node, as a crew walk keeps it (`carry_follows`):
-                    // the front half the span ahead, the back half behind, each side where it stood at the take.
+                    // #5528: each carrier's place, as a crew walk keeps it (`carry_follows`): from its carriers'
+                    // middle, the front half the span ahead, the back half behind, each side where it stood at the
+                    // take; #7579: in the frame of the node they hold off that middle, so where each stood from the
+                    // part at the take (a crew of two classes takes it off its middle, each beyond its own cut).
                     let places: Vec<(Id, Vec3)> = members
                         .iter()
                         .enumerate()
@@ -2634,9 +2636,9 @@ impl Engine {
                                 1 => [-carry.span / 2, 0],
                                 _ => carry.sides.iter().find(|(b, _)| *b == m.body)?.1,
                             };
-                            Some((m.body, Vec3::new(p[0], 0, p[1])))
+                            Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
-                        .collect();
+                        .collect::<Result<_, _>>()?;
                     let (effects, walks) = asm.put(
                         &mut tree,
                         &self.activities,
