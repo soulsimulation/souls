@@ -1035,6 +1035,24 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             way_len(check, &s.tree, s.ground, size, (node, local), on, p)
                 .is_some_and(|w| w <= AWAY_WAY)
         };
+        let away_traced =
+            std::env::var("CROWD_GATE_AWAY").ok().as_deref() == Some(&format!("{seed}:{k}"));
+        if away_traced {
+            println!(
+                "away {seed}:{k} {size:?} at {:?} on {:?} local {:?}",
+                here[k], node, local
+            );
+            for c in &candidates {
+                let w = way_len(&mut check, &s.tree, s.ground, size, (node, local), c.0, c.1);
+                println!(
+                    "away {seed}:{k} candidate {:?} on {:?} apart {} way {:?}",
+                    c.1,
+                    c.0,
+                    apart(c),
+                    w
+                );
+            }
+        }
         let to = candidates
             .iter()
             .filter(|c| apart(c))
@@ -1052,6 +1070,9 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     .map(|p| (s.ground, p))
             });
         drop(check);
+        if away_traced {
+            println!("away {seed}:{k} chosen {to:?}");
+        }
         if let Some((on, p)) = to {
             sent_to.push((on, p, size));
         }
@@ -1068,11 +1089,30 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             None => away_orders.push(None),
         }
     }
+    let away_body = std::env::var("CROWD_GATE_AWAY")
+        .ok()
+        .and_then(|v| v.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())))
+        .filter(|(a, _)| *a == seed.to_string())
+        .and_then(|(_, b)| b.parse::<usize>().ok());
     for t in t_away..=t_away + AWAY_TICKS {
         let started = std::time::Instant::now();
         last = Some(run_to(&s.run, t));
         tick_ns.push(started.elapsed().as_nanos());
         tx.read(t);
+        if let Some(k) = away_body.filter(|_| (t - t_away) % 10 == 0) {
+            let h = here_all(&s);
+            let near: Vec<(usize, i64)> = (0..n)
+                .filter(|&j| j != k && dist(h[j], h[k]) < 1_500_000)
+                .map(|j| (j, dist(h[j], h[k]) / 1000))
+                .collect();
+            println!("away {seed}:{k} tick {t} at {:?} near {near:?}", h[k]);
+        }
+    }
+    if let Some(k) = away_body {
+        println!(
+            "away {seed}:{k} answered {:?}",
+            away_orders[k].map(|o| &tx.orders[o].answered)
+        );
     }
     let there = here_all(&s);
     let mut m = measure(&s, &tx.orders, seed);
