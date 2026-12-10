@@ -30,7 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
-const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f944ef1d09";
+const ENTRY_SHA: &str = "f112a8d95d1bdfec47dc36525650c021805561811befe2b46da0832ef398cd07";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
@@ -59,7 +59,7 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "e597205ecec61e2961e4fc31b0dd0f919492f06b3a20efb6f6fa96a8a769b004",
+        sha: "217da9dac0e4230cb0b43c0821cccd6be9af22da4b973eaa79bfec5af46d07a3",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         expected_trace_sha: "e1fb5271efd60c26cd6d9ec1125d850721bd7e8fd4a471c7a62a2229ec8b4035",
     },
