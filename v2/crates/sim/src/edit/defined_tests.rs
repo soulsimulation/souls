@@ -904,7 +904,7 @@ fn a_creators_kind_with_a_malformed_timed_field_is_refused_at_define() {
         r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":"down","set_us":0}}"#,
         r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1}}"#,
         r#""level":{"n":"28","type":"timed","default":{"value":10,"per_s":-1,"set_us":0}}"#,
-        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1,"set_us":0},"max":0.5}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1,"set_us":0},"max":"top"}"#,
     ] {
         let record = format!(
             r#"{{"format":"souls-entry/1","kind":"garden:basin","owner":"thing","state":{{{state}}},"geometry":{{"bounds_mm":[800,900,800]}}}}"#
