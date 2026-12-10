@@ -7686,8 +7686,8 @@ const AT_THE_QUAD: &[Ask] = &[
     },
 ];
 
-/// The commons' things, asked for by Souls born at the quad as [`AT_THE_QUAD`]'s are, each in a world of its own, all
-/// at once (#7721): their walks out of the quad share one route, and this test is each thing doing what is asked, not
+/// The commons' things, asked for by Souls born at the quad as [`AT_THE_QUAD`]'s are, in a world of their own and one
+/// at a time (#7721): their walks out of the quad share one route, and this test is each thing doing what is asked, not
 /// walkers passing each other (the crowd gate's).
 const AT_THE_COMMONS: &[Ask] = &[
     ask(
@@ -7863,13 +7863,14 @@ fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
 
 /// Each ask of `asks` by its own Soul, joined in `dir` in turn: one line each, `kind | ask | act | ending`, in `asks`'
 /// order. The asks at `here`, the things round where the Souls are born, act at once on their own threads and end
-/// first; then the rest act at once. A walker setting off never crosses a crowd still forming where it was born (#7721:
+/// first; then the rest act at once. `one_at_a_time`: each ask ends before the next is sent. A walker setting off never crosses a crowd still forming where it was born (#7721:
 /// under a loaded machine the Souls' starts spread out, and a walk out of the quad stalled `walk.blocked` beside the
 /// fountain as its four sitters gathered, a walk out of the park beside the slide), only bodies already at rest.
 fn ask_all(
     dir: &Path,
     asks: &'static [Ask],
     here: &[&str],
+    one_at_a_time: bool,
     ids: &BTreeMap<String, Id>,
     lineage: Scope,
 ) -> Vec<String> {
@@ -7883,7 +7884,12 @@ fn ask_all(
     let mut lines: Vec<Option<String>> = vec![None; asks.len()];
     let (first, rest): (Vec<usize>, Vec<usize>) =
         (0..asks.len()).partition(|&k| here.contains(&asks[k].thing));
-    for wave in [first, rest] {
+    let waves: Vec<Vec<usize>> = if one_at_a_time {
+        first.into_iter().chain(rest).map(|k| vec![k]).collect()
+    } else {
+        vec![first, rest]
+    };
+    for wave in waves {
         std::thread::scope(|s| {
             let runs: Vec<_> = wave
                 .into_iter()
@@ -7942,9 +7948,8 @@ fn ask_one(dir: &Path, a: &Ask, mut soul: Client, body: Id, ids: &BTreeMap<Strin
 }
 
 /// Eden's outdoor things do what a person asks: from the campus quad, where every new Soul arrives, and from the
-/// park, each [`Ask`] of [`AT_THE_QUAD`], [`AT_THE_COMMONS`] and [`AT_THE_PARK`] by its own Soul: a world for the
-/// quad, one for each of the commons' asks and one for the park, as [`ask_all`] orders them (four Souls sit on the
-/// fountain's edge together; one first sits on a bench). Prints `kind | ask | act | ending`; every ask a person would
+/// park, each [`Ask`] of [`AT_THE_QUAD`], [`AT_THE_COMMONS`] and [`AT_THE_PARK`] by its own Soul, in three worlds as
+/// [`ask_all`] orders them (four Souls sit on the fountain's edge together; one first sits on a bench). Prints `kind | ask | act | ending`; every ask a person would
 /// expect done is done (a sit or lie in one of the thing's slots), and each other ask names why not.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -7967,36 +7972,29 @@ fn eden_outdoor_things_do_what_a_person_asks() {
     let lines = std::thread::scope(|s| {
         let quad = s.spawn(|| {
             let (served, dir) = serve_arriving(&facts, "place-region-campus-quad", "outdoor-quad");
-            let out = ask_all(&dir, AT_THE_QUAD, QUAD_HERE, &ids, lineage);
+            let out = ask_all(&dir, AT_THE_QUAD, QUAD_HERE, false, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
             out
         });
-        let commons: Vec<_> = (0..AT_THE_COMMONS.len())
-            .map(|k| {
-                let (facts, ids) = (&facts, &ids);
-                s.spawn(move || {
-                    let tag = format!("outdoor-commons-{k}");
-                    let (served, dir) = serve_arriving(facts, "place-region-campus-quad", &tag);
-                    let out = ask_all(&dir, &AT_THE_COMMONS[k..=k], &[], ids, lineage);
-                    drop(served);
-                    let _ = std::fs::remove_dir_all(&dir);
-                    out
-                })
-            })
-            .collect();
+        let commons = s.spawn(|| {
+            let (served, dir) =
+                serve_arriving(&facts, "place-region-campus-quad", "outdoor-commons");
+            let out = ask_all(&dir, AT_THE_COMMONS, &[], true, &ids, lineage);
+            drop(served);
+            let _ = std::fs::remove_dir_all(&dir);
+            out
+        });
         let park = s.spawn(|| {
             let (served, first, dir) = serve(&facts, "18.0,99.0", "outdoor-park", lineage);
             drop(first);
-            let out = ask_all(&dir, AT_THE_PARK, PARK_HERE, &ids, lineage);
+            let out = ask_all(&dir, AT_THE_PARK, PARK_HERE, false, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
             out
         });
         let mut lines = quad.join().unwrap();
-        for c in commons {
-            lines.extend(c.join().unwrap());
-        }
+        lines.extend(commons.join().unwrap());
         lines.extend(park.join().unwrap());
         lines
     });
