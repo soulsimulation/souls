@@ -873,7 +873,7 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
 /// The take-apart activity's entry, as this test's own copy until a shipped entry says it (#5453; the member tests opt
 /// their copies in the same way): the crew's entry under another kind, with `state.member_steps: assembly` as the
 /// build's activity says it, `state.member_parts: out` (the direction: parts come out of their places; absent, they go
-/// in), and the crew kind it forms as its child.
+/// in), and the crew kind it forms as its child; and the plan's entry with that activity listed as its child.
 fn take_apart_entry(entries: &Path) {
     let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
     let mut e = json::parse(&text).unwrap();
@@ -906,6 +906,22 @@ fn take_apart_entry(entries: &Path) {
         json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
     ));
     std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
+    // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
+    // `child-not-admitted`.
+    let plan = entries.join("test_deck_bay.json");
+    let mut e = json::parse(&std::fs::read_to_string(&plan).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut e else {
+        panic!("an entry")
+    };
+    assert!(
+        top.iter().all(|(k, _)| k != "children"),
+        "the test bay lists no child yet"
+    );
+    top.push((
+        "children".into(),
+        json::parse(r#"{"take_apart":{"kind":"mars:take_apart_activity","most":1}}"#).unwrap(),
+    ));
+    std::fs::write(&plan, e.to_json()).unwrap();
 }
 
 /// #5453, the acceptance of its first runner task: four members join once and the world takes one seated beam down.
@@ -962,9 +978,10 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
         (k.high[1], [HIGH_X[1], 0]),
     ];
     let down = |k: &Bay| {
-        beams.iter().copied().find(|(b, _)| {
-            where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0
-        })
+        beams
+            .iter()
+            .copied()
+            .find(|(b, _)| where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0)
     };
     let mut passed = 0;
     let (beam, [dx, dz]) = loop {
