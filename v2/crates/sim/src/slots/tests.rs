@@ -2150,7 +2150,7 @@ fn a_rise_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
         slot: None,
     };
     // A grid 600 mm apart, its squares centred on the stand point (0, 300 mm): no point lies more than 424 mm from a
-    // body, under two standard bodies' 540 mm.
+    // body, under two standard bodies' distance apart (560 mm), and the stand point is past LANDING_ROOM from each.
     let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
     assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
     let second = w.c.body(w.bodies[1]).unwrap().pose.position;
