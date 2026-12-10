@@ -742,9 +742,9 @@ impl Skill for Route {
         let ending = leg.link.is_none()
             && self.leg + 1 == self.legs.len()
             && gap <= CROWDED.max(self.short_within)
-            && !self
+            && self
                 .landed
-                .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
+                .is_none_or(|l| len([p.x - l.x, p.z - l.z]) >= MOUTH);
         if !ending {
             self.kept_off.clear();
         }
@@ -1672,9 +1672,9 @@ impl Route {
             rooms
                 .iter()
                 .all(|(_, q, a)| len([s.x - q.x, s.z - q.z]) >= a + SLACK)
-                && !self
+                && self
                     .landed
-                    .is_some_and(|l| len([s.x - l.x, s.z - l.z]) < MOUTH)
+                    .is_none_or(|l| len([s.x - l.x, s.z - l.z]) >= MOUTH)
         };
         for k in 1..=RANGE / OUT_STEP {
             let r = k * OUT_STEP;
