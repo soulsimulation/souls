@@ -108,6 +108,13 @@ bash v2/tools/ops/sleep-rollout.sh undo release-probe        # always on again
   daemon stays (other worlds may sleep), and an alarm it holds for that world is harmless.
 - **Order on production:** after the release that carries it, `release-probe` first, then `check` and one wake timed
   (a test Soul's intent while it sleeps, [test-souls.md](test-souls.md)); then the other worlds one at a time.
+- **New worlds** (#6586): a machine whose placement config (`/etc/souls/placement.json`, the file
+  `DIRECTORYD_PLACEMENT_CONFIG` names) says `"sleep": true` places each new world with `place-world.sh --sleep`, which
+  writes the same `60-sleep.conf` before the world's first start (its gateway always has `--wake`), so it sleeps from
+  its first quiet spell. Absent or false (the default), placement is as before. Such a world has no backup for `undo`:
+  to keep it awake, remove the drop-in and restart it.
+- **Releases** leave a sleeping world asleep: every world but the canary is deployed `--leave-asleep`, pinned to the new
+  build and given its entries, and not started; its next wake runs them ([deploy-and-roll-back.md](deploy-and-roll-back.md)).
 - **The local run:** `v2/tools/ops/tests/sleep-rollout-e2e.sh` (header lists its builds) runs plan, a refused apply,
   apply, check and undo on two local worlds, with imported Eden as the one that sleeps. Measured on a laptop (24 Nov
   2026): Eden slept 56 s after its restart; a test Soul's say while it slept was answered with a receipt in 1.87 s;
