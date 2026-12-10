@@ -281,7 +281,7 @@ fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
             .filter(|p| p.thing == table)
             .all(|p| classes.none_can(p.thing, p.place.slot))
     );
-    no_reach.seats(&town.tree, &found, &places, &classes);
+    no_reach.places_none_take(&town.tree, &found, &places, &classes);
     let board = no_reach
         .get(table, "board")
         .expect("the board form is published");

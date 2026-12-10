@@ -132,7 +132,7 @@ impl PlaceClasses {
             .is_some_and(|(_, cannot)| cannot.contains(&size))
     }
 
-    /// Whether no judged class can take the place of `thing` in `slot` (#7681: `crate::no_reach::NoReach::seats`).
+    /// Whether no judged class can take the place of `thing` in `slot` (#7681: `crate::no_reach::NoReach::places_none_take`).
     pub fn none_can(&self, thing: Id, slot: u64) -> bool {
         !self.classes.is_empty()
             && self

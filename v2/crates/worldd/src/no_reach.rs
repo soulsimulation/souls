@@ -6,7 +6,7 @@
 //!   stands on ([`sim::walk::town::View::on_floor`]), as the planner carries a form's walk. A step that walks to a
 //!   thing argument or an area is not judged here: its place is known only when the act names it. A thing on a course
 //!   (a ride) moves, and is not judged.
-//! - **Seats** ([`NoReach::seats`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's place as
+//! - **Seats** ([`NoReach::places_none_take`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's place as
 //!   [`crate::places`] registered it. Which body classes can take each place is the place-classes fact's
 //!   ([`crate::place_classes`], the planner's own rule for where such a walk ends); when it says no class can take any
 //!   place of a thing (a boat moored out on open water, every landing on the water and no ground within its boarding
@@ -147,7 +147,7 @@ impl NoReach {
     /// `no-place-to-stand` when no body class can take any place of the thing (`places`, as
     /// [`crate::places::register`] placed them), as [`crate::place_classes::PlaceClasses`] judges each place: the
     /// planner's own rule for where a walk before a `sit` ends. No second check is made here.
-    pub fn seats(
+    pub fn places_none_take(
         &mut self,
         tree: &replica::tree::Tree,
         kinds: &[(String, Json)],

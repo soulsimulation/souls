@@ -4379,7 +4379,7 @@ fn serve(args: &[String]) -> R<()> {
     stamp("place classes judged");
     let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
     // #7681: a thing none of whose places any class can take: its sitting forms, by the place-classes fact.
-    no_reach.seats(&town.tree, &kinds, &places, &place_classes);
+    no_reach.places_none_take(&town.tree, &kinds, &places, &place_classes);
     let (unreached, no_place, sealed) = no_reach.counts();
     println!(
         "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
