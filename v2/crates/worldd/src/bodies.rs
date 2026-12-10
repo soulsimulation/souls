@@ -2847,6 +2847,11 @@ impl Bodies {
                         Some(why) => {
                             self.goal_moved.insert(id, (asked, Some(why)));
                         }
+                        // #7483: a point another body keeps (its place, or it stands there, within both radii), the walk
+                        // granted a fine place beside it: done as near as the crowd allows, naming that body (below).
+                        None if asked <= STOPPED_SHORT_MM && self.taken_by(body, t, p).is_some() => {
+                            self.short.insert(id);
+                        }
                         None if asked <= STOPPED_SHORT_MM => {
                             self.goal_moved.insert(id, (asked, None));
                         }
