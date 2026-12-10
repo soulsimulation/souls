@@ -6,7 +6,7 @@ const id=z.string().min(1).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const url=z.string().regex(/^\/(?:w\/[a-z0-9-]+\/)?(?:v1\/edge\/body\/assets\/body_[a-f0-9]{64}\.glb|world-assets\/littlemartians\/characters\/[a-z0-9-]+\.glb)$/);
 /** core/humanoid@2 look params (compact: only non-default keys). Values are checked against the def by the
  *  server (apps/web/src/humanoid/look.ts); here only their shape. `model` is then the look's template key. */
-const lookParams=z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/),z.union([z.string().max(32),z.number().finite()])).refine(p=>Object.keys(p).length<=48,'at most 48 look params');
+const lookParams=z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/),z.union([z.string().max(32),z.number().finite()])).refine(p=>Object.keys(p).length<=64,'at most 64 look params');
 const LOOK_MODEL=/^humanoid2-[0-9a-f]{16}$/;
 /** Creature species (mars/viewer/engine/bodies/creatures.ts CREATURE_IDS): drawn procedurally, eye height as hoverHeight. */
 export const CREATURE_MODELS=['duck','snail','dog'] as const;

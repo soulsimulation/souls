@@ -15,9 +15,10 @@ const CHOICES = ['frame', 'face', 'hair', 'top', 'bottom', 'shoes', 'hat', 'glas
 const NAMES: Record<string, string> = {frame: 'Frame', face: 'Face', hair: 'Hair', top: 'Top', bottom: 'Bottom', shoes: 'Shoes', hat: 'Hat', glasses: 'Glasses', bag: 'Bag', pattern: 'Pattern',
   skin: 'Skin', hair1: 'Hair colour', brows: 'Brows', eyes: 'Eyes', top1: 'Top', top2: 'Top accent', bottom1: 'Bottom', shoes1: 'Shoes', soles: 'Soles', accent: 'Trinkets', gear: 'Hat / bag'};
 const FRAME_LABEL: Record<string, string> = {masc: 'Broad (masc)', fem: 'Slender (fem)'};
-/** The four size params as sliders (ranges from the def; engine meaning in mars/viewer/engine/bodies/humanoid.ts). */
+/** The size, body-shape and face-shape params as sliders (ranges from the def; engine meaning in mars/viewer/engine/bodies/humanoid.ts). */
 const SIZES = [['headSize', 'Head size', 0.01, (v: number) => `${Math.round(v * 100)} %`], ['height', 'Height', 0.01, (v: number) => `${v.toFixed(2)} m`],
-  ['build', 'Build', 0.01, (v: number) => v < 0.95 ? `slim ${Math.round(v * 100)} %` : v > 1.05 ? `broad ${Math.round(v * 100)} %` : `average ${Math.round(v * 100)} %`], ['walkSpeed', 'Walking speed', 0.05, (v: number) => `${v.toFixed(2)} m/s`]] as const;
+  ['build', 'Build', 0.01, (v: number) => v < 0.95 ? `slim ${Math.round(v * 100)} %` : v > 1.05 ? `broad ${Math.round(v * 100)} %` : `average ${Math.round(v * 100)} %`], ['walkSpeed', 'Walking speed', 0.05, (v: number) => `${v.toFixed(2)} m/s`],
+  ...([['weight', 'Weight'], ['shoulders', 'Shoulders'], ['chest', 'Chest'], ['hips', 'Hips'], ['faceWidth', 'Face width'], ['faceLength', 'Face length'], ['jaw', 'Jaw']] as const).map(([k, name]) => [k, name, 0.01, (v: number) => `${Math.round(v * 100)} %`] as const)] as const;
 const SKINS = ['#f3d4bc', '#dcae86', '#cead86', '#b97750', '#8f5b3f', '#64391f', '#3b2216'];
 export const pickerKit = () => humanoidKit(new GLTFLoader());
 
