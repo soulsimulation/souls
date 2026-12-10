@@ -8838,10 +8838,11 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
         .collect()
 }
 
-/// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 1 opens the upstairs bedroom's wardrobe
-/// (e_032cfe40) and hides in it by its own forms; its body stands in the wardrobe's `inside` place and the doors are
-/// shut. Soul 2, born beside it, syncs a copy that does not hold Soul 1's body, nor does the public; Soul 1's own
-/// copy does. Soul 1 steps out on its own, and Soul 2's copy holds its body again.
+/// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 2 opens the upstairs bedroom's wardrobe
+/// (e_032cfe40), so it is the wardrobe's opener, and Soul 1 hides in it by its own form; Soul 1's body stands in the
+/// wardrobe's `inside` place and the doors are shut, every opener's link dropped. Soul 2 syncs a copy that does not
+/// hold Soul 1's body, nor does the public; Soul 1's own copy does. Soul 1 steps out on its own, and Soul 2's copy
+/// holds its body again.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
@@ -8849,16 +8850,20 @@ fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (wardrobe, lineage) = (im.nodes["e_032cfe40"], im.nodes["world"].scope());
     let (_served, mut hider, dir) = serve(&facts, "178.8,39.2", "i7375", lineage);
-    let _seeker = join(&dir, 2, lineage);
+    let mut seeker = join(&dir, 2, lineage);
     let (hider_soul, seeker_soul) = (
         Id::new(Scope([0xc1; 16]), 1).unwrap(),
         Id::new(Scope([0xc1; 16]), 2).unwrap(),
     );
     let bodies_before: std::collections::BTreeSet<Id> = last_frames(&dir).into_keys().collect();
     println!("bodies: {bodies_before:?}");
-    let open = hider.act("eden:open", Some(wardrobe), BTreeMap::new());
+    let open = seeker.act("eden:open", Some(wardrobe), BTreeMap::new());
     println!("open: {open:?}");
     open.expect("the doors open");
+    // The opener steps away from the doors, to the bed (e_a9988e06) across the room, and leaves them open.
+    let away = seeker.act("eden:walk", Some(im.nodes["e_a9988e06"]), BTreeMap::new());
+    println!("seeker walks away: {away:?}");
+    away.expect("the seeker walks to the bed");
     let hide = hider.act("eden:hide_in", Some(wardrobe), BTreeMap::new());
     println!("hide_in: {hide:?}");
     hide.expect("the Soul hides inside");

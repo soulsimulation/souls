@@ -208,6 +208,99 @@
      }
     }
    }
+  },
+  {
+   "name": "another_opener_no_longer_sees_in_once_the_doors_shut",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "w1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:wardrobe",
+      "fields": {
+       "open": true
+      },
+      "slots": {
+       "inside": []
+      },
+      "links": {
+       "opener": [
+        "b2"
+       ]
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "hide_in"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "w1",
+         "slot": "inside"
+        }
+       },
+       {
+        "change": "set",
+        "node": "w1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "w1",
+        "link": "opener",
+        "n": 1,
+        "end": "b2"
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:wardrobe",
+     "slots": {
+      "inside": [
+       "b1"
+      ]
+     },
+     "fields": {
+      "open": 0
+     },
+     "links": {
+      "opener": []
+     }
+    }
+   }
   }
  ]
 }

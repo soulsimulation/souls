@@ -491,6 +491,38 @@ fn a2_what_a_body_uses_is_refused_by_name() {
 }
 
 #[test]
+/// #7375: a body standing in a place inside its thing (a Soul hidden in a wardrobe, a tent, a phone box: a standing
+/// slot within the thing's own box) uses that thing; the thing removed, moved or reshaped is refused in use, naming
+/// the Soul, and never buries it.
+fn a_body_standing_inside_its_thing_is_refused_in_use() {
+    let mut w = world();
+    let g = w.ground;
+    let (shell, c1) = w.new_box(
+        on(g, Vec3::new(10 * M, 0, -10 * M), surface(g)),
+        &[solid(0, 0, 575, 320, 1_975)],
+    );
+    w.setup(vec![c1]);
+    let hidden = Who {
+        pose: in_slot(shell, 2),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let all = [hidden];
+    let (_, v) = w.check(creator(), vec![Change::Remove { node: shell }], &all);
+    print("the shell a body stands in removed", &v);
+    assert_eq!(
+        v.iter().map(|u| (u.name, u.soul, u.thing)).collect::<Vec<_>>(),
+        vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
+    );
+    let away = on(g, Vec3::new(14 * M, 0, -10 * M), surface(g));
+    let (_, v) = w.check(creator(), vec![w.moved(shell, away)], &all);
+    print("the shell a body stands in moved", &v);
+    assert_eq!(
+        v.iter().map(|u| (u.name, u.soul, u.thing)).collect::<Vec<_>>(),
+        vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
+    );
+}
+
+#[test]
 fn a3_the_last_way_out_of_an_upper_room_is_refused_by_name() {
     let mut w = world();
     let f = w.floor1;
