@@ -3087,8 +3087,13 @@ impl Bodies {
     /// timed out does ([`sim::unstick::Ladder::step_back`], #5711): at its walking speed in a straight line on legal
     /// ground, at most `BACK_MAX`, never nearer another body on the way; it stays where it is when it has that room
     /// already or no such point is found. Two bodies whose walks to neighbouring places block each other so never
-    /// rest inside each other's room. Returns where it stood and where it is carried to.
+    /// rest inside each other's room. A body that takes part in anything with others ([`sim::host::Runner::takes_part`])
+    /// is never stepped: what it takes part in keeps it. The step is recorded on the ladder as a step aside, which
+    /// the world writes as the ladder's other rungs. Returns where it stood and where it is carried to.
     pub fn step_out_blocked(&mut self, body: Id, goal: Vec3) -> Option<(Vec3, Vec3)> {
+        if self.runner.takes_part(body) {
+            return None;
+        }
         let from = self.runner.controller.body(body)?.pose.position;
         let to = self.unstuck.ladder.step_back(
             &mut self.runner,

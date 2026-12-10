@@ -4350,8 +4350,8 @@ impl Acts {
                 .collect()
         });
         let mut stalled = Vec::new();
-        // Each walk ended blocked: the body, the node it stood on, and its leg's end there (#7637).
-        let mut stopped: Vec<(Id, Id, [i64; 2])> = Vec::new();
+        // Each walk ended blocked: the body and its leg's end (#7637).
+        let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
             for body in walking {
@@ -4371,7 +4371,7 @@ impl Acts {
                     stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
-                    stopped.push((body, node, to));
+                    stopped.push((body, to));
                 }
             }
             let mut fired = Vec::new();
@@ -4408,21 +4408,17 @@ impl Acts {
             });
             if let Some(why) = ended {
                 blocked.push((body, why));
-                stopped.push((body, node, to));
+                stopped.push((body, to));
             }
         }
         // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
-        // recorded on it as a step aside, as the make-way's are.
+        // recorded by the ladder as a step aside, as a timed-out walk's is.
         if let Some(b) = bodies.as_deref_mut() {
-            for (body, node, to) in stopped {
+            for (body, to) in stopped {
                 let Some(y) = b.runner.controller.body(body).map(|m| m.pose.position.y) else {
                     continue;
                 };
-                if let Some((from, at)) = b.step_out_blocked(body, Vec3::new(to[0], y, to[1])) {
-                    self.forms.out.push(crate::unstick::stepped_aside(
-                        now, body, body, node, from, at,
-                    ));
-                }
+                let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]));
             }
         }
         // A body with no run any more keeps no step aside.
