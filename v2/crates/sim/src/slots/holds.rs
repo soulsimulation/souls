@@ -128,6 +128,100 @@ pub fn eased_time(len: i64, from_at: Micros, by: Micros, d: i64) -> Micros {
     lo
 }
 
+/// The line of holds and its contacts for a body brought along it from `from` to its point `k` (a hold, or `holds.len()`:
+/// the place; none: held where it is) and held there (#7478): its feet start on the highest hold at its height or below (none below the
+/// lowest), a leg takes each hold it passes, the legs in turn, and both stand on `k` when it is there; each hand holds
+/// the highest hold within [`ARM_OVER_FEET`] of the feet that no other hand holds, changing as the feet pass each hold.
+/// `at(d)` is when the body is `d` µm along its way.
+#[allow(clippy::too_many_arguments)]
+pub fn holding(
+    on: Id,
+    holds: &[Vec3],
+    place: Vec3,
+    from: Vec3,
+    k: Option<usize>,
+    legs: &[Name],
+    hands: &[Name],
+    start: Micros,
+    at: &dyn Fn(i64) -> Micros,
+) -> HoldLine {
+    let n = holds.len();
+    let mut line = holds.to_vec();
+    line.push(place);
+    let to = k.map_or(from, |k| line[k.min(n)]);
+    let (lo, hi) = (from.y.min(to.y), from.y.max(to.y));
+    let mut passing: Vec<usize> = (0..n)
+        .filter(|&j| Some(j) != k && holds[j].y > lo + ON_HOLD && holds[j].y < hi - ON_HOLD)
+        .collect();
+    if to.y < from.y {
+        passing.reverse();
+    }
+    let pts: Vec<Vec3> = std::iter::once(from)
+        .chain(passing.iter().map(|&j| holds[j]))
+        .chain(std::iter::once(to))
+        .collect();
+    let when = times(&pts, at);
+    let to_u32 = |j: usize| u32::try_from(j).ok();
+    let grip = |y: i64| -> Vec<Option<usize>> {
+        let mut held: Vec<Option<usize>> = Vec::new();
+        for _ in hands {
+            let free = (0..n).rev().find(|&j| {
+                holds[j].y <= y.saturating_add(ARM_OVER_FEET) && !held.contains(&Some(j))
+            });
+            held.push(free.or_else(|| held.last().copied().flatten()));
+        }
+        held
+    };
+    let mut out = Vec::new();
+    let mut take = |at: Micros, limb: &Name, hold: Option<usize>| {
+        out.push(Contact {
+            at,
+            limb: limb.clone(),
+            hold: hold.and_then(to_u32),
+        });
+    };
+    let feet = (0..n).rev().find(|&j| holds[j].y <= from.y + ON_HOLD);
+    for leg in legs {
+        take(start, leg, feet);
+    }
+    let mut held = grip(from.y);
+    for (h, j) in hands.iter().zip(&held) {
+        take(start, h, *j);
+    }
+    for (step, &j) in passing.iter().enumerate() {
+        let t = when[step + 1];
+        // The feet are on the hold they started on already.
+        if let Some(leg) = legs.get(step % legs.len().max(1))
+            && Some(j) != feet
+        {
+            take(t, leg, Some(j));
+        }
+        let now = grip(holds[j].y);
+        for (i, h) in hands.iter().enumerate() {
+            if now[i] != held[i] {
+                take(t, h, now[i]);
+            }
+        }
+        held = now;
+    }
+    let t = when[when.len() - 1];
+    for leg in legs {
+        take(t, leg, k.map_or(feet, |k| Some(k.min(n))));
+    }
+    let now = grip(to.y);
+    for (i, h) in hands.iter().enumerate() {
+        if now[i] != held[i] {
+            take(t, h, now[i]);
+        }
+    }
+    out.sort_by_key(|c| c.at);
+    HoldLine {
+        on,
+        line,
+        contacts: out,
+    }
+}
+
 /// The line of holds a climb publishes and its contacts (#7373). `holds` the holds' points on `on`'s frame, foot to
 /// top; `place` the place's point (the line's last); `body` where the body is when the climb begins (its feet on the
 /// floor at the foot going up; going down on the place, or part-way down the line after a restart) and `end` where it

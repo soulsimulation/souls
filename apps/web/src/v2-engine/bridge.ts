@@ -13,6 +13,7 @@ import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import { reloadForFormat } from './stream-format.ts';
+import { holdClimbFrom, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
@@ -164,7 +165,7 @@ export class V2Bridge {
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -288,6 +289,8 @@ export class V2Bridge {
       const t = this.tracks.get(m.body);
       if (!t) continue;
       if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
+      // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
+      if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
@@ -697,7 +700,7 @@ export class V2Bridge {
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
       const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
-      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}),
+      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -767,6 +770,8 @@ export class V2Bridge {
       t.said = t.said.filter((l) => l.tick >= first);
       t.gestures = t.gestures.filter((g) => g.end >= cut);
       if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity) >= cut);
+      // the newest climb before the cut still says which holds a body standing at the top holds
+      if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
     this.view.takes = { serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY };
   }

@@ -65,6 +65,8 @@ export type FramePose = {
   exit: number;
   /** 0 … 1: how much this layer replaces the clip (a ladder ramps in over the first 0.2 m of the climb). */
   weight: number;
+  /** How far (m) the pelvis crouches below standing so the hands reach low holds (hold-line-pose.ts); absent: none. */
+  crouch?: number;
 };
 
 const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
