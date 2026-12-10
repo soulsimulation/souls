@@ -185,6 +185,11 @@ pub trait Host {
     fn reach_more(&self) -> i64 {
         0
     }
+    /// How far apart this body's centre and `other`'s keep at rest, µm: the two classes' distance apart
+    /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say.
+    fn apart(&self, _other: Id) -> Option<i64> {
+        None
+    }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.
     fn within_reach(&self, _node: Id) -> Option<bool> {

@@ -235,13 +235,25 @@ function lateTicks(instName, prev, body) {
   return { seen, late, day };
 }
 
+/** The `full` reasons of one look over every machine (#6540): the directory places a new world on the next machine
+ *  with room, so a full machine is told as such while another that answered has room (or no cap: not known, not
+ *  refused), and every machine full is told as the cause of refused creates, with what to do: add a machine. */
+export const FULL_NEXT = 'full: no room for one more world (new worlds go to the next machine with room)';
+export const FULL_EVERY = 'full: no room for one more world on any machine (new worlds are refused): add a machine';
+export function nextMachine(instances, results) {
+  const full = (k) => `full on ${instances[k].name}`;
+  const room = results.some((r, k) => r.body && typeof r.checks[full(k)] !== 'string');
+  for (const [k, r] of results.entries()) if (typeof r.checks[full(k)] === 'string') r.checks[full(k)] = room ? FULL_NEXT : FULL_EVERY;
+  return results;
+}
+
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
 export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...opts } = {}) {
   const seen = {}, bodies = {};
   for (let i = 0; i < LOOKS; i++) {
     if (i) await sleep(GAP_MS);
-    const results = await Promise.all(instances.map((inst) => lookAt(inst, opts)));
+    const results = nextMachine(instances, await Promise.all(instances.map((inst) => lookAt(inst, opts))));
     results.forEach((r, k) => {
       if (r.body) bodies[instances[k].name] = r.body;
       for (const [c, v] of Object.entries(r.checks)) (seen[c] ??= Array(LOOKS).fill(undefined))[i] = v;

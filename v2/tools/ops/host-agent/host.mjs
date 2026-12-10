@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
-// It does, for one machine, the six things the directory does today on its own disk, and nothing else:
+// It does, for one machine, the seven things the directory does today on its own disk, and nothing else:
 //
 //   request   run one placement or archive request (the inbox's: archiveRequest, else placeRequest), in turn
 //   status    whether a world (its name and lineage) was placed here, by the rule of directoryd's `placed`
@@ -8,6 +8,8 @@
 //   presence  ask one world's gateway (its control socket, `presence/1 <grant>`) about one grant
 //   souls     the Souls and activities a world's health.json counts, with the file's age
 //   facts     the machine's facts line (machine-facts.sh) and the slice's four numbers (directoryd's worlds::list::fit)
+//   route     write the front's route of a world placed on another listed machine (#6540): its machine, its gateway
+//             at that machine's listed address, and the stream and history paths that machine's own route names
 //
 // `POST /v1/<verb>` with `authorization: Bearer <host key>` and a JSON body; the answer is JSON, a refusal
 // `{"refused": "<name>"}`. A call must come from loopback or from the directory's listed address, carry the machine's
@@ -30,9 +32,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beneath, checkedConfig, data, placeRequest } from '../place-created-world.mjs';
 import { archiveRequest } from '../archive-world.mjs';
-import { readMachines } from '../../origin/world-routes.mjs';
+import { readMachines, readWorldRoutes } from '../../origin/world-routes.mjs';
+import { updateWorldRoute } from '../proxy/route-config.mjs';
 
-export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts'];
+export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts', 'route'];
 export const PORT = 7340;
 const KEY_FILE = '/etc/souls/host.key', CONFIG = '/etc/souls/placement.json', SLICE = '/sys/fs/cgroup/souls.slice';
 const BODY = 64 << 10, TOKENS_BODY = 1 << 20, SEND_MS = 10_000, AT_ONCE = 16;
@@ -138,12 +141,12 @@ export async function sliceNumbers(slice) {
 }
 
 /**
- * The six verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
+ * The seven verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
  * `place` and `archive` with their own options (`placeOptions`, `archiveOptions`), `ask` the gateway, `facts` the facts
  * line, `slice` the slice's folder. → `{ answer(verb, body), idle() }`; `answer` throws Refused for a refusal.
  */
 export function verbs(config, { now = Date.now, place = placeRequest, archive = archiveRequest, placeOptions, archiveOptions, ask = askGateway, write = writeTokens,
-  facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error } = {}) {
+  facts = () => output('/bin/bash', [join(config.library, 'ops', 'machine-facts.sh')]), slice = SLICE, log = console.error, machines = () => readMachines() } = {}) {
   checkedConfig(config);
   // One placement at a time, as systemd runs the inbox's: a repeated request while its own is waiting is the same one.
   // A request is held in memory only: the caller asks again until `status` says placed (the directory asks again at
@@ -184,7 +187,13 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
         try { st = await lstat(join(folder, file)); value = st.isFile() ? JSON.parse(await data(join(folder, file))) : null; } catch { /* below */ }
         if (!value || typeof value !== 'object') return { state: 'unknown', why: 'unreadable' };
         if (value.name !== name || value.lineage !== lineage) continue;
-        if (value.ready === true) return { state: 'placed', request: value.request, instance: value.instance, creator: value.creator, port: value.port };
+        if (value.ready === true) {
+          // The world's own route here (place-created-world's publishData): the paths the front's route names (#6540).
+          let own = null;
+          try { own = readWorldRoutes(config.worldRoutes)[name] ?? null; } catch { /* none */ }
+          const route = own ? { stream: own.stream, history: own.history } : null;
+          return { state: 'placed', request: value.request, instance: value.instance, creator: value.creator, port: value.port, route };
+        }
         if (now() < st.mtimeMs + PLACING_FOR_MS) unknown = 'placing';
       }
       return unknown ? { state: 'unknown', why: unknown } : { state: 'none' };
@@ -211,6 +220,16 @@ export function verbs(config, { now = Date.now, place = placeRequest, archive = 
       try { if (!(await lstat(join(folder, 'health.json'))).isFile()) throw Error('not a file'); health = JSON.parse(await data(join(folder, 'health.json'))); } catch { return { world, souls: null, activities: null, at_unix_ms: null, age_ms: null }; }
       const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : null), at = n(health?.at_unix_ms);
       return { world, souls: n(health?.souls), activities: n(health?.activities), at_unix_ms: at, age_ms: at === null ? null : Math.max(0, now() - at) };
+    },
+    // #6540: the front's route of a world placed on another machine, written once its placement is confirmed there; the
+    // gateway is that machine's listed address, never one the caller names.
+    async route({ name, machine, port, stream, history }) {
+      const list = machines();
+      const path = (p) => typeof p === 'string' && /^\/s\/w\/[A-Za-z0-9._/-]{1,300}\/$/.test(p) && !p.includes('..');
+      if (typeof name !== 'string' || !SLUG.test(name) || !Number.isInteger(port) || port < 1 || port > 65535 || !path(stream) || !path(history)) refuse('host-body-invalid');
+      if (!list || typeof machine !== 'string' || !Object.hasOwn(list.machines, machine) || machine === list.here) refuse('host-machine-unlisted');
+      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list });
+      return { name, machine, written: true };
     },
     async facts() {
       const line = (await facts()).split('\n')[0];
