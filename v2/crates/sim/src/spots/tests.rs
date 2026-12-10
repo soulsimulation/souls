@@ -455,6 +455,52 @@ fn a_place_walled_in_by_bodies_at_rest_is_not_granted() {
     assert!(flat(got, Vec3::ZERO) < 1_000_000, "{got:?}");
 }
 
+/// #7491: a large body sent to a point 717 mm from a medium body at rest (inside its room), from behind that body, the
+/// side, beyond the point, and the other side: from each it is granted a place as near the point as from the side and
+/// clear of the medium body's room. From behind, every straight way in to such a place crosses the medium body, which
+/// alone shuts it: the walk round it is open, and judged so. Before, from behind it was granted a place 1.4 m off.
+#[test]
+fn a_place_beside_a_body_at_rest_is_granted_from_behind_it_as_from_the_side() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x74; 16]), n).unwrap();
+    let keeper = Vec3::new(-717_000, 0, 0);
+    let rest = [(id(100), node(), keeper, Size::Medium)];
+    let room = Size::Large.room_mm(Size::Medium) * 1000;
+    let mut near = Vec::new();
+    for (side, from) in [
+        ("behind", Vec3::new(-4_217_000, 0, 0)),
+        ("north", Vec3::new(-717_000, 0, -3_500_000)),
+        ("beyond", Vec3::new(2_783_000, 0, 0)),
+        ("south", Vec3::new(-717_000, 0, 3_500_000)),
+    ] {
+        let ask = Ask {
+            who: id(1),
+            order: id(2),
+            node: node(),
+            from,
+            target: target(0),
+            carried: false,
+        };
+        let mut spots = Spots::new();
+        spots
+            .write_sized(&mut Open6040, &[(ask, Size::Large)], &rest, 0)
+            .unwrap();
+        let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+        println!(
+            "{side}: granted {got:?}, {} mm off",
+            flat(got, Vec3::ZERO) / 1000
+        );
+        assert!(
+            flat(got, keeper) >= room,
+            "{side}: clear of the keeper: {got:?}"
+        );
+        near.push(flat(got, Vec3::ZERO));
+    }
+    assert!(
+        near.iter().all(|&d| d <= 700_000),
+        "from every side as near as from the side: {near:?}"
+    );
+}
+
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],
 /// lets the place go (`way-shut`, named to the runner) and is granted one it can walk to from where it stands. Held
 /// for less, or moving, it keeps its place.
