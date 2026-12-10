@@ -226,3 +226,74 @@ fn i7406_a_seated_or_risen_body_across_a_frame_is_seen_where_it_is() {
         "seen where it stands: {stood:?}, not {want:?}"
     );
 }
+
+/// #6719: two walk through one doorway from its two sides at once, on N2's test world: one from the open ground in,
+/// one from the building's ground floor out, the one inside started 0.35 to 1.4 m further in, so it reaches the
+/// doorway while the other is on it or just after. A
+/// link's line is one track whatever its width, so carried along it from its two ends they would pass through each
+/// other: the second waits its turn outside the mouth until the first is across
+/// (the link is taken in turns while anyone is inside it). Their centres never come within 300 mm while
+/// either walks (the crowd gate's bar 5), whichever reaches the doorway first.
+#[test]
+fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let k = legs
+        .iter()
+        .position(|l| l.link.is_some())
+        .expect("a doorway");
+    let (link, outer) = (legs[k].link, legs[k].to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs
+        .iter()
+        .find(|l| l.link == link)
+        .expect("out through the same doorway")
+        .to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    let out = |m: i64| {
+        toward(
+            outer,
+            Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z),
+            m,
+        )
+    };
+    // In from the doorway toward the floor's middle, in the floor's frame.
+    let into = |m: i64| toward(inner, inside, m);
+    let mut closest = Vec::new();
+    for lead in [350_000, 700_000, 1_050_000, 1_400_000] {
+        let (mut t, _) = common::town(b"souls/crossers-test/1");
+        let mut c = Runner::new(TICK);
+        let a = stand(&t, id(1), ground, out(2_000_000));
+        let b = stand(&t, id(2), floor, into(2_000_000 + lead));
+        walk(&mut c, &mut t, a, SPEED, floor, into(3_000_000)).expect("the walk in");
+        walk(&mut c, &mut t, b, SPEED, ground, out(3_000_000)).expect("the walk out");
+        let at = |c: &Runner, t: &Town, who: Id| {
+            let m = c.controller.body(who).expect("a walker");
+            up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
+        };
+        let (mut was, mut near) = ((at(&c, &t, id(1)), at(&c, &t, id(2))), (i64::MAX, 0));
+        for tick in 0..600 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let now = (at(&c, &t, id(1)), at(&c, &t, id(2)));
+            let moving = now.0 != was.0 || now.1 != was.1;
+            let d = (i128::from(now.0.x - now.1.x).pow(2) + i128::from(now.0.z - now.1.z).pow(2))
+                .isqrt() as i64;
+            if moving && d < near.0 {
+                near = (d, tick);
+            }
+            was = now;
+        }
+        println!("#6719 doorway, the one inside {lead} µm further in: nearest {near:?} (µm, tick)");
+        closest.push((lead, near));
+    }
+    assert!(
+        closest.iter().all(|(_, (d, _))| *d >= 300_000),
+        "two through one doorway from its two sides came within 300 mm: {closest:?}"
+    );
+}
