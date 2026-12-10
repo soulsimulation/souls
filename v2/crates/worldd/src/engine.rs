@@ -1021,9 +1021,6 @@ fn walk_track(ground: Id, w: &crate::assembly::Walk) -> sim::controller::Track {
     }
 }
 
-/// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
-/// `body`'s own size stands on, as the walkers' `town` has it now (#5067: where the world may carry a carrier beside
-/// its crew's part).
 /// Whether a body of `radius` (mm) walks straight from `a` to `b` through none of `fx`'s boxes: a square of its radius
 /// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
 fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
@@ -1050,6 +1047,9 @@ fn class_radius(c: &Controller, body: Id) -> i64 {
         .radius_mm()
 }
 
+/// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
+/// `body`'s own size stands on, as the walkers' `town` has it now (#5067: where the world may carry a carrier beside
+/// its crew's part).
 fn way_is_ground(
     c: &Controller,
     town: &sim::walk::town::Town,
