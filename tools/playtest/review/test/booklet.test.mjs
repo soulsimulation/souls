@@ -22,7 +22,7 @@ test('index lists the runs newest first with scorecard, chips and the egregious 
   assert.match(index, /Egregious failures/); assert.match(index, /Harness caveats/);
   assert.match(index, /class="chip fH">H 1</); assert.match(index, /class="chip fP">P 1</);
   assert.match(index, /walk \d+%/);
-  assert.match(index, /no-progress fail/); assert.ok(index.includes('&quot;go to the library&quot;') || index.includes('"go to the library"'));
+  assert.match(index, /arrival fail/); assert.ok(index.includes('&quot;go to the library&quot;') || index.includes('"go to the library"'));
 });
 
 test('run page tells the whole story: setup, every request, every persona thought, chips, drafts, raw links', async () => {

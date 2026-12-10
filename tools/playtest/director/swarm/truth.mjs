@@ -5,7 +5,11 @@
 // The page has no live position; `pos` is where the newest ended receipt left the body, and each speech line's `pos` is
 // where the newest receipt ended by that line's tick (a say/act ends one, so a Soul that walked to the podium and spoke
 // reads as there even if it walked off before the next poll). posSource names the receipt.
-import { getJson } from '../../observer/world-truth.mjs';
+/** GET JSON; never throws. → {status, body} */
+async function getJson(url, { timeoutMs = 8000 } = {}) {
+  try { const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) }); const text = await r.text(); let body = null; try { body = JSON.parse(text); } catch { body = null; } return { status: r.status, body }; }
+  catch (e) { return { status: 0, body: null, error: String(e?.message ?? e) }; }
+}
 
 const lc = (s) => String(s ?? '').toLowerCase();
 /** at → epoch ms (the ledger stores ms; seconds are tolerated). */
