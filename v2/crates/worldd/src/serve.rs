@@ -4462,6 +4462,8 @@ fn serve(args: &[String]) -> R<()> {
     );
     // The activities as served (after `adopt`, so by the header's pins), read before the entries become the rules.
     let served_from = kinds.clone();
+    // The entries that name the places' slots in the place-classes fact, kept for the edits that judge it again.
+    let slot_names = kinds.clone();
     let served_kinds: Vec<_> = built
         .activities
         .iter()
@@ -4659,7 +4661,7 @@ fn serve(args: &[String]) -> R<()> {
     let place_classes = worldd::place_classes::Served {
         fact: place_classes,
         path: dir.join(worldd::place_classes::FILE),
-        kinds: kinds.clone(),
+        kinds: slot_names,
     };
     place_classes.write().map_err(io(&place_classes.path))?;
     cfg.place_classes = Some(place_classes);
