@@ -211,6 +211,12 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     for (k, a) in six.iter().enumerate() {
         println!("probe six gathered: carrier {k} at {:?}, asked {:?}", where_is(&w, body_of(&w, a.soul)).2, asked[k]);
     }
+    {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let n = t.node(t.handle(beam).unwrap()).unwrap();
+        println!("probe beam before the six: parent {:?} place {:?}", n.parent(), n.place());
+    }
     let c = crew_all(&s, six).await;
     for (k, a) in six.iter().enumerate() {
         println!("probe six crewed: carrier {k} at {:?}", where_is(&w, body_of(&w, a.soul)).2);
