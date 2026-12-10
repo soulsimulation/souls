@@ -5943,7 +5943,3 @@ mod shared_ground_tests {
         }
     }
 }
-
-/// #7512's probe: on Eden's facts (`EDEN_FACTS`), round the point event-60's large body stood off its class's ground,
-/// whether the large class's route map (what the spot tables grant by) and its mover surface (what a body stands on)
-/// agree. `cargo test -p sim --release --lib probe_7512 -- --ignored --nocapture`.
