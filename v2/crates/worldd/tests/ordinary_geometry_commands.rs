@@ -40,7 +40,10 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-const MAIN_TRACE_SHA: &str = "a9253aada0a0a1b7d5cd738b872d6b86214b746b5c2adff58495740f893c4cc9";
+// #5453 (#7792) moves every trace again: the lift from rest writes the load's origin (`F_ORIGIN`) in its part, one field
+// on the load; nothing else in the trace changes. Before it: a9253aad (rack_upright), e1fb5271 (12ft), 1e8467e5 (6m),
+// 960a2957 (timber_bent), baa6b7a2 (take/put).
+const MAIN_TRACE_SHA: &str = "0c7c93184458fb16d0b82596df71278b8017f52cb4c59a8da99631ff02cf71a3";
 
 struct Entry {
     label: &'static str,
@@ -61,7 +64,7 @@ const REMAINING: [Entry; 3] = [
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "e597205ecec61e2961e4fc31b0dd0f919492f06b3a20efb6f6fa96a8a769b004",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
-        expected_trace_sha: "e1fb5271efd60c26cd6d9ec1125d850721bd7e8fd4a471c7a62a2229ec8b4035",
+        expected_trace_sha: "f85de514fa97b846b74795570092d6b7f40f8c3da93d694d3b71283e2bb412e7",
     },
     Entry {
         label: "rack_upright_6m",
@@ -880,7 +883,7 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
             sha: ENTRY_SHA,
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
             // This trace differs only in the exact advice asserted above; no output is normalized.
-            expected_trace_sha: "baa6b7a2cd48a828e46013f756e0aa9055871c4f0e4e1adb62d957ec14740935",
+            expected_trace_sha: "965124ce862739ecfddbe13b6946683fb6a59fdca94991bcfae452d59dd59912",
         },
         bytes,
     );
