@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-My Souls on the home page shows the face of every Soul, a Soul brought over from the old engine included, once its owner has opened any world it is in.
+My Souls on the home page shows every Soul's face: one paired with a look is drawn on the home itself, once, and one from the old engine gets its face when its world draws it.
