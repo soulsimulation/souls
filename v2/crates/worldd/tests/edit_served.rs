@@ -282,6 +282,12 @@ impl Served {
 
 impl Drop for Served {
     fn drop(&mut self) {
+        // #6502: each turn's farthest hand from its feet as it begins, from the world's log lines left unread.
+        while let Ok(l) = self.lines.try_recv() {
+            if l.contains("farthest hand from its feet") {
+                println!("served: {l}");
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

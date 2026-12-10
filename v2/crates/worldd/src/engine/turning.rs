@@ -9,7 +9,12 @@
 //!   carry's own step puts the load between its front and its back each tick, so the load turns with them, one motion
 //!   sample a tick, and goes on at its new heading.
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
-//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it).
+//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it), or
+//!   a carrier's arc, from where it stands, passes within [`LANDING_ROOM`] of a body outside the crew on the crew's
+//!   ground (#6502, naming both): still, walking or carried, a holder of a standing part included. The runner asks
+//!   again, and the turn goes ahead once that body has moved away.
+//! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
+//!   begins, in the turn's log line, to settle one reach rule for hands before a turn refuses on it.
 //! - **Words.** `souls:carry-track` `souls:turn` with the turn's start and end.
 
 use replica::effects::{Actor, Cause};
@@ -19,7 +24,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::carry::{Fixed, HOIST_TICK, outline};
-use sim::controller::{Controller, Track};
+use sim::controller::{Controller, LANDING_ROOM, Track};
 
 use super::{Act, Engine, R, refusal, stands};
 
@@ -64,6 +69,106 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
         .and_then(|q| q.rotate(Vec3::new(p.x - mid.x, 0, p.z - mid.z)))
         .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
     Ok(Vec3::new(mid.x + v.x, p.y, mid.z + v.z))
+}
+
+/// Whether the plan segment from `a` to `b` comes strictly within `room` of `p`, exactly in integers. A distance too
+/// large to square counts as near.
+fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
+    let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
+    let (dx, dz, px, pz) = (d(b.x, a.x), d(b.z, a.z), d(p.x, a.x), d(p.z, a.z));
+    let room = i128::from(room);
+    let sq = |x: i128, z: i128| x.checked_mul(x)?.checked_add(z.checked_mul(z)?);
+    let near = || -> Option<bool> {
+        let r2 = room.checked_mul(room)?;
+        let len = sq(dx, dz)?;
+        let t = px.checked_mul(dx)?.checked_add(pz.checked_mul(dz)?)?;
+        Some(if len == 0 || t <= 0 {
+            sq(px, pz)? < r2
+        } else if t >= len {
+            sq(px.checked_sub(dx)?, pz.checked_sub(dz)?)? < r2
+        } else {
+            // Its distance from the segment's line, squared, is cross^2 / len.
+            let cross = px.checked_mul(dz)?.checked_sub(pz.checked_mul(dx)?)?;
+            cross.checked_mul(cross)? < r2.checked_mul(len)?
+        })
+    };
+    near().unwrap_or(true)
+}
+
+/// `carry-turn-blocked` when a carrier's way round the load, `paths` (each carrier's feet, then its arc a point a tick),
+/// passes within [`LANDING_ROOM`] of a body outside the crew on the crew's `ground` (#6502): the room the controller
+/// keeps between a body it lands and one that stands. Every such body counts where it is now, still, walking or carried;
+/// a holder of a standing part too, so the crew never swings into it.
+fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
+    for other in c.ids() {
+        if paths.iter().any(|(b, _)| *b == other) {
+            continue;
+        }
+        let Ok((on, p)) = stands(c, other) else {
+            continue;
+        };
+        if on != ground {
+            continue;
+        }
+        for (body, path) in paths {
+            if let Some(w) = path
+                .windows(2)
+                .find(|w| near_chord(w[0], w[1], p, LANDING_ROOM))
+            {
+                return Err(refusal(
+                    "carry-turn-blocked",
+                    format!(
+                        "{}'s way round the load, at ({}, {}) mm, passes within {} mm of {}; next: turn it once the \
+                         way is clear, or carry it to open ground",
+                        show(*body),
+                        w[1].x / 1000,
+                        w[1].z / 1000,
+                        LANDING_ROOM / 1000,
+                        show(other)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The farthest any of `members`' hands is from its feet on the plan as the turn begins, µm (#6502): each hold kept on
+/// `activity`'s node ([`super::holds_on`]), its hands in the load's frame, the load where the crew's node holds it now.
+/// None for a load whose kind keeps no holds.
+fn reach_at_start(
+    tree: &Tree,
+    c: &Controller,
+    activity: Id,
+    node: (Vec3, Quat),
+    members: &[Id],
+) -> Option<i64> {
+    let holds = super::holds_on(tree, activity)?;
+    let load = tree
+        .handle(holds.load)
+        .and_then(|n| tree.node(n))
+        .filter(|n| n.parent() == Some(activity))
+        .and_then(|n| n.place())?;
+    let mut most = None;
+    for h in holds.holds.iter().filter(|h| members.contains(&h.body)) {
+        let feet = c.body(h.body)?.pose.position;
+        for hand in &h.hands {
+            let o = load.orientation.rotate(*hand).ok()?;
+            let o = Vec3::new(
+                load.position.x + o.x,
+                load.position.y + o.y,
+                load.position.z + o.z,
+            );
+            let g = node.1.rotate(o).ok()?;
+            let (dx, dz) = (
+                i128::from(node.0.x + g.x - feet.x),
+                i128::from(node.0.z + g.z - feet.z),
+            );
+            let off = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
+            most = Some(most.map_or(off, |m: i64| m.max(off)));
+        }
+    }
+    most
 }
 
 impl Engine {
@@ -222,11 +327,29 @@ impl Engine {
             let speed = i64::try_from(far * 1_000_000 / i128::from(span))
                 .unwrap_or(1)
                 .max(1);
-            walks.push((*body, line, speed));
+            walks.push((*body, feet, line, speed));
         }
+        // #6502: each carrier's way round, from where it stands, against the bodies outside the crew, before anything
+        // moves.
+        let paths: Vec<(Id, Vec<Vec3>)> = walks
+            .iter()
+            .map(|(b, feet, line, _)| (*b, std::iter::once(*feet).chain(line.iter().copied()).collect()))
+            .collect();
+        check_turn_room(c, ground, &paths)?;
+        // #6502, measured before any turn refuses on it: the farthest hand from its feet as the turn begins.
+        let reach = carry
+            .track
+            .last()
+            .and_then(|(_, p, q)| reach_at_start(tree, c, activity, (*p, *q), &members));
+        eprintln!(
+            "worldd: {} turns {} degrees in {ticks} ticks; farthest hand from its feet at the start {}",
+            show(activity),
+            turn / 1000,
+            reach.map_or_else(|| "none (no holds)".to_owned(), |r| format!("{} mm", r / 1000))
+        );
         // A walk the front led is over: the world walks every carrier now.
         self.led.remove(&activity);
-        for (body, line, speed) in walks {
+        for (body, _, line, speed) in walks {
             let track = Track {
                 link: None,
                 line,
