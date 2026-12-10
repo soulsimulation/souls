@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { validateDiagnostics, attachTrace, traceLaunch, summarizeTraces, checkTap, correlateRun, traceCapability, TRACE } from './diagnostics.mjs';
+import { validateDiagnostics, attachTrace, traceLaunch, summarizeTraces, checkTap, traceCapability, TRACE } from './diagnostics.mjs';
 import { validateSpec } from './spec.mjs';
 import { startRun } from './lifecycle.mjs';
 import { turn } from '../arena/adapters/scripted-owner.mjs';
@@ -128,26 +128,3 @@ test('a run with diagnostics links its trace from the receipt; diagnostics off w
   assert.equal(existsSync(join(out, 'bad')), false, 'refused before anything was created');
 });
 
-test('correlation joins run, seat, owner message, seat turn and receipt stages without equating them, and names gaps', async () => {
-  const root = toolsRoot(), runDir = mkdtempSync(join(tmpdir(), 'sr-diag-corr-')), p = join(runDir, 'playtest');
-  const t0 = Date.parse('2026-11-04T08:00:00Z'), iso = (s) => new Date(t0 + s * 1000).toISOString();
-  const w = (f, v) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v)); };
-  w(join(p, 'receipts/7-report.json'), { ok: true }); w(join(p, 'scenario.json'), { seats: [{ id: 'bo', adapter: 'scripted-owner' }], director: { script: [] } });
-  w(join(p, 'personas/bo/decisions.jsonl'), [{ t: iso(0), delivered: { requestId: 'bo-001', messageId: 'msg_1', channel: 'card' }, scripted: { text: 'a' } }, { t: iso(9), delivered: { requestId: 'bo-002', messageId: 'msg_2', channel: 'card' }, scripted: { text: 'b' } }].map((x) => JSON.stringify(x)).join('\n') + '\n');
-  w(join(p, 'personas/bo/requests.jsonl'), '');
-  w(join(p, 'seats/bo/seat.json'), { id: 'bo', adapter: 'scripted-owner' });
-  const use = (i, sec, cmd, out) => [{ type: 'assistant', turn: 3, _rx: t0 + sec * 1000, message: { content: [{ type: 'tool_use', id: `t${i}`, input: { command: cmd } }] } }, { type: 'user', turn: 3, _rx: t0 + sec * 1000 + 20, message: { content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: JSON.stringify(out) }] } }];
-  w(join(p, 'seats/bo/transcript.jsonl'), [...use(1, 9.1, 'node eden.mjs ack msg_2 "ok"', { acked: 'msg_2' }), ...use(2, 9.2, 'node eden.mjs act "walk" --wait 9', { accepted: true, receipt: { id: 'r-msg_2', capability: 'walk:lab-pond-hall', phase: 'completed' }, for: 'msg_2' })].map((x) => JSON.stringify(x)).join('\n') + '\n');
-  w(join(runDir, 'diagnostics/bo.trace.jsonl'), JSON.stringify({ v: 1, kind: 'proc.start', proc: 'p1', seq: 1, command: 'ack', run: 'run-x', seat: 'bo' }) + '\n');
-  w(join(runDir, 'run-receipt.json'), { runId: 'run-x', status: 'completed', diagnostics: { capture: { tap: { path: TRACE.tap, sha256: 'f' }, seats: { bo: { file: 'diagnostics/bo.trace.jsonl', run: 'run-x', seat: 'bo' } } } } });
-  const c = await correlateRun(runDir, { root });
-  assert.equal(c.replay, false);
-  const [r1, r2] = c.seats.bo.requests;
-  assert.equal(r2.messageId, 'msg_2'); assert.equal(r2.run, 'run-x'); assert.equal(r2.trace.deliveredAt, 2);
-  assert.deepEqual(r2.stages, [{ receipt: 'r-msg_2', capability: 'walk:lab-pond-hall', ackedByOwnerCard: true, admitted: 'accepted', acceptedTick: 10, startedTick: 10, endedTick: 40, terminal: 'completed' }]);
-  assert.match(r2.seatTranscript.refs.join(' '), /transcript\.jsonl:1/);
-  assert.equal(r2.missing.length, 0);
-  assert.deepEqual(r1.missing, ['no traced delivery of this owner message (listen not traced, killed, or capture lost)', 'no ack in the seat transcript'], 'gaps are named, not filled');
-  assert.equal(c.seats.bo.foreignProcesses, 0);
-  assert.equal((await correlateRun(runDir, { root: toolsRoot({ readout: null }) })).analysis, 'unavailable');
-});

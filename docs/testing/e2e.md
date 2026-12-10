@@ -96,8 +96,9 @@ The release-time real-Chrome walks (V7) are separate; see [remote gate](remote-g
 
 ## Custom journeys with owned attempts
 
-`tools/proof/owned-attempt.mjs` enforces the lifecycle for new custom browser proofs. It reuses the dev-world boot
-helper and owns one world child, fresh mutable data, a fresh persistent Chromium profile and video directory. It
+`tools/proof/owned-attempt.mjs` enforces the lifecycle for new custom browser proofs. It boots one of its new-engine
+fixtures (`world.kind`: `native-page`, `v2-bodies` or `v2-account`; the old dev-world default went with #7806) and owns
+its world children, fresh mutable data, a fresh persistent Chromium profile and video directory. It
 accepts a world recipe, never an arbitrary running URL. Assets and an explicitly selected browser cache/executable
 may be shared read-only. Build the served assets from the committed product source first.
 

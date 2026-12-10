@@ -147,18 +147,8 @@ As built (L1, `tools/world-launcher/guard.mjs` + `children.mjs`): liveness asks 
   - `bind` includes the whole strict gate (`offerGate`, which binds the offer) and an act's exact-walk projection. In the profile below, the gate's work other than binding counts as `act.check`.
   - `route` is the check's own feasibility search (the engine's `canPerform`); it lies inside `check`.
 - **The sums.** `parts.sums: {n, handler, wait, commit, bind, check, route, chargedN, chargedMs}` are since-start sums in ms. `chargedMs` is the time admission charged each act (`charge`), so the difference of two readings gives the means per act over any window.
-- **`eval-load --act-sec <s>`.** Every arm states intended acts (Souls × seconds ÷ s) and achieved acts. An arm under 95 % is marked under-driven.
-- **`--profile`.** The world's clock thread is CPU-profiled over the load window (`prof-hook.mjs`, V8 sampling every 1 ms; the sampling has a cost, so the report gives shares). `prof-buckets.mjs` puts every sample in one group:
-  - the act's handler: `act.bind`, `act.check`, `act.handler-other`;
-  - the tick's route searches: `route.first` (a walk's first plan), `route.people` (`retryPeople`), `route.detour` (a re-plan from inside a walk's step), `route.chunk` (a paged walk's next chunk) and `route.other`; together they are #2470's `act.route(tick)`;
-  - `act.commit(tick)` and `tick`;
-  - the planner: `nav.sync` (`syncPaged`, `navScan`, `navChanged`); `nav.warm`, the connectivity audit (`navWarmV1`, or a tile or labels built in connectivity's `update`/`compile`); `nav.tile`, a fine tile built on demand (`fineTileSteps` outside the audit); `nav.label`, a tile's labels built on demand (`labelComponents` outside it). Until #2592 these three were one group, `nav.audit`, and they still sum to it;
-  - `gc`, `snapshot` and requests by route.
-
-  The report gives each act group's clock ms per act, the planner's ms per second of clock, and long holds (busy runs of 100 ms or more) by their main group. Planner work inside an act stays `nav.*`. Each JS task of 100 ms or more gets a cause (`step0.causes`, the top 10 per group, and `step0.longTasks`, each task with its heaviest path), so the report needs no `.cpuprofile`: for `nav.*` the caller outside the spatial service, otherwise the frame just under the group's entry, followed down while one child holds at least half the task.
-- **`--menu-stats`.** The world runs with `EDGE_MENU_STATS=1`, which logs `[menu-stats]` every 10 s. The report folds the counters' change over the load window, with builds per act (`one.built` plus `one.exact`, the exact-walk projections). The window runs between the first lines logged after the load's start and after its end, so each end is up to 10 s late.
-- **Without these flags** the world and the report are as before, apart from the intended and achieved line.
-- **Via timed-run.** `timed-run eval-load` allows `--profile` and `--menu-stats`.
+- **The load eval that read it** (`soul-eval.mjs load`, `timed-run eval-load`: `--act-sec`, `--profile` with its
+  clock-thread profile buckets, `--menu-stats`) spoke the old world's API and went with #7806.
 
 **The stall line ([#1750](https://github.com/soulsimulation/souls/issues/1750) A3).** A main-thread stall over 1 s writes one line to the world's log once it is over (2 s later, so the requests caught in it have answered): `[stall] <ISO time> <ms> ms: ticks <n> (longest <ms> ms), gc <ms> ms, answers <route> <count>, …, unattributed <ms> ms`. *Answers* are the API answers whose handling overlapped the stall, by route id, with long-polls left out. *Unattributed* is the part no tick or GC explains: a request handler named in *answers*, or work outside both. A 100 ms timer notices the gap. It is the only timestamped line in the world's log, which otherwise has no wall times. `SIM_STALL_LOG=0` turns it off. For a stall over 2 s, the frame itself is in `stall-<ms>.json` (above).
 

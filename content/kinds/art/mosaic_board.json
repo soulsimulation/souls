@@ -191,10 +191,25 @@
       "starts": "act",
       "takes": {
         "thing": {
-          "type": "thing"
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": "eden:mosaic_tile",
+            "in": "held",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
         },
         "place": {
-          "type": "slot"
+          "type": "slot",
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
         }
       },
       "needs": [
@@ -245,7 +260,15 @@
       "starts": "act",
       "takes": {
         "thing": {
-          "type": "thing"
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": "eden:mosaic_tile",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
         }
       },
       "needs": [

@@ -11,12 +11,6 @@
   "maxWallSec": 1000,
   "maxControllers": 2
  },
- "evaluation": {
-  "questions": [
-   "../../questions/errand-kept-through-burst.mjs",
-   "../../questions/cancel-not-resumed.mjs"
-  ]
- },
  "world": {
   "port": 4358
  }

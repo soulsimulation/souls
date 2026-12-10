@@ -218,6 +218,30 @@ export function argsFor(offer, parts = []) {
   return out;
 }
 
+/** A thing an argument's selector wants in hand (`select.in: held`, #6217), fetched as an agent would from the facts:
+ *  of its `kind`, the nearest `find` names; with no kind, the nearest thing beside `near` (inspect's `related.near`)
+ *  that offers `take`. The Soul takes it and walks back to `near`. → the taken thing's id, or null */
+export async function fetchHeld(seat, select, near) {
+  let id = null;
+  if (select?.kind) {
+    const kinds = [select.kind].flat();
+    for (const k of kinds) { id = ((await seat.cli('find', kindWords(k))).found ?? []).find((r) => r.kind === k && r.id)?.id ?? null; if (id) break; }
+  } else {
+    // what lies on the things nearby (a table's parts) before those things themselves; never a holder (a thing with
+    // places or parts of its own, as a shelf whose `take` takes from it)
+    const nearby = ((await seat.cli('inspect', near)).related?.near ?? []).slice(0, 8), on = [];
+    for (const r of nearby) on.push(...((await seat.cli('inspect', r.id)).related?.parts?.rows ?? []));
+    for (const r of [...on, ...nearby].slice(0, 16)) {
+      const l = await seat.cli('inspect', r.id);
+      if ((l.offers ?? []).some((o) => o.name === 'take') && !l.slots?.length && !l.related?.parts?.rows?.length) { id = r.id; break; }
+    }
+  }
+  if (!id) return null;
+  const took = judge(await finish(seat, await seat.cli('act', `take:${id}`, '--wait')));
+  await finish(seat, await seat.cli('act', `walk:${near}`, 'gait=run', '--wait'));
+  return took.result === 'done' ? id : null;
+}
+
 /** The longest a Soul waits on one act after the client's own wait (`stillRunning` after 60 s): a long walk first. */
 const FINISH_MS = 240_000;
 
@@ -323,6 +347,32 @@ export function argsFromFacts(entry, name, offer, parts = [], given = null) {
   return { args: out, missing: null };
 }
 
+/** An activity the world serves that is played at `kind` (`together kinds`: its `where` names the kind), offered by
+ *  `seat` to `other` (#6217: a harvest for two at its basket) and joined by `other` through the command its `look` lists
+ *  under `to_join`, as an agent would. → {word, roles: [seat's, other's] as each one's `look` says them (null: unsaid)}
+ *  once joined, or null */
+export async function offerTogether(seat, other, kind, thingId, { tries = 20, pause = 1000 } = {}) {
+  const act = ((await seat.cli('together', 'kinds')).activities ?? []).find((a) => a?.word && String(a.where ?? '').includes(`(${kind})`));
+  if (!act) return null;
+  const o = await seat.cli('together', 'offer', act.word, other.name);
+  if (o?.ok === false || o?.refused) return null;
+  // `to_join` lists what is open near: the other comes to the thing first
+  await finish(other, await other.cli('act', `walk:${thingId}`, 'gait=run', '--wait'));
+  for (let i = 0; i < tries; i++) {
+    const line = ((await other.cli('look')).to_join ?? []).map(String).find((l) => l.includes(act.word) || l.includes(thingId));
+    const cmds = [...String(line ?? '').matchAll(/`(join [^`]+)`/g)].map((m) => m[1]);
+    if (cmds.length) {
+      // the line's last command is its plain join (the strangers' policy runs it too)
+      const j = await finish(other, await other.cli(...cmds.at(-1).split(/\s+/), '--wait'));
+      if (j?.ok === false || j?.refused) return null;
+      const roleOf = async (who) => new RegExp(`you are the (\\S+) at the [^(]*\\(${thingId}`).exec(((await who.cli('look')).to_join ?? []).join('\n'))?.[1] ?? null;
+      return { word: act.word, roles: [await roleOf(seat), await roleOf(other)] };
+    }
+    await new Promise((r) => setTimeout(r, pause));
+  }
+  return null;
+}
+
 /** Tries every offer of one kind with `seat` (and `team`'s other Souls, when its entry asks for more), in its how-to's
  *  order first; → rows */
 export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat], prefer = [] } = {}) {
@@ -365,24 +415,45 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
   const rows = [];
   // The how-to's order and Souls first, then every other offer; each act by the Soul its `who` names.
   const { plan: steps } = planOf(entry, { offers, souls: team.length });
+  // An activity offered at this kind (`together kinds`, #6217): the first Soul offers it to the next at the thing, the
+  // next joins by its `to_join` line, and each role's forms go to the Soul holding it.
+  const offered1 = team.length > 1 ? await offerTogether(seat, team[1], k.kind, thing.id) : null;
+  if (offered1) for (const p of steps) {
+    const at = offered1.roles.indexOf(entry?.forms?.[p.form]?.who?.link ?? null);
+    if (at >= 0) p.soul = at;
+  }
   const pending = steps.map((p) => p.form);
   const stepOf = new Map(steps.map((p) => [p.form, p]));
-  const arrived = new Set([seat.name]);
+  const arrived = new Set([seat.name, ...(offered1 ? [team[1].name] : [])]);
   const second = [];
   const tried = async (act, retry) => {
     const t = Date.now();
     const step = stepOf.get(act);
-    const who = team[step.soul];
+    let who = team[step.soul];
     if (!who) return { ...base, seat: seat.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: `a Soul for ${act}: the sweep has ${team.length}` };
     const { args, missing } = entry ? argsFromFacts(entry, act, offered.get(act), parts, step.args) : { args: argsFor(offered.get(act), parts), missing: null };
     if (missing) return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: missing };
     if (!arrived.has(who.name)) { arrived.add(who.name); await finish(who, await who.cli('act', `walk:${thing.id}`, 'gait=run', '--wait')); }
-    const a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+    let a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
     let v = judge(a, RULES, { actor: who.name });
+    // a held thing the form's selector wants (#6217): fetched, then the act once more
+    const held = Object.values(entry?.forms?.[act]?.takes ?? {}).find((t) => t?.select?.in === 'held')?.select;
+    let fetched = null;
+    if (v.code === 'thing.none-selected' && held && (fetched = await fetchHeld(who, held, thing.id))) {
+      a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+      v = judge(a, RULES, { actor: who.name });
+    }
+    // joined together and its roles unsaid: a form not permitted to one member is the other's (its `who`)
+    if (offered1 && v.code === 'not-permitted' && !offered1.roles.includes(entry?.forms?.[act]?.who?.link)) {
+      const next = team[step.soul === 0 ? 1 : 0];
+      const b = await finish(next, await next.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
+      const w = judge(b, RULES, { actor: next.name });
+      if (w.result === 'done') { a = b; v = w; who = next; step.soul = team.indexOf(next); }
+    }
     // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
     v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
     if (a?.phase === 'running' || a?.stillRunning) await who.cli('stop');
-    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...(fetched ? { fetched } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
   // first pass; a refused act is tried once more after the rest (`lie` then `get_up`; `leave` once `attend` is done)
   for (let i = 0; i < pending.length; i++) {

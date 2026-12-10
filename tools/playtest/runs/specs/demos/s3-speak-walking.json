@@ -10,11 +10,5 @@
  "limits": {
   "maxWallSec": 900,
   "maxControllers": 2
- },
- "evaluation": {
-  "questions": [
-   "../../questions/spoke-while-walking.mjs",
-   "../../questions/talks-in-room.mjs"
-  ]
  }
 }

@@ -12,9 +12,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const REQUIRED_STEPS = [
   'V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-packages',
   'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web',
-  'V5-server-full', 'V6-scenarios', 'V6-party', 'V6-souls-r2',
-  'V6-join-clerk', 'V6-join-dev', 'V6-mars-two', 'V6-lm-two',
+  'V5-server-full', 'V6-join-clerk', 'V6-join-dev',
 ];
+// The old server's V6 e2es (scenarios, party, souls-r2, mars-two, lm-two) went with it (#7780, #7806).
 // The launcher e2e (tools/god-skill/e2e/launcher.mjs) is not a CPU gate step: Z3 (2026-10-20) took the stale V6-launcher out;
 // GT (B8, 2026-10-20) rewrote it against the one-view God modal and it runs in V7 (v7-walks.sh), in real Chrome.
 // V3-walk (lane WALK, 2026-10-21): walkability of fixed world fixtures + a fresh Eden 2026 genesis against tools/test-harness/walk/baseline.
@@ -671,7 +671,7 @@ export async function prepareBundleBaselineCarry(dir, { sourceSha, harnessRef, n
   const unchangedStages = REQUIRED_STEPS.filter(step => step !== 'V3-bundle').map(step => ({ step, evidenceKind: 'original-executed', exit: original.steps[step].exit,
     assertionInventorySha256: sha256(JSON.stringify(original.steps[step].tests)),
     log: { path: original.steps[step].log, sha256: original.evidence[original.steps[step].log] } }));
-  carryRequire(unchangedStages.length === 18 && unchangedStages.every(stage => stage.exit === '0' && stage.log.sha256), 'all 18 unchanged executed stages must be present and successful');
+  carryRequire(unchangedStages.length === REQUIRED_STEPS.length - 1 && unchangedStages.every(stage => stage.exit === '0' && stage.log.sha256), `all ${REQUIRED_STEPS.length - 1} unchanged executed stages must be present and successful`);
   const provenance = { schema: 'bundle-baseline-carry/1', originalCacheDir: dir, originalCacheKey: entry.key, originalCacheManifestSha256: sha256(manifestBytes),
     originalQualification: { path: qualificationPath, sha256: sha256(qualificationBytes) }, originalExecutionMetadata: m,
     originalSuiteTree: entry.suiteTree, expectationSuiteTree: suiteTree(root, harnessRef), expectationHarnessRef: harnessRef,

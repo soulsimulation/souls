@@ -150,7 +150,7 @@ async function pondOwnerPrograms(t:TestContext){
  const f=await lectureSetup(t,false,{skipSoul:soulId=>{const intentId=originalIntents.get(soulId);return !intentId||!evaluationHost||Object.values(evaluationHost.intentHistoryOf(soulId).attempts).some(a=>a.intent.intentId===intentId&&a.phase==='completed');}});evaluationHost=f.host;const scopeOf=(row:SoulRow)=>f.service.ownerScope({userId:'dev:operator',expiresAt:Number.MAX_SAFE_INTEGER},row.id);
  const body=(row:SoulRow)=>(f.host.engine.world as NativeWorld).entities[row.entity_id];
  const tick=async(n:number,until:()=>boolean)=>{for(let i=0;i<n&&!until();i++){f.host.tickOnce();if(i%10===0)await setImmediate();}return until();};
- // Match main.ts and tools/core/edge-server.mjs before any pond setup/owner programmes.
+ // Match main.ts before any pond setup/owner programmes.
  await accept<unknown>(f.host,f.host.enableQuietStallReleaseV1());
  await accept<unknown>(f.host,f.host.enableYieldTimeoutV1());
  const host=f.rows[1];
