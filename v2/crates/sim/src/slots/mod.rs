@@ -50,6 +50,10 @@
 //!   held: it acts seated, leaves the world as any seated body does, and rises once there is floor near again.
 //! - **Rising onto a taken spot.** The stand point may be taken: [`clear_spot`] finds the nearest clear point, and the
 //!   body walks there by the mover. It never appears there.
+//! - **Rising in a crowd** (#7469). A rise keeps the classes' distance apart from the bodies near it where it can; where
+//!   no point by a way out is that far from every body, it keeps at most two standard bodies' distance, then only
+//!   [`crate::controller::LANDING_ROOM`], never landing on a body, so a body allowed to sit is never kept seated by a
+//!   crowd's spacing.
 //!
 //! - **A seat that moves with its cabin** (N14, [`Slots::run`]): a cable car's cabin, a big wheel's gondola. Its run is
 //!   a course of the slot in its thing's frame (`crate::courses::rides::seat_runs`), read from the formula, never stepped;
@@ -3222,6 +3226,11 @@ impl Slots {
     /// walking speed ([`step_down_track`]), with or without `step_off`; with no way out along its step it climbs out by
     /// the same carry, else stays, refused `off-surface`. It is never set down at the floor's height or at the stand
     /// point at once.
+    ///
+    /// A rise keeps the two classes' distance apart from the bodies near it where it can (#6718). Where no point by a
+    /// way out is that far from every body (a crowd round the seat, all rising at once), it keeps at most two standard
+    /// bodies' distance apart, and failing that [`crate::controller::LANDING_ROOM`], never landing on a body: a body
+    /// allowed to sit is never kept seated by a crowd's spacing (#7469).
     #[allow(clippy::too_many_arguments)]
     fn stand(
         &mut self,
@@ -3235,6 +3244,31 @@ impl Slots {
     ) -> R<HandOff> {
         self.down.remove(&body);
         self.on_line.remove(&body);
+        let standard = Size::Standard.apart_mm(Size::Standard) * 1000;
+        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, None);
+        for most in [standard, crate::controller::LANDING_ROOM] {
+            if !matches!(&r, Err(e) if e.name == "off-surface") {
+                break;
+            }
+            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, Some(most));
+        }
+        r
+    }
+
+    /// [`Slots::stand`], keeping the classes' distance apart from the bodies near, at most `most` µm when given
+    /// (#7469).
+    #[allow(clippy::too_many_arguments)]
+    fn stand_keeping(
+        &mut self,
+        c: &mut Controller,
+        at: &PlaceAt,
+        floors: &dyn crate::mover::Floors,
+        body: Id,
+        driver: Driver,
+        now: Micros,
+        step_off: bool,
+        most: Option<i64>,
+    ) -> R<HandOff> {
         let build = c.build(body).ok_or_else(|| Refusal {
             name: "body-missing",
             detail: show(body),
@@ -3289,10 +3323,11 @@ impl Slots {
         // frame, which the floor's index does not hold).
         let near = c.near();
         let apart = |o: Id| {
-            build
+            let a = build
                 .size
                 .apart_mm(c.build(o).map_or(Size::Standard, |b| b.size))
-                * 1000
+                * 1000;
+            most.map_or(a, |m| a.min(m))
         };
         // A climb out lands within CLIMB_BOUND of the body's place in the seat, a rise within its bound of a stand point
         // nearer than that: the bodies a landing keeps its distance from are within this of that place.
