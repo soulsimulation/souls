@@ -7771,10 +7771,9 @@ impl Engine {
             let p = crate::assembly::step_beyond(&moved, (to, turn), place, &far)?;
             Some((apart(place, p), p))
         };
-        // #7576: how far beyond their places the ends stand as the walk begins (a walk before took them beyond): half
-        // what their span exceeds the carry's own; under a step, none.
-        let stands = (apart(front.feet, back.feet) - carry.span) / 2;
-        let from = if stands < STEP_EVEN { 0 } else { stands };
+        // #7576: how far beyond their places the ends stand as the walk begins: what the last walk took them out to, not
+        // how far apart their feet stand now (a crew stretched by an end held up is not beyond its places).
+        let from = self.led.get(&a).map_or(0, |l| l.out);
         let (mut f, mut k) = (beyond(0, &front, 0)?, beyond(1, &back, 0)?);
         if (f.0, k.0) == (0, 0) {
             if from == 0 {

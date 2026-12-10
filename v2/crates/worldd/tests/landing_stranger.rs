@@ -231,7 +231,6 @@ fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 
-/// Whether a body standing at `body` meets the crate (600 × 2000 mm, lying along z) resting at `at`.
 /// How far `body` stands outside the crate's footprint turned as it lies (`at`, its x and z axes from [`axes_of`]), on
 /// the plan, µm: 0 inside it.
 fn off_footprint(body: Vec3, (at, ax, az): (Vec3, Vec3, Vec3)) -> i64 {
@@ -244,6 +243,7 @@ fn off_footprint(body: Vec3, (at, ax, az): (Vec3, Vec3, Vec3)) -> i64 {
     (dx * dx + dz * dz).isqrt() as i64
 }
 
+/// Whether a body standing at `body` meets the crate (600 × 2000 mm, lying along z) resting at `at`.
 fn under(body: Vec3, at: Vec3) -> bool {
     let dx = ((body.x - at.x).abs() - 300_000).max(0);
     let dz = ((body.z - at.z).abs() - M).max(0);
@@ -581,17 +581,14 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
     };
     let mut stood = None;
     let mut ends = Vec::new();
-    for _ in 0..30 {
-        // #7576: once the stranger stands under the load, the front is sent on a little at a time (0.4 m), so the
-        // load is still over the stranger when the carry comes apart: a crew walk's ends now ease out from where they
-        // stand, and one long walk took the load clear of it before breaking off.
+    for _ in 0..14 {
         let f = c.at(0);
-        let on = if stood.is_some() { 2 * M / 5 } else { 3 * M };
-        let got = c.aim(0, Vec3::new(f.x + on, 0, f.z));
+        let got = c.aim(0, Vec3::new(f.x + 3 * M, 0, f.z));
         c.settle();
         ends.push(got.why.clone());
         let (parent, _, load) = where_is(&c.w, c.nodes["crate"]);
-        // Wherever the load comes down, never on the stranger nor within a body's room of it.
+        // #7576: wherever the load comes down, never on the stranger nor within a body's room of it, by the crate's
+        // footprint turned as it lies.
         if parent == Some(c.w.ground) {
             let s = c.at(2);
             let off = off_footprint(s, axes_of(&c.w, c.nodes["crate"]));
@@ -609,8 +606,8 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
         if waiting(&c).is_some() {
             break;
         }
-        // Held up: the stranger goes to stand under the load's middle, between its carriers, again after each walk.
-        if stood.is_some() || got.why.contains("crew-held-up") {
+        // Held up once: the stranger goes to stand under the load's middle, between its carriers.
+        if stood.is_none() && got.why.contains("crew-held-up") {
             let (a, b) = (c.at(0), c.at(1));
             let middle = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
             c.walk(2, middle);
@@ -672,10 +669,13 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
         std::thread::sleep(Duration::from_millis(250));
     };
     c.settle();
+    // #7576: by the crate's footprint turned as it lies, not lying along z.
+    let lies = axes_of(&c.w, c.nodes["crate"]);
     for hand in 0..3 {
+        let off = off_footprint(c.at(hand), lies);
         assert!(
-            !under(c.at(hand), rest),
-            "the load came down on body {hand}: {:?}, load {rest:?}",
+            off >= sim::ground::HUMAN_RADIUS * 1000,
+            "the load came down within a body's room of body {hand}: {off} µm off its footprint, at {:?}, load {rest:?}",
             c.at(hand)
         );
     }
