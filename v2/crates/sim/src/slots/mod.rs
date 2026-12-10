@@ -3517,21 +3517,34 @@ impl Slots {
                 })
             })
             .collect();
-        let in_way = |q: Vec3| {
-            ways.iter().any(|&(a, b)| {
-                let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
-                let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
-                let len2 = ux * ux + uz * uz;
-                let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
-                let (ex, ez) = if len2 == 0 {
-                    (wx, wz)
-                } else {
-                    (wx - ux * t / len2, wz - uz * t / len2)
-                };
-                let room = i128::from(crate::controller::LANDING_ROOM);
-                ex * ex + ez * ez < room * room
-            })
+        let on_way = |q: Vec3, (a, b): (Vec3, Vec3)| {
+            let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+            let (wx, wz) = (i128::from(q.x - a.x), i128::from(q.z - a.z));
+            let len2 = ux * ux + uz * uz;
+            let t = (wx * ux + wz * uz).clamp(0, len2.max(1));
+            let (ex, ez) = if len2 == 0 {
+                (wx, wz)
+            } else {
+                (wx - ux * t / len2, wz - uz * t / len2)
+            };
+            let room = i128::from(crate::controller::LANDING_ROOM);
+            ex * ex + ez * ez < room * room
         };
+        let in_way = |q: Vec3| ways.iter().any(|&w| on_way(q, w));
+        // Where no point is clear of every way, it keeps clear of those a body already stands on (#6718): one that
+        // walked to the place's stand point to sit there, whose sit a body landing on its way would refuse.
+        let standing: Vec<Vec3> = kept
+            .keys()
+            .filter_map(|&o| c.body(o))
+            .filter(|m| m.pose.frame.slot.is_none())
+            .map(|m| m.pose.position)
+            .collect();
+        let used: Vec<(Vec3, Vec3)> = ways
+            .iter()
+            .copied()
+            .filter(|&w| standing.iter().any(|&q| on_way(q, w)))
+            .collect();
+        let in_used = |q: Vec3| used.iter().any(|&w| on_way(q, w));
         // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
         // never through another cut (a table in front of the chair); else it stands at the stand point at once.
         let own = self
@@ -3581,7 +3594,12 @@ impl Slots {
             .filter(|&f| stands(f))
         {
             Some(found) => Some(found),
-            None => rise_point_by(floor, &from, body, build, &taken)?,
+            None => match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_used(q))?
+                .filter(|&f| stands(f))
+            {
+                Some(found) => Some(found),
+                None => rise_point_by(floor, &from, body, build, &taken)?,
+            },
         };
         if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
