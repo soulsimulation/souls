@@ -8,7 +8,8 @@
 # <world cpus> (taskset's list, e.g. 16-23) holds every world process (worldd, gatewayd, the origin); `all` leaves
 # them on every core. The driver runs on DRIVER_CPUS (default 40-47), apart from them. Needs: the release worldd,
 # gatewayd and driver in $CARGO_TARGET_DIR/release, node, and Eden's facts at $EDEN_FACTS (default
-# $FARM_DATA/eden-2026-current.facts.json). Fake minds only: no model runs, nothing leaves loopback.
+# $FARM_DATA/eden-2026-current.facts.json, else exported from this checkout into .local/import-eden). Fake minds
+# only: no model runs, nothing leaves loopback.
 # Prints the analyser's summary (analyze.mjs) and leaves the run in the out folder.
 #
 # VIEWERS=<m> (0.133 P3) adds m viewers on the world's public stream while the agents act (viewers.mjs; its arm is
@@ -20,7 +21,17 @@ set -u
 N=$1 ARM=$2 RATE=$3 CPUS=$4 SECS=${5:-120}
 V2=$(cd "$(dirname "$0")/../../.." && pwd)
 B=${CARGO_TARGET_DIR:-$V2/target}/release
-FACTS=${EDEN_FACTS:-$FARM_DATA/eden-2026-current.facts.json}
+FACTS=${EDEN_FACTS:-${FARM_DATA:-/nonexistent}/eden-2026-current.facts.json}
+# #7479: with no facts there (a farm whose data folder lacks the file), Eden's facts are exported from this checkout
+# (v2/tools/import-eden/README.md), once, into its .local; with no workspace install to export them, a named refusal.
+if [ ! -f "$FACTS" ]; then
+  [ -n "${EDEN_FACTS:-}" ] && { echo "rung.sh: no Eden facts at EDEN_FACTS ($FACTS)" >&2; exit 2; }
+  FACTS=$V2/../.local/import-eden/eden-2026.facts.json
+  if [ ! -f "$FACTS" ]; then
+    [ -d "$V2/../node_modules" ] || { echo "rung.sh: no Eden facts: set EDEN_FACTS, or run \`pnpm install --frozen-lockfile\` in the checkout so they are exported (node v2/tools/import-eden/export/export.ts)" >&2; exit 2; }
+    (cd "$V2/.." && node v2/tools/import-eden/export/export.ts > /dev/null) || { echo "rung.sh: exporting Eden's facts failed (node v2/tools/import-eden/export/export.ts)" >&2; exit 2; }
+  fi
+fi
 DRIVER_CPUS=${DRIVER_CPUS:-40-47}
 D=${6:-${FARM_DATA:-$V2/../.local}/stage2a/$N-$ARM-$RATE-$CPUS}
 E=$(dirname "$D")/entries
