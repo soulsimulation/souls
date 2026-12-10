@@ -4064,18 +4064,20 @@ impl World for Town {
             let Some(l) = find_link(link_at, buildings, id) else {
                 continue;
             };
-            // A wide link is taken in turns while anyone waits for it or is inside it on its turn (A2-4).
+            // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
+            // track whatever its width, so a walker coming to its other end waits its turn outside the mouth, not on
+            // the spot the one inside lands on, nor walks onto the line toward it).
             if !narrow(l) {
-                let busy = marks.iter().any(|m| m.waiting.map(|w| w.0) == Some(id))
-                    || (turns.crowded.contains(&id)
-                        && marks.iter().any(|m| m.crossing == Some(id)));
+                let busy = marks
+                    .iter()
+                    .any(|m| m.waiting.map(|w| w.0) == Some(id) || m.crossing == Some(id));
                 if !busy {
-                    if turns.crowded.remove(&id) {
+                    if turns.wide_in_turns.remove(&id) {
                         turns.forget(l);
                     }
                     continue;
                 }
-                turns.crowded.insert(id);
+                turns.wide_in_turns.insert(id);
             }
             let mut f = Facts::default();
             for m in marks {
@@ -4520,6 +4522,13 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
+    /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
+    /// want of one (#7671). One lookup, no route search.
+    pub fn on_map(&self, node: Id, at: Vec3) -> bool {
+        self.map.spot_for(node, at, 0).is_some()
+    }
+
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
     /// [`crate::spots::within`] over this town's ground.
     pub fn stand_near(&self, node: Id, at: Vec3, reach: i64, from: Option<&Body>) -> Option<Vec3> {
@@ -4739,6 +4748,97 @@ impl<'a> View<'a> {
             }
             None => crate::spots::within(&mut g, Target::new(node, at), reach, from),
         }
+    }
+
+    /// This view's walk map's stamp near `at` (µm, `node`'s frame), within `within` (µm) of it ([`Map::stamp`],
+    /// #7688): unchanged by an edit that cut nothing there again.
+    pub fn map_stamp(&self, node: Id, at: Vec3, within: i64) -> u64 {
+        self.map.stamp(
+            node,
+            [at.x.div_euclid(1000), at.z.div_euclid(1000)],
+            within / 1000,
+        )
+    }
+
+    /// Where a form's walk to `at` (µm, `node`'s frame) ends for the step after it, within `reach` of the point: the
+    /// planner's one rule for it (#7671; [`crate::planner`]'s form walk and worldd's published place classes both ask
+    /// it), as the floor it is on and the point in that floor's frame. The point is carried onto the floor a body
+    /// stands on; a `ring` (a footprint) and an `aim` are given on that floor itself. Then the places within reach,
+    /// clear of passages at the aim or at the point before one at a doorway's mouth ([`View::stand_near_shape`]).
+    /// With a walker `from`, failing those, the point itself when the walker stands on that floor (its route search
+    /// then answers). With none (any walker): a place at a doorway's mouth ([`crate::spots::within_any`]), else the
+    /// point itself when this class's walk map holds it ([`View::on_map`]), so an `Err` holds for every walker of
+    /// the class, and an `Ok` is not a route (none is searched). `Err`: why there is no end, in a no-way's words.
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk_end(
+        &self,
+        node: Id,
+        at: Vec3,
+        reach: i64,
+        ring: Option<(&[Vec3], bool)>,
+        door: Option<Id>,
+        aim: Option<Vec3>,
+        from: Option<&Body>,
+    ) -> Result<(Id, Vec3), String> {
+        let mm = |p: Vec3| {
+            let mm = |um: i64| (um + 500 * um.signum()) / 1000;
+            format!("[{}, {}, {}] mm", mm(p.x), mm(p.y), mm(p.z))
+        };
+        let Some((floor, at, _)) = self.on_floor(node, at) else {
+            return Err(format!(
+                "{} in {} is on no floor a body walks",
+                mm(at),
+                show(node)
+            ));
+        };
+        let ring = ring.filter(|_| floor == node);
+        let aim = aim.filter(|_| floor == node);
+        let near = |p: Vec3, mouths: bool| {
+            self.stand_near_shape(floor, p, ring, reach, from, door, mouths)
+        };
+        // Every place clear of a passage, at the aim or at the point, before one at a doorway's mouth.
+        let to = match aim {
+            Some(aim) => near(aim, false)
+                .or_else(|| near(at, false))
+                .or_else(|| near(aim, true))
+                .or_else(|| near(at, true)),
+            None => near(at, true),
+        };
+        let to = match from {
+            Some(body) => to.or_else(|| (floor == node_of(body)).then_some(at)),
+            None => to
+                .or_else(|| {
+                    ring.is_none()
+                        .then(|| self.stand_near_any(floor, at, reach, door))
+                        .flatten()
+                })
+                .or_else(|| self.on_map(floor, at).then_some(at)),
+        };
+        to.map(|to| (floor, to)).ok_or_else(|| {
+            format!(
+                "no place to stand within {} mm of {} in {}",
+                reach / 1000,
+                mm(at),
+                show(floor)
+            )
+        })
+    }
+
+    /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
+    /// any walker of this view's class, a doorway's mouth included.
+    fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door,
+            mouths: true,
+        };
+        crate::spots::within_any(&mut g, Target::new(node, at), reach)
     }
 
     /// A thing's footprint `corners` (its own frame, [`crate::spots::footprint`]) and its middle, the thing placed at
@@ -5254,7 +5354,7 @@ fn link_seen(
     link: Id,
 ) -> Option<Seen> {
     let l = find_link(link_at, buildings, link)?;
-    if !narrow(l) && !turns.is_some_and(|t| t.crowded.contains(&link)) {
+    if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
     let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
@@ -5300,6 +5400,30 @@ impl Links for Town {
         let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
         (self.size_of(body) == Size::Standard).then_some(())?;
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
+    }
+
+    fn end_on(&self, link: Id, node: Id) -> Option<(Vec3, Vec3)> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        l.ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor == node)
+            .map(|e| (e.a, e.b))
+    }
+
+    /// The open ground is the world's frame; a floor's is its building's (`frame_of`), as a crossing's line is followed
+    /// (`Town::track`).
+    fn line_point(&self, here: Id, to: Id, at: Vec3) -> Option<Vec3> {
+        let world = if to == self.ground {
+            at
+        } else {
+            self.frame_of(to)?.point(at).ok()?
+        };
+        if here == self.ground {
+            Some(world)
+        } else {
+            crate::links::back(&self.frame_of(here)?, world).ok()
+        }
     }
 
     fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {

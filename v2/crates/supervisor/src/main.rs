@@ -93,10 +93,7 @@ fn launch(root: &Path, world: &World) -> i32 {
     if let Err(e) = health::record(root, &name, now_ms(), Event::Start) {
         eprintln!("launch: health record: {e}");
     }
-    let fences = std::env::var_os("SOULS_ARCHIVE_FENCES").map_or_else(
-        || PathBuf::from("/etc/souls/placement-data/archived"),
-        PathBuf::from,
-    );
+    let fences = supervisor::archive_fences();
     if let Err(e) = with_world_store(root, world, |s| {
         supervisor::archive_guard(s, &fences, world)
     })

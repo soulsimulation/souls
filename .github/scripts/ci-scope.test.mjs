@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
-import { LEFT_OUT, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
+import { LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
@@ -267,6 +267,8 @@ test('affected paths: a page-only change runs the client and rust legs; the page
   assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client']);
   assert.deepEqual(names(['v2/web/src/hatch/hatch.browser.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
   assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-client']);
+  // #7672: the entries runner builds and its tests run on the rust leg; the kinds leg runs the rest of tools/entry.
+  for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.rust.test(f) && names([f]).includes('v2-rust') && names([f]).includes('kinds'), f);
 });
 test('affected paths: a Rust, workspace or v2 tools change runs every v2 leg and nothing else', () => {
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/Cargo.lock', 'v2/Cargo.toml', 'v2/clippy.toml', 'v2/rust-toolchain.toml', 'v2/tools/ci.sh', 'v2/tools/ops/stores.json', 'v2/newdir/x.rs'])
@@ -825,12 +827,17 @@ test('the playtest job runs on tools/playtest changes and the full runs; playtes
   assert.ok(!names(['tools/playtest/x.mjs', 'package.json']).includes('playtest-nightly'));
 });
 
+test('the media tools\' recording tests run in the playtest job, which installs ffmpeg, and a change to them picks it (#7684)', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  for (const f of MEDIA) { assert.ok(existsSync(join(root, f)), `${f} is gone`); assert.ok(playtestSet('ci', root).includes(f), f); assert.ok(names([f]).includes('playtest'), f); }
+});
+
 test('every tools/playtest test file is in exactly one of the playtest sets or left out with a reason (#6669)', () => {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const all = playtestTestFiles(root), ci = playtestSet('ci', root), nightly = playtestSet('nightly', root), out = Object.keys(LEFT_OUT);
   for (const f of [...NIGHTLY, ...out]) assert.ok(all.includes(f), `${f} is listed but does not exist`);
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
-  assert.deepEqual([...ci, ...nightly, ...out].sort(), all);
+  assert.deepEqual([...ci.filter(f => !MEDIA.includes(f)), ...nightly, ...out].sort(), all);
   assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
 });
 

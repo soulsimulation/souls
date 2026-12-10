@@ -2608,7 +2608,8 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
 /// - **The set** (`in`): `this` the children of the act's node; `here` every thing within [`HERE_REACH_MM`] of the
 ///   anchor across x and z, what the body holds included, in the same building or on the same ground as the act's
 ///   node when both say (#3715: the kettle fills at the nearest sink in its own building), and never one inside a
-///   closed container; `parent` those of the act's node's parent. Never the act's node, the actor's body, a body (a
+///   closed container, nor what the body or the act's node stands in, nor a named place or room (#7395); `parent`
+///   those of the act's node's parent. Never the act's node, the actor's body, a body (a
 ///   node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or entry.
 /// - **The order**: by squared distance in the zone's frame (x, y and z) from the `anchor` (`me` the body, `this`
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
@@ -2705,6 +2706,28 @@ fn ranked_things(
             .copied()
             .collect()
     };
+    // Here: never what the body or the act's node stands in (#7395: the root and the ground, at 0 mm from a body born at
+    // the ground's origin, were its nearest things), nor a named place or room (an outline or a line: it stands at its
+    // parent's origin, not where it is).
+    let mut holders = BTreeSet::new();
+    if here {
+        // the floor each stands on (its frame: a thing whose slot holds the act's node is no frame and stays) and
+        // every node above that frame, to the root
+        for from in [body, node] {
+            let Ok((frame, _)) = replica::select::standing(tree, from) else {
+                continue;
+            };
+            let mut up = Some(frame);
+            for _ in 0..64 {
+                let Some(p) = up else { break };
+                holders.insert(p);
+                up = parent(p);
+            }
+        }
+    }
+    let a_thing = |n: &replica::tree::NodeRef<'_>| {
+        !here || (!holders.contains(&n.id()) && replica::arrival::middle(n.fields()).is_none())
+    };
     // Here: the same building or ground as the act's node, when both say; never inside a closed container.
     let frame = replica::select::standing(tree, node).ok().map(|f| f.0);
     let same_place = |id: Id| match (frame, replica::select::standing(tree, id)) {
@@ -2741,7 +2764,7 @@ fn ranked_things(
         .filter_map(|h| tree.node(h))
         .filter(|n| n.id() != node && n.id() != body)
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
-        .filter(|n| of_kind(n))
+        .filter(|n| of_kind(n) && a_thing(n))
         .filter_map(|n| {
             let p = world_at(tree, n.id());
             if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
@@ -3464,6 +3487,22 @@ impl Acts {
         self.no_reach = no_reach;
     }
 
+    /// #7681: the no-reach listing of each thing of `changed` made again from the place-classes fact as the edit
+    /// checker judged it again (whether no class can take any place of it, [`crate::no_reach::NoReach::thing_places`]),
+    /// and swapped in whole: nothing is judged here.
+    pub fn places_again(&mut self, tree: &Tree, changed: &[(Id, bool)]) {
+        let mut next = (*self.no_reach).clone();
+        for (thing, none) in changed {
+            let Some(n) = tree.handle(*thing).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            if let Some(entry) = entry_in(&self.kinds, tree, &n) {
+                next.thing_places(tree, &entry, *thing, *none);
+            }
+        }
+        self.no_reach = Arc::new(next);
+    }
+
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
     /// of the row at the top of its pile.
     pub fn stocks(&mut self, stocks: Arc<sim::forms::Stocks>) {
@@ -3563,9 +3602,8 @@ impl Acts {
                     };
                     if standing && p.most() > 1 {
                         shared.entry((node, slot)).or_default().push((body, step));
-                    } else if let Ok(stand) = p.stand() {
-                        let y = p.point.y - p.place.height;
-                        sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
+                    } else if let Ok(end) = p.walk_end() {
+                        sit_walks.insert(body, (step, p.floor, end));
                     }
                 }
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
@@ -3577,7 +3615,7 @@ impl Acts {
                     ) else {
                         continue;
                     };
-                    let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
+                    let Ok(stand) = p.walk_end() else {
                         continue;
                     };
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
@@ -3599,7 +3637,11 @@ impl Acts {
                         if let Ok(d) = p.facing.rotate(p.spot(k)) {
                             sit_walks.insert(
                                 body,
-                                (step, p.floor, Vec3::new(stand.x + d.x, y, stand.z + d.z)),
+                                (
+                                    step,
+                                    p.floor,
+                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+                                ),
                             );
                         }
                     }
@@ -4190,12 +4232,13 @@ impl Acts {
             // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
             // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
             // it was judged.
-            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            // The fact is judged for a standard body: a body of another class is left to its own walk, unless the
+            // listing is proved for every class (#7681: read off the place-classes fact).
             let standard = bodies
                 .as_deref()
                 .and_then(|b| b.runner.controller.build(body))
                 .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
-            if standard
+            if (standard || self.no_reach.all_classes(*node, form))
                 && !self.forms.known(intent.id)
                 && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {
@@ -4351,6 +4394,8 @@ impl Acts {
                 .collect()
         });
         let mut stalled = Vec::new();
+        // Each walk ended blocked: the body and its leg's end (#7637).
+        let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
             for body in walking {
@@ -4360,18 +4405,21 @@ impl Acts {
             let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
             watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
+                // Its walk, by run and step: legs set aside resume only within it (#7686).
+                let step = forms.at(body).unwrap_or(0);
+                watch.walk(body, [forms.run_of(body).unwrap_or(0), step as u64]);
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
                 }
                 // The only way blocked (A2-3's rule): a form's walk that stalls has the still bodies on its line
                 // stepped aside once, below, before it ends `walk.blocked`.
-                let step = forms.at(body).unwrap_or(0);
                 if !made_way.contains(&(body, step)) {
-                    stalled.push((body, step, node, here));
+                    stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
                     // Its walk is over: a later one starts a watch of its own, none of this one's legs set aside.
                     watch.forget(body);
+                    stopped.push((body, to));
                 }
             }
             let mut fired = Vec::new();
@@ -4382,7 +4430,7 @@ impl Acts {
             }
             fired
         });
-        for (body, step, node, here) in stalled {
+        for (body, step, node, here, to) in stalled {
             self.made_way.insert((body, step));
             let aside = bodies
                 .as_deref_mut()
@@ -4407,7 +4455,20 @@ impl Acts {
                     .then(|| blocker(w.tree, node, here))
             });
             if let Some(why) = ended {
+                // Its walk is over: none of its legs set aside resume.
+                watch.forget(body);
                 blocked.push((body, why));
+                stopped.push((body, to));
+            }
+        }
+        // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
+        // recorded by the ladder as a step aside, as a timed-out walk's is.
+        if let Some(b) = bodies.as_deref_mut() {
+            for (body, to) in stopped {
+                let Some(y) = b.runner.controller.body(body).map(|m| m.pose.position.y) else {
+                    continue;
+                };
+                let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]));
             }
         }
         // A body with no run any more keeps no step aside.

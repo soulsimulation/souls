@@ -9,8 +9,8 @@
 //! Three scenes, ten minutes of world time each, three fixed seeds a scene:
 //! - `mingle-24`: each body walks to a thing within 150 m, waits 10 to 20 s, and goes again;
 //! - `event-60`: as mingle, and every 60 to 120 s a third are sent to one meetup point: the bandstand, then the dome;
-//! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library), sits, rises after 20
-//!   to 40 s, and goes again.
+//! - `indoors-12`: each body walks to a free seat in a named room (music room, cafe, library) that its class can take
+//!   (the world's `souls-place-classes/1` fact, #7671), sits, rises after 20 to 40 s, and goes again.
 //!
 //! At the end every body is sent 5 m away, to a point a short walk reaches (#7351). The measures and their bars are [`BARS`]; a bar changes only with one line
 //! saying why. Each scene prints its table and the run prints `crowd-gate: PASS` or `crowd-gate: FAIL`, with a JSON
@@ -293,6 +293,44 @@ struct Places {
     meetups: Vec<(String, Id)>,
     /// The seats of the named rooms: `(room name, thing)`, each thing a registered place to sit.
     seats: Vec<(String, Id)>,
+    /// The things with a seat a class cannot take, by the world's published fact (#7671, `souls-place-classes/1`): the
+    /// thing as the fact names it, and the class's name.
+    not_for: BTreeSet<(String, String)>,
+}
+
+impl Places {
+    /// Whether every seat of `thing` takes a body of class `size`, as the world's fact says: a thing is offered only
+    /// when whichever of its seats the sit takes, the body can walk to it.
+    fn takes(&self, thing: Id, size: Size) -> bool {
+        let named = format!("{}-{}", to_hex(&thing.scope().0), thing.counter());
+        !self.not_for.contains(&(named, size.name().to_owned()))
+    }
+
+    /// The free seats of `room` a body of class `size` can take: not taken, and taken by its class.
+    fn offered(&self, room: &str, size: Size, taken: &BTreeSet<Id>) -> Vec<Id> {
+        self.seats
+            .iter()
+            .filter(|(r, th)| r == room && !taken.contains(th) && self.takes(*th, size))
+            .map(|(_, th)| *th)
+            .collect()
+    }
+}
+
+/// The things with a seat a judged class cannot take, read from the world's `souls-place-classes/1` fact: each
+/// listed place's thing and the classes in its `cannot`.
+fn not_for(fact: &Json) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    for place in fact.get("places").and_then(Json::arr).unwrap_or(&[]) {
+        let Some(thing) = place.get("thing").and_then(Json::str) else {
+            continue;
+        };
+        for c in place.get("cannot").and_then(Json::arr).unwrap_or(&[]) {
+            if let Some(c) = c.str() {
+                out.insert((thing.to_owned(), c.to_owned()));
+            }
+        }
+    }
+    out
 }
 
 /// Where the bodies start: within 60 m of the bandstand, each on its class's ground and both radii from the others.
@@ -386,7 +424,7 @@ fn things_named(e: &Eden, pattern: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt]) -> Places {
+fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt], fact: &Json) -> Places {
     let tree = &town.tree;
     let gh = tree.handle(e.ground).expect("the ground");
     let mut names: BTreeMap<String, String> = BTreeMap::new();
@@ -465,6 +503,7 @@ fn places(e: &Eden, town: &Town, seats: &[sim::slots::PlaceAt]) -> Places {
         things,
         meetups,
         seats: seat_list,
+        not_for: not_for(fact),
     }
 }
 
@@ -508,7 +547,9 @@ fn serve_eden(e: &Eden, n: usize, seed: u64, tag: &str) -> Served {
     let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
     worldd::places::register(&mut check, &e.kinds);
     let runs = worldd::places::runs(&town, &e.kinds, &seats);
-    let places = places(e, &town, &seats);
+    // The seats' body classes as `worldd serve` publishes them (#7671), the scene's seat choice read from the fact.
+    let fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats).to_json();
+    let places = places(e, &town, &seats, &fact);
     let centre = things_named(e, &["eden-bandstand"])
         .first()
         .and_then(|(id, _)| {
@@ -792,11 +833,14 @@ struct Measured {
     stuck: Vec<(String, String, usize, i64)>,
     /// Bar 4: pairs at rest nearer than 540 mm: (a, b, mm, tick).
     rest_pairs: Vec<(usize, usize, i64, i64)>,
-    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
+    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
+    /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
     walk_close_first: Option<Close>,
     /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
     walk_close_kinds: BTreeMap<&'static str, (usize, Close)>,
+    /// The traced pair's first walking tick under 300 mm ([`pair_traced`]), when it never came to rest so near.
+    pair_close: Option<i64>,
     /// Bar 6: walked over measured for each done walk with no hold over 1 s, and the worst.
     ratios: Vec<f64>,
     worst_ratio: (f64, usize, String, i64),
@@ -881,16 +925,10 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 Doing::Idle(at) if ordering && at <= t => {
                     let size = class_of(k);
                     if scene == "indoors-12" {
-                        // The next room in turn, and a free seat in it.
+                        // The next room in turn, and a free seat in it its class can take (#7671).
                         let room = &rooms[room_turn[k] % rooms.len().max(1)];
                         room_turn[k] += 1;
-                        let free: Vec<Id> = s
-                            .places
-                            .seats
-                            .iter()
-                            .filter(|(r, th)| r == room && !taken.contains(th))
-                            .map(|(_, th)| *th)
-                            .collect();
+                        let free = s.places.offered(room, size, &taken);
                         if free.is_empty() {
                             doing[k] = Doing::Idle(t + 2 * TPS);
                             continue;
@@ -1401,19 +1439,23 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         m.first_move_p95_s = first_moves[first_moves.len() * 95 / 100] as f64 / TPS as f64;
     }
     // Bars 4 and 5, and the radii pairs: tick by tick over the ticks with rows.
-    // Each body's orders by the tick sent: what it was doing at a tick is its last one sent by then (#6719).
-    let mut sent: Vec<Vec<(i64, Verb)>> = vec![Vec::new(); n];
+    // Each body's orders by the tick sent, to the tick answered: what it is doing at a tick is the order it was sent
+    // by then and that is not yet answered (#6719); a body that rose, or whose sit was refused, does nothing until its
+    // next order.
+    let mut sent: Vec<Vec<(i64, i64, Verb)>> = vec![Vec::new(); n];
     for o in orders {
-        sent[o.body].push((o.sent, o.verb));
+        let until = o.answered.as_ref().map_or(end, |(t, _)| *t);
+        sent[o.body].push((o.sent, until, o.verb));
     }
     for v in &mut sent {
-        v.sort_by_key(|(t, _)| *t);
+        v.sort_by_key(|(t, _, _)| *t);
     }
     let doing = |k: usize, t: i64| -> Option<Verb> {
         let v = &sent[k];
-        v.partition_point(|(s, _)| *s <= t)
+        v.partition_point(|(s, _, _)| *s <= t)
             .checked_sub(1)
-            .map(|i| v[i].1)
+            .filter(|&i| t < v[i].1)
+            .map(|i| v[i].2)
     };
     let mut ticks: BTreeSet<i64> = tr.iter().flatten().map(|r| r.tick).collect();
     ticks.insert(end);
@@ -1457,8 +1499,25 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 }
                 if moving[a] || moving[b] {
                     if d < WALK_APART_UM {
-                        m.walk_close += 1;
-                        m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        // #6719: two left out of bar 5, as a seated body is. A body under a sit or rise order (the
+                        // seat's own move passes close by design), and a walker squeezing past a still body one
+                        // radius and slack off (E16's shoulder turn, so one standing in the only way never walls it).
+                        let rising = [a, b]
+                            .iter()
+                            .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)));
+                        // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`), past a
+                        // body still for [`STILL_TICKS`] (a walker's one-tick pause is no still body).
+                        let still_one = if moving[a] { b } else { a };
+                        let squeezing = moving[a] != moving[b]
+                            && t - moved_at[still_one] >= STILL_TICKS
+                            && d >= skills::route::ROOM + skills::route::SLACK;
+                        if pair_traced().is_some_and(|p| (p.1.min(p.2), p.1.max(p.2)) == (a, b)) {
+                            m.pair_close.get_or_insert(t);
+                        }
+                        if !rising && !squeezing {
+                            m.walk_close += 1;
+                            m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        }
                         let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
                             "on two levels"
                         } else if [a, b]
@@ -1472,6 +1531,15 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                             "walking by one standing"
                         };
                         let kind = match (frame[a] == frame[b], kind) {
+                            (_, "one sitting down or rising") => {
+                                "one sitting down or rising (left out)"
+                            }
+                            (true, "walking by one standing") if squeezing => {
+                                "walking by one standing, the squeeze (left out)"
+                            }
+                            (false, "walking by one standing") if squeezing => {
+                                "walking by one standing, in two frames, the squeeze (left out)"
+                            }
                             (true, k) => k,
                             (false, "both walking") => "both walking, in two frames",
                             (false, "walking by one standing") => {
@@ -1498,7 +1566,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             .rest_pairs
             .iter()
             .find(|p| (p.0, p.1) == (a.min(b), a.max(b)))
-            .map_or(end, |p| p.3);
+            .map_or(m.pair_close.unwrap_or(end), |p| p.3);
         for k in [a, b] {
             for o in orders.iter().filter(|o| o.body == k && o.sent <= t0 + 20) {
                 println!(
@@ -1800,7 +1868,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     let count: usize = runs.iter().map(|m| m.walk_close).sum();
     lines.push(Line {
         bar: 5,
-        what: "pair-ticks with a walking body's centre under 300 mm from another's",
+        what: "pair-ticks with a walking body's centre under 300 mm from another's (not a body sitting down or rising, nor a walker squeezing past a still body one radius and slack off)",
         value: count.to_string(),
         limit: "0".into(),
         pass: count == 0,
@@ -2111,4 +2179,162 @@ fn crowd_gate_smoke() {
         );
     }
     s.run.world.stop();
+}
+
+/// #7671: a cafe seat a large body cannot take (indoors-12 seed 1 sent one to such a seat, `cd:8450` in the facts of
+/// 10 Dec, and its sit was refused `souls:no-way`: no place for the large class to stand within a sit's reach of its
+/// stand point) is not offered to a large body, by the world's published fact (`souls-place-classes/1`), and is offered
+/// to a medium and a standard one. Found by what the fact says, not by id: an export of Eden numbers its things anew.
+/// Also how long the start's judging takes on Eden.
+#[test]
+#[ignore = "needs Eden's facts"]
+fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
+    let e = eden();
+    let mut live = Replica::start(e.header.stored()).expect("a replica");
+    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
+        .expect("Eden as imported");
+    let next = live.tree().next();
+    let (mut town, _) = towns(&e, live.tree().frozen(), next);
+    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
+    let t0 = std::time::Instant::now();
+    let judged = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats);
+    println!(
+        "place classes judged for {} places in {} ms",
+        seats.len(),
+        t0.elapsed().as_millis()
+    );
+    let one = worldd::place_classes::PlaceClasses::of_on(&mut town, &e.kinds, &seats, 1);
+    assert_eq!(
+        one.to_json().to_json(),
+        judged.to_json().to_json(),
+        "the same fact on one thread"
+    );
+    let fact = judged.to_json();
+    let p = places(&e, &town, &seats, &fact);
+    let show = replica::world_model::show;
+    let none = BTreeSet::new();
+    let offered = |room: &str, size: Size, seat: Id| p.offered(room, size, &none).contains(&seat);
+    let cafe: Vec<Id> = p
+        .seats
+        .iter()
+        .filter(|(r, th)| r == "int-cafe" && !offered(r, Size::Large, *th))
+        .map(|(_, th)| *th)
+        .collect();
+    println!(
+        "cafe seats not offered to a large body: {}",
+        cafe.iter()
+            .map(|th| show(*th))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(
+        !cafe.is_empty(),
+        "every cafe seat is offered to a large body"
+    );
+    for seat in cafe {
+        assert!(
+            offered("int-cafe", Size::Medium, seat),
+            "a medium body is not offered {}",
+            show(seat)
+        );
+        assert!(
+            offered("int-cafe", Size::Standard, seat),
+            "a standard body is not offered {}",
+            show(seat)
+        );
+    }
+    let left = |size: Size| p.seats.iter().filter(|(_, th)| !p.takes(*th, size)).count();
+    println!(
+        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}",
+        left(Size::Large),
+        left(Size::Medium),
+        left(Size::Standard),
+        p.seats.len()
+    );
+}
+
+/// #7688: how long judging the place classes again takes after a god's edit that moves a building on Eden (the cafe,
+/// 1 m east), as the edit checker's thread runs it ([`worldd::place_classes::PlaceClasses::edited`] on a town with the
+/// edit installed, as the running world installs it), and how many places it judged again.
+#[test]
+#[ignore = "needs Eden's facts"]
+fn place_classes_after_a_building_moves() {
+    use replica::effects::{
+        Actor as A, Body as B, Cause, Change, ChangeRec, Effect, Envelope, Rest,
+    };
+    let e = eden();
+    let mut live = Replica::start(e.header.stored()).expect("a replica");
+    live.apply(&Part::read(&start_part(&e, &[])).unwrap())
+        .expect("Eden as imported");
+    let next = live.tree().next();
+    let (mut town, _) = towns(&e, live.tree().frozen(), next);
+    let (seats, ..) = worldd::places::register(&mut town, &e.kinds);
+    let mut fact = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats);
+    let (cafe, _) = things_named(&e, &["int-cafe"]).remove(0);
+    let thing = e.nodes[&cafe];
+    let n = town.tree.node(town.tree.handle(thing).unwrap()).unwrap();
+    let place = n.place().unwrap();
+    let from = Frame {
+        node: n.parent().unwrap(),
+        slot: n.slot(),
+    };
+    let pose = Pose {
+        frame: from,
+        position: Vec3::new(
+            place.position.x + 1_000_000,
+            place.position.y,
+            place.position.z,
+        ),
+        orientation: place.orientation,
+        support: place.support,
+    };
+    let who = |k: u64| Id::new(Scope([0x7c; 16]), k).unwrap();
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: town.doors.next,
+            at: 0,
+            cause: Cause::Intent(who(1)),
+            actor: A::Creator(who(2)),
+            audience: Audience::Everyone,
+            node: thing,
+        },
+        body: B::Changes(vec![ChangeRec {
+            change: Change::Reparent {
+                node: thing,
+                from,
+                pose,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(town.doors.header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    let p = Part::read(&bytes).unwrap();
+    let mut base = town.tree.frozen();
+    let (header, versions, basis) = (
+        town.doors.header.clone(),
+        town.versions.clone(),
+        town.basis(),
+    );
+    let r =
+        Town::rebuild_on(&mut base, &header, town.ground, &versions, &basis, &p).expect("rebuilt");
+    println!("the cafe moved 1 m: ground built whole {}", r.whole());
+    town.install(r, &p)
+        .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+    let t0 = std::time::Instant::now();
+    let changed = fact.edited(&mut town, &e.kinds, &seats, &BTreeSet::from([thing]));
+    println!(
+        "place classes judged again after the cafe moved: {} ms for {} places; changed {changed}",
+        t0.elapsed().as_millis(),
+        seats.len()
+    );
+    let fresh = worldd::place_classes::PlaceClasses::of(&mut town, &e.kinds, &seats)
+        .to_json()
+        .to_json();
+    assert_eq!(fact.to_json().to_json(), fresh, "as a start would judge it");
 }

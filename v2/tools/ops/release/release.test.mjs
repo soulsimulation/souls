@@ -146,7 +146,10 @@ test('move: the directory and the origin go on the release once, after the world
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), '# the release\'s directoryd');
   // FENCE_DURING: a fence file the first deploy sets, as an archive asked for while the move runs (#7498)
-  exe(join(bins, 'deploy'), 'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"');
+  // ARCHIVED_ROW: the world whose directory row the launch guard reads as archived (#7677); ROW_DURING: a world whose
+  // row the first deploy marks so, as an archive asked for while the move runs
+  exe(join(bins, 'deploy'), ['if [ "$1" = archived ]; then if [ "$2" = "${ARCHIVED_ROW:-}" ] || { [ -n "${ROW_DURING:-}" ] && [ -e "$LOG.row" ] && [ "$2" = "$ROW_DURING" ]; }; then echo "archived world-archived"; else echo active; fi; exit 0; fi',
+    'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"; [ -z "${ROW_DURING:-}" ] || touch "$LOG.row"'].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
@@ -313,6 +316,50 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(mid.stdout, new RegExp(`move: ${during.worlds[1]} left as it is: its archive fence is set .*\\(set during the move\\)`));
   assert.doesNotMatch(read(`${during.env.LOG}.gateways`), new RegExp(during.worlds[1]));
 
+  // #7717: a world in a restart loop (it serves, then is killed, again and again: 0.167's held world) answers a probe in
+  // one window and not the next. Its supervisor's restart record holds 3 failed exits in the last 10 minutes: the move
+  // leaves it as it is, named, its gateway not upgraded, and goes on; news names it. The other world's record holds
+  // only old failures and planned stops: it is deployed as ever.
+  const loop = machine('looping');
+  const health = join(loop.env.WORLDS_ROOT, 'health'), now = Date.now();
+  mkdirSync(health, { recursive: true });
+  const lines = (...l) => l.map(([ago, what]) => `${now - ago * 1000} ${what}\n`).join('');
+  writeFileSync(join(health, `${loop.worlds[1]}.log`), lines([300, 'start'], [295, 'ready'], [230, 'exit oom-kill (killed KILL)'], [195, 'start'], [190, 'ready'],
+    [125, 'exit oom-kill (killed KILL)'], [90, 'start'], [85, 'ready'], [20, 'exit oom-kill (killed KILL)']));
+  writeFileSync(join(health, `${loop.worlds[0]}.log`), lines([7200, 'exit crashed'], [7000, 'exit crashed'], [6900, 'exit crashed'], [6800, 'start'], [6790, 'ready'], [60, 'stop'], [59, 'start'], [55, 'ready']));
+  const looped = run(['move', sha], loop.env);
+  assert.equal(looped.status, 0, looped.stdout + looped.stderr);
+  assert.deepEqual(loop.lines().filter((l) => l.startsWith('deploy')), [`deploy ${loop.worlds[0]}`]);
+  assert.match(looped.stdout, new RegExp(`move: ${loop.worlds[1]} left as it is: restarting in a loop \\(3 failed exits in the last 10 min\\)`));
+  assert.doesNotMatch(looped.stdout, new RegExp(`move: ${loop.worlds[0]} left as it is`));
+  assert.doesNotMatch(read(`${loop.env.LOG}.gateways`), new RegExp(loop.worlds[1]));
+  assert.match(read(`${loop.env.LOG}.gateways`), new RegExp(loop.worlds[0]));
+  assert.match(looped.stdout, /is live on 1 worlds/);
+  const loopNews = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], loop.env);
+  assert.equal(loopNews.status, 0, loopNews.stdout + loopNews.stderr);
+  assert.match(loopNews.stdout, new RegExp(`news: ${loop.worlds[1]} left as it is: restarting in a loop`));
+
+  // #7677: a world whose directory row is archiving or archived with no fence (an archive that failed after the row
+  // changed, 0.166) still serves, but the launch guard refuses every restart: the move leaves it as it is, its gateway
+  // not upgraded, the other worlds move, and news announces the release without it, naming it.
+  const row = machine('archive-row', { ARCHIVED_ROW: '' });
+  const rowLeft = run(['move', sha], { ...row.env, ARCHIVED_ROW: row.worlds[1] });
+  assert.equal(rowLeft.status, 0, rowLeft.stdout + rowLeft.stderr);
+  assert.deepEqual(row.lines().filter((l) => l.startsWith('deploy')), [`deploy ${row.worlds[0]}`]);
+  assert.match(rowLeft.stdout, new RegExp(`move: ${row.worlds[1]} left as it is: its directory row is archived or being archived`));
+  assert.doesNotMatch(read(`${row.env.LOG}.gateways`), new RegExp(row.worlds[1]));
+  assert.match(rowLeft.stdout, /is live on 1 worlds/);
+  const rowNews = run(['news', sha, '0.0', 'https://example.invalid/r', '2026-12-10'], { ...row.env, ARCHIVED_ROW: row.worlds[1] });
+  assert.equal(rowNews.status, 0, rowNews.stdout + rowNews.stderr);
+  assert.match(rowNews.stdout, new RegExp(`news: ${row.worlds[1]} left as it is: its directory row is archived`));
+  // a row marked while the move runs: asked again just before each deploy
+  const rowMid = machine('archive-row-during');
+  const marked = run(['move', sha], { ...rowMid.env, ROW_DURING: rowMid.worlds[1] });
+  assert.equal(marked.status, 0, marked.stdout + marked.stderr);
+  assert.deepEqual(rowMid.lines().filter((l) => l.startsWith('deploy')), [`deploy ${rowMid.worlds[0]}`]);
+  assert.match(marked.stdout, new RegExp(`move: ${rowMid.worlds[1]} left as it is: its directory row is archived .*\\(set during the move\\)`));
+  assert.doesNotMatch(read(`${rowMid.env.LOG}.gateways`), new RegExp(rowMid.worlds[1]));
+
   // #7527: a world whose socket does not answer before the move is dead on any build (0.164): it is left as it is,
   // named, its gateway not upgraded or asked, and news announces the release without it, naming it.
   const dead = machine('dead', { RELEASE_PROBE_SERVING: '1', RELEASE_SERVING_S: '1' });
@@ -438,7 +485,7 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   exe(join(bins, 'directoryd'), 'exit 0');
   // deploy restarts the world: the stand-in says whether the world's folder held a catalogue then
   const deployed = join(root, 'deployed');
-  exe(join(bins, 'deploy'), `if [ -f "$WORLDS_ROOT/worlds/$1/bodies.json" ]; then echo "$1 has" >> "${deployed}"; else echo "$1 none" >> "${deployed}"; fi`);
+  exe(join(bins, 'deploy'), `[ "$1" != archived ] || { echo active; exit 0; }\nif [ -f "$WORLDS_ROOT/worlds/$1/bodies.json" ]; then echo "$1 has" >> "${deployed}"; else echo "$1 none" >> "${deployed}"; fi`);
   exe(join(bins, 'gateway-upgrade'), 'exit 0');
   exe(join(bins, 'world-aside'), 'exit 0');
   exe(join(bins, 'assets-check'), 'exit 0');
@@ -673,6 +720,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'directoryd'), 'exit 0');
   const deployed = join(root, 'deployed');
   exe(join(bins, 'deploy'), [
+    '[ "$1" != archived ] || { echo active; exit 0; }',
     'f="$WORLDS_ROOT/worlds/$1"',
     `if [ -d "$f/entries.next" ]; then echo "$1 rehearsed $(cat "$f/entries.next/eden.humanoid.json")" >> "${deployed}"; else echo "$1 rehearsed own" >> "${deployed}"; fi`,
     '[ -z "$FAIL_DEPLOY" ] || exit 1',
@@ -760,6 +808,7 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   // Stand-in deploy: as `deploy` ends (its last line), by the world's FAIL_<world> setting: a failed rehearsal, a
   // rollback after a canary fault, or kept.
   exe(join(rel, 'bin/deploy'), [
+    '[ "$1" != archived ] || { echo active; exit 0; }',
     `echo "$1" >> ${log}`,
     'case $(eval echo "\\${FAIL_$1:-}") in',
     '  rehearsal) echo "  120466 ms  rehearsal failed: rehearsal.no-start: x"; echo "NotDeployed { why: \\"rehearsal.no-start: the build did not serve the scratch copy\\" }"; exit 1 ;;',

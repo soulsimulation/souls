@@ -277,6 +277,9 @@ export function applyTexture(geo: THREE.BufferGeometry, texture: HairTexture, se
 /** The cap: a grid from the crown (polar 0) down to the hairline (per azimuth), shrink-wrapped over the face part; with
  *  `drop` the rim hangs lower at the sides and back. On a face part without a back of the skull, a skin-coloured band closes
  *  the head from the hairline down to the neck. Under a hat only that band is made. */
+/** The thinnest a cap is drawn (m over the skin): the face part's low-poly corners stand up to about this far out of the flat
+ *  triangles between wrapped points, so a thinner cap (a shaved head's shadow of hair) shows skin through it. */
+const MIN_CAP = 0.006;
 export function capPiece(r: Recipe['cap'], f: HairFit): THREE.BufferGeometry[] {
   const rows = r.rows ?? 10, cols = r.cols ?? 22, out: THREE.BufferGeometry[] = [];
   const phiOf = (c: number) => -Math.PI + (2 * Math.PI * c) / cols;
@@ -295,7 +298,7 @@ export function capPiece(r: Recipe['cap'], f: HairFit): THREE.BufferGeometry[] {
         if (r.spikes && i > 1 && i < rows) t += r.spikes * ((c + i) % 2) * Math.sin(theta);
         t *= 1 - 0.75 * front * front * s ** 3; // thinner toward the forehead's hairline (no visor)
         const rim = i === rows && !(r.drop && sideness > 0.4) ? 0.5 : 1;
-        pos.push(...f.wrap(d, Math.max(0.0028, t * rim)).toArray()); wt.push(i === rows ? 0.3 : 1);
+        pos.push(...f.wrap(d, Math.max(MIN_CAP, t * rim)).toArray()); wt.push(i === rows ? 0.3 : 1);
       }
     }
     const at = (c: number, i: number) => i === 0 ? 0 : 1 + ((c + cols) % cols) * rows + (i - 1);

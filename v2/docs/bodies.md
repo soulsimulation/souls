@@ -100,8 +100,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    bodies the world is carrying land: it stands with the room a walk answered done keeps
    (#5711). The entry is a `souls:step-aside` with the walker as both field 1 and field 3. Field 48 is the queue spot the world assigns
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
-   its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
-   (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
+   anyone waits for it or is inside it: a walker near it that sees three bodies within 1.5 m of its end marks itself
+   waiting (field 41), a body carried across it holds it too (#6719: its line is one track whatever its width), and
+   the link shows field 42 until none waits and none is inside. Grants are fair, at any link
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
    Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
    is within two rooms of them: the
@@ -431,6 +432,20 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   place, seated and unanswered (`place-way-crossing`), until it is clear; riders leaving a cabin at its stop are not
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
+
+**Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
+for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can
+have places to stand for a medium body and none for a large one, and a large body sent there is refused
+`souls:no-way`. At each start `worldd serve` judges every seat for each class it has a walk map for, by the planner's
+one rule for where a walk before a sit ends (`View::walk_end`, from `PlaceAt::walk_end`, within the sit's reach), and
+writes `place-classes.json` (`souls-place-classes/1`) beside the entries, served by `gatewayd --entries` after them:
+the classes judged, then each seat some class cannot take, with its thing, its slot's name and those classes
+(`cannot`). Unusable is certain; usable is not proved, as no route is searched (`"proves": "cannot"`). A seat not
+listed is one every judged class can use, as far as the fact proves. An agent does not offer its body a seat its class
+cannot take. After a god's edit or its undo (#7688), the edit checker's thread, never the clock, judges again the
+places the edit touched and those near ground it cut again, and writes the file again when the fact changed; a
+failed write is tried again and counted as the fault `place-classes.failed`. A Soul's set-down or an assembly's parts
+do not have it judged again until the next start or edit near them.
 
 ## Moves from the gateway (I4b)
 

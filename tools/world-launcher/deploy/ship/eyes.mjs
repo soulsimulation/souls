@@ -17,12 +17,15 @@
 // hardware GL renderer found (ship/browser.mjs GPU_CANDIDATES; the log prints it) and SwiftShader disabled; none found fails.
 // --checks-only: no run, no handover, no probe and no god folder: the walks, poster and stall against the live build, with
 // their verdict (release.yml eyes_only=true). Nothing is posted.
+// #7655: every verdict (the log, eyes-result.json, the posted detail and the job's summary) names the build it measured,
+// the served page's by healthz, beside the candidate's: a no-switch (dry) run measures the live build, never the candidate.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium as playwrightChromium, pickHardwareGl } from './browser.mjs';
 import { CONTEXT, defaultRepo, description, isRun, isSha, latestFor, listStatuses, postStatus, sameRun, waitFor } from './handover.mjs';
+import { failDetail, measuredWords, verdictLine } from './measured.mjs';
 
 // EYES_DEPLOY_DIR: tests only, a deploy/ folder of stand-in tools (release-probe.mjs, ship/*.mjs, ship/poster-count.py)
 const HERE = dirname(fileURLToPath(import.meta.url)), DEPLOY = process.env.EYES_DEPLOY_DIR || resolve(HERE, '..'), ROOT = resolve(HERE, '../../../..');
@@ -41,6 +44,10 @@ if (!checksOnly && !isSha(sha)) { console.error('eyes: --sha must be the full 40
 if (!checksOnly && wantRun != null && !isRun(wantRun)) { console.error('eyes: --run is the Actions run id (digits, optionally .<attempt>)'); process.exit(2); }
 if (!checksOnly && !existsSync(join(cli, '.eden-god.json'))) { console.error(`eyes: no release-probe god folder at ${cli} (--cli; docs/release.md "The release-probe world")`); process.exit(2); }
 
+// the served page's healthz; EYES_HEALTHZ: tests only, its text (so no test reads a real origin)
+const healthz = () => (process.env.EYES_HEALTHZ !== undefined
+  ? Promise.resolve().then(() => JSON.parse(process.env.EYES_HEALTHZ)).catch(() => null)
+  : fetch(`${origin}/__sim/healthz`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.json()).catch(() => null));
 const gh = (args) => new Promise((yes, no) => { const p = spawn('gh', args, { stdio: ['ignore', 'pipe', 'pipe'] }); let o = '', e = ''; p.stdout.on('data', (d) => (o += d)); p.stderr.on('data', (d) => (e += d)); p.on('close', (c) => (c ? no(Error(e.trim().slice(0, 300))) : yes(o))); });
 /** run a tool to a log file; resolves its exit code */
 const tool = (log, cmd, args, env = {}) => new Promise((yes) => {
@@ -120,7 +127,7 @@ if (gpu) {
 let expect = checksOnly ? null : `we-${sha.slice(0, 12)}`;
 if (!checksOnly) {
 if (mode === 'no-switch') {
-  const h = await fetch(`${origin}/__sim/healthz`).then((r) => r.json()).catch(() => null);
+  const h = await healthz();
   if (!/^we-[0-9a-f]{12}$/.test(h?.build ?? '')) await abort('healthz does not name the live build');
   expect = h.build;
 }
@@ -163,8 +170,11 @@ if (probeGone) await abort('the probe exited before the release');
 writeFileSync(join(PDIR, 'released'), ''); say('released; the probe watches 60 s more');
 }
 
-// 4. the checks: ship.sh's commands, checks.mjs's bars
-const failed = [], post = [];
+// 4. the checks: ship.sh's commands, checks.mjs's bars. #7655: each verdict names the build it measured, the served
+// page's (healthz) beside the candidate's: a dry run's checks measure the live build, never the candidate.
+const candidate = checksOnly ? null : `we-${sha.slice(0, 12)}`, served = (await healthz())?.build ?? null, on = measuredWords(served, candidate);
+say(`the checks measure ${on}`);
+const failed = [], post = [], lines = [];
 if (!checksOnly) {
 const rc = await probeExit; post.push(`probe ${rc}`);
 // the bar alone (counts, page paths, build ids): what failed, readable without the workstation's files
@@ -173,8 +183,9 @@ const missed = !bar ? ['no-report'] : [['errorPages', bar.errorPages], ['notLoad
   ['lost', bar.lost], ['unclean', bar.unclean], ['notResumed', bar.notResumed], ['streamStuck', bar.streamStuck?.length], ['reloaded', bar.reloaded?.length], ['rolledBack', bar.rolledBack?.length]].filter(([, n]) => n > 0).map(([k, n]) => `${k}=${n}`)
   .concat(bar.reconnectMaxMs > (bar.reconnectBarMs ?? 5000) ? [`reconnectMaxMs=${bar.reconnectMaxMs}`] : []);
 if (rc !== 0) failed.push(`probe(${missed.join(',') || `exit=${rc}`})`);
+lines.push(verdictLine('probe', rc, served, candidate)); say(lines.at(-1));
 }
-const live = async (name, log, cmd, args, more = {}) => { const c = await tool(join(OUT, log), cmd, args, { ...env, ...more }); post.push(`${name} ${c}`); if (c) failed.push(name); say(`${name}: ${c ? `FAILED (exit ${c})` : 'ok'}`); };
+const live = async (name, log, cmd, args, more = {}) => { const c = await tool(join(OUT, log), cmd, args, { ...env, ...more }); post.push(`${name} ${c}`); if (c) failed.push(name); lines.push(verdictLine(name, c, served, candidate)); say(lines.at(-1)); };
 const N = process.execPath, SHIPD = join(DEPLOY, 'ship'), URLS = SLUGS.map((s) => `${origin}/w/${s}/`);
 await live('walk-desktop', 'walk-desktop.log', N, [join(SHIPD, 'walk.mjs'), join(OUT, 'walk-desktop'), ...URLS], { DPRS: '1,2' });
 await live('walk-phone', 'walk-phone.log', N, [join(SHIPD, 'walk.mjs'), join(OUT, 'walk-phone'), ...URLS], { PHONE: '1', DPRS: '1,2' });
@@ -189,7 +200,11 @@ await live('stall-verdict', 'stall-check.txt', N, [join(SHIPD, 'checks.mjs'), 's
 
 // 5. the verdict
 writeFileSync(join(OUT, 'POSTLIVE.txt'), post.join('\n') + '\n');
-writeFileSync(join(OUT, 'eyes-result.json'), JSON.stringify({ at: new Date().toISOString(), run, sha, mode, expect, status: failed.length ? 'fail' : 'pass', failed }) + '\n');
-for (const f of ['walks-check.txt', 'poster-check.txt', 'stall-check.txt']) if (existsSync(join(OUT, f))) say(`${f}: ${readFileSync(join(OUT, f), 'utf8').trim().split('\n').pop()}`);
-if (failed.length) { await finish('failure', 'fail', failed.join(' ')); say(`FAIL: ${failed.join(' ')} (${OUT}/POSTLIVE.txt)`); process.exit(1); }
-await finish('success', 'pass'); say(`PASS: ${checksOnly ? '' : 'probe, '}walks, poster and stall`); process.exit(0);
+writeFileSync(join(OUT, 'eyes-result.json'), JSON.stringify({ at: new Date().toISOString(), run, sha, mode, expect, served, candidate, measured: on, status: failed.length ? 'fail' : 'pass', failed }) + '\n');
+// the job's summary (release.yml's eyes job): the verdict, the build it is about, each check's line
+if (process.env.GITHUB_STEP_SUMMARY) {
+  try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, [`Eyes: ${failed.length ? 'FAIL' : 'pass'} on ${on}${mode === 'no-switch' ? ' (dry run: nothing was activated)' : ''}`, '', ...lines.map((l) => `- ${l}`), ''].join('\n') + '\n'); } catch {}
+}
+for (const f of ['walks-check.txt', 'poster-check.txt', 'stall-check.txt']) if (existsSync(join(OUT, f))) say(`${f}: ${readFileSync(join(OUT, f), 'utf8').trim().split('\n').pop()} (on ${on})`);
+if (failed.length) { await finish('failure', 'fail', failDetail(failed, served, candidate)); say(`FAIL: ${failed.join(' ')} on ${on} (${OUT}/POSTLIVE.txt)`); process.exit(1); }
+await finish('success', 'pass', candidate && served !== candidate ? on : undefined); say(`PASS: ${checksOnly ? '' : 'probe, '}walks, poster and stall on ${on}`); process.exit(0);

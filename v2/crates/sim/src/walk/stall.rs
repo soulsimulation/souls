@@ -7,8 +7,9 @@
 //!   walking ([`Watch::keep`]).
 //! - **A leg set aside** (#7686). A leg the walker leaves, for another leg's end or for ticks it does not ask, is set
 //!   aside; one it comes back to within [`LONG`] (the same leg's end) resumes its watch, the time away not counted.
-//!   Any other leg's end starts a watch of its own. A walker hemmed in, walking out of a still body's room and back
-//!   toward its goal over and over, so came no nearer for ever while each return started a new watch.
+//!   Any other leg's end starts a watch of its own. Legs resume only within their own walk ([`Watch::walk`]): a later
+//!   walk to the same end starts afresh. A walker hemmed in, walking out of a still body's room and back toward its
+//!   goal over and over, so came no nearer for ever while each return started a new watch.
 //! - **Progress** is any of three gains over the last [`WINDOW`] of world time, each at least [`GAIN`]:
 //!   1. the least way left: the least, so far on this leg, of the distance through the corner aimed at
 //!      (`|here - corner| + |corner - leg's end|`, never more than the way left);
@@ -87,6 +88,8 @@ pub struct Watch {
     walkers: BTreeMap<Id, Track>,
     /// Each walker's legs set aside (#7686), the newest last: one it may come back to.
     aside: BTreeMap<Id, Vec<Track>>,
+    /// The walk each walker is on ([`Watch::walk`]): legs set aside resume only within it.
+    walks: BTreeMap<Id, [u64; 2]>,
 }
 
 /// The most legs set aside kept for one walker.
@@ -240,6 +243,18 @@ impl Watch {
     pub fn forget(&mut self, who: Id) {
         self.walkers.remove(&who);
         self.aside.remove(&who);
+        self.walks.remove(&who);
+    }
+
+    /// Walker `who` is on walk `walk` (the caller's name for it: its run and step). A walk other than the one it was on
+    /// starts its watch again with no leg set aside: a leg resumes only within its own walk, never a later walk's to
+    /// the same end (#7686).
+    pub fn walk(&mut self, who: Id, walk: [u64; 2]) {
+        if self.walks.get(&who).is_some_and(|w| *w != walk) {
+            self.walkers.remove(&who);
+            self.aside.remove(&who);
+        }
+        self.walks.insert(who, walk);
     }
 
     /// Only the walkers in `walking` (their walks asked their way this tick) are watched on; any other's leg is set
@@ -260,6 +275,9 @@ impl Watch {
             legs.retain(|t| now - t.last() <= LONG);
             !legs.is_empty()
         });
+        let (walkers, aside) = (&self.walkers, &self.aside);
+        self.walks
+            .retain(|w, _| walkers.contains_key(w) || aside.contains_key(w));
     }
 
     fn set_aside(&mut self, who: Id, t: Track, now: Micros) {
@@ -736,6 +754,41 @@ mod tests {
             Micros::from(t) * TICK <= 2 * WINDOW + WINDOW / 2,
             "tick {t}"
         );
+    }
+
+    /// #7686 review: a walker that arrives, walks 4 m away and walks back to the same end within [`LONG`] makes three
+    /// walks; the last starts afresh, never resuming the first's leg (whose best was its arrival), and is not stalled.
+    #[test]
+    fn a_later_walk_to_the_same_end_starts_afresh() {
+        let mut w = Watch::new();
+        let (sofa, away) = ([0, 5_000_000], [0, -1_000_000]);
+        let (mut z, mut t) = (0i64, 0u32);
+        let step = |w: &mut Watch, walk: u64, to: [i64; 2], z: i64, t: u32| {
+            let now = Micros::from(t) * TICK;
+            w.walk(fixture(9), [walk, 0]);
+            w.keep(&BTreeSet::from([fixture(9)]), now);
+            w.seen(fixture(9), [0, z], to, to, now)
+        };
+        // Walk 1: to the sofa, arriving; it sits 2 s (no ask).
+        while z < sofa[1] {
+            assert!(!step(&mut w, 1, sofa, z, t), "tick {t}");
+            (z, t) = ((z + 70_000).min(sofa[1]), t + 1);
+        }
+        for _ in 0..40 {
+            w.keep(&BTreeSet::new(), Micros::from(t) * TICK);
+            t += 1;
+        }
+        // Walk 2: 6 m away.
+        while z > away[1] {
+            assert!(!step(&mut w, 2, away, z, t), "tick {t}");
+            (z, t) = (z - 70_000, t + 1);
+        }
+        // Walk 3: back to the sofa, well within LONG of walk 1.
+        assert!(Micros::from(t) * TICK < LONG);
+        while z < sofa[1] {
+            assert!(!step(&mut w, 3, sofa, z, t), "walk back, tick {t}");
+            (z, t) = ((z + 70_000).min(sofa[1]), t + 1);
+        }
     }
 
     /// #7686: a walk that stops asking its way (it waits its turn at a link) and goes on along the same leg resumes its

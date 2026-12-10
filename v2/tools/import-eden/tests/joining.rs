@@ -142,3 +142,50 @@ fn a_with_thing_sits_in_its_holders_slot() {
         im.notes
     );
 }
+
+/// #7657: a kind the facts give no slots takes its entry's slots that admit a thing, by the entry's numbers, the
+/// numbers its seeded things' slot points have at start (#7496): a bicycle's basket admits a thing at the point the
+/// world publishes for it. The saddle, a body's slot, is not the kinds table's; a kind with no entry keeps none.
+#[test]
+fn a_kind_the_facts_give_no_slots_takes_its_entrys_thing_slots() {
+    const BIKE: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [
+    {"ref": "core-bicycle@1", "hash": "aa", "name": "core:bicycle", "form": "point"},
+    {"ref": "core-chair@1", "hash": "cc", "name": "core:chair", "form": "point"}
+  ],
+  "things": [
+    {"id": "e_bike", "def": "core-bicycle@1", "ref": "core-bicycle@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "entry": "eden:bicycle"},
+    {"id": "e_chair", "def": "core-chair@1", "ref": "core-chair@1", "parent": null, "pose": [3000, 0, 0, 0],
+     "world": [3000, 0, 0, 0], "scale_ppm": 1000000}
+  ],
+  "doors": [],
+  "places": [],
+  "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA", "classes": "AAECAw=="}]},
+  "bake": {"things": 2},
+  "byRef": {"core-bicycle@1": 1, "core-chair@1": 1}
+}"#;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/vehicles/bicycle.json");
+    let entry = std::fs::read_to_string(dir).unwrap();
+    let bare = load(BIKE).expect("loads");
+    let im = load_with(BIKE, &[("bicycle.json".to_owned(), entry.clone())])
+        .expect("loads with the entry");
+    assert!(
+        kind(&bare, "eden:bicycle").1.slots.is_empty(),
+        "the facts alone give it none"
+    );
+    // The entry's own numbers, in the order it declares its slots: the saddle 1, the basket 2.
+    let things: BTreeMap<u64, BTreeSet<String>> =
+        BTreeMap::from([(2, BTreeSet::from(["thing".to_owned()]))]);
+    let (_, got) = kind(&im, "eden:bicycle");
+    assert_eq!(
+        got.slots, things,
+        "the basket admits a thing at 2; the saddle is not listed"
+    );
+    assert!(
+        kind(&im, "eden:chair").1.slots.is_empty(),
+        "a kind with no entry keeps the facts' none"
+    );
+}

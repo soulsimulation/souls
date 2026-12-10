@@ -224,3 +224,80 @@ fn places_and_walk_points_are_judged_the_same_on_one_thread_and_on_eight() {
     assert_eq!(format!("{:?}", one.0), format!("{:?}", eight.0));
     assert_eq!((one.1, &one.2), (eight.1, &eight.2));
 }
+
+/// #7681: a form that walks a body to a seat and sits it there goes to the seat's place as the start registered it.
+/// When the place-classes fact (#7671) says no body class can take any seat of the thing (Eden's sailboat
+/// moored out on open water, every seat's landing on the water and no ground within its boarding reach), the form is
+/// published `no-place-to-stand` and refused by that name before any walk, never `souls:no-way` after one. Here the
+/// party table's entry has only two seats, each stand point 900 m off every ground (and no boarding reach: with one,
+/// the start would board them from the grass beside the table, `worldd::places`), and a `board` form that walks to the
+/// seat it is given and sits; the benches' seats, on the grass, are reached.
+#[test]
+fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
+    let (mut town, mut found, table, names) = party_town(&[], 0);
+    let entry = {
+        let n = town.tree.node(town.tree.handle(table).unwrap()).unwrap();
+        import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned()
+    };
+    let (_, e) = found.iter_mut().find(|(k, _)| *k == entry).unwrap();
+    let Json::Obj(fields) = e else {
+        panic!("an entry")
+    };
+    fields.retain(|(k, _)| k != "slots");
+    add(
+        e,
+        "points",
+        "off_shore",
+        json::parse(r#"{"at_mm":[900000,0,0]}"#).unwrap(),
+    );
+    for (k, x) in [("port", -500), ("starboard", 500)] {
+        let slot = format!(
+            r#"{{"admits":"body","posture":"sit","most":1,"at_mm":[{x},450,-500],"stand":"off_shore"}}"#
+        );
+        add(e, "slots", k, json::parse(&slot).unwrap());
+    }
+    add(
+        e,
+        "forms",
+        "board",
+        json::parse(
+            r#"{"who":"anyone","starts":"act",
+                "takes":{"seat":{"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}},
+                "steps":[{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}]}"#,
+        )
+        .unwrap(),
+    );
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &found);
+    assert!(
+        no_reach.get(table, "board").is_none(),
+        "a walk to a seat is not a walk to an own point"
+    );
+    // The place-classes fact says no class can take either seat; the no-reach fact reads it, with no check of its own.
+    let classes = worldd::place_classes::PlaceClasses::of(&mut town, &found, &places);
+    assert!(
+        places
+            .iter()
+            .filter(|p| p.thing == table)
+            .all(|p| classes.none_can(p.thing, p.place.slot))
+    );
+    no_reach.places_none_take(&town.tree, &found, &places, &classes);
+    let board = no_reach
+        .get(table, "board")
+        .expect("the board form is published");
+    assert_eq!(
+        (board.point.as_str(), board.why),
+        ("seat", worldd::no_reach::NO_PLACE)
+    );
+    // The party's own join walks to the same seats; the benches' seats are on the grass, and their forms reached.
+    assert!(no_reach.get(table, "join_the_party").is_some());
+    assert_eq!(
+        no_reach.counts(),
+        (2, 2, 0),
+        "{:?}",
+        no_reach.to_json().to_json()
+    );
+    let r = no_reach.refusal(&town.tree, table, "board").unwrap();
+    assert_eq!(r.name, "no-place-to-stand");
+    println!("{}: {}", names[&table], r.detail);
+}

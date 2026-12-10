@@ -373,7 +373,9 @@ jobs:
                 bunzip2 -c "$RUNNER_TEMP/restic.bz2" > "$RUNNER_TEMP/bin/restic" && chmod 755 "$RUNNER_TEMP/bin/restic"
                 export PATH="$RUNNER_TEMP/bin:$PATH"; restic version
               fi
-              # this leg's share of tools/world-launcher/*.test.mjs and tools/world-launcher/soul/*.test.mjs (test-legs.mjs)
+              # caddy for the site files' tests (check-soul-game, deploy/caddy/poster), which skip without it (#7684)
+              PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
+              # this leg's share of tools/world-launcher/*.test.mjs, soul/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
               node --test --test-concurrency=1 "${files[@]}"
@@ -383,12 +385,15 @@ jobs:
               # measured under 10 s, launcher, cutover and create-new-engine, and the ones the change touches), one at
               # a time as in the launcher legs, within 10 minutes.
               read -ra files <<< "$TESTS"
+              PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH # as the launcher legs (#7684)
               echo "launcher-fast: ${#files[@]} files"
               timeout 600 node --test --test-concurrency=1 "${files[@]}"
               ;;
             ops-tools)
               # #6362: the release and operations tools' own tests (ci-scope.mjs OPS_PATHS).
               shopt -s globstar nullglob
+              # caddy for the stream proxy's site file (v2/tools/ops/proxy/stream-soul-game.test.mjs), which skips without it (#7684)
+              PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
               node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
               ;;
             client-cli)
@@ -418,6 +423,11 @@ jobs:
               if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
                 sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
               fi
+              # ffmpeg and ffprobe for the recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), which skip without them (#7684).
+              if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+              fi
+              ffmpeg -version | head -1 && ffprobe -version | head -1
               mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
               ;;
@@ -595,17 +605,9 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # caddy for run.sh and the front door: the pinned release, checked against its published checksums (as timed-run.yml).
+      # caddy for run.sh and the front door: the pinned release, checked against its published checksums.
       - name: Install caddy
-        env: { CADDY_VERSION: 2.10.0 }
-        run: |
-          case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "::error::no caddy build for $(uname -m)"; exit 1;; esac
-          base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION" tgz="caddy_${CADDY_VERSION}_linux_$arch.tar.gz"
-          dir="$RUNNER_TEMP/caddy" && mkdir -p "$dir/bin"
-          curl -sSfL "$base/$tgz" -o "$dir/$tgz" && curl -sSfL "$base/caddy_${CADDY_VERSION}_checksums.txt" -o "$dir/checksums.txt"
-          (cd "$dir" && grep " $tgz\$" checksums.txt | sha512sum -c -) && tar -xzf "$dir/$tgz" -C "$dir/bin" caddy
-          echo "$dir/bin" >> "$GITHUB_PATH"
-          "$dir/bin/caddy" version
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Local smoke
         timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci

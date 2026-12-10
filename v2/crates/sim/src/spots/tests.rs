@@ -288,7 +288,11 @@ fn a_co_member_at_rest_keeps_its_room_and_the_place_is_nudged_off_it() {
         ),
     ] {
         let p = at(&of, x, size);
-        assert!(flat(p, Vec3::ZERO) >= PITCH, "{why}: another place: {p:?}");
+        // #7483: a place kept for another's room is left for the nearest fine place, not a full ring.
+        assert!(
+            flat(p, Vec3::ZERO) >= NEAR_PITCH,
+            "{why}: another place: {p:?}"
+        );
         assert!(flat(p, Vec3::new(x, 0, 0)) >= room(size), "{why}: {p:?}");
     }
 }
@@ -328,7 +332,7 @@ fn a_stepped_place_is_tested_by_every_rule_that_keeps_a_place() {
     let p = spots.of(first.who, &first.target).unwrap().unwrap();
     assert!(flat(p, holder) >= HOLDER_ROOM, "clear of the holder: {p:?}");
     assert!(flat(p, member) >= body, "clear of the member: {p:?}");
-    assert!(flat(p, Vec3::ZERO) >= PITCH, "another place: {p:?}");
+    assert!(flat(p, Vec3::ZERO) >= NEAR_PITCH, "another place: {p:?}");
 
     // A second walker whose place the activity put 500 mm from the first's.
     let second = ask(4, -500_000);
@@ -453,6 +457,102 @@ fn a_place_walled_in_by_bodies_at_rest_is_not_granted() {
         .unwrap();
     let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
     assert!(flat(got, Vec3::ZERO) < 1_000_000, "{got:?}");
+}
+
+/// #7491: a large body sent to a point 717 mm from a medium body at rest (inside its room), from behind that body, the
+/// side, beyond the point, and the other side: from each it is granted a place as near the point as from the side and
+/// clear of the medium body's room. From behind, every straight way in to such a place crosses the medium body, which
+/// alone shuts it: the walk round it is open, and judged so. Before, from behind it was granted a place 1.4 m off.
+#[test]
+fn a_place_beside_a_body_at_rest_is_granted_from_behind_it_as_from_the_side() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x74; 16]), n).unwrap();
+    let keeper = Vec3::new(-717_000, 0, 0);
+    let rest = [(id(100), node(), keeper, Size::Medium)];
+    let room = Size::Large.room_mm(Size::Medium) * 1000;
+    let mut near = Vec::new();
+    for (side, from) in [
+        ("behind", Vec3::new(-4_217_000, 0, 0)),
+        ("north", Vec3::new(-717_000, 0, -3_500_000)),
+        ("beyond", Vec3::new(2_783_000, 0, 0)),
+        ("south", Vec3::new(-717_000, 0, 3_500_000)),
+    ] {
+        let ask = Ask {
+            who: id(1),
+            order: id(2),
+            node: node(),
+            from,
+            target: target(0),
+            carried: false,
+        };
+        let mut spots = Spots::new();
+        spots
+            .write_sized(&mut Open6040, &[(ask, Size::Large)], &rest, 0)
+            .unwrap();
+        let got = spots.of(ask.who, &ask.target).unwrap().unwrap();
+        println!(
+            "{side}: granted {got:?}, {} mm off",
+            flat(got, Vec3::ZERO) / 1000
+        );
+        assert!(
+            flat(got, keeper) >= room,
+            "{side}: clear of the keeper: {got:?}"
+        );
+        near.push(flat(got, Vec3::ZERO));
+    }
+    assert!(
+        near.iter().all(|&d| d <= 700_000),
+        "from every side as near as from the side: {near:?}"
+    );
+}
+
+/// #7491: the walk round is judged on ground and only round the body that keeps the point. A large asker behind a
+/// medium body that keeps the point (its room takes the point in): on open ground the way round is open. In a corridor
+/// 1.6 m wide (walls 0.8 m either side of the body's line) every way round passes the walls, so it is shut, as the
+/// straight rule had it. And a body that alone shuts the straight line but stands 2.5 m short of the point, keeping it
+/// from no one, is not walked round: the way stays shut.
+#[test]
+fn a_walk_round_is_kept_to_ground_and_to_the_body_that_keeps_the_point() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x74; 16]), n).unwrap();
+    let point = Vec3::ZERO;
+    let from = Vec3::new(-4_217_000, 0, 0);
+    let place = Vec3::new(606_218, 0, 350_000);
+    let keeper = [(id(100), Vec3::new(-717_000, 0, 0), Size::Medium)];
+    let open = |_: Vec3| true;
+    let corridor = |p: Vec3| p.z.abs() <= 800_000;
+    assert!(
+        way_shut(&keeper, id(1), Size::Large, from, place),
+        "the straight way is shut"
+    );
+    assert!(
+        !way_in_shut(&keeper, id(1), Size::Large, from, place, &open, Some(point)),
+        "open ground: the way round the keeper is open"
+    );
+    assert!(
+        corridor(place) && corridor(from),
+        "both ends stand in the corridor"
+    );
+    assert!(
+        way_in_shut(
+            &keeper,
+            id(1),
+            Size::Large,
+            from,
+            place,
+            &corridor,
+            Some(point)
+        ),
+        "walls beside the keeper: no way round"
+    );
+    let short = [(id(101), Vec3::new(-2_500_000, 0, 0), Size::Medium)];
+    let past = Vec3::new(606_218, 0, 0);
+    assert!(
+        way_shut(&short, id(1), Size::Large, from, past),
+        "it alone shuts the line"
+    );
+    assert!(
+        way_in_shut(&short, id(1), Size::Large, from, past, &open, Some(point)),
+        "a body that keeps no point is not walked round"
+    );
 }
 
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],

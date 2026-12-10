@@ -190,7 +190,7 @@ fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
                     (2, Value::Uint(2)),
                     (3, Value::Uint(0)),
                     (4, Value::Array(vec![])),
-                    (5, Value::Uint(2)),
+                    (sim::structure::F_KEPT, Value::Uint(2)),
                 ])
             } else if node == id(6) {
                 BTreeMap::from([(
@@ -439,7 +439,7 @@ impl Commands {
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Set {
                         node: id(2),
-                        field: 5,
+                        field: sim::structure::F_KEPT,
                         to: Value::Uint(0),
                         by: None,
                     },

@@ -31,7 +31,7 @@
 //!   a mouth or walls a walker in. With neither, it steps back from a body at rest not waiting that is nearer than the
 //!   two keep apart at rest (the world's distance for their sizes, `Host::apart`, #7359). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
-//!   anyone waits for it (0.133 A2-4).
+//!   anyone waits for it or is inside it (0.133 A2-4, #6719).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
@@ -195,6 +195,8 @@ pub struct Route {
     /// Sent to a point (N9): its route, once given, ends at its own standing spot.
     spot: bool,
     crossing: Option<Crossing>,
+    /// Its ask to cross was made with no turns on the link (a wide link, free then), #7664.
+    asked_free: bool,
     /// The mark last set on the body.
     waiting: Option<(Id, i64)>,
     /// Last tick's position, guarded step and turn tried, for a step the mover cut at an edge.
@@ -285,6 +287,7 @@ impl Route {
             route: 0,
             spot: false,
             crossing: None,
+            asked_free: false,
             waiting: None,
             last: None,
             room: ROOM,
@@ -330,6 +333,23 @@ impl Route {
 
 fn name(t: &str) -> Name {
     Name::new(t).unwrap_or_else(|| unreachable!("a fixed name"))
+}
+
+/// Whether a body is being carried across `link` toward its end `end` (#7664), still on its way there: it shows the
+/// link's id ([`F_CROSSING`], the world's fact on a carried body), its velocity points at `end`, and it is more than
+/// two rooms from it. A link's line is one track, so one about to cross toward it, or standing in its mouth, would
+/// meet it: it keeps out of the mouth until that one has landed.
+fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
+    let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
+        return false;
+    };
+    near.iter().any(|n| {
+        host.field(n.id, F_CROSSING).and_then(|v| read_id(&v).ok()) == Some(link)
+            && i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
+                + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
+                > 0
+            && len([end.x - n.position.x, end.z - n.position.z]) > 2 * ROOM
+    })
 }
 
 fn len(v: [i64; 2]) -> i64 {
@@ -683,10 +703,28 @@ impl Skill for Route {
                     return Progress::Going;
                 }
                 (Crossing::Asked, false) => {
-                    if let Some(link) = leg.link {
-                        host.cross(link, self.speed);
+                    // Asked with no turns on the link and not carried, and the link now taken in turns without its
+                    // leave (#7664: another was let in from the far end in the tick it asked, the world holding this
+                    // one back): it drops its ask and waits its turn as one short of the end does, out of the mouth.
+                    // An ask made under the link's turns keeps asking (its grant is the link's to take back).
+                    // One carried across the link toward it holds it back too, under a grant or not (#7664: the world
+                    // begins no crossing toward one coming): it waits out of the mouth until that one lands.
+                    let toward = leg.link.is_some_and(|l| coming(&*host, l, leg.to));
+                    let held = toward
+                        || self.asked_free
+                            && leg.link.and_then(|l| host.read(l)).is_some_and(|s| {
+                                s.fields.contains_key(&F_TURNS)
+                                    && s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                        != Some(body)
+                            });
+                    if held {
+                        self.crossing = None;
+                    } else {
+                        if let Some(link) = leg.link {
+                            host.cross(link, self.speed);
+                        }
+                        return Progress::Going;
                     }
-                    return Progress::Going;
                 }
             }
         }
@@ -708,7 +746,12 @@ impl Skill for Route {
             ),
             _ => (false, false),
         };
-        let wait = narrow && !granted;
+        // A walker near its link's end that one is carried across toward waits out of the mouth, granted or not
+        // (#7664): it would stand where that one lands.
+        let wait = narrow && !granted
+            || leg
+                .link
+                .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to));
         // A body a level above or below (on a stair over it) is not in its way (#4215).
         let near: Vec<Near> = match host.ask(&Ask::Near { radius: RANGE }) {
             Some(Answer::Near(n)) => n
@@ -776,12 +819,30 @@ impl Skill for Route {
             if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
                 self.name_way(host, body, None);
             }
-            if gap < KEEP && gap > 0 {
+            // Out of the mouth: away from the end; standing on it (a gap of 0, the closest case, #7664: it reached
+            // the end in the tick another was let in from the far one), back the way it came, else away from the
+            // nearest body, so the one let in never lands on it.
+            let out = if gap > 0 {
+                Some(([p.x - leg.to.x, p.z - leg.to.z], gap))
+            } else {
+                self.last
+                    .map(|(_, s, _)| ([-s[0], -s[1]], len(s)))
+                    .filter(|(_, l)| *l > 0)
+                    .or_else(|| {
+                        near.iter()
+                            .map(|n| ([p.x - n.position.x, p.z - n.position.z], dist(n), n.id))
+                            .filter(|(_, d, _)| *d > 0)
+                            .min_by_key(|(_, d, id)| (*d, *id))
+                            .map(|(o, d, _)| (o, d))
+                    })
+            };
+            if gap < KEEP
+                && let Some((o, norm)) = out
+            {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
-                let o = [p.x - leg.to.x, p.z - leg.to.z];
                 let half = self.speed / 2;
-                let want = [o[0] * half / gap, o[1] * half / gap];
+                let want = [o[0] * half / norm, o[1] * half / norm];
                 let step = guard(
                     [p.x, p.z],
                     want,
@@ -930,6 +991,7 @@ impl Skill for Route {
                 walk(host, [0, 0]);
                 host.cross(link, self.speed);
                 self.crossing = Some(Crossing::Asked);
+                self.asked_free = !narrow;
                 return Progress::Going;
             }
             // A walk to its spot asked nearer than AT_SPOT (#7475) is done there too once its last step took it no
