@@ -289,7 +289,10 @@ fn a_co_member_at_rest_keeps_its_room_and_the_place_is_nudged_off_it() {
     ] {
         let p = at(&of, x, size);
         // #7483: a place kept for another's room is left for the nearest fine place, not a full ring.
-        assert!(flat(p, Vec3::ZERO) >= NEAR_PITCH, "{why}: another place: {p:?}");
+        assert!(
+            flat(p, Vec3::ZERO) >= NEAR_PITCH,
+            "{why}: another place: {p:?}"
+        );
         assert!(flat(p, Vec3::new(x, 0, 0)) >= room(size), "{why}: {p:?}");
     }
 }
