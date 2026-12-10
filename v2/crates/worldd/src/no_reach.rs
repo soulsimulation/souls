@@ -4,8 +4,13 @@
 //! - **What is judged.** Each thing whose entry the world serves, each of its forms, each `walk_to` step of the form
 //!   that names one of the entry's own points (`points.<name>`). Its point is carried up the tree to the floor a body
 //!   stands on ([`sim::walk::town::View::on_floor`]), as the planner carries a form's walk. A step that walks to a
-//!   thing argument, a slot or an area, or one before a `sit` or `lie`, is not judged here: its place is the seat's
-//!   ([`crate::places`]) or is known only when the act names it. A thing on a course (a ride) moves, and is not judged.
+//!   thing argument or an area is not judged here: its place is known only when the act names it. A thing on a course
+//!   (a ride) moves, and is not judged.
+//! - **Seats** ([`NoReach::seats`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's stand point as
+//!   [`crate::places`] registered it (stepped clear, or moved to the ground a place afloat is boarded from). When no
+//!   seat of the thing has a place a standard body may stand within a sit's reach of its stand point
+//!   ([`skills::form_runner::SIT_REACH`]), as for a boat moored out on open water with no ground within its boarding
+//!   reach, each such form of the thing is listed `no-place-to-stand`, its point the walk's (`seat`, an argument).
 //! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
 //!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
@@ -137,6 +142,58 @@ impl NoReach {
         out
     }
 
+    /// #7681: the forms that walk a body to a seat of a thing and sit it there (see the module doc), judged on the seats
+    /// `places` as [`crate::places::register`] placed them: listed `no-place-to-stand` when no seat of the thing has a
+    /// place a standard body may stand within a sit's reach of its stand point.
+    pub fn seats(
+        &mut self,
+        town: &mut Town,
+        kinds: &[(String, Json)],
+        places: &[sim::slots::PlaceAt],
+    ) {
+        let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
+        let mut of: BTreeMap<Id, Vec<&sim::slots::PlaceAt>> = BTreeMap::new();
+        for p in places {
+            of.entry(p.thing).or_default().push(p);
+        }
+        // Each thing's sitting forms, read off the tree first; the view then judges its seats.
+        let mut judged = Vec::new();
+        for (thing, seats) in of {
+            let Some(n) = town.tree.handle(thing).and_then(|h| town.tree.node(h)) else {
+                continue;
+            };
+            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+                continue;
+            }
+            let name = import_eden::entry_name(n.kind().as_str(), n.fields());
+            let walks = by_name.get(name).map(|e| seat_walks(e)).unwrap_or_default();
+            if !walks.is_empty() {
+                judged.push((thing, seats, walks));
+            }
+        }
+        let mut found = Vec::new();
+        {
+            let view = town.view();
+            for (thing, seats, walks) in judged {
+                let stood = seats.iter().any(|p| {
+                    p.stand().ok().is_some_and(|s| {
+                        let at = Vec3::new(s.x, p.point.y.saturating_sub(p.place.height), s.z);
+                        view.stand_near(p.floor, at, skills::form_runner::SIT_REACH, None)
+                            .is_some()
+                    })
+                });
+                if !stood {
+                    found.extend(walks.into_iter().map(|(form, point)| (thing, form, point)));
+                }
+            }
+        }
+        for (thing, form, point) in found {
+            if self.get(thing, &form).is_none() {
+                self.insert(&town.tree, thing, &form, &point, NO_PLACE);
+            }
+        }
+    }
+
     /// Lists form `form` of `thing` as one whose walk point `point` no body reaches, for `why`, where `tree` has the
     /// thing now.
     pub fn insert(
@@ -226,6 +283,34 @@ fn id_text(id: Id) -> String {
         replica::encode::to_hex(&id.scope().0),
         id.counter()
     )
+}
+
+/// Each form of `entry` that walks to a seat and sits or lies there (see the module doc): the form and its walk's point,
+/// a point's or a slot's name or an argument's.
+fn seat_walks(entry: &Json) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+        let steps = f.get("steps").and_then(Json::arr).unwrap_or(&[]);
+        for (i, s) in steps.iter().enumerate() {
+            let sits = steps
+                .get(i + 1)
+                .and_then(|n| n.get("step"))
+                .and_then(Json::str)
+                .is_some_and(|n| matches!(n, "sit" | "lie"));
+            if s.get("step").and_then(Json::str) != Some("walk_to") || !sits {
+                continue;
+            }
+            let point = s.get("point");
+            let named = point
+                .and_then(Json::str)
+                .or_else(|| point.and_then(|p| p.get("arg")).and_then(Json::str));
+            if let Some(p) = named {
+                out.push((form.clone(), p.to_owned()));
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Each walk of `entry`'s forms to one of its own points (see the module doc): the form, the point and where it is in

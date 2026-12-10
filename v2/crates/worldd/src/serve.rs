@@ -4374,7 +4374,8 @@ fn serve(args: &[String]) -> R<()> {
     stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
-    let no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
+    no_reach.seats(&mut town, &kinds, &places);
     let (unreached, no_place, sealed) = no_reach.counts();
     println!(
         "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
