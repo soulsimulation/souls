@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
 import {HAT_HIDES} from '../src/humanoid/props.ts';
 
 const values = (k: string) => (L.HUMANOID_PARAMS[k] as {values: string[]}).values;
@@ -40,7 +41,7 @@ test('every hat says what hair it hides', () => {
   for (const h of ['beanie', 'cap', 'helmet', 'headwrap']) assert.equal(HAT_HIDES[h], 'top-sides', h);
 });
 test('seeded looks: masc facial hair in the reference proportions, new hats and glasses drawn', () => {
-  const all = Array.from({length: 2000}, (_, i) => L.appearanceFromSeed(i)), masc = all.filter(l => l.frame === 'masc'), share = (f: (l: L.Look) => boolean) => masc.filter(f).length / masc.length;
+  const all = Array.from({length: 2000}, (_, i) => LS.appearanceFromSeed(i)), masc = all.filter(l => l.frame === 'masc'), share = (f: (l: L.Look) => boolean) => masc.filter(f).length / masc.length;
   assert.ok(all.filter(l => l.frame === 'fem').every(l => l.facialHair === 'none'));
   assert.ok(Math.abs(share(l => l.facialHair === 'none') - 0.45) < 0.05); assert.ok(Math.abs(share(l => l.facialHair === 'stubble') - 0.2) < 0.05);
   assert.ok(Math.abs(share(l => l.facialHair === 'beard') - 0.25) < 0.05);

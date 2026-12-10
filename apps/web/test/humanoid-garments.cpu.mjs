@@ -8,7 +8,7 @@ const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
-const L=await import('../src/humanoid/look.ts');
+const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const P=k=>L.HUMANOID_PARAMS[k].values,geos=look=>kit['geometries'](L.resolveLook(look)),tris=g=>g.index.count/3;

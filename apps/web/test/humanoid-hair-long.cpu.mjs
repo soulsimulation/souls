@@ -10,7 +10,7 @@ const THREE=await import('three');const {GLTFLoader}=await import('three/addons/
 const {createRig}=await import(M+'app/engine-view/people.ts');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const {LONG_STYLES}=await import('../src/humanoid/hair-long.ts');
-const L=await import('../src/humanoid/look.ts');
+const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const manifest=JSON.parse(readFileSync(M+'public/modular/humanoid/kit.json','utf8'));
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
