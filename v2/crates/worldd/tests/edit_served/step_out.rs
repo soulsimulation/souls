@@ -2,9 +2,11 @@
 //! is kept from its take, so a crew that took its frame from closer than the ground the standing frame is cut round
 //! had both its places inside that cut: its put was refused `site.occupied` with a next that moved nobody, for good.
 //!
-//! #7221: a take and a landing are on the walkers' map (#7128), so the crews here are of the Small class: a walker
-//! stops at its own class's cut, inside the standard body's cut a put judges, and so takes a part short. Spans here are
-//! set by where the two stand at a take, at stated points. Every put here is at a place the part has never rested in,
+//! #7221: a take and a landing are on the walkers' map (#7128), so the crews here are of the Small class. #7566: a put
+//! judges each carrier by its own class's cut, and its step rule too (#7230), so every distance from a part that a case
+//! was first set at for a standard body is [`NEARER`] nearer here: each case stands, against a small body's cut, where
+//! it stood against a standard one's, and proves what it proved. Spans here are set by where the two stand at a take,
+//! at stated points. Every put here is at a place the part has never rested in,
 //! so no old cut of it is there (#5583). Every position is read at rest ([`rest`]).
 use super::*;
 use replica::pose::Frame;
@@ -15,8 +17,13 @@ use sim::ground::scene::{cut_at, slot_points, xform_to};
 
 /// The farthest beyond its place a carrier is stepped, µm (`worldd::assembly`'s cap).
 const CAP: i64 = 100_000;
+/// The crews' class (#7221) and its radius, mm.
+const CLASS: replica::kinds::sizes::Size = replica::kinds::sizes::Size::Small;
+const RADIUS: i64 = CLASS.radius_mm();
+/// How much nearer a part a case stands than where it was set for a standard body, µm (#7566): the two radii apart.
+const NEARER: i64 = (HUMAN_RADIUS - RADIUS) * 1000;
 /// Two bodies' radii, µm.
-const WIDTH: i64 = 2 * HUMAN_RADIUS * 1000;
+const WIDTH: i64 = 2 * RADIUS * 1000;
 /// Where the frame is set down to be taken again, and the open ground it is then put on, 3 m east of it, µm.
 const YARD: (i64, i64) = (56_000_000, -26_000_000);
 const GOAL: (i64, i64) = (59_000_000, -26_000_000);
@@ -240,17 +247,7 @@ impl Goes {
             self.at
         };
         let turn = Quat::IDENTITY;
-        cut_at(
-            copy.tree(),
-            w.ground,
-            part,
-            to,
-            place,
-            turn,
-            HUMAN_RADIUS,
-            p,
-        )
-        .unwrap()
+        cut_at(copy.tree(), w.ground, part, to, place, turn, RADIUS, p).unwrap()
     }
 }
 
@@ -351,6 +348,8 @@ fn short_crew_env(
     let (f, b) = ends(1_500_000);
     pair_to(&mut c, f, b, "off its edges");
     rest(&c.w, &bodies);
+    // `half` as the case was set for a standard body; a small crew stands NEARER (#7566).
+    let half = half - NEARER;
     pair_exactly(&mut c, mid, half);
     let at = rest(&c.w, &bodies);
     let span = plan(at[0], at[1]);
@@ -995,7 +994,7 @@ fn step_out_blocked_a_standard_cut_away_is_refused_by_the_step_rule() {
 
 /// A small crew whose front's way out is blocked, the block's near face `cut` and 5 mm beyond the front's place.
 fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
-    let face = GOAL.0 + 935_000 + 5_000 + cut;
+    let face = GOAL.0 + 935_000 - NEARER + 5_000 + cut;
     let (mut c, span) = short_crew(
         tag,
         2,
@@ -1063,7 +1062,7 @@ const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": 
 /// How far east of the put's middle the near face of what is seated across the front's way out is, µm: 1.230 m. A body
 /// at the front's place, 0.935 m out, is 15 mm clear of it, so the crew's own walk reaches its place; one at its first
 /// clear point, 0.955 m out, is 5 mm into it.
-const NEAR: i64 = 1_230_000;
+const NEAR: i64 = 1_230_000 - NEARER;
 
 /// The put of a crew whose front could only step into something in its way: refused as main refuses it, three times
 /// over, and nobody moves ([`put_up_to_three_times`]).
@@ -1171,7 +1170,7 @@ fn with_a_third(tag: &str, out: i64) -> (StandCrew, i64) {
 fn third_at(c: &mut StandCrew, out: i64) {
     let g = c.g;
     for x in [out + 3 * M, out] {
-        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 + x, 0, GOAL.1));
+        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 - NEARER + x, 0, GOAL.1));
         let got = socket_end(&mut c.hands[2].s);
         assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
     }
@@ -1390,7 +1389,7 @@ fn step_out_from_951_mm_on_clean_ground() {
     let at = say_where(&c, &goes, "at the put, clean ground");
     let out = plan(at[0], goes.at);
     assert!(
-        (out - 951_000).abs() <= 2 && goes.cuts(&c.w, c.fa, at[0]),
+        (out - (951_000 - NEARER)).abs() <= 2 && goes.cuts(&c.w, c.fa, at[0]),
         "SETUP: the front at 951 mm, inside the cut: {out} µm"
     );
     let (feet, places) = ([at[0], at[1]], places_at(&c, span, &goes));
@@ -1542,7 +1541,7 @@ const GRIPS: usize = 64;
 fn step_out_real_grips_short_spans_go_in() {
     // #7221: the crew is small, so the block's cut a small body walks by (its radius and the margin, 261 mm) starts 5 mm
     // beyond the front's place.
-    let face = GOAL.0 + 935_000 + 5_000 + SMALL_CUT;
+    let face = GOAL.0 + 935_000 - NEARER + 5_000 + SMALL_CUT;
     let (mut c, span) = short_crew(
         "p5612v",
         2,
@@ -1557,7 +1556,11 @@ fn step_out_real_grips_short_spans_go_in() {
     let crew = c.crew;
     let ends = [c.fb, c.bb];
     // The known case. [`short_crew`] has put the two at exact points, so the span is known, and checks they are there.
-    assert_eq!(span, 1_870_000, "KNOWN CASE: the span at the take");
+    assert_eq!(
+        span,
+        1_870_000 - 2 * NEARER,
+        "KNOWN CASE: the span at the take"
+    );
     let known = Goes::point(c.g);
     let (feet, places) = carried_to(&mut c, span, &known);
     open_window(&c.w);
@@ -1837,7 +1840,7 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
         &envs,
         &mut |c| {
             let g = c.g;
-            c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + 2_600_000));
+            c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 - NEARER, 0, GOAL.1 + 2_600_000));
             let got = socket_end(&mut c.hands[2].s);
             assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
         },
@@ -1864,7 +1867,7 @@ fn beside_a_sleeper(tag: &str, off: i64) -> (StandCrew, i64, Goes, Vec3) {
     assert!(plan(before, at) <= 100_000, "it lay down where it stood");
     let whole = |v: i64| v.div_euclid(1000) * 1000;
     let mut goes = Goes::point(g);
-    goes.at = v3(whole(node.x - 955_000), 0, whole(node.z - off));
+    goes.at = v3(whole(node.x - 955_000 + NEARER), 0, whole(node.z - off));
     say!("the put's point is {:?}", goes.at);
     (c, span, goes, node)
 }
@@ -1918,7 +1921,7 @@ fn step_out_past_a_soul_standing_where_the_sleeper_lies() {
     let (mut c, span) = short_crew("p5612u", 3, 935_000, &|_| {}, &mut |_, _| None);
     let g = c.g;
     for z in [3_500_000, 1_500_000] {
-        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000, 0, GOAL.1 + z));
+        c.hands[2].walk_to(g, v3(GOAL.0 + 955_000 - NEARER, 0, GOAL.1 + z));
         let got = socket_end(&mut c.hands[2].s);
         assert_eq!(got.kind, 1, "SETUP: the third Soul: {got:?}");
     }
