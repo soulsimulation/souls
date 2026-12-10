@@ -10359,11 +10359,7 @@ fn edit_checker(
                                         &entries,
                                         copy.tree(),
                                     );
-                                    crate::assembly::placed_in_slots(
-                                        &mut e,
-                                        &entries,
-                                        copy.tree(),
-                                    );
+                                    crate::assembly::placed_in_slots(&mut e, &entries, copy.tree());
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,

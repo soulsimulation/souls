@@ -1548,7 +1548,8 @@ mod tests {
     #[test]
     fn a_slot_of_n_things_gives_n_distinct_places() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
-        let read_ = |p: &str| json::parse(&std::fs::read_to_string(format!("{dir}/{p}")).unwrap()).unwrap();
+        let read_ =
+            |p: &str| json::parse(&std::fs::read_to_string(format!("{dir}/{p}")).unwrap()).unwrap();
         for (file, slot, n, hangs) in [
             ("fibre/laundry_line.json", 1, 3, true),
             ("storage/shop_shelving.json", 2, 8, false),
