@@ -38,14 +38,11 @@ test('a maximal look stays within the BODY-v1 params bound', () => {
   const body = L.lookBody(max); assert.ok(Object.keys(body.params).length <= L.LOOK_KEYS_MOST);
   assert.ok(bodyV1Schema.safeParse(body).success, 'BODY-v1 accepts it');
 });
-test('seeded looks: v1 fields unchanged, v2 accessories drawn after them', () => {
+test('seeded looks: a pinned seed, v2 accessories drawn', () => {
   const s = L.appearanceFromSeed(42);
-  const v1 = {frame: 'fem', face: 'woman-formal', top: 'woman-suit', bottom: 'woman-punk', shoes: 'adventurer', bag: 'backpack', headSize: 0.99, build: 0.99, skin: '#a8683f', hair1: '#c49a5f', top1: '#4b6b8a'};
-  for (const [k, v] of Object.entries(v1)) assert.equal((s as Record<string, unknown>)[k], v, k);
-  // looks T1 (#7423) redrew height after every other draw (a wider, frame-dependent spread): 1.68 m on main, now this
-  assert.equal(s.height, 1.54);
-  assert.ok(['square', ...['aviator', 'bold']].includes(s.glasses), 'drawn glasses stay drawn (looks T2 may turn them into a new kind)');
-  assert.equal(s.facialHair, 'none', 'fem frames are never seeded facial hair');
+  // #7546 redrew every seed in one pass over the new ranges (zero users, so earlier seeds were free to change)
+  const pinned = {frame: 'masc', face: 'beach', hair: 'receding', top: 'casual-hoodie', bottom: 'jeans', shoes: 'suit', skin: '#64391f', hair1: '#4f3320', height: 1.85, weight: 0.94, glasses: 'none'};
+  for (const [k, v] of Object.entries(pinned)) assert.equal((s as Record<string, unknown>)[k], v, k);
   const masc = Array.from({length: 200}, (_, i) => L.appearanceFromSeed(i)).filter(l => l.frame === 'masc');
   assert.ok(masc.some(l => l.facialHair !== 'none') && masc.some(l => l.facialHair === 'none'), 'some seeded men have facial hair');
 });

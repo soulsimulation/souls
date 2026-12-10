@@ -699,28 +699,54 @@ pub fn check_on_classes(
 ) -> Result<ClassVerdict, String> {
     let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
     let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
-    let v = judge_by_class(&g, &by_class, classes, bodies);
+    // Every class among `bodies` was given its guard just now, so none is unchecked.
+    let v = judge_by_class(&g, &by_class, classes, bodies).map_err(|b| b.to_string())?;
     Ok((g, by_class, v))
 }
 
+/// The refusal of a body whose class has no prepared guard (a class it took after the check), as an edit's commit
+/// refuses it.
+pub const CLASS_UNCHECKED: &str = "edit.class-unchecked";
+
 /// The verdict for `bodies`, each on its own class's guard (#7230): `classes` names each body not of the standard
-/// class; one of a class with no guard in `by_class` (a class it took since) is judged on the standard guard.
+/// class. A body of a class with no guard in `by_class` (one it took since the guards were made) is never judged on
+/// another class's guard (#7584): the body is given back, to be refused [`CLASS_UNCHECKED`] or asked again.
 pub fn judge_by_class(
     standard: &Guard,
     by_class: &BTreeMap<Size, Guard>,
     classes: &BTreeMap<Id, Size>,
     bodies: &[Who],
-) -> Vec<Unsafe> {
-    bodies
-        .iter()
-        .flat_map(|w| {
-            let guard = classes
-                .get(&w.body)
-                .and_then(|s| by_class.get(s))
-                .unwrap_or(standard);
-            guard.judge(std::slice::from_ref(w))
-        })
-        .collect()
+) -> Result<Vec<Unsafe>, Unchecked> {
+    let mut v = Vec::new();
+    for w in bodies {
+        let guard = match classes.get(&w.body) {
+            None | Some(Size::Standard) => standard,
+            Some(size) => by_class.get(size).ok_or(Unchecked {
+                body: w.body,
+                size: *size,
+            })?,
+        };
+        v.extend(guard.judge(std::slice::from_ref(w)));
+    }
+    Ok(v)
+}
+
+/// A body [`judge_by_class`] has no guard for: its class has none prepared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unchecked {
+    pub body: Id,
+    pub size: Size,
+}
+
+impl std::fmt::Display for Unchecked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}'s footprint ({:?}) was not prepared",
+            replica::world_model::show(self.body),
+            self.size
+        )
+    }
 }
 
 /// The rule in one call, for a change judged once: the guard, and its verdict for `bodies` as they stand on the copy.

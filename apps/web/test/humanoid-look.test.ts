@@ -21,13 +21,24 @@ test('appearanceFromSeed is stable, complete and varied', () => {
   const looks = Array.from({length: 200}, (_, i) => L.appearanceFromSeed(i));
   for (const l of looks) assert.deepEqual(L.resolveLook(l), l, 'seeded looks are canonical');
   assert.ok(new Set(looks.map(L.lookKey)).size === 200, 'no two of 200 seeds collide');
+  const many = Array.from({length: 3000}, (_, i) => L.appearanceFromSeed(i));
   for (const k of ['frame', 'face', 'hair', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'bag', 'pattern'] as const) {
     // headgear faces (and those characters' hair: hoods, a moustache) are chosen, never seeded
-    // hair has 58 values, some seeded rarely (the long styles on masc): it is checked over 3000 seeds
-    const seen = new Set((k === 'hair' ? Array.from({length: 3000}, (_, i) => L.appearanceFromSeed(i)) : looks).map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter(v => !(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v));
+    // hair (58 values, the long styles rare on masc) and clothes (costume parts seeded 4 % of the time, #7546) over 3000 seeds
+    const seen = new Set((['hair', 'top', 'bottom', 'shoes'].includes(k) ? many : looks).map(l => l[k])), all = (L.HUMANOID_PARAMS[k] as {values: string[]}).values.filter(v => !(k === 'face' || k === 'hair') || !L.HEADGEAR_FACES.has(v));
     assert.deepEqual([...seen].sort(), [...all].sort(), `every ${k} value appears`);
   }
   const fem = looks.filter(l => l.frame === 'fem').length; assert.ok(fem > 70 && fem < 130, `frames balanced (${fem}/200 fem)`);
+  const everyday = many.filter(l => ['shirt', 'tank', 'jacket', 'casual-hoodie', 'suit', 'beach', 'woman-formal', 'woman-suit', 'woman-punk'].includes(l.top)).length / many.length;
+  assert.ok(everyday > 0.8, `seeded tops are mostly everyday clothes (${everyday})`);
+});
+test('100 seeded looks: no two near-alike (#7546)', () => {
+  // the closest pair of seeds 1..100 still differs in at least 6 of these 19 salient features (6 at #7546)
+  const F = ['frame', 'hair', 'hairTexture', 'hair1', 'skin', 'facialHair', 'top', 'bottom', 'shoes', 'top1', 'bottom1', 'pattern', 'hat', 'glasses', 'skirt', 'legs', 'sleeves'] as const;
+  const looks = Array.from({length: 100}, (_, i) => L.appearanceFromSeed(i + 1));
+  const diff = (a: L.Look, b: L.Look) => F.filter(k => a[k] !== b[k]).length + +(Math.abs(a.height - b.height) > 0.06) + +(Math.abs(a.weight - b.weight) > 0.12);
+  let min = Infinity; for (let i = 0; i < looks.length; i++) for (let j = i + 1; j < looks.length; j++) min = Math.min(min, diff(looks[i], looks[j]));
+  assert.ok(min >= 6, `closest pair differs in ${min} features`);
 });
 test('keys: equal looks share a key; presets resolve exactly; compact round-trips', () => {
   assert.equal(L.lookKey({}), L.lookKey(L.resolveLook({})));

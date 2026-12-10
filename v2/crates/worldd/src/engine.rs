@@ -1021,6 +1021,32 @@ fn walk_track(ground: Id, w: &crate::assembly::Walk) -> sim::controller::Track {
     }
 }
 
+/// Whether a body of `radius` (mm) walks straight from `a` to `b` through none of `fx`'s boxes: a square of its radius
+/// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
+fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
+    let r = radius * 1000;
+    let n = (apart(a, b) / WALK_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
+        let (x, z) = (at(a.x, b.x), at(a.z, b.z));
+        let q = [
+            [x - r, z - r],
+            [x + r, z - r],
+            [x + r, z + r],
+            [x - r, z + r],
+        ];
+        fx.hit(&q).is_none()
+    })
+}
+
+/// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
+/// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
+fn class_radius(c: &Controller, body: Id) -> i64 {
+    c.build(body)
+        .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+        .radius_mm()
+}
+
 /// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
 /// `body`'s own size stands on, as the walkers' `town` has it now (#5067: where the world may carry a carrier beside
 /// its crew's part).
@@ -2578,28 +2604,15 @@ impl Engine {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
                         })
                     };
-                    // A carrier walks beside a fed part over ground, and through no part of the bay at a body's height.
+                    // A carrier walks beside a fed part over ground, and through no part of the holder at a body's
+                    // height, its body of its own size class's radius (#7584).
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
                         walkable(body, a, b)
                             && geometry(t).as_ref().is_some_and(|fx| {
-                                let r = sim::ground::HUMAN_RADIUS * 1000;
-                                let n = (apart(a, b) / WALK_STEP).max(1);
-                                (0..=n).all(|k| {
-                                    let at = |u: i64, v: i64| {
-                                        u + (i128::from(v - u) * i128::from(k) / i128::from(n))
-                                            as i64
-                                    };
-                                    let (x, z) = (at(a.x, b.x), at(a.z, b.z));
-                                    let q = [
-                                        [x - r, z - r],
-                                        [x + r, z - r],
-                                        [x + r, z + r],
-                                        [x - r, z + r],
-                                    ];
-                                    fx.hit(&q).is_none()
-                                })
+                                walks_beside(fx, a, b, class_radius(bodies, body))
                             })
                     };
+                    let radius = |b: Id| class_radius(bodies, b);
                     let feed = crate::assembly::Feed {
                         most: 2 * load.half_length + crate::assembly::PUT_REACH,
                         half_length: load.half_length,
@@ -2607,6 +2620,7 @@ impl Engine {
                         clear: &clear,
                         bears: &bears,
                         walk: &walk,
+                        radius: &radius,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
@@ -4670,12 +4684,9 @@ impl Engine {
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
-            let radius = |b: Id| {
-                c.build(b)
-                    .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
-                    .radius_mm()
-            };
-            s.due(tr, &self.activities, &mut self.mint, now, &radius);
+            s.due(tr, &self.activities, &mut self.mint, now, &|b| {
+                class_radius(c, b)
+            });
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
@@ -8275,7 +8286,7 @@ impl Engine {
     }
 
     /// A carrier of led carry `activity` about to walk into a part seated on its ground (#5571, [`Seated`]): its body,
-    /// a circle of [`sim::ground::HUMAN_RADIUS`] about its feet, moved on by its velocity for [`SEATED_AHEAD`] (from
+    /// a circle of its size class's radius about its feet (#7584), moved on by its velocity for [`SEATED_AHEAD`] (from
     /// rest while its leader's walk is going, `walking`: at [`CREW_PACE`] toward its own place at the walk's goal), no
     /// further than it has left to that place, would meet a seated part's box within a body's height that it does not
     /// meet now, or come nearer one it already meets (so a carrier that starts beside or on one may walk off or along
@@ -8294,7 +8305,6 @@ impl Engine {
             return None;
         }
         let members = self.activities.members(activity)?;
-        let r = sim::ground::HUMAN_RADIUS * 1000;
         // Each carrier's place at the walk's goal: the front's and the back's ends there; any other, the leader's goal.
         let ends = carry.ends().ok().flatten();
         let goal = members
@@ -8311,6 +8321,7 @@ impl Engine {
         let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
         for (k, m) in members.iter().enumerate() {
             let body = c.body(m.body)?;
+            let r = class_radius(c, m.body) * 1000;
             let p = [body.pose.position.x, body.pose.position.z];
             let to = place(k);
             let left = to.map_or(i64::MAX, |t| plan_len([t[0] - p[0], t[1] - p[1]]));
@@ -9227,6 +9238,31 @@ mod feet_tests {
 #[cfg(test)]
 mod fed_tests {
     use super::*;
+
+    /// #7584: a carrier walks beside a fed part as a body of its own size class. A post 76 mm square, its face 240 mm
+    /// off the walk's line: a small body (200 mm) passes it, a standard one (280 mm) does not; 300 mm off, both do.
+    #[test]
+    fn a_walk_beside_a_fed_part_is_judged_by_the_walkers_own_class() {
+        use replica::kinds::sizes::Size;
+        let post = |off: i64| {
+            let (x, z) = (1_000_000, off * 1000 + 38_000);
+            sim::activity::carry::Fixed::new(vec![[
+                [x - 38_000, z - 38_000],
+                [x + 38_000, z - 38_000],
+                [x + 38_000, z + 38_000],
+                [x - 38_000, z + 38_000],
+            ]])
+        };
+        let (a, b) = (Vec3::ZERO, Vec3::new(2_000_000, 0, 0));
+        let walks = |off: i64, size: Size| walks_beside(&post(off), a, b, size.radius_mm());
+        assert!(walks(240, Size::Small), "a small body passes 240 mm off");
+        assert!(!walks(240, Size::Standard), "a standard body does not");
+        assert!(
+            walks(300, Size::Standard),
+            "300 mm off, a standard body passes"
+        );
+        assert!(!walks(300, Size::Large), "a large one does not");
+    }
 
     /// Review of #5386: a fed part's holds are said without the carrier who let go; on the way back it is said again
     /// only once it reaches its hold from where it stands, and a carrier who has left the crew is never said again.

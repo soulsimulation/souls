@@ -1521,8 +1521,11 @@ pub struct Feed<'a, T> {
     pub clear: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
     /// Whether the part, its node there, rests on a fixed part under it.
     pub bears: &'a dyn Fn(&T, (Vec3, Quat)) -> bool,
-    /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the bay.
+    /// Whether a carrier may walk the straight way beside the part: ground it stands on, through no part of the
+    /// holder.
     pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
+    /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
+    pub radius: &'a dyn Fn(Id) -> i64,
 }
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
@@ -1543,8 +1546,6 @@ pub struct Fed {
 /// that near the place it let go from (E102, found on #5386: else the two end in one place). More than a standard
 /// body's width (two of `replica::kinds::sizes::Size::Standard`'s 280 mm radius).
 pub const STEP_ASIDE: i64 = 600_000;
-/// A standard body's width, µm: two of its radius.
-const BODY_WIDTH: i64 = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
 /// The fastest a carrier who let go steps aside, µm a second: a walk's pace.
 pub const STEP_MOST_PACE: i64 = 1_400_000;
 
@@ -1717,17 +1718,23 @@ fn step_asides<T>(
             .map(|k| k * tick);
         // Review of the step (#5386, 2): each side's end is judged by how near it comes to the lines of the walkers,
         // the feet of the crew who stand, and the ends of steps already taken; the side farther from them first, and
-        // only one more than a body's width from all of them.
+        // only one clear of all of them by more than the two bodies' radii (#7584: each of its own size class).
+        let mine = (feed.radius)(c.body);
         let clearance = |to: Vec3| {
-            let lines = walks.iter().map(|w| (w.from, w.to));
+            let lines = walks.iter().map(|w| (w.body, w.from, w.to));
             let points = carriers
                 .iter()
                 .filter(|o| o.body != c.body && !walks.iter().any(|w| w.body == o.body))
-                .map(|o| (o.feet, o.feet))
-                .chain(out.iter().map(|(w, _): &(Walk, Micros)| (w.to, w.to)));
+                .map(|o| (o.body, o.feet, o.feet))
+                .chain(
+                    out.iter()
+                        .map(|(w, _): &(Walk, Micros)| (w.body, w.to, w.to)),
+                );
             lines
                 .chain(points)
-                .map(|(a, b)| off_segment(to, a, b))
+                .map(|(o, a, b)| {
+                    off_segment(to, a, b) - i128::from((mine + (feed.radius)(o)) * 1000)
+                })
                 .min()
                 .unwrap_or(i128::MAX)
         };
@@ -1739,7 +1746,7 @@ fn step_asides<T>(
         sides.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
         let side = sides
             .into_iter()
-            .find(|(d, to)| *d > i128::from(BODY_WIDTH) && (feed.walk)(t, c.body, c.feet, *to))
+            .find(|(d, to)| *d > 0 && (feed.walk)(t, c.body, c.feet, *to))
             .map(|(_, to)| to)
             .ok_or_else(|| {
                 blocked(format!(
@@ -2637,7 +2644,8 @@ impl Assembly {
     /// The end of a raise or a lowering (#5067): crew `activity`'s `part` out of its slot onto `ground` at `at` (its
     /// position and turn there), its crew holding it on (`hold`: a part stood up, their node under it) or their node at
     /// rest (one laid down). No track: the part is there already. Checked as a seating is (`site.occupied` when a body
-    /// stands where it would be), then written on `tree` and waiting in [`Assembly::ready`] as a seating.
+    /// stands where it would be, each body judged by its own `radius`, mm, its size class's: #7584), then written on
+    /// `tree` and waiting in [`Assembly::ready`] as a seating.
     #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
@@ -2652,6 +2660,7 @@ impl Assembly {
         at: (Vec3, Quat),
         hold: bool,
         reach: i64,
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         let target = Target {
             to: Frame {
@@ -2667,7 +2676,7 @@ impl Assembly {
         self.aim(tree, activity, ground)?;
         let done = self
             .seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2676,6 +2685,7 @@ impl Assembly {
                 &target,
                 reach,
                 &[],
+                radius,
             )
             .and_then(|()| {
                 self.seating
@@ -2689,10 +2699,12 @@ impl Assembly {
         Ok(())
     }
 
-    /// The end of a raise into a bay's slot (#5067): crew `activity`'s `part`, standing at `at` (the slot's point on
-    /// the crew's ground, the part slid there), seated in slot `k` of `bay` with its crew holding it, their node under it.
-    /// Checked as a seating is (`slot.occupied`, `site.occupied`, the bay's rules), then written on `tree` and waiting
-    /// in [`Assembly::ready`] as a seating. A standing part in a bay is joined to nothing by default, as a put's is.
+    /// The end of a raise into a holder's slot (#5067): crew `activity`'s `part`, standing at `at` (the slot's point on
+    /// the crew's ground, the part slid there), seated in slot `k` of `holder` with its crew holding it, their node
+    /// under it. Checked as a seating is (`slot.occupied`, `site.occupied`, the holder's rules), then written on `tree`
+    /// and waiting in [`Assembly::ready`] as a seating. A standing part in a holder is joined to nothing by default, as
+    /// a put's is. Each body where the part goes is judged by its own `radius` (mm, its size class's: #7584), as
+    /// [`Assembly::settle`] judges it.
     #[allow(clippy::too_many_arguments)]
     pub fn settle_into(
         &mut self,
@@ -2703,17 +2715,18 @@ impl Assembly {
         by: (Id, Id),
         activity: Id,
         part: Id,
-        (bay, k, at, turned): (Id, u64, Vec3, Quat),
+        (holder, k, at, turned): (Id, u64, Vec3, Quat),
         ground: Id,
         reach: i64,
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         self.aim(tree, activity, ground)?;
         // Turned as the slot, or a half turn from it for a part the same either way (`turned`: its pose on the ground).
         let turn = {
             let (bh, gh) = tree
-                .handle(bay)
+                .handle(holder)
                 .zip(tree.handle(ground))
-                .ok_or_else(|| refusal("part-nowhere", show(bay)))?;
+                .ok_or_else(|| refusal("part-nowhere", show(holder)))?;
             let x = xform_to(tree, bh, gh).map_err(|e| refusal("part-pose", e))?;
             conj(x.rot)?
                 .then(turned)
@@ -2721,7 +2734,7 @@ impl Assembly {
         };
         let target = Target {
             to: Frame {
-                node: bay,
+                node: holder,
                 slot: Some(k),
             },
             place: Vec3::ZERO,
@@ -2732,7 +2745,7 @@ impl Assembly {
         };
         let done = self
             .seating
-            .check(
+            .check_by(
                 tree,
                 acts,
                 &mut mint.clone(),
@@ -2741,6 +2754,7 @@ impl Assembly {
                 &target,
                 reach,
                 &[],
+                radius,
             )
             .and_then(|()| {
                 self.seating
@@ -2750,7 +2764,7 @@ impl Assembly {
             self.seating.parts.clear();
             return Err(r);
         }
-        self.drain(tree, now, by, activity, Step::Seated, Some(bay));
+        self.drain(tree, now, by, activity, Step::Seated, Some(holder));
         Ok(())
     }
 
@@ -3739,6 +3753,7 @@ mod tests {
             clear: &clear,
             bears: &borne,
             walk: &ground,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
         assert_eq!(f.via, (Vec3::new(2_200_000, 1_946_000, 0), Quat::IDENTITY));
@@ -3939,6 +3954,7 @@ mod tests {
             clear: &|_, _, _| Ok(()),
             bears: &|_, _| true,
             walk: &open,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
         };
         let slide = 5_500_000;
         let lets = [(id(2), 1_000_000)];
@@ -5816,12 +5832,65 @@ mod tests {
         }
     }
 
+    /// #7584: the end of a raise judges a body where the part goes by its own size class, as the walkers' map cuts round
+    /// it. The frame stood up 5 m east, a body not of the crew 240 mm off a post's face: inside a standard body's
+    /// radius (280 mm), clear of a small one's (200 mm). Of the small class it refuses nothing and the frame is seated;
+    /// of the standard class it is `site.occupied`, nothing written.
+    #[test]
+    fn a_raises_end_judges_a_body_where_the_part_goes_by_its_own_class() {
+        use replica::kinds::sizes::Size;
+        let at = Vec3::new(5_000_000, 0, 0);
+        let turn = PutWorld::new().turn;
+        let off_post = turn
+            .rotate(Vec3::new(572_000, 0, 38_000 + 240_000))
+            .expect("a point");
+        let stranger = Vec3::new(at.x + off_post.x, 0, at.z + off_post.z);
+        for size in [Size::Small, Size::Standard] {
+            let mut w = PutWorld::with(stranger);
+            let part = w.asm.held[&w.crew];
+            let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
+            let before = w.tree.to_state();
+            let s = w.stranger;
+            let radius = |b: Id| {
+                if b == s {
+                    size.radius_mm()
+                } else {
+                    Size::Standard.radius_mm()
+                }
+            };
+            let got = w.asm.settle(
+                &mut w.tree,
+                &w.acts,
+                &mut w.mint,
+                w.now,
+                by,
+                w.crew,
+                part,
+                w.ground,
+                (at, turn),
+                true,
+                2_060_000,
+                &radius,
+            );
+            match size {
+                Size::Small => got.expect("a small body 240 mm off the post refuses nothing"),
+                _ => {
+                    let r = got.expect_err("a standard body 240 mm off the post");
+                    assert_eq!(r.name, "site.occupied", "{r:?}");
+                    assert!(r.detail.contains(&show(s)), "names it: {}", r.detail);
+                    assert_eq!(w.tree.to_state(), before, "nothing written");
+                }
+            }
+        }
+    }
+
     /// #5612: two carriers walking at once keep two radii apart at every moment, not only where they end; ones that
     /// start nearer never come nearer; ones that start farther may come nearer, down to it; they always end so.
     #[test]
     fn carriers_walking_at_once_keep_their_room_at_every_moment() {
         let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
-        let room = i128::from(BODY_WIDTH);
+        // Two standard bodies' radii.
+        let room = i128::from(2 * sim::ground::HUMAN_RADIUS * 1000);
         assert_eq!(room, 560_000);
         let ok = |a, b, why: &str| assert!(keep_apart(a, b, room), "{why}");
         let not = |a, b, why: &str| assert!(!keep_apart(a, b, room), "{why}");
