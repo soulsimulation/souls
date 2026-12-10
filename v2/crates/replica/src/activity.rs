@@ -68,6 +68,17 @@ pub const F_PAIRS: u64 = 5;
 /// own, as its fields 1 to 4 are: the importer writes a place's kind at 15 (`import_eden::F_PLACE_KIND`, a text), so a
 /// reader takes these rows from an activity's node only, never as field 15 of any node.
 pub const F_RIDES: u64 = 15;
+/// A crew's kept holders (0.135 A2, `sim::structure`): how many holders its hold still counts for after its last
+/// holder left the world and setting its part down would have left another hanging; 0 or absent is none. Written by
+/// the world on the crew's node, beside the node's own fields above, so it takes a number of its own (#7725: it took
+/// 5, [`F_PAIRS`]'s, and a crew with a kept hold read as an activity whose pairs are not a list, and was dropped at a
+/// restart).
+pub const F_KEPT: u64 = 153;
+/// The field numbers an activity's node keeps for itself here, each once ([`Node::fields`], [`F_RIDES`], [`F_KEPT`]);
+/// `sim::activity` lists the ones its runners add.
+pub const NODE_FIELDS: [u64; 7] = [
+    F_REVISION, F_STATE, F_EXPIRES, F_MEMBERS, F_PAIRS, F_RIDES, F_KEPT,
+];
 
 /// A join's place that takes any free place (#5372): the role [`ActivityKind::next_role`] gives. A name, as
 /// an intent's text parameter must be (a text with no namespace is words, `text-not-a-name`).
@@ -932,6 +943,36 @@ mod tests {
             pairs: Vec::new(),
         };
         assert_eq!(Node::from_fields(&node.fields()).expect("reads"), node);
+    }
+
+    /// #7725: a crew's node as the world keeps it, its own fields and a kept hold's count beside them ([`F_KEPT`]),
+    /// reads back as the node it saved; the node's own numbers are each taken once.
+    #[test]
+    fn a_crews_node_with_a_kept_hold_reads_back_as_saved() {
+        let mut mint = Minter::new(Scope([0x77; 16]));
+        let mut id = || mint.mint().expect("an id");
+        let body = id();
+        let node = Node {
+            revision: 1,
+            state: State::Started,
+            expires: 0,
+            members: vec![Member {
+                role: n("a"),
+                body,
+                soul: id(),
+                link: id(),
+                intent: id(),
+            }],
+            pairs: vec![[Some(body), None]],
+        };
+        let mut saved = node.fields();
+        saved.insert(F_KEPT, Value::Uint(1));
+        assert_eq!(Node::from_fields(&saved).expect("reads"), node);
+        let mut seen = BTreeSet::new();
+        assert!(
+            NODE_FIELDS.iter().all(|f| seen.insert(*f)),
+            "{NODE_FIELDS:?}"
+        );
     }
 
     /// #6491: members pair in joining order, 0 and 1, 2 and 3; one whose partner leaves keeps its place and waits, and
