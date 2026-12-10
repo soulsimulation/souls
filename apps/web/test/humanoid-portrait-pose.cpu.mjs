@@ -10,7 +10,8 @@ const {HumanoidKit}=await import('../src/humanoid/compose.ts');const {humanoidPo
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const sha=b=>createHash('sha256').update(b).digest('hex'),ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const TODAY={
- casual:{portrait:'52aeb7e7a3efb43032afddc24fb7a06dea2212a021a173cb8f9d1e3d927b2c63',full:'08a2d90f17519a9f3f9063d153444cbbdbd6e8eaf541a185ebe8c89014cc3b89',side:'f050d48ede05e6bbb8e2118cfe82c536095d261bc5397b5586d15bb88e1504d7'},
+ casual:{portrait:'52aeb7e7a3efb43032afddc24fb7a06dea2212a021a173cb8f9d1e3d927b2c63',full:'08a2d90f17519a9f3f9063d153444cbbdbd6e8eaf541a185ebe8c89014cc3b89',side:'f2b3c03625f1706d341fd78c7bbba873c532f86744dee722dfa1ffedf7f9ae78'},
+ // casual side moved on purpose: the kit's `short` lost its false ponytail (hair.ts KIT_HAIR_TRIM); portrait and full keep their bytes
  punk:{portrait:'1c210415f06ed4d65b028cd6e55652bf3ce0c4d11c5f4fc233f1e8a901ad631d',full:'5987d318f609667e8c3f3289d1a228261a73e3624f089bd4cb3679a94c9845c8',side:'e251b65d589d1adbe1ffe94d42ef3239347011bb0e356d78582c741f6ac6b8a0'},
  woman:{portrait:'ae683065f015eb4151eb8142f82c500e499edec799c87c9e6cbc88d2174b4ea5',full:'65d6172b7201f4845e1768b39e5b743dc1cd0ddb06dbf8ff7ce5e9da8ddf2a10',side:'586cd6681445114a6b766efae53e9a8f61e441b0750f4f3e93cd78eea5da4ce7'},
 };

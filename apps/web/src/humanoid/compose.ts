@@ -12,7 +12,7 @@ import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, type Look, 
 import {humanoidMaterial} from './material.ts';
 import {BASE} from '../base-path.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
-import {hairPieces, isRecipeHair, type HairRig} from './hair.ts';
+import {hairPieces, isRecipeHair, trimKitHair, type HairRig} from './hair.ts';
 import {LONG_HAIR} from './hair-long.ts';
 import {toneHair} from './hair-tone.ts';
 import {hatPieces, glassesPieces, bagPieces, skinned, facialHairLayers, facialHairPieces, HAT_HIDES, maskLayer, scarfWrap, scarfEndPieces, gloveLayer, earringPieces, necklacePieces, type HeadFit} from './props.ts';
@@ -231,7 +231,7 @@ export class HumanoidKit {
       let geo: THREE.BufferGeometry | undefined; gltf.scene.traverse(o => { if ((o as THREE.Mesh).isMesh) geo = (o as THREE.Mesh).geometry; });
       if (!geo) throw Error(`empty part ${key}`);
       const info = geo.getAttribute('_hinfo'); if (info) { geo.setAttribute('hinfo', info); geo.deleteAttribute('_hinfo'); }
-      return geo;
+      return slot === 'hair' ? trimKitHair(id, geo) : geo;
     });
   }
   private head(look: Look): Promise<THREE.BufferGeometry> {

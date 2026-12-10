@@ -59,10 +59,18 @@ export type Recipe = {
   /** thick: m over the skin; top: extra at the crown; front: extra at the front top (a quiff); side: extra (negative = tighter)
    *  on the sides and back; drop: m the rim hangs below the hairline at sides and back (volume over the ears); jag: m the rim's
    *  teeth hang; ridges: rows running front to back (cornrows); rows/cols: grid cells */
-  cap: {thick: number; top?: number; front?: number; side?: number; drop?: number; jag?: number; ridges?: boolean; spikes?: number; rows?: number; cols?: number};
+  cap: {thick: number; top?: number; front?: number; side?: number; drop?: number; jag?: number; part?: number; ridges?: boolean; spikes?: number; rows?: number; cols?: number};
   fringe?: FringeName;
   texture?: HairTexture;
+  /** Locks over the cap (locksPiece): tapered blades rooted in the cap, laid along a direction field. */
+  locks?: Locks;
 };
+/** flow: where the locks point (up: to the crown, standing out like gelled spikes; back: over the crown to the nape; mess:
+ *  every lock its own way; part: away from a side part on the body's left); rows/cols: the grid of roots (cols at the widest
+ *  row); len, width (m); lift: how far the tip stands off the cap, as a share of len; reach: share of the way from the crown
+ *  to the hairline the roots cover; arc: roots only within this azimuth of the front (default all round); front: extra len and
+ *  lift at the front top (a quiff's lift); jitter: 0..1 randomness. A part leaves its line free of roots (a visible parting). */
+export type Locks = {flow: 'up' | 'back' | 'mess' | 'part'; rows: number; cols: number; len: number; width: number; lift: number; reach: number; front?: number; jitter?: number; arc?: number};
 export const HAIR_STYLES: Readonly<Record<string, Recipe>> = {
   crop: {hairline: 'full', cap: {thick: 0.012, top: 0.01, front: 0.008, side: -0.004, jag: 0.014, spikes: 0.008, cols: 24}},
   buzz: {hairline: 'buzz', cap: {thick: 0.0065, side: -0.0012}},
@@ -76,6 +84,11 @@ export const HAIR_STYLES: Readonly<Record<string, Recipe>> = {
   afro: {hairline: 'full', cap: {thick: 0.045, top: 0.025, front: -0.03, side: 0.004, drop: 0.035, rows: 16, cols: 30}, texture: 'coily'},
   cornrows: {hairline: 'full', cap: {thick: 0.004, ridges: true, cols: 28}},
   shaved: {hairline: 'buzz', cap: {thick: 0.003}},
+  // Gene's review (short men's styles): spiky, tousled, quiff and side part, each a short cap under locks
+  spiky: {hairline: 'full', cap: {thick: 0.01, top: 0.008, side: -0.004, jag: 0.008, cols: 24}, locks: {flow: 'up', rows: 4, cols: 13, len: 0.036, width: 0.032, lift: 0.6, reach: 0.72, front: 0.35, jitter: 0.35}},
+  tousled: {hairline: 'full', cap: {thick: 0.012, top: 0.012, front: 0.006, side: -0.003, jag: 0.012, cols: 24}, locks: {flow: 'mess', rows: 5, cols: 13, len: 0.06, width: 0.038, lift: 0.25, reach: 0.9, front: 0.2, jitter: 1}},
+  quiff: {hairline: 'full', cap: {thick: 0.01, top: 0.014, front: 0.042, side: -0.004, jag: 0.006, cols: 24}, locks: {flow: 'back', rows: 4, cols: 13, len: 0.08, width: 0.05, lift: 0.08, reach: 0.95, front: 0.7, jitter: 0.05, arc: 0.7}},
+  'side-part': {hairline: 'full', cap: {thick: 0.011, top: 0.008, front: 0.006, side: -0.003, jag: 0.004, cols: 24, part: 0.5}, locks: {flow: 'part', rows: 3, cols: 12, len: 0.08, width: 0.052, lift: 0, reach: 0.8, front: 0.2, jitter: 0, arc: 1.4}},
 };
 /** One line per style for the agents' catalogue (T6). */
 export const HAIR_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -91,7 +104,33 @@ export const HAIR_DESCRIPTIONS: Readonly<Record<string, string>> = {
   afro: 'afro, round and coily',
   cornrows: 'cornrows, close rows front to back',
   shaved: 'shaved head, just a shadow of hair',
+  spiky: 'short spiky hair, gelled tufts pointing up and out',
+  tousled: 'messy short hair, a few centimetres, tousled every way with volume on top',
+  quiff: 'quiff: short sides, the front swept up and back',
+  'side-part': 'classic short cut combed over from a side part',
 };
+
+/** Kit hairstyles whose mesh carries a piece the style is not (Gene's review: the kit's `short` hangs a low ponytail behind
+ *  the head, so every short-haired person read as tied back): at load, each connected piece of the style that reaches
+ *  farther back than `behind` (z, kit space; the body faces +z) and lies wholly below `below` (y) is dropped. The rest of the
+ *  style already covers the back of the skull down to the nape, so no hole opens. */
+export const KIT_HAIR_TRIM: Readonly<Record<string, {behind: number; below: number}>> = {
+  short: {behind: -0.11, below: 1.7},
+};
+/** A kit hair part without its trimmed pieces (KIT_HAIR_TRIM); the part itself when the style has none. */
+export function trimKitHair(id: string, geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const cut = KIT_HAIR_TRIM[id]; if (!cut || !geo.index) return geo;
+  const P = geo.attributes.position, I = geo.index, root = new Map<string, string>();
+  const key = (i: number) => `${Math.round(P.getX(i) * 1e4)},${Math.round(P.getY(i) * 1e4)},${Math.round(P.getZ(i) * 1e4)}`;
+  const find = (k: string): string => { let r = k; while (root.get(r) !== r) r = root.get(r)!; root.set(k, r); return r; };
+  for (let i = 0; i < P.count; i++) { const k = key(i); if (!root.has(k)) root.set(k, k); }
+  for (let t = 0; t < I.count; t += 3) { const a = find(key(I.getX(t))); for (const j of [1, 2]) { const b = find(key(I.getX(t + j))); if (a !== b) root.set(b, a); } }
+  const box = new Map<string, {minZ: number; maxY: number}>();
+  for (let i = 0; i < P.count; i++) { const r = find(key(i)), b = box.get(r) ?? {minZ: Infinity, maxY: -Infinity}; b.minZ = Math.min(b.minZ, P.getZ(i)); b.maxY = Math.max(b.maxY, P.getY(i)); box.set(r, b); }
+  const keep: number[] = [];
+  for (let t = 0; t < I.count; t += 3) { const b = box.get(find(key(I.getX(t))))!; if (!(b.minZ < cut.behind && b.maxY < cut.below)) keep.push(I.getX(t), I.getX(t + 1), I.getX(t + 2)); }
+  const out = geo.clone(); out.setIndex(keep); return out;
+}
 
 export type HairFit = {
   head: HeadFit; face: THREE.BufferGeometry; centre: THREE.Vector3; radii: THREE.Vector3; eyeY: number; shell: boolean;
@@ -252,6 +291,7 @@ export function capPiece(r: Recipe['cap'], f: HairFit): THREE.BufferGeometry[] {
         // thickness: base, fuller at the crown and at the front top, tighter (or fuller) on the sides; thinning to the rim so the edge lies on the skin
         let t = r.thick + (r.top ?? 0) * crown * crown + (r.front ?? 0) * front * front * Math.sin(Math.min(theta * 1.6, Math.PI)) + (r.side ?? 0) * sideness * Math.sin(theta);
         if (r.ridges) t *= c % 2 ? 0.25 : 1.6;
+        if (r.part !== undefined && theta < 1.1 && Math.abs(phi - r.part) < 0.12) t *= 0.25; // a side part: a groove from the hairline back
         if (r.spikes && i > 1 && i < rows) t += r.spikes * ((c + i) % 2) * Math.sin(theta);
         t *= 1 - 0.75 * front * front * s ** 3; // thinner toward the forehead's hairline (no visor)
         const rim = i === rows && !(r.drop && sideness > 0.4) ? 0.5 : 1;
@@ -277,6 +317,65 @@ function scalpBand(f: HairFit, top: number): THREE.BufferGeometry {
   }
   for (let c = 0; c < cols; c++) for (let i = 0; i < rows; i++) { const a = c * (rows + 1) + i, b = a + rows + 1; idx.push(a, a + 1, b + 1, a, b + 1, b); }
   return hairGeometry(pos, idx, () => [[f.bones.head, 1]], SKIN_SLOT, SKIN_ROLE, 0.6);
+}
+/** Locks: tapered blades (a ridged triangular section narrowing to a point) rooted inside the cap and laid along the flow over
+ *  the shrink-wrapped head, the tip standing off by `lift`; roots on a staggered grid from the crown to `reach` of the way to
+ *  the hairline. Under a hat none are made. */
+export function locksPiece(k: Locks, cap: Recipe['cap'], f: HairFit): THREE.BufferGeometry[] {
+  if (f.hat) return [];
+  const pos: number[] = [], idx: number[] = [], wt: number[] = [], SEG = 3, part = 0.5;
+  let n = 0; const rnd = () => { n++; let h = Math.imul(f.seed ^ Math.imul(n, 0x9e3779b1), 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const jit = k.jitter ?? 0, c0 = f.centre, out = new THREE.Vector3(), tmp = new THREE.Vector3();
+  // the flow at a point (p relative to the centre, phi its azimuth): a world direction, made tangent below
+  const flow = (p: THREE.Vector3, phi: number, r: THREE.Vector3) => {
+    if (k.flow === 'up') return new THREE.Vector3(0, 1, 0).addScaledVector(r, 0.6 * jit);
+    if (k.flow === 'back') return new THREE.Vector3(0, 0.3, -1).addScaledVector(r, 0.5 * jit);
+    if (k.flow === 'part') return (phi > part && phi < 2.6 ? new THREE.Vector3(1, -0.7, -0.2) : new THREE.Vector3(-1.4 * Math.max(0, Math.cos(phi) + 0.3), -0.25, -0.3)).addScaledVector(r, 0.4 * jit);
+    return new THREE.Vector3(0, -0.35, p.z > 0 ? 0.3 : -0.2).addScaledVector(r, 1.4 * jit); // mess
+  };
+  const tri = (a: number, b: number, c: number, ref: THREE.Vector3) => {
+    // outward winding: the face normal points away from the blade's axis
+    const A = new THREE.Vector3().fromArray(pos, a * 3), B = new THREE.Vector3().fromArray(pos, b * 3), C = new THREE.Vector3().fromArray(pos, c * 3);
+    const nrm = B.clone().sub(A).cross(C.clone().sub(A)), mid = A.add(B).add(C).divideScalar(3).sub(ref);
+    if (nrm.dot(mid) < 0) idx.push(a, c, b); else idx.push(a, b, c);
+  };
+  const capT = (theta: number, phi: number) => { const front = Math.max(0, Math.cos(phi)), crown = Math.cos(Math.min(theta, Math.PI / 2)); return cap.thick + (cap.top ?? 0) * crown * crown + (cap.front ?? 0) * front * front * Math.sin(Math.min(theta * 1.6, Math.PI)) + (cap.side ?? 0) * (1 - front) * Math.sin(theta); };
+  const theta0 = (i: number) => f.polarAt(f.lineY(part)) * k.reach * (i + 0.6) / k.rows;
+  for (let i = 0; i < k.rows; i++) {
+    const v = (i + 0.6) / k.rows, cols = Math.max(4, Math.round(k.cols * Math.sin(Math.min(Math.PI / 2, 0.25 + 1.3 * v))));
+    for (let c = 0; c < cols; c++) {
+      const phi = -Math.PI + 2 * Math.PI * (c + (i % 2) * 0.5 + (rnd() - 0.5) * 0.6 * jit) / cols;
+      if (Math.abs(phi) > (k.arc ?? 4) || k.flow === 'part' && Math.abs(phi - part) < 0.22 && theta0(i) < 1.1) continue;
+      const t1 = f.polarAt(f.lineY(phi)) * k.reach, theta = Math.max(0.12, t1 * Math.min(1, v + (rnd() - 0.5) * 0.25 * jit));
+      const front = Math.max(0, Math.cos(phi)) ** 2 * Math.min(1, theta / (t1 / k.reach)) ** 1.5, len = k.len * (1 + 0.4 * (k.front ?? 0) * front) * (0.8 + 0.4 * rnd()), lift = k.lift * (1 + 2 * (k.front ?? 0) * front);
+      const w = k.width * (0.8 + 0.4 * rnd()), r = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(2);
+      // the path: SEG steps over the surface along the flow, each re-wrapped onto the head
+      const path: THREE.Vector3[] = [f.wrap(f.dir(theta, phi), 0)], base = capT(theta, phi);
+      for (let s = 1; s <= SEG; s++) {
+        const p = path[s - 1], radial = p.clone().sub(c0).normalize(), d = flow(p.clone().sub(c0), phi, r);
+        d.addScaledVector(radial, -d.dot(radial)); if (d.lengthSq() < 1e-6) d.set(0, 0, -1).addScaledVector(radial, -radial.z);
+        d.normalize().multiplyScalar(len / SEG * (1 - 0.6 * lift));
+        path.push(f.wrap(tmp.copy(p).add(d).sub(c0).normalize(), 0));
+      }
+      const first = pos.length / 3, refs: THREE.Vector3[] = [];
+      for (let s = 0; s <= SEG; s++) {
+        const u = s / SEG, p = path[s], radial = p.clone().sub(c0).normalize(), along = (path[Math.min(SEG, s + 1)].clone().sub(path[Math.max(0, s - 1)])).normalize();
+        const side = new THREE.Vector3().crossVectors(along, radial).normalize(), off = base * (0.55 + 0.45 * Math.min(1, u * 3)) + lift * len * (k.flow === 'back' ? u * (2 - u) : u * u) + 0.004 * Math.sin(Math.PI * u);
+        const half = w * 0.5 * (k.flow === 'part' ? 1 - 0.75 * u : (1 - u) ** 0.8), ridge = Math.max(0.003, 0.45 * w * (1 - u)), at = out.copy(p).addScaledVector(radial, off);
+        if (s === SEG) { pos.push(...at.toArray()); wt.push(1); refs.push(at.clone().addScaledVector(radial, -0.002)); break; }
+        pos.push(...at.clone().addScaledVector(side, -half).toArray(), ...at.clone().addScaledVector(radial, ridge).toArray(), ...at.clone().addScaledVector(side, half).toArray()); wt.push(s ? 1 : 0.3, s ? 1 : 0.3, s ? 1 : 0.3);
+        refs.push(at.clone().addScaledVector(radial, ridge * 0.3));
+      }
+      // faces: the two upper sides of each segment (the underside lies in the cap), then to the tip
+      for (let s = 0; s < SEG - 1; s++) {
+        const a = first + s * 3, b = a + 3, ref = refs[s].clone().add(refs[s + 1]).multiplyScalar(0.5);
+        tri(a, a + 1, b + 1, ref); tri(a, b + 1, b, ref); tri(a + 1, a + 2, b + 2, ref); tri(a + 1, b + 2, b + 1, ref);
+      }
+      const a = first + (SEG - 1) * 3, tip = a + 3, ref = refs[SEG - 1].clone().add(refs[SEG]).multiplyScalar(0.5);
+      tri(a, a + 1, tip, ref); tri(a + 1, a + 2, tip, ref); tri(a, a + 2, tip, ref);
+    }
+  }
+  return [hairGeometry(pos, idx, () => [[f.bones.head, 1]], HAIR_SLOT, ROLE_HAIR, ROUGH, wt)];
 }
 /** The fringe: a sheet from under the cap's front rim down over the forehead to a jagged edge of pointed locks (full: straight
  *  above the brows; side: sweeping from mid-forehead low to the body's right; curtain: two flaps from a centre part to the
@@ -305,7 +404,7 @@ export function hairPieces(style: string, look: Pick<Look, 'hat'> & {hairTexture
   if (!own && !other) return [];
   const recipe = own ?? other!, f = hairFit(style, look, face, fit, rig, {hairline: recipe.hairline, texture: recipe.texture, hat});
   const pieces: THREE.BufferGeometry[] = [];
-  if (own) pieces.push(...capPiece(own.cap, f));
+  if (own) pieces.push(...capPiece(own.cap, f), ...(own.locks ? locksPiece(own.locks, own.cap, f) : []));
   else if (other!.hairline) pieces.push(...capPiece({thick: 0.012, top: 0.008, jag: 0.008}, f));
   // the second table fits its pieces to the cap alone: a fringe stands off the forehead and would push a fall's front out
   const cap = pieces.slice();
