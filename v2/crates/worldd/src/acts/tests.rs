@@ -2169,9 +2169,11 @@ fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
         "{compared} lists compared, {found} not empty, from {} nodes",
         nodes.len()
     );
+    // Not empty for a quarter at least (#7395: no longer the root, the ground or the named places at the ground's
+    // origin, which every list near it once found; the synthetic world's things stand apart).
     assert!(
-        found * 2 >= compared,
-        "most lists find something: {found} of {compared}"
+        found * 4 >= compared,
+        "a quarter of the lists find something: {found} of {compared}"
     );
 }
 
