@@ -20,12 +20,17 @@ export const CANCELS_ON = Object.freeze(['claim_taken', 'out_of_reach']);
 export const EFFECTORS = Object.freeze(['hand', 'held_point', 'aim']);
 export const PHASES = Object.freeze(['start_up_us', 'slide_us', 'pour_us', 'consume_us', 'strike_us', 'pump_us', 'recovery_us', 'hold_us']);
 export const REACH_MAX_MM = 700;
+/** A round's length bounds (#7374), as replica's `ROUND_LEAST` and `ROUND_MOST`. */
+export const ROUND_LEAST_US = 1000000;
+export const ROUND_MOST_US = 8000000;
 /** An aimed move (`effector: aim`: a point, a wave, a look) touches nothing; its reach is sight, up to 20 m (0.134 B1). */
 export const AIM_MAX_MM = 20000;
 // `seated` (#4143): made from a seat; a body a slot holds makes it with its legs left to the slot (a stretch, a slump).
 // `ground` (#5729): done on the ground (push-ups, yoga); a body a slot holds standing is refused it `move-needs-ground`.
 // `uses_held` (#7243): made with what the hand holds (a toast raises the cup); given a hand that holds a thing when one does.
-const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'uses_held'];
+// `round` (#7374): `{side: left|right, turn_us}`, once round its contact, the hand keeping hold while the legs take the
+// body round it; it claims the legs, reaches with a hand and holds its last phase (`hold_us`) until the round ends.
+const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'uses_held', 'round'];
 const IDENT = /^[a-z][a-z0-9_]*$/;
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -58,6 +63,18 @@ export function validateMove(m) {
   if (m.seated !== undefined && m.seated !== true) err('seated', 'true, or left out');
   if (m.ground !== undefined && m.ground !== true) err('ground', 'true, or left out');
   if (m.uses_held !== undefined && m.uses_held !== true) err('uses_held', 'true, or left out');
+  if (m.round !== undefined) {
+    const r = m.round;
+    if (!isObj(r) || Object.keys(r).some(k => !['side', 'turn_us'].includes(k))) err('round', '{side, turn_us}');
+    else {
+      if (!['left', 'right'].includes(r.side)) err('round.side', 'left or right');
+      const before = Object.entries(m.phases ?? {}).filter(([k, v]) => k !== 'hold_us' && Number.isSafeInteger(v)).reduce((a, [, v]) => a + v, 0);
+      if (!(Number.isSafeInteger(r.turn_us) && r.turn_us >= ROUND_LEAST_US && before + r.turn_us <= ROUND_MOST_US)) err('round.turn_us', `whole microseconds, at least ${ROUND_LEAST_US}, and at most ${ROUND_MOST_US} with the phases before it (within a form step's 10 s)`);
+    }
+    if (!(Array.isArray(m.claims) && m.claims.includes('locomotion'))) err('claims', 'a round claims the legs (locomotion)');
+    if (!['hand', 'held_point'].includes(m.effector)) err('effector', 'a round reaches with a hand');
+    if (!(isObj(m.phases) && Object.keys(m.phases).at(-1) === 'hold_us')) err('phases', 'a round holds its last phase (hold_us) until it ends');
+  }
   if (m.contact !== undefined && (typeof m.contact !== 'string' || !IDENT.test(m.contact))) err('contact', 'a lower_snake_case point name');
   const most = m.effector === 'aim' ? AIM_MAX_MM : REACH_MAX_MM;
   if (!(Number.isSafeInteger(m.reach_mm) && m.reach_mm > 0 && m.reach_mm <= most)) err('reach_mm', m.effector === 'aim' ? `whole millimetres, 1 to ${AIM_MAX_MM} (sight)` : `whole millimetres, 1 to ${REACH_MAX_MM} (under a full arm)`);

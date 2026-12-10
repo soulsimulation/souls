@@ -1240,16 +1240,35 @@ impl Controller {
         Ok(())
     }
 
-    /// Carries `body` along `track` in place of the world's own carry under way (a restart's, no link), or as
-    /// [`Controller::carry`] does when none is (#7373: a restart that finds the body on a line of holds carries it down
-    /// the holds, not straight down). `crossing-under-way` while it crosses a link or glides.
+    /// Carries `body` along `track` in place of the world's own carry under way (a restart's, no link) or a glide that
+    /// lands nowhere (a body held on a hold, #7478), or as [`Controller::carry`] does when neither is (#7373: a restart
+    /// that finds the body on a line of holds carries it down the holds, not straight down). `crossing-under-way` while
+    /// it crosses a link or glides to land.
     pub fn recarry(&mut self, body: Id, track: Track) -> R<()> {
+        self.unheld(body)?;
+        self.carry(body, track)
+    }
+
+    /// Glides `body` through `via` to `g` ([`Controller::glide_along`]) in place of the world's own carry or held glide
+    /// under way, as [`Controller::recarry`] replaces them (#7478: a restart holds a body on a line of holds while the
+    /// foot is taken).
+    pub fn reglide(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.unheld(body)?;
+        self.glide_along(body, g, via)
+    }
+
+    /// Ends the world's own carry (no link) or a glide that lands nowhere under way of `body`, where it is.
+    fn unheld(&mut self, body: Id) -> R<()> {
         let s = self.slot(body)?;
-        if s.glide.is_some() || s.track.as_ref().is_some_and(|t| t.link.is_some()) {
+        if s.glide.as_ref().is_some_and(|(g, _)| g.land.is_some())
+            || s.track.as_ref().is_some_and(|t| t.link.is_some())
+        {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.track = None;
-        self.carry(body, track)
+        s.glide = None;
+        s.glide_via = Vec::new();
+        Ok(())
     }
 
     /// Holds the carry under way of `body`, a crossing taken in turns, at its track's end while a body stands or
