@@ -849,7 +849,10 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     assert_eq!(where_is(&w, rails[0]).0, Some(site), "rail 1 in the site");
     assert_eq!(joints_at(&w, rails[0]), 2, "rail_l joins both bents");
     // #7310: and taken down from its own end places, on its posts' line (no stand-in distance outside it), carried
-    // out west and laid down: nothing set down on the way.
+    // out west: nothing set down on the way. Each end stands 120 mm off the rail's line, as a walk to its place can
+    // leave it (the back east of it, the front west): the crew would hold the rail along their crooked line, its south
+    // end pushed into its post as it goes west, and the carry was stopped there. The unseat squares both ends onto
+    // the rail's line first.
     done(
         hands[0].act("activity:leave", c, BTreeMap::new()),
         "Soul 1 lets go",
@@ -861,18 +864,21 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-850, back)), (3, at(-850, front))],
-        "Souls 1 and 4 at the seated rail's own end places",
+        &[(0, at(-730, back)), (3, at(-970, front))],
+        "Souls 1 and 4 at the seated rail's own end places, 120 mm off its line",
     );
     let c = crew_of_all(&w, &mut hands, 0, &[3]);
     done(
         hands[0].act("part:unseat", c, part(rails[0])),
         "rail 1 unseated",
     );
+    std::thread::sleep(Duration::from_secs(4));
     for k in [0, 3] {
-        println!(
-            "rail crew {k} at {:?}",
-            body_at(&w, body_of(&w, w.souls[k]))
+        let p = body_at(&w, body_of(&w, w.souls[k]));
+        println!("rail crew {k} at {p:?}");
+        assert!(
+            (p.x - (x - 850) * 1000).abs() < 20_000,
+            "end {k} squared onto the rail's line: {p:?}"
         );
     }
     walk_all(
