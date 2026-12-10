@@ -228,7 +228,8 @@ async fn arm(name: &str, flood: bool, start: &tokio::sync::Barrier) -> (Vec<f64>
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("s2-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let world_path = dir.join("w.sock");
+    // #7515: the world's socket in the system's temporary folder, never under the build folder.
+    let world_path = std::env::temp_dir().join(format!("gw-s2-{name}-{}.sock", std::process::id()));
     tokio::spawn(world(UnixListener::bind(&world_path).unwrap()));
     // Tokens: agent 0 floods, 1..=99 are quiet.
     let mut lines = String::new();

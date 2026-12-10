@@ -238,7 +238,8 @@ async fn restart(name: &str, resend: bool) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let world_path = dir.join("w.sock");
+    // #7515: the world's socket in the system's temporary folder, never under the build folder.
+    let world_path = std::env::temp_dir().join(format!("gw-{name}-{}.sock", std::process::id()));
     let conns: Conns = Arc::default();
     tokio::spawn(world(
         UnixListener::bind(&world_path).unwrap(),
