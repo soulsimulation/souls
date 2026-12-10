@@ -1042,10 +1042,13 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
             .or_else(|| candidates.iter().find(|c| reaches(&mut check, c)))
             .copied()
             // None a short walk reaches (or no route search from where it stands): the first point on the open
-            // ground, as before, and the bar says how that walk ended.
+            // ground, as before, apart from those sent before it where one is, and the bar says how that walk ended.
             .or_else(|| {
+                let ground = |p: &Vec3| on_ground(&check, s.ground, size, *p);
                 rings(ground_here)
-                    .find(|p| on_ground(&check, s.ground, size, *p))
+                    .filter(|p| apart(&(s.ground, *p)))
+                    .find(ground)
+                    .or_else(|| rings(ground_here).find(ground))
                     .map(|p| (s.ground, p))
             });
         drop(check);
