@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { madeSince, archiveWorld, archiveMadeSince, allArchived } from './made-worlds.mjs';
+import { readFileSync } from 'node:fs';
+import { madeSince, archiveWorld, archiveMadeSince, allArchived, OWN_WORLDS } from './made-worlds.mjs';
 
 /** A page whose evaluate answers the archive and list asks in turn, as the directory would. */
 const fakePage = (answers, listed) => {
   const asked = [];
   return { asked, evaluate: async (fn, arg) => {
-    if (arg === undefined) return { status: 200, body: { worlds: listed.map((name) => ({ name })) } };
+    if (arg === OWN_WORLDS) return { status: 200, body: { worlds: listed.map((name) => ({ name })) } };
     asked.push(arg);
     const a = answers.shift();
     return a;
@@ -32,4 +33,52 @@ test('archiveMadeSince archives only the new worlds; a refusal stays visible', a
   assert.equal(allArchived(rows), true);
   assert.equal(allArchived([{ world: 'w', answer: 'pending' }]), false);
   assert.equal(allArchived([{ world: 'w', answer: 'archive-unavailable' }]), false);
+});
+
+/** soul.game as its front door routes it (v2/tools/ops/proxy/front-paths.json, production's file): the directory's
+ *  paths go to a stand-in directory, every other path to the launcher, which serves no `/v1/worlds` (404, #6791). */
+const FRONT = JSON.parse(readFileSync(new URL('../../v2/tools/ops/proxy/front-paths.json', import.meta.url), 'utf8'));
+const DIRECTORY_PATHS = [...FRONT.directory.agent, ...FRONT.directory.worlds.paths, ...FRONT.directory.site['soul-game-moved.caddy']];
+const toDirectory = (path) => DIRECTORY_PATHS.some((p) => (p.endsWith('/*') ? path.startsWith(p.slice(0, -1)) : path === p));
+
+/** A signed-in page of that site: `evaluate` runs the clean-up's own code against it. The stand-in directory holds
+ *  `rows` ({name, creator, unlisted?}) and answers as directoryd does: its own worlds to their creator, unlisted ones
+ *  too, and an archive by the creator alone. */
+const sitePage = (me, rows) => {
+  const asked = [];
+  const directory = (method, path, body) => {
+    if (method === 'POST' && path === '/v1/worlds/mine') return [200, { worlds: rows.filter((r) => r.creator === me).map(({ name, unlisted }) => ({ name, unlisted })) }];
+    if (method === 'POST' && path === '/v1/worlds/archive') {
+      const row = rows.find((r) => r.name === body.world);
+      if (!row) return [404, { refused: 'world-missing' }];
+      if (row.creator !== me) return [403, { refused: 'not-the-creator' }];
+      rows.splice(rows.indexOf(row), 1);
+      return [200, { archived: true }];
+    }
+    return [404, { refused: 'not-found' }];
+  };
+  const fetch = async (path, init = {}) => {
+    const method = init.method ?? 'GET';
+    asked.push(`${method} ${path}`);
+    const [status, body] = toDirectory(path) ? directory(method, path, init.body ? JSON.parse(init.body) : {}) : [404, { error: 'not found' }];
+    return { status, json: async () => body };
+  };
+  return { asked, evaluate: async (fn, arg) => {
+    const saved = { window: globalThis.window, fetch: globalThis.fetch };
+    globalThis.window = { Clerk: { session: { getToken: async () => 'session-token' } } };
+    globalThis.fetch = fetch;
+    try { return await fn(arg); } finally { globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
+  } };
+};
+
+test("#7589: on the site's real routes the clean-up lists its own worlds, an unlisted one too, and archives the new ones", async () => {
+  const rows = [{ name: 'eden', creator: 'someone' }, { name: 'kept', creator: 'checker' }];
+  const page = sitePage('checker', rows);
+  const before = ['kept'];
+  rows.push({ name: 'fd-god-a', creator: 'checker', unlisted: true }, { name: 'walk-0152', creator: 'checker' }, { name: 'other-new', creator: 'someone' });
+  const archived = await archiveMadeSince(page, before);
+  assert.deepEqual(archived, [{ world: 'fd-god-a', answer: 'archived' }, { world: 'walk-0152', answer: 'archived' }]);
+  assert.equal(allArchived(archived), true);
+  assert.deepEqual(rows.map((r) => r.name), ['eden', 'kept', 'other-new'], 'its own older world and others\' worlds are left alone');
+  assert.ok(page.asked.every((a) => !a.startsWith('GET ')), `never the public list: ${page.asked}`);
 });

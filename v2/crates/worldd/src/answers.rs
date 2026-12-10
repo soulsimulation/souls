@@ -431,6 +431,12 @@ pub enum Event {
     },
     /// Holds the clock thread for this long: the stuck-thread run (O4 A4).
     Stall(Duration),
+    /// Holds the clock thread from when it says so on `held` until `release` is sent to or dropped: a stuck thread for
+    /// exactly as long as a test needs one, whatever the machine's speed (O4 A4, #7594).
+    Hold {
+        held: Sender<()>,
+        release: Receiver<()>,
+    },
     Stop,
 }
 
@@ -4102,6 +4108,20 @@ impl Clock {
                 skills::wear::Look::Worn => return Err("look.worn"),
                 skills::wear::Look::Write => {}
             }
+            // The world reads the look's height (#7427): the body's standing reach follows it from this write on.
+            let build = skills::wear::look_build(params);
+            if let Some(b) = &self.bodies {
+                b.check_height(body, build).map_err(|r| r.name)?;
+                // A new height never shrinks a body under a hold it keeps or a part it plays (leave is always accepted).
+                if b.height_changes(body, build)
+                    && self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| e.takes_part(tree, body))
+                {
+                    return Err("body-change-in-use");
+                }
+            }
             let id = Id::new(self.lineage, self.next_intent).ok_or("intent.ids-exhausted")?;
             let env = words::envelope(self.replica.version(), now, id, actor, body);
             let effect = Effect {
@@ -4117,6 +4137,10 @@ impl Clock {
                 rest: Rest::new(),
             };
             self.write_all(vec![effect]).map_err(|r| r.name)?;
+            if let Some(b) = &mut self.bodies {
+                // Checked above, on this same thread, before the write.
+                let _ = b.admit_height(body, build);
+            }
             Ok(id)
         })();
         let a = match written {
@@ -4165,9 +4189,7 @@ impl Clock {
             let body = self.body_of(intent)?;
             let record = wear_record(&self.replica, body)?;
             let w = self.wear.as_ref().ok_or("wear.off")?;
-            let old = w
-                .catalogue
-                .build_of(record.fields.get(&skills::wear::BODY))?;
+            let old = skills::wear::built(Some(&w.catalogue), &record.fields)?;
             let b = self.bodies.as_ref().ok_or("intent.no-body")?;
             let basis = b.wear_basis(body).map_err(|r| r.name)?;
             if basis.build != old {
@@ -8834,14 +8856,11 @@ pub fn start<S: Storage + 'static>(
             let node = world
                 .tree()
                 .node(world.tree().handle(body).expect("existing body"));
-            let worn = node
-                .as_ref()
-                .and_then(|n| n.fields().get(&skills::wear::BODY));
-            let build = match &cfg.wear {
-                Some(w) => w.catalogue.build_of(worn),
-                None if worn.is_none() => Ok(skills::wear::DEFAULT),
-                None => Err("body-unknown"),
-            }
+            // The preset its hash names, else its look's height (#7427), else the default body.
+            let build = skills::wear::built(
+                cfg.wear.as_ref().map(|w| &w.catalogue),
+                node.as_ref().map_or(&BTreeMap::new(), |n| n.fields()),
+            )
             .map_err(|name| Refusal {
                 name,
                 detail: "recorded body catalogue".into(),
@@ -8849,10 +8868,12 @@ pub fn start<S: Storage + 'static>(
             Ok((body, build))
         })
         .collect::<R<BTreeMap<_, _>>>()?;
+    // A world whose bodies are not class-aware takes recorded heights (a look's, #7427), never another class or hover.
+    let default = skills::wear::DEFAULT;
     if make_built.is_none()
         && recorded_builds
             .values()
-            .any(|build| *build != skills::wear::DEFAULT)
+            .any(|build| (build.size, build.hover_mm) != (default.size, default.hover_mm))
     {
         return Err(Refusal {
             name: "body-class-unprepared",
@@ -8954,6 +8975,13 @@ pub fn start<S: Storage + 'static>(
                             detail: "unknown recorded birth body".into(),
                         })
                 })
+                // A Soul born in a look on the default body is born at its look's height (#7427).
+                .chain(
+                    w.looks
+                        .iter()
+                        .filter(|(soul, _)| !w.born.contains_key(soul))
+                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
+                )
                 .collect::<R<BTreeMap<_, _>>>()
         })
         .transpose()?
@@ -9288,7 +9316,19 @@ pub fn start<S: Storage + 'static>(
             }
             let made = match (make_built, make) {
                 (Some(make), _) => Some(make(&placed, &recorded_builds)),
-                (None, Some(make)) => Some(make(&placed)),
+                // The plain maker adds every body at the default build; each recorded height is admitted after.
+                (None, Some(make)) => Some(make(&placed).and_then(|mut b| {
+                    for (&body, &build) in &recorded_builds {
+                        if b.runner
+                            .controller
+                            .build(body)
+                            .is_some_and(|had| had != build)
+                        {
+                            b.admit_height(body, build)?;
+                        }
+                    }
+                    Ok(b)
+                })),
                 _ => None,
             };
             if let Some(made) = made {
@@ -9435,6 +9475,10 @@ pub fn start<S: Storage + 'static>(
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
                     Event::Stall(d) => thread::sleep(d),
+                    Event::Hold { held, release } => {
+                        let _ = held.send(());
+                        let _ = release.recv();
+                    }
                     Event::RunTo { done, .. } => return Some(done),
                     Event::Stop => {}
                 }
@@ -12677,8 +12721,14 @@ mod tests {
         let pairs = w.pairs.clone();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.health = Some(path.clone());
+        // #7594: an act's deadline is world time, and a held clock thread's catch-up runs world time on as fast as it
+        // can tick: an act opened then, held longer than its deadline, ends `act.timed-out` unless its check comes
+        // back within those few catch-up ticks, which a loaded machine's checker does not. Here an act may stay open
+        // until its intent expires, so how long the hold lasts on this machine has no bearing on its answer.
+        let open = 600_000_000;
+        cfg.deadline = open;
         let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
-        let later = now() + 600_000_000;
+        let later = now() + open;
         for s in 1..=20 {
             answer(&send(&world, &toggle(pairs[0].0, pairs[0].1, s, later)));
         }
@@ -12703,38 +12753,32 @@ mod tests {
             assert_eq!(queue(&h, q).0, 0, "queue {q} is empty at rest: {h}");
         }
 
-        // A4: the clock thread held for 12 s; the health file keeps coming every 2 s, its arrival waiting and ageing.
-        // Stuck is read from the file itself (the arrival still queued: only the clock thread takes it) and the
-        // writes are counted by its own `written`, so a starved reader misses none of them and sees no false gap.
+        // A4: the clock thread held until the test lets it go (#7594: by events, never a length of time, so no machine
+        // is too slow for it); the health file keeps coming every 2 s, its arrival waiting and ageing. Stuck is read
+        // from the file itself (the arrival still queued: only the clock thread takes it) and the writes are counted
+        // by its own `written`, so a starved reader misses none of them and sees no false gap.
+        let (held, is_held) = channel();
+        let (release, until) = channel();
         world
             .events
-            .send(Event::Stall(Duration::from_secs(12)))
+            .send(Event::Hold {
+                held,
+                release: until,
+            })
             .unwrap();
-        thread::sleep(Duration::from_millis(50));
+        is_held.recv().expect("the clock thread held");
         let rx = send(&world, &toggle(pairs[1].0, pairs[1].1, 1, later));
-        // (write, arrivals oldest µs) of each health file read while the arrival waits.
+        // (write, arrivals oldest µs) of each health file read while the arrival waits: three of them, then let go.
         let mut seen: Vec<(u64, u64)> = Vec::new();
-        health_until(
-            &path,
-            "the arrival taken once the clock thread is back",
-            |h| {
-                let (items, oldest) = queue(h, "arrivals");
-                if items == 0 {
-                    return !seen.is_empty();
-                }
-                if seen.last().is_none_or(|s| s.0 != written(h)) {
-                    seen.push((written(h), oldest));
-                }
-                false
-            },
-        );
+        health_until(&path, "three writes while the arrival waits", |h| {
+            let (items, oldest) = queue(h, "arrivals");
+            if items > 0 && seen.last().is_none_or(|s| s.0 != written(h)) {
+                seen.push((written(h), oldest));
+            }
+            seen.len() >= 3
+        });
         eprintln!(
             "o4 a4: health.json writes while the clock thread is held (write, arrivals oldest µs): {seen:?}"
-        );
-        let (first, last) = (seen[0], seen[seen.len() - 1]);
-        assert!(
-            last.0 - first.0 >= 2,
-            "written at least three times while stuck: {seen:?}"
         );
         let every = u64::try_from(measures::EVERY.as_micros()).unwrap();
         for pair in seen.windows(2) {
@@ -12743,11 +12787,14 @@ mod tests {
                 "every 2 s, the arrival older each time: {seen:?}"
             );
         }
-        assert!(last.1 >= 4_000_000, "{seen:?}");
-        assert_eq!(
-            read(&answer(&rx)).0,
-            1,
-            "answered once the clock thread is back"
+        assert!(seen[2].1 >= 2 * every, "{seen:?}");
+        release.send(()).unwrap();
+        let got = read(&answer(&rx));
+        assert_eq!(got.0, 1, "answered once the clock thread is back: {got:?}");
+        health_until(
+            &path,
+            "the arrival taken once the clock thread is back",
+            |h| queue(h, "arrivals").0 == 0,
         );
         world.stop();
         let _ = std::fs::remove_dir_all(&dir);

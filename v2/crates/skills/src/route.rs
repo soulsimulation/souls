@@ -575,10 +575,30 @@ impl Skill for Route {
         let Some(p) = host.position(body) else {
             return Progress::Failed(name("souls:body-gone"));
         };
-        // A new route from the world (N10's reroute): walked from its first leg.
-        if let Some((n, legs)) = route_of(host.field(body, F_ROUTE), self.route) {
-            (self.route, self.legs, self.leg) = (n, legs, 0);
-            (self.crossing, self.last, self.crowd, self.kept) = (None, None, 0, 0);
+        // A new route from the world (N10's reroute): walked from its first leg. While the world carries the body across
+        // a link (#7549) it keeps its crossing: a route that crosses that link is taken from there, landing on its next
+        // leg; any other waits until the body lands. Asked its way mid-carry, it is off any surface and refused.
+        // The link is the one its body shows it carried across; a leg crosses it the same way when it walks to the same
+        // end first (a leg carries no direction: one across it the other way walks to its other end).
+        let carried = self
+            .crossing
+            .and_then(|_| host.field(body, F_CROSSING))
+            .and_then(|v| read_id(&v).ok())
+            .map(|link| (link, self.legs.get(self.leg).map(|l| l.to)));
+        let new =
+            route_of(host.field(body, F_ROUTE), self.route).and_then(|(n, legs)| match carried {
+                None => Some((n, legs, 0, None)),
+                Some((link, from)) => legs
+                    .iter()
+                    .position(|l| {
+                        l.link == Some(link)
+                            && from.is_some_and(|f| len([l.to.x - f.x, l.to.z - f.z]) <= AT_GOAL)
+                    })
+                    .map(|k| (n, legs, k, self.crossing)),
+            });
+        if let Some((n, legs, leg, crossing)) = new {
+            (self.route, self.legs, self.leg) = (n, legs, leg);
+            (self.crossing, self.last, self.crowd, self.kept) = (crossing, None, 0, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
             // walker near it reads it every tick) does not copy the legs (#3213).
             let taken = Value::Array(vec![Value::Uint(n), Value::Array(Vec::new())]);

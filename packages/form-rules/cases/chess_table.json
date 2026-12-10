@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:chess_table (SA-X16, #2911), converted from the chess set of today's server (C8, #491). Whose turn is the turn field and the side's link: only the Soul linked as white may do move_white. A move is any slide by the side whose turn it is: whether it is legal waits for #7333 (a starting board, and a move check that writes the pieces), so these cases decide the declared needs only (#7322).",
+  "about": "eden:chess_table (SA-X16, #2911), converted from the chess set of today's server (C8, #491). Whose turn is the turn field and the side's link: only the Soul linked as white may do move_white. Whether a move is legal, and where the pieces go, is the chess-move hatch's answer (#7333), which the world runs and no rule here does: these cases decide the declared needs only.",
   "cases": [
     {
       "name": "play_white_when_white_is_free",
@@ -228,7 +228,7 @@
     },
     {
       "name": "move_white_on_whites_turn",
-      "act": {"this": "c1", "form": "move_white"},
+      "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
       "state": {
         "actor": "b1",
         "nodes": {
@@ -248,7 +248,7 @@
     },
     {
       "name": "move_white_before_the_game_begins",
-      "act": {"this": "c1", "form": "move_white"},
+      "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
       "state": {
         "actor": "b1",
         "nodes": {
@@ -270,7 +270,7 @@
     },
     {
       "name": "move_white_on_blacks_turn",
-      "act": {"this": "c1", "form": "move_white"},
+      "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
       "state": {
         "actor": "b1",
         "nodes": {
@@ -297,7 +297,7 @@
     },
     {
       "name": "move_black_on_blacks_turn",
-      "act": {"this": "c1", "form": "move_black"},
+      "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 0}},
       "state": {
         "actor": "b2",
         "nodes": {
@@ -317,7 +317,7 @@
     },
     {
       "name": "move_black_after_the_game_is_over",
-      "act": {"this": "c1", "form": "move_black"},
+      "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 0}},
       "state": {
         "actor": "b2",
         "nodes": {
@@ -344,7 +344,7 @@
     },
     {
       "name": "move_black_on_whites_turn",
-      "act": {"this": "c1", "form": "move_black"},
+      "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 0}},
       "state": {
         "actor": "b2",
         "nodes": {

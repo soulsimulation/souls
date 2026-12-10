@@ -709,6 +709,9 @@ pub const WAY_OUT_BLOCKED: &str = "way-out-blocked";
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
 
+/// A leave of a place asked by a body that holds no place of the thing (#7485): it has nothing to leave.
+pub const NOT_IN_PLACE: &str = "not-in-place";
+
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
 fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
@@ -1955,15 +1958,37 @@ impl Forms {
         // A leave (#7472): a run that starts with a rise out of a place the actor holds in the thing and hands the
         // actor `here` is always accepted. It holds only that place, whatever else it writes (a door it opens on its
         // way), and another run holding the thing whole does not refuse it.
-        let leaves = long.is_none()
+        let hands_out = long.is_none()
             && matches!(steps.first(), Some(Step::Rise))
             && effects
                 .iter()
-                .any(|e| matches!(e, form_runner::Effect::Here))
+                .any(|e| matches!(e, form_runner::Effect::Here));
+        let leaves = hands_out
             && w.places
                 .as_ref()
                 .and_then(|p| p.slots.held_place(body))
                 .is_some_and(|p| p.thing == node);
+        // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
+        // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
+        // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.
+        if hands_out
+            && !leaves
+            && !effects.iter().any(|e| {
+                matches!(
+                    e,
+                    form_runner::Effect::Link { .. } | form_runner::Effect::Unlink { .. }
+                )
+            })
+        {
+            return Err(Refusal {
+                name: NOT_IN_PLACE,
+                detail: format!(
+                    "{} holds no place of {}; next: go into one of its places first",
+                    show(body),
+                    show(node)
+                ),
+            });
+        }
         let own_slot = match leaves || rise_out_only(&steps, &effects, long.is_some()) {
             true => Some(
                 w.places
@@ -3644,7 +3669,13 @@ pub fn may(
     let holds = parent == Some(body) || (!carried && drives(tree, body, node, entry));
     let (ends, seen) = match (&who, &thing) {
         (Who::Link(t), Some(n)) => {
-            let ty = audience::link_type(n.kind().as_str(), t);
+            // Named by the entry's kind, as its link effect names it: a thing that borrows an entry (#7333) holds the
+            // links that entry's forms made.
+            let kind = entry
+                .get("kind")
+                .and_then(replica::rules::json::Value::str)
+                .unwrap_or(n.kind().as_str());
+            let ty = audience::link_type(kind, t);
             let links: Vec<_> = tree
                 .links_at(node)
                 .iter()

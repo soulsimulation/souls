@@ -1832,6 +1832,95 @@ async fn a_placed_thing_reads_its_timed_fields_from_its_place_not_from_time_zero
     assert_eq!(zero.at(bounds, water.set_us), Ok(0), "main's reading");
 }
 
+/// #6780: the same rule for a kind the creator defines (a `souls:kind` node the world holds, in no entry). A creator
+/// defines a fountain whose `level` (field 28) holds 2,000,000 and runs down 10 a second, then places one: the served
+/// log holds its `level` as `[2000000, -10, t]` with `t` the commit's tick, so it reads full at once and 1,940,000 a
+/// hundred minutes later, not empty as if made at world time zero.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_kind_reads_its_timed_fields_from_its_place_not_from_time_zero() {
+    use replica::kinds::defined;
+    use replica::timed::{Bounds, Timed};
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("timed-defined");
+    let w = seed_entries(&d, &f, 1, (-40, 30), None);
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc7);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let record = r#"{"format":"souls-entry/1","kind":"garden:fountain","owner":"thing","state":{"level":{"n":28,"type":"timed","unit":"mg","default":{"value":2000000,"per_s":-10,"set_us":0},"min":0,"max":2000000,"audience":{"rule":"everyone"}}},"geometry":{"bounds_mm":[800,900,800]},"text":{"name":"fountain"}}"#;
+    let full = defined::read(record.as_bytes(), &|_| false).unwrap().full;
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(&full).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(-30 * M, 0, 30 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, define)).await;
+    assert_eq!(got.kind, 1, "the fountain's definition commits: {got:?}");
+    let before = answers::now();
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, place)).await;
+    let after = answers::now();
+    assert_eq!(got.kind, 1, "the fountain's place commits: {got:?}");
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let placed = t.node(t.handle(got.names[&1]).unwrap()).unwrap();
+    assert_eq!(
+        placed.kind().as_str(),
+        full,
+        "a thing of the creator's kind"
+    );
+    let level = Timed::from_value(placed.fields().get(&28).expect("level is stored"))
+        .expect("three numbers");
+    println!("the placed fountain's level {level:?}");
+    assert_eq!((level.value, level.per_s), (2_000_000, -10));
+    assert!(
+        (before - 1_000_000..=after).contains(&level.set_us),
+        "set at the commit's tick, {} not in {before}..{after}",
+        level.set_us
+    );
+    let bounds = Bounds {
+        min: Some(0),
+        max: Some(2_000_000),
+    };
+    assert_eq!(
+        level.at(bounds, level.set_us),
+        Ok(2_000_000),
+        "full at once"
+    );
+    assert_eq!(
+        level.at(bounds, level.set_us + 6_000_000_000),
+        Ok(1_940_000),
+        "a hundred minutes later"
+    );
+}
+
 /// #6732: a thing placed along a line (`god place <kind> --path …`) sits at the open ground's origin with its line and
 /// outline in the world's frame, and is judged where that shape runs, not by its kind's bounds about the origin. With
 /// the only Soul at the origin, one placed 30 m away commits. One placed along a line through the Soul is refused
@@ -2947,6 +3036,194 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
         "G1f occupied removal: {}; rise receipt {:?}; removal receipt {:?}; retired seat: {}",
         blocked.reason, rose.entries, removed.entries, gone.reason
     );
+}
+
+/// #7427: a look's height is the body's reach, through the real write. A place 1.80 m up that the standard body takes
+/// is refused `place-out-of-reach` once the Soul wears a 1.50 m look; while it sits, a look with a new height is
+/// refused `body-change-in-use` and one at the same height is put on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a7427_a_looks_height_is_the_reach_a_place_is_judged_by() {
+    use replica::kinds::defined;
+    let (text, _) = seat_world();
+    let (x, z) = clear_row(&text);
+    let d = scratch("a7427-look");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, 1, (x, z), Some(&entries));
+    let (c, actor) = creator(0xc8);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    let (url, tokens) = gateway(&socket, &[actor, Actor::Soul(w.souls[0])]).await;
+    let mut creator = sign_in(&url, &tokens[0]).await;
+    let mut soul = sign_in(&url, &tokens[1]).await;
+    let record = |name: &str, bounds: &str, seat: &str, front: &str| {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"mine:{name}","owner":"thing","points":{{"front":{{"role":"stand","at_mm":{front},"yaw_mdeg":180000}}}},"slots":{{"seat":{{"admits":"body","posture":"sit","most":1,"at_mm":{seat},"stand":"front"}}}},"geometry":{{"bounds_mm":{bounds}}},"forms":{{"sit":{{"who":"anyone","starts":"act","takes":{{"seat":{{"type":"slot","select":{{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}}}}},"needs":[{{"need":"slot_free","slot":{{"arg":"seat"}}}}],"steps":[{{"step":"walk_to","point":{{"arg":"seat"}}}},{{"step":"sit","slot":{{"arg":"seat"}}}}],"effects":[{{"change":"reparent","what":"actor","into":{{"arg":"seat"}},"event":"sat_down"}}]}}}},"text":{{"name":"{name}"}}}}"#
+        )
+    };
+    // A perch 1.80 m up: under the standard body's 2.06 m reach, over a 1.50 m body's 1.77 m.
+    let perch = record("perch", "[1200,1900,1200]", "[0,1800,0]", "[0,0,900]");
+    let define = |r: &str| Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(r.as_bytes().to_vec()))]),
+    };
+    let full = |r: &str| defined::read(r.as_bytes(), &|_| false).unwrap().full;
+    let (got, _) = send(&mut creator, edit_intent(&w, actor, 1, 0, define(&perch))).await;
+    assert_eq!(got.kind, 1, "the perch's definition commits: {got:?}");
+    let (placed, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            2,
+            got.version,
+            Op::Place {
+                name: 1,
+                kind: Name::new(&full(&perch)).unwrap(),
+                parent: Ref::Node(w.ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x + 3) * M, 0, z * M - 900_000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+    )
+    .await;
+    assert_eq!(placed.kind, 1, "the perch is placed: {placed:?}");
+    let perch_id = placed.names[&1];
+    let ask = |sequence, verb: &str, target: Option<Id>, look: Option<&str>| {
+        encode(
+            &Intent {
+                actor: Actor::Soul(w.souls[0]),
+                verb: Name::new(verb).unwrap(),
+                target: target.map(Target::Node),
+                parameters: look
+                    .map(|l| (1, Value::Bytes(l.as_bytes().to_vec())))
+                    .into_iter()
+                    .collect(),
+                sequence,
+                basis: basis(w.root.scope(), placed.version),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            }
+            .to_value(),
+        )
+        .unwrap()
+    };
+    let sat = send_ended(&mut soul, ask(1, "eden:sit", Some(perch_id), None)).await;
+    assert_eq!(sat.kind, 1, "the standard body takes the perch: {sat:?}");
+    let rose = send_ended(&mut soul, ask(2, "eden:rise", None, None)).await;
+    assert_eq!(rose.kind, 1, "it rises: {rose:?}");
+    let short = r#"{"hair":"bob","height":1.5}"#;
+    // Put on once the body stands free: just risen, it may still be stepping down (`body-change-in-use`).
+    let mut sequence = 3;
+    let looked = loop {
+        let got = send_ended(&mut soul, ask(sequence, "life:look", None, Some(short))).await;
+        sequence += 1;
+        if got.reason != "body-change-in-use" || sequence > 40 {
+            break got;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(looked.kind, 1, "the 1.50 m look is put on: {looked:?}");
+    let high = send_ended(&mut soul, ask(sequence, "eden:sit", Some(perch_id), None)).await;
+    sequence += 1;
+    println!(
+        "a7427 the perch for a 1.50 m look: {} {:?}",
+        high.reason, high.entries
+    );
+    assert_eq!(
+        (high.kind, high.reason.as_str()),
+        (2, "place-out-of-reach"),
+        "the perch is above the 1.50 m body's reach: {high:?}"
+    );
+    // Seated (a 1.50 m body reaches the chair-high seat of the world's own chair), a new height waits.
+    let low = record("stool", "[440,900,440]", "[0,450,10]", "[0,0,500]");
+    let (got, _) = send(
+        &mut creator,
+        edit_intent(&w, actor, 3, placed.version, define(&low)),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the stool's definition commits: {got:?}");
+    let (stool, _) = send(
+        &mut creator,
+        edit_intent(
+            &w,
+            actor,
+            4,
+            got.version,
+            Op::Place {
+                name: 1,
+                kind: Name::new(&full(&low)).unwrap(),
+                parent: Ref::Node(w.ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x + 1) * M, 0, z * M - 500_000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+        ),
+    )
+    .await;
+    assert_eq!(stool.kind, 1, "the stool is placed: {stool:?}");
+    let sat = send_ended(
+        &mut soul,
+        ask(sequence, "eden:sit", Some(stool.names[&1]), None),
+    )
+    .await;
+    assert_eq!(sat.kind, 1, "the 1.50 m body sits on the stool: {sat:?}");
+    let taller = send_ended(
+        &mut soul,
+        ask(sequence + 1, "life:look", None, Some(r#"{"height":1.6}"#)),
+    )
+    .await;
+    assert_eq!(
+        (taller.kind, taller.reason.as_str()),
+        (2, "body-change-in-use"),
+        "a new height waits until the body is free: {taller:?}"
+    );
+    let same = send_ended(
+        &mut soul,
+        ask(
+            sequence + 2,
+            "life:look",
+            None,
+            Some(r#"{"hair":"bun","height":1.5}"#),
+        ),
+    )
+    .await;
+    assert_eq!(
+        same.kind, 1,
+        "a look at the same height is put on while seated: {same:?}"
+    );
+    drop(served);
 }
 
 /// #6877: a kind a creator defines whose record declares a seat (a god's adopted chair) gets its seat's place when a
@@ -10265,7 +10542,11 @@ async fn put_part(a: &mut GwSoul, c: Id, to: BTreeMap<u64, Value>) -> Got {
             return got;
         }
         println!("asked again after {}", got.reason);
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // #7580: a second of world time, on the test clock when the world is served on one.
+        match &a.clock {
+            Some(c) => c.lock().unwrap().run(1_000_000 / TICK_US),
+            None => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
     }
     panic!("a put refused ten times while walkers moved");
 }
