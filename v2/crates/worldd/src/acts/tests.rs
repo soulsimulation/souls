@@ -1267,6 +1267,53 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     );
 }
 
+#[test]
+/// #7395: a `here` set is the things around the anchor, never what it stands in. A body at the ground's origin (where a
+/// world's arrival puts it) once had the world's root and the ground, each at 0 mm from it, as its nearest thing, so a
+/// form walking to it (the body's `sit_down`) walked to the root's origin, on no floor, and was refused `no-way`; and a
+/// named place or room (a node with an outline or a line) stands at its parent's origin, not where it is.
+fn a_here_set_is_never_what_the_body_stands_in_nor_a_place() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let ground = imported.nodes["ground"];
+    let root = tree.node(tree.root()).unwrap().id();
+    let at = world_at(tree, ground).expect("the ground's origin");
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let here = Json::Obj(vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("here".into())),
+        ("anchor".into(), Json::Str("me".into())),
+        ("order".into(), Json::Str("nearest".into())),
+        ("rank".into(), Json::Int(1)),
+    ]);
+    let (ranked, _) = ranked_things(
+        tree,
+        &Json::Null,
+        &OnceLock::new(),
+        &here,
+        nobody,
+        nobody,
+        Some(at),
+    )
+    .expect("a selector read");
+    let ids: Vec<Id> = ranked.iter().map(|(_, id)| *id).collect();
+    assert!(!ids.is_empty(), "things round the ground's origin");
+    assert!(
+        !ids.contains(&root) && !ids.contains(&ground),
+        "never the root or the ground the body stands on: {ids:?}"
+    );
+    let placed: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let n = tree.node(tree.handle(id).unwrap()).unwrap();
+            replica::arrival::middle(n.fields()).is_some()
+        })
+        .collect();
+    assert!(placed.is_empty(), "never a named place or room: {placed:?}");
+}
+
 /// A move's reach counts height: a thing's point straight above a body, on the floor over the one it stands on, is out
 /// of reach however near across x and z (a flush through the ceiling), and so is one a storey below a body on the floor
 /// above; each from its own floor is in reach. On the open ground, a point 4 m straight overhead is out of reach and
