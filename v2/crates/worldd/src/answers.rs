@@ -2037,6 +2037,14 @@ fn prepared_again(name: &str) -> bool {
     )
 }
 
+/// Whether a crew's landing refused `refused` at its commit, past any retries, is set down on the clock with no body
+/// judged (`Engine::landing_unmapped`: no ground, no checker). Never for bodies in its way (it waits for them, #7128),
+/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
+/// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
+fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
+    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name)
+}
+
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
 /// ([`crate::assembly::Ready::holders`]). A body that joins the crew later is judged.
 fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
@@ -3735,11 +3743,12 @@ impl Clock {
                 continue;
             }
             let written = done.is_ok();
-            // #7128: a landing refused for the bodies in its way waits for them, said by the world; one refused for
-            // anything else is set down on the clock, as before.
+            // #7128: a landing refused for the bodies in its way waits for them, said by the world; #7584: one still
+            // stale or of an unchecked class past its retries keeps its carriers holding, prepared again from its last
+            // sample; one refused for anything else is set down on the clock, as before.
             if let Err(refused) = &done
-                && refused.unsafe_bodies.is_empty()
                 && r.step == crate::assembly::Step::GenericLanding
+                && set_down_on_the_clock(refused)
                 && let Some(e) = self.engine.as_mut()
             {
                 e.landing_unmapped(r.activity);
@@ -13702,5 +13711,48 @@ mod commit_verdict_tests {
             !prepared_again("edit.would-bury"),
             "an unsafe verdict is not"
         );
+    }
+
+    /// #7584: a landing whose retries have run out (`Engine::retry` false, so its refusal stands) is set down on the
+    /// clock unjudged only for a reason no body check would change; still stale or of an unchecked class, or with bodies
+    /// in its way, its carriers keep holding.
+    #[test]
+    fn a_landing_past_its_retries_is_never_set_down_unjudged_for_a_stale_map_or_an_unchecked_class()
+    {
+        let (maps, who) = part_maps(&[]);
+        let refused = |name: &'static str| {
+            crate::setdown::PartRefusal::from(Refusal {
+                name,
+                detail: String::new(),
+            })
+        };
+        let unchecked = maps
+            .commit_verdict(&who, &BTreeMap::from([(who[0].body, Size::Giant)]))
+            .expect_err("no guard for its class");
+        assert!(
+            !set_down_on_the_clock(&unchecked),
+            "an unchecked class: held"
+        );
+        for name in ["edit.stale", "edit.body-stale"] {
+            assert!(!set_down_on_the_clock(&refused(name)), "{name}: held");
+        }
+        let mut in_the_way = refused("edit.would-bury");
+        in_the_way.unsafe_bodies = vec![replica::edit::Unsafe {
+            name: "edit.would-bury",
+            soul: who[0].soul,
+            node: who[0].body,
+            at: who[0].pose.position,
+            thing: None,
+        }];
+        assert!(
+            !set_down_on_the_clock(&in_the_way),
+            "a body in its way: it waits"
+        );
+        for name in ["part-unwritten", "carry.landing-state", "part.unsafe-check"] {
+            assert!(
+                set_down_on_the_clock(&refused(name)),
+                "{name}: set down on the clock"
+            );
+        }
     }
 }
