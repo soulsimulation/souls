@@ -3833,6 +3833,25 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<crate::assembly::Carrier> {
+        self.holds_reach(tree, slots, activity, h)
+            .into_iter()
+            .filter_map(|(ground, carrier)| {
+                let (on, feet) = stands(c, carrier.body).ok()?;
+                (on == ground).then_some(crate::assembly::Carrier { feet, ..carrier })
+            })
+            .collect()
+    }
+
+    /// Each contact of holds `h` with crew `activity`'s part, before where its body stands is read
+    /// ([`Engine::reaches_of`]; #6300: the controller's tick asks with where its step would stand it): the crew's
+    /// ground, where its feet must be for the contact to count, and the contact with no feet yet.
+    fn holds_reach(
+        &self,
+        tree: &Tree,
+        slots: &Slots,
+        activity: Id,
+        h: &Holds,
+    ) -> Vec<(Id, crate::assembly::Carrier)> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
@@ -3841,32 +3860,66 @@ impl Engine {
         else {
             return Vec::new();
         };
-        let ground = tree
+        let Some(ground) = tree
             .handle(activity)
             .and_then(|n| tree.node(n))
-            .and_then(|n| n.parent());
+            .and_then(|n| n.parent())
+        else {
+            return Vec::new();
+        };
         h.holds
             .iter()
             .filter_map(|hold| {
-                let (on, feet) = stands(c, hold.body).ok()?;
-                if Some(on) != ground {
-                    return None;
-                }
                 let [a, b] = hold.hands;
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
-                Some(crate::assembly::Carrier {
+                let carrier = crate::assembly::Carrier {
                     body: hold.body,
-                    feet,
+                    feet: Vec3::ZERO,
                     reach: slots.reach_of(hold.body),
                     grip: Vec3::new(
                         at.position.x + g.x,
                         at.position.y + g.y,
                         at.position.z + g.z,
                     ),
-                })
+                };
+                Some((ground, carrier))
             })
             .collect()
+    }
+
+    /// The fixed geometry of each ground a carry is on, read again where it is stale (0.135 C7, [`FixedRead`]): the
+    /// walkers' ground has changed since (`versions`, G3's) or a carry on it has begun or ended (a load taken, lifted
+    /// or set down, which no walker's map sees); each carry by its activity and when it began, as a crew's id outlives
+    /// its carry (set down, then taking another part). Returns the grounds that could not be read, each with why.
+    fn read_fixed(&mut self, tr: &Tree, versions: &sim::ground::Versions) -> BTreeMap<Id, String> {
+        let mut on: BTreeMap<Id, Vec<(Id, Micros)>> = BTreeMap::new();
+        for (a, c) in &self.carries {
+            let began = c.track.first().map_or(0, |s| s.0);
+            on.entry(c.ground).or_default().push((*a, began));
+        }
+        let mut unread = BTreeMap::new();
+        for (ground, carries) in on {
+            let fresh = self
+                .fixed
+                .get(&ground)
+                .is_some_and(|(v, c, _, _)| v == versions && *c == carries);
+            if fresh {
+                continue;
+            }
+            // #5571: with the parts seated on it, which no walker's map holds.
+            match fixed_seated(tr, &self.loads, ground) {
+                Ok((g, seated)) => {
+                    self.fixed
+                        .insert(ground, (versions.clone(), carries, g, seated));
+                }
+                Err(e) => {
+                    self.fixed.remove(&ground);
+                    unread.insert(ground, e);
+                }
+            }
+        }
+        unread
     }
 
     fn take(&mut self, carry: &mut Carry, by: Option<(Id, Id)>) {
@@ -4297,32 +4350,7 @@ impl Engine {
             // set down, which no walker's map sees); each carry by its activity and when it began, as a crew's id
             // outlives its carry (set down, then taking another part). A step into it stops the carry, its load set
             // down where its last sample had it.
-            let mut on: BTreeMap<Id, Vec<(Id, Micros)>> = BTreeMap::new();
-            for (a, c) in &self.carries {
-                let began = c.track.first().map_or(0, |s| s.0);
-                on.entry(c.ground).or_default().push((*a, began));
-            }
-            let mut unread = BTreeMap::new();
-            for (ground, carries) in on {
-                let fresh = self
-                    .fixed
-                    .get(&ground)
-                    .is_some_and(|(v, c, _, _)| v == versions && *c == carries);
-                if fresh {
-                    continue;
-                }
-                // #5571: with the parts seated on it, which no walker's map holds.
-                match fixed_seated(tr, &self.loads, ground) {
-                    Ok((g, seated)) => {
-                        self.fixed
-                            .insert(ground, (versions.clone(), carries, g, seated));
-                    }
-                    Err(e) => {
-                        self.fixed.remove(&ground);
-                        unread.insert(ground, e);
-                    }
-                }
-            }
+            let unread = self.read_fixed(tr, versions);
             let mut blocked = Vec::new();
             for (activity, f, k) in step {
                 let Some(carry) = self.carries.get_mut(&activity) else {
