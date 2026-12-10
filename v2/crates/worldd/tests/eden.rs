@@ -8712,6 +8712,7 @@ fn w9_walks(tag: &str, start: [i64; 5]) -> Vec<String> {
     #[allow(clippy::type_complexity)]
     let mut there: Vec<Option<(Result<Vec<u64>, String>, f64, (Id, replica::pose::Vec3))>> =
         vec![None; 5];
+    #[allow(clippy::type_complexity)]
     let mut back: Vec<Option<(Result<Vec<u64>, String>, f64)>> = vec![None; 5];
     let mut sent_at = [0i64; 5];
     let secs = |from: i64, to: i64| (to - from) as f64 * 0.05;
