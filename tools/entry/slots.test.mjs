@@ -124,9 +124,10 @@ test('#7525: a line may name grips the hands hold, clear of the line the feet ta
   const bunk = load('content/kinds/rest/bunk.json');
   const rungs = [[805, 300, 450], [805, 700, 450], [805, 1100, 450]];
   // the upper berth's guard rail, 300 mm over the mattress along its open edge
-  const ok = copy(bunk); ok.slots.upper.holds_mm = rungs; ok.slots.upper.grips_mm = [[600, 1730, 250]];
+  const ok = copy(bunk); ok.slots.upper.holds_mm = rungs; ok.slots.upper.grips_mm = [[450, 1730, 250]];
   assert.deepEqual(F.validateEntry(ok), []);
-  for (const grips of [[[805, 1100, 450]], [[805, 900, 450]], [[80, 1430, 0]], [[805, 100, 550]], [[350, 1730.5, 150]]]) {
+  // on a rung, between rungs, beside the berth, on the step from the stand point, above and past the bounds, not whole mm
+  for (const grips of [[[805, 1100, 450]], [[805, 900, 450]], [[80, 1430, 0]], [[805, 100, 550]], [[450, 2300, 250]], [[450, 1730, 1006]], [[350, 1730.5, 150]]]) {
     const bad = copy(bunk); bad.slots.upper.holds_mm = rungs; bad.slots.upper.grips_mm = grips;
     refused(bad, 'slots.upper.grips_mm', 'the line the feet take');
   }
@@ -135,4 +136,10 @@ test('#7525: a line may name grips the hands hold, clear of the line the feet ta
   refused(far, 'slots.upper.grips_mm', 'out of reach');
   const none = copy(bunk); none.slots.upper.grips_mm = [[350, 1730, 150]];
   refused(none, 'slots.upper.grips_mm', "a line of holds' grips only");
+  // the limits are the engine's own (replica::kinds::defined)
+  const rust = readFileSync(new URL('../../v2/crates/replica/src/kinds/defined.rs', import.meta.url), 'utf8');
+  const constant = (name) => rust.match(new RegExp(`pub const ${name}: [^=]+= ([^;]+);`))?.[1];
+  assert.equal(constant('GRIP_CLEAR_MM'), String(F.GRIP_CLEAR_MM));
+  assert.equal(constant('GRIP_REACH_MM'), String(F.GRIP_REACH_MM));
+  assert.equal(constant('GRIP_BAND_MM'), `(${F.GRIP_BAND_MM.join(', ')})`);
 });

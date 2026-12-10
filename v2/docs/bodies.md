@@ -314,7 +314,8 @@ the body's path and refused `kind.grip-in-path`. Each is reached: some point the
 (a standard body's hand band) and within 500 mm across of it, else it is refused `kind.grip-out-of-reach`. Each climb's move record carries field 11, the line (each hold's
 point, then each grip's, then the place's, in one node's frame) and its contacts (`[at, limb, hold]`: a leg on each
 hold as the feet reach it, never a grip; a hand on the highest free hold or grip in its band over the feet, 600 to
-1400 mm for the standard 1.75 m body and scaled by height (#7502), two hands sharing a grip when no free point is in
+1400 mm for the standard 1.75 m body and scaled by height (#7502), a grip only within 500 mm across of the feet's
+point (scaled the same way), two hands sharing a grip when no free point is in
 reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
 line with no grips the hands are free; `[at, limb]` lets go),
 so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is

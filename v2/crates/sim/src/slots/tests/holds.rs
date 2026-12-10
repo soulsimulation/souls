@@ -864,3 +864,64 @@ fn a_berths_guard_rail_is_held_climbing_in_and_never_stood_on() {
     run_near_until(&mut w, contact + 1);
     assert_eq!(w.slots.holder(w.chair), Some(b));
 }
+
+/// #7525, the review's loft line: a back rail 1 m over a loft's place and 500 mm behind it, which the entry accepts
+/// because it is in reach from the place. From the top rung it is in the hand band by height but 1000 mm across, so no
+/// hand takes it until the feet are on the place; there both do. A standard and a tall body.
+#[test]
+fn a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach() {
+    let holds: Vec<Vec3> = [400_000, 800_000, 1_200_000]
+        .iter()
+        .map(|&y| Vec3::new(0, y, 600_000))
+        .collect();
+    let place = Vec3::new(0, 1_500_000, 100_000);
+    let grips = [Vec3::new(0, 2_500_000, -400_000)];
+    let floor = Vec3::new(0, 0, 900_000);
+    let names = |a: [&str; 2]| -> Vec<Name> { a.map(|n| Name::new(n).expect("a name")).to_vec() };
+    let legs = names(["souls:leg-left", "souls:leg-right"]);
+    let hands = names(["souls:hand-left", "souls:hand-right"]);
+    let g = 3u32;
+    for (size, height_mm) in [(Size::Standard, 1_750), (Size::Medium, 1_950)] {
+        let reach = HandReach::of(Build {
+            size,
+            height_mm,
+            hover_mm: 0,
+        });
+        let up = crate::slots::holds::contacts(
+            fixture(1),
+            &holds,
+            &grips,
+            place,
+            floor,
+            place,
+            true,
+            true,
+            reach,
+            &legs,
+            &hands,
+            0,
+            &|d| d,
+        );
+        let on_place = up
+            .contacts
+            .iter()
+            .filter(|c| c.limb.as_str().starts_with("souls:leg") && c.hold == Some(g + 1))
+            .map(|c| c.at)
+            .min()
+            .expect("the feet reach the place");
+        assert!(
+            up.contacts
+                .iter()
+                .all(|c| c.hold != Some(g) || c.at >= on_place),
+            "{size:?}: a hand on the grip before the feet are on the place: {:?}",
+            up.contacts
+        );
+        for h in ["souls:hand-left", "souls:hand-right"] {
+            assert_eq!(
+                taken(&up, h).last(),
+                Some(&Some(g)),
+                "{size:?}: {h} on the grip at the top"
+            );
+        }
+    }
+}

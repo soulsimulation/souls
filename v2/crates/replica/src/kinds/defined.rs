@@ -1888,6 +1888,20 @@ mod tests {
             bunk(rungs, r#", "grips_mm": [[0, 1730, 901]]"#),
             Err("kind.grip-out-of-reach")
         );
+        // the review's loft: a back rail in reach from the place only, which the entry accepts and the engine takes
+        // only from the place (sim `a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach`)
+        let loft = r#"{"format": "souls-entry/1", "kind": "yard:loft", "owner": "thing",
+            "geometry": {"bounds_mm": [1000, 2800, 2000]},
+            "points": {"foot": {"role": "stand", "at_mm": [0, 0, 900]}},
+            "slots": {"top": {"admits": "body", "posture": "stand", "at_mm": [0, 1500, 100], "stand": "foot",
+                              "holds_mm": [[0, 400, 600], [0, 800, 600], [0, 1200, 600]],
+                              "grips_mm": [[0, 2500, -400]]}}}"#;
+        assert_eq!(
+            read(loft.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0),
+            Ok(())
+        );
         assert_eq!(bunk(rungs, ""), Ok(()), "no grips: as before");
         for (grips, why) in [
             ("[[0, 1100, 400]]", "on a rung"),
