@@ -1789,7 +1789,6 @@ impl Slots {
             .then(|| way_taken(c, at, spot, r.body))
             .flatten()
         {
-            eprintln!("DBG6718 sit refused body {:?} seat {:?}/{} spot {spot} by {w:?} at {:?}", r.body, r.thing, slot, c.body(r.body).map(|b| b.pose.position));
             return Err(way_refusal(r.thing, w));
         }
         // A body handed in standing to a place above it (#5695) rises with its glide at a walk's climb at most: the
@@ -3584,9 +3583,6 @@ impl Slots {
             Some(found) => Some(found),
             None => rise_point_by(floor, &from, body, build, &taken)?,
         };
-        if let Some((p, _)) = found {
-            eprintln!("DBG6718 rise body {body:?} seat {:?}/{} own {:?} lands {p:?} ways {} clear {}", at.thing, at.place.slot, self.by_body.get(&body), ways.len(), !in_way(p));
-        }
         if let Some((p, on_exit)) = found {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
