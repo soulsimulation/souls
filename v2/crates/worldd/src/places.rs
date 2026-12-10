@@ -31,6 +31,15 @@ pub fn register(
     town: &mut Town,
     kinds: &[(String, Json)],
 ) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
+    register_on(town, kinds, sim::ground::START_THREADS)
+}
+
+/// [`register`] on at most `threads` threads: the same places, in the same order, on any number (#7618).
+pub fn register_on(
+    town: &mut Town,
+    kinds: &[(String, Json)],
+    threads: usize,
+) -> (Vec<PlaceAt>, usize, usize, usize, usize) {
     let (mut found, mut all) = import_eden::body_slots(&town.tree, kinds);
     let own = creator_slots(&town.tree, kinds);
     if !own.is_empty() {
@@ -43,7 +52,7 @@ pub fn register(
     // view of the town (`Town::split`), a run of them in order, and keeps their order (#7618: one thread took 1.0 s of
     // every start for Eden's).
     let judged = {
-        let threads = sim::ground::fan_out(sim::ground::START_THREADS, found.len());
+        let threads = sim::ground::fan_out(threads, found.len());
         let run = found.len().div_ceil(threads).max(1);
         let split = town.split(threads);
         let (shared, buildings) = (split.shared, &buildings);

@@ -57,8 +57,14 @@ pub struct NoReach {
 }
 
 impl NoReach {
-    /// Every thing of `town`'s tree whose entry is one of `kinds`, judged for a standard body (see the module doc).
+    /// Every thing of `town`'s tree whose entry is one of `kinds`, judged for a standard body (see the module doc), on
+    /// the start's threads ([`sim::ground::START_THREADS`]).
     pub fn of(town: &mut Town, kinds: &[(String, Json)]) -> NoReach {
+        NoReach::of_on(town, kinds, sim::ground::START_THREADS)
+    }
+
+    /// [`NoReach::of`] on at most `threads` threads: the same uses on any number (#7618).
+    pub fn of_on(town: &mut Town, kinds: &[(String, Json)], threads: usize) -> NoReach {
         let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
         // Each thing's walks to its own points: the thing, the form, the point's name and where it is in the thing.
         let mut walks: Vec<(Id, String, String, Vec3)> = Vec::new();
@@ -100,7 +106,7 @@ impl NoReach {
             };
             why.map(|why| (*thing, form.clone(), point.clone(), why))
         };
-        let threads = sim::ground::fan_out(sim::ground::START_THREADS, walks.len());
+        let threads = sim::ground::fan_out(threads, walks.len());
         let run = walks.len().div_ceil(threads).max(1);
         let split = town.split(threads);
         let shared = split.shared;
