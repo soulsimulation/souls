@@ -281,10 +281,11 @@ fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
         (board.point.as_str(), board.why),
         ("seat", worldd::no_reach::NO_PLACE)
     );
-    // The benches' seats are on the grass: their sitting forms are reached.
+    // The party's own join walks to the same seats; the benches' seats are on the grass, and their forms reached.
+    assert!(no_reach.get(table, "join_the_party").is_some());
     assert_eq!(
         no_reach.counts(),
-        (1, 1, 0),
+        (2, 2, 0),
         "{:?}",
         no_reach.to_json().to_json()
     );
