@@ -26,8 +26,8 @@
 // Four (`buildFour`): Ada and Bo raise bent 1, Bo holding it; Ada and Cy bent 2, Cy holding it; Ada and Di seat both
 // rails; the holders let go and the frame stands; all four lift the cloth onto the rails. Six (`buildSix`): two crews
 // raise both bents at once, two crews seat both rails at once, all six lift the cloth. Take-down (`takeDown`): four
-// take the cloth off, a holder on each bent, the rails out (each rail's crew stands outside its posts' line first, so
-// the rail comes down clear of the posts), each bent carried back to where it stood. The transcript is
+// take the cloth off, a holder on each bent, the rails out, each bent carried back to where it stood; every part's ends
+// at its own published places (an unseat walks an end with no way out beyond its place, #7310). The transcript is
 // `<dir>/shade.json`.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
