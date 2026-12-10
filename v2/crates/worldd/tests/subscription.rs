@@ -1792,4 +1792,49 @@ fn an_entry_of_two_bodies_reaches_a_soul_near_either_once() {
             "the sample arrives once, though the body it reaches is the second it names"
         );
     }
+    // #7278 review: a Soul gets its entries in log order, whichever body an entry names first. A walk of the higher id,
+    // then one entry stopping both: the walk comes first, or the client refuses it as out of order.
+    let (lo, hi) = (me, near);
+    for names in [[hi, lo], [lo, hi]] {
+        w.at = (w.at / 1_000_000 + 1) * 1_000_000;
+        let walk = w.walk(hi, hall, 1_000_000);
+        let mut stop_both = w.entry(hall, Change::Unlink { link: id(999) });
+        stop_both.body = Body::Changes(
+            names
+                .iter()
+                .map(|b| stop(*b, if *b == hi { 1_000_000 } else { 0 }))
+                .collect(),
+        );
+        let want = [walk.envelope.sequence, stop_both.envelope.sequence];
+        hub.tick(&w.part(vec![walk, stop_both])).expect("a tick");
+        for s in [full, sampled] {
+            let got: Vec<u64> = hub
+                .drain(s)
+                .into_iter()
+                .filter(|o| o.kind == Kind::Entry)
+                .map(|o| sequence_of(&o.bytes))
+                .collect();
+            assert_eq!(
+                got,
+                want,
+                "in log order, naming {}, then {}",
+                show(names[0]),
+                show(names[1])
+            );
+        }
+    }
+}
+
+/// An entry item's sequence: `{1: 1, 2: entry}`, the entry's field 1.
+fn sequence_of(bytes: &[u8]) -> u64 {
+    let Value::Map(item) = replica::encode::decode(bytes).expect("an item").value else {
+        panic!("an item is a map")
+    };
+    let Some(Value::Map(e)) = item.get(&2) else {
+        panic!("an entry item holds its entry")
+    };
+    match e.get(&1) {
+        Some(Value::Uint(n)) => *n,
+        other => panic!("a sequence, not {other:?}"),
+    }
 }

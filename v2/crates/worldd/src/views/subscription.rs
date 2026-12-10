@@ -77,8 +77,9 @@ type R<T> = Result<T, Refusal>;
 /// Who may read an item, as the hub read it: `None` everyone; else the ids one of which a subscriber must be in, its
 /// audience id and, when that is an activity, the bodies that were its members at that point of the log.
 type Readers = Option<Arc<BTreeSet<Id>>>;
-/// A tick's entries of each body, each encoded once, whether `sampled` keeps it in any second, and who may read it.
-type ByBody = BTreeMap<Id, Vec<(Arc<[u8]>, bool, Readers)>>;
+/// A tick's entries of each body: its index in the part (an entry of several bodies is in each one's list, and is sent
+/// once, in log order, by it), encoded once, whether `sampled` keeps it in any second, and who may read it.
+type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
 /// an offer, addressed like speech: C2) and its speaker (none for an offer or an activity's news).
 type Utterance = (Arc<[u8]>, BTreeSet<Id>, Readers, Option<Id>, Option<Id>);
@@ -941,7 +942,7 @@ impl Hub {
         let mut by_body: ByBody = BTreeMap::new();
         // The utterances: each entry's bytes, its hearers, its audience and its words' reference.
         let mut said: Vec<Utterance> = Vec::new();
-        for e in &part.effects {
+        for (index, e) in (0u32..).zip(&part.effects) {
             self.places.apply(e);
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
@@ -995,15 +996,17 @@ impl Hub {
                 readers = Some(Arc::new(kept));
             }
             // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
-            // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two.
+            // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two, in log order.
             let bodies = self.bodies_of(e);
             if !bodies.is_empty() {
                 let bytes = bytes_of(map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
                 for (body, keep) in bodies {
-                    by_body
-                        .entry(body)
-                        .or_default()
-                        .push((bytes.clone(), keep, readers.clone()));
+                    by_body.entry(body).or_default().push((
+                        index,
+                        bytes.clone(),
+                        keep,
+                        readers.clone(),
+                    ));
                 }
             }
             for ev in e.events.iter().flatten() {
@@ -1219,31 +1222,28 @@ impl Hub {
             }
         }
         // 3. What each level would send this tick, and its cost.
-        let mut full: Vec<Out> = Vec::new();
-        let mut sampled: Vec<Out> = Vec::new();
-        // An entry of two bodies in the set goes once at each level.
-        let (mut in_full, mut in_sampled): (BTreeSet<*const u8>, BTreeSet<*const u8>) =
-            Default::default();
+        // Each level's entries by their index in the part (#7278): an entry of two bodies in the set goes once, and a
+        // Soul gets its entries in log order, so a body's walk never comes after its later stop.
+        let mut full: BTreeMap<u32, Out> = BTreeMap::new();
+        let mut sampled: BTreeMap<u32, Out> = BTreeMap::new();
         for id in &s.interest.set {
-            for (bytes, keep, readers) in by_body.get(id).into_iter().flatten() {
+            for (index, bytes, keep, readers) in by_body.get(id).into_iter().flatten() {
                 if !s.sees(readers) {
                     continue;
                 }
-                let o = Out {
+                let o = || Out {
                     kind: Kind::Entry,
                     bytes: bytes.clone(),
                 };
-                let p = bytes.as_ptr();
-                if !in_sampled.contains(&p) && (*keep || s.sampled.get(id) != Some(&second)) {
+                if !sampled.contains_key(index) && (*keep || s.sampled.get(id) != Some(&second)) {
                     s.sampled.insert(*id, second);
-                    in_sampled.insert(p);
-                    sampled.push(o.clone());
+                    sampled.insert(*index, o());
                 }
-                if in_full.insert(p) {
-                    full.push(o);
-                }
+                full.entry(*index).or_insert_with(o);
             }
         }
+        let full: Vec<Out> = full.into_values().collect();
+        let sampled: Vec<Out> = sampled.into_values().collect();
         s.sampled.retain(|id, _| s.interest.set.contains(id));
         let mut cells: Vec<Out> = Vec::new();
         let mut counts: Vec<Out> = Vec::new();
