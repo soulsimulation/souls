@@ -792,7 +792,8 @@ struct Measured {
     stuck: Vec<(String, String, usize, i64)>,
     /// Bar 4: pairs at rest nearer than 540 mm: (a, b, mm, tick).
     rest_pairs: Vec<(usize, usize, i64, i64)>,
-    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first.
+    /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
+    /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
     walk_close_first: Option<Close>,
     /// Reported (#6719): bar 5's pair-ticks by what the two bodies were doing, and the first of each.
@@ -1457,8 +1458,19 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                 }
                 if moving[a] || moving[b] {
                     if d < WALK_APART_UM {
-                        m.walk_close += 1;
-                        m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        // #6719: two left out of bar 5, as a seated body is. A body under a sit or rise order (the
+                        // seat's own move passes close by design), and a walker squeezing past a still body one
+                        // radius and slack off (E16's shoulder turn, so one standing in the only way never walls it).
+                        let rising = [a, b]
+                            .iter()
+                            .any(|&k| matches!(doing(k, t), Some(Verb::Sit | Verb::Rise)));
+                        // The squeeze as the walk keeps it: the walker's room and slack (`skills::route`).
+                        let squeezing = moving[a] != moving[b]
+                            && d >= skills::route::ROOM + skills::route::SLACK;
+                        if !rising && !squeezing {
+                            m.walk_close += 1;
+                            m.walk_close_first.get_or_insert((a, b, d / 1000, t));
+                        }
                         let kind = if (pos[a].y - pos[b].y).abs() > LEVEL_APART_UM {
                             "on two levels"
                         } else if [a, b]
@@ -1472,6 +1484,15 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                             "walking by one standing"
                         };
                         let kind = match (frame[a] == frame[b], kind) {
+                            (_, "one sitting down or rising") => {
+                                "one sitting down or rising (left out)"
+                            }
+                            (true, "walking by one standing") if squeezing => {
+                                "walking by one standing, the squeeze (left out)"
+                            }
+                            (false, "walking by one standing") if squeezing => {
+                                "walking by one standing, in two frames, the squeeze (left out)"
+                            }
                             (true, k) => k,
                             (false, "both walking") => "both walking, in two frames",
                             (false, "walking by one standing") => {
@@ -1756,7 +1777,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     let count: usize = runs.iter().map(|m| m.walk_close).sum();
     lines.push(Line {
         bar: 5,
-        what: "pair-ticks with a walking body's centre under 300 mm from another's",
+        what: "pair-ticks with a walking body's centre under 300 mm from another's (not a body sitting down or rising, nor a walker squeezing past a still body one radius and slack off)",
         value: count.to_string(),
         limit: "0".into(),
         pass: count == 0,
