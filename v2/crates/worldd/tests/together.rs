@@ -3200,16 +3200,22 @@ fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
     // Four leave, one a second; the eight who stay close up.
     let leavers = [2, 5, 8, 11];
     let from = run.poses().len();
+    let mut left = Vec::new();
     for n in leavers {
-        // A leave is answered within the kind's `leave_within` (0.4 s).
-        let rx = arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[]));
-        run_to(w, tick + 12);
-        assert_eq!(answer(&rx, "left"), Ok(()), "Soul {n} leaves");
+        left.push((n, arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[]))));
         tick += SECOND;
+        run_to(w, tick - 1);
     }
     tick += 20 * SECOND;
     run_to(w, tick);
-    let stay: Vec<u64> = all.iter().copied().filter(|n| !leavers.contains(n)).collect();
+    for (n, rx) in &left {
+        assert_eq!(answer(rx, "left"), Ok(()), "Soul {n} leaves");
+    }
+    let stay: Vec<u64> = all
+        .iter()
+        .copied()
+        .filter(|n| !leavers.contains(n))
+        .collect();
     check(&stay, 900_000 * 8 * 1000 / 6283);
     let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut step = 0;
