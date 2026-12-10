@@ -4721,7 +4721,8 @@ fn serve(args: &[String]) -> R<()> {
         });
     }
     let kinds_path = dir.join("world.kinds");
-    std::fs::write(&kinds_path, &built.kinds_text).map_err(io(&kinds_path))?;
+    // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
+    view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
     // Whole or not at all: the gateway may read it at any moment.
     let served_path = dir.join(ACTIVITIES_FILE);
@@ -8245,68 +8246,114 @@ mod header_tests {
         assert!(!b.rules.kinds.contains_key(&h3));
     }
 
-    /// A fork made on a build that makes one of its thing kinds by another revision than this build: the kept kinds
-    /// text, the header pinning that revision and `boot` as the fork wrote them (#7715). Returns the folder, the
-    /// header, the pin, the kept line and this build's line of that kind.
-    fn forked_on_another_build(tag: &str) -> (PathBuf, Header, String, String, String) {
+    /// A fork made on a build that read two of its kinds otherwise than this build (#7715): a thing kind with slots
+    /// given none (as before #7669 a kind whose facts gave it no slots took none of its entry's), and the ground with
+    /// one more section. Its kept kinds text, the header pinning those revisions and `boot` as the fork wrote them.
+    /// Returns the folder, the header, and for the thing and the ground: this build's pin, the fork's, the kept line
+    /// and this build's line.
+    fn forked_on_another_build(
+        tag: &str,
+    ) -> (PathBuf, Header, [(String, String, String, String); 2]) {
         let now = built();
-        let read = parse_kinds(&now.kinds_text).unwrap();
-        // That build read the same entry into one more section (as #7669 gave a kind its entry's slots).
-        let (ours, line) = now
+        let one = |l: &str| parse_kinds(l).ok()?.into_iter().next();
+        let thing = now
             .kinds_text
             .lines()
-            .find_map(|l| {
-                let name = replica::ids::KindSource::parse(l).ok()?.name().to_owned();
-                let (pin, kind) = read.iter().find(|(k, _)| plain(k) == name)?;
-                (kind.owner == "thing" && kind.hands.is_none() && l.trim_end().ends_with('}'))
-                    .then(|| (pin.clone(), l.to_owned()))
+            .find(|l| {
+                one(l).is_some_and(|(_, k)| k.owner == "thing" && !k.slots.is_empty())
+                    && l.matches("6: {").count() == 1
             })
-            .expect("a thing kind");
-        let theirs_line = format!(
-            "{}, 18: {{1: \"two_hands\"}}}}",
-            line.trim_end().strip_suffix('}').unwrap()
+            .expect("a thing kind with slots");
+        let at = thing.find("6: {").unwrap();
+        let close = at + thing[at..].find('}').unwrap();
+        let old_thing = format!("{}6: {{}}{}", &thing[..at], &thing[close + 1..]);
+        let ground = now
+            .kinds_text
+            .lines()
+            .find(|l| one(l).is_some_and(|(k, _)| plain(&k) == import_eden::GROUND))
+            .expect("the ground");
+        let old_ground = format!(
+            "{}, 19: \"before\"}}",
+            ground.trim_end().strip_suffix('}').unwrap()
         );
+        let pairs = [(thing, old_thing), (ground, old_ground)].map(|(ours, theirs)| {
+            let pin = |l: &str| one(l).unwrap().0;
+            (pin(ours), pin(&theirs), theirs, ours.to_owned())
+        });
         let kept: String = now
             .kinds_text
             .lines()
-            .map(|l| format!("{}\n", if l == line { theirs_line.as_str() } else { l }))
+            .map(|l| {
+                let kept = pairs.iter().find(|p| p.3 == l).map_or(l, |p| p.2.as_str());
+                format!("{kept}\n")
+            })
             .collect();
-        let theirs = parse_kinds(&kept)
-            .unwrap()
-            .into_keys()
-            .find(|k| plain(k) == plain(&ours))
-            .unwrap();
-        assert_ne!(theirs, ours, "another revision");
         let header = kinds_of(&now.header, |k| {
-            for p in k.iter_mut().filter(|p| **p == ours) {
-                p.clone_from(&theirs);
+            for (ours, theirs, ..) in &pairs {
+                assert_ne!(ours, theirs, "another revision");
+                for p in k.iter_mut().filter(|p| *p == ours) {
+                    p.clone_from(theirs);
+                }
             }
         });
         let d = folder(tag);
         std::fs::write(d.join("facts.json"), b"{}").unwrap();
         std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
         std::fs::write(d.join(KEPT_KINDS), &kept).unwrap();
-        (d, header, theirs, theirs_line, line)
+        (d, header, pairs)
     }
 
-    /// #7715: a fork made on a build that makes a kind by one revision, started on a build that makes that unchanged
-    /// entry's kind by another, serves the fork's pin from its kept kinds text, never this build's rules: the start
-    /// takes it (before, `served-fork-support-mismatch: the world's header pins …, which this build does not make`),
-    /// its rules are the kept line's, the kinds text it serves holds that line in place of this build's, and the next
-    /// start, reading that text, takes it again.
+    /// #7715: a fork made on a build that makes two kinds by one revision, started on a build that makes those
+    /// unchanged entries' kinds by another, serves the fork's pins from its kept kinds text, never this build's rules:
+    /// the start takes them (before, `served-fork-support-mismatch: the world's header pins …, which this build does
+    /// not make`); the thing's rules are the kept line's, so placing a thing in a slot only this build's revision has
+    /// is refused `child-not-admitted` (and admitted by this build's, the control); the ground keeps what this build
+    /// adds to it beyond its line (a body, each activity); the kinds text it serves holds the kept lines in place of
+    /// this build's; and the next start, reading that text, takes them again.
     #[test]
     fn a_fork_serves_a_pin_this_build_makes_otherwise_from_its_kept_line() {
-        let (d, header, theirs, kept, ours) = forked_on_another_build("fork-kept");
+        let (d, header, [thing, ground]) = forked_on_another_build("fork-kept");
         for start in ["the first start on this build", "the next start"] {
             let mut b = built();
             fork_kinds(&d, &header, &mut b).unwrap_or_else(|e| panic!("{start}: {e}"));
-            assert_eq!(
-                b.rules.kinds[&theirs].hands,
-                Some(2),
-                "{start}: the kept line's rules"
+            let slot = *built().rules.kinds[&thing.0].slots.keys().next().unwrap();
+            let mut b2 = b.rules.kinds.clone();
+            b2.insert(thing.0.clone(), built().rules.kinds[&thing.0].clone());
+            let admits = |kinds: &BTreeMap<String, replica::world_model::Kind>, kind: &str| {
+                let k = &kinds[kind];
+                k.slots.get(&slot).is_some_and(|a| a.contains("thing"))
+            };
+            assert!(
+                !admits(&b.rules.kinds, &thing.1),
+                "{start}: the kept thing has no slot {slot}"
             );
-            assert!(b.kinds_text.lines().any(|l| l == kept), "{start}");
-            assert!(!b.kinds_text.lines().any(|l| l == ours), "{start}");
+            assert!(
+                admits(&b2, &thing.0),
+                "{start}: this build's revision has it"
+            );
+            let refused = refusal_placing(&b.rules.kinds, &ground.1, &thing.1, slot, &thing.1);
+            assert_eq!(refused.as_deref(), Some("child-not-admitted"), "{start}");
+            let control = refusal_placing(&b2, &ground.1, &thing.0, slot, &thing.0);
+            assert_eq!(control, None, "{start}: this build's revision admits it");
+            let g = &b.rules.kinds[&ground.1];
+            assert!(
+                g.children.contains("body"),
+                "{start}: the ground takes a body"
+            );
+            for a in &b.activities {
+                assert!(
+                    g.children.contains(plain(a.name.as_str())),
+                    "{start}: the ground takes {}",
+                    a.name.as_str()
+                );
+            }
+            for (ours, _, kept, ours_line) in [&thing, &ground] {
+                assert!(b.kinds_text.lines().any(|l| l == kept), "{start}: {ours}");
+                assert!(
+                    !b.kinds_text.lines().any(|l| l == ours_line),
+                    "{start}: {ours}"
+                );
+            }
             let was = parse_kinds(&std::fs::read_to_string(d.join(KEPT_KINDS)).unwrap()).unwrap();
             assert!(
                 parse_kinds(&b.kinds_text).unwrap().keys().eq(was.keys()),
@@ -8318,14 +8365,54 @@ mod header_tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The refusal's name, if any, of a world holding a root of kind `root`, a thing of kind `parent` under it, and a
+    /// thing of kind `child` in its slot `slot`, loaded through the commit's checks with `kinds`.
+    fn refusal_placing(
+        kinds: &BTreeMap<String, replica::world_model::Kind>,
+        root: &str,
+        parent: &str,
+        slot: u64,
+        child: &str,
+    ) -> Option<String> {
+        let id = |k: u64| Id::new(Scope([0xaa; 16]), k).unwrap();
+        let node =
+            |n: u64, kind: &str, parent: Option<(u64, Option<u64>)>| replica::world_model::Node {
+                id: id(n),
+                kind: kind.to_owned(),
+                parent: parent.map(|p| id(p.0)),
+                slot: parent.and_then(|p| p.1),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+        let draft = replica::world_model::Draft {
+            kinds: kinds.clone(),
+            souls: Default::default(),
+            audiences: Default::default(),
+            nodes: vec![
+                node(1, root, None),
+                node(2, parent, Some((1, None))),
+                node(3, child, Some((2, Some(slot)))),
+            ],
+            links: Vec::new(),
+        };
+        replica::tree::Tree::load(&draft)
+            .err()
+            .map(|r| r.name.to_owned())
+    }
+
     /// #7715: a pin neither this build makes nor the fork's kinds text keeps is still refused by name.
     #[test]
     fn a_fork_pinning_a_revision_nothing_keeps_is_refused_by_name() {
-        let (d, header, theirs, ..) = forked_on_another_build("fork-unknown");
-        let unknown = pin(plain(&theirs), 7);
+        let (d, header, [thing, ground]) = forked_on_another_build("fork-unknown");
+        let unknown = pin(plain(&thing.1), 7);
+        // The ground as this build makes it: the unknown pin is the only one missing.
         let header = kinds_of(&header, |k| {
-            for p in k.iter_mut().filter(|p| **p == theirs) {
-                p.clone_from(&unknown);
+            for p in k.iter_mut() {
+                if *p == thing.1 {
+                    p.clone_from(&unknown);
+                } else if *p == ground.1 {
+                    p.clone_from(&ground.0);
+                }
             }
         });
         std::fs::write(d.join("boot"), public_boot(&d, &header).unwrap()).unwrap();
