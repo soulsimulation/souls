@@ -4350,6 +4350,8 @@ impl Acts {
                 .collect()
         });
         let mut stalled = Vec::new();
+        // Each walk ended blocked: the body and its leg's end (#7637).
+        let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
             for body in walking {
@@ -4366,9 +4368,10 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 let step = forms.at(body).unwrap_or(0);
                 if !made_way.contains(&(body, step)) {
-                    stalled.push((body, step, node, here));
+                    stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
+                    stopped.push((body, to));
                 }
             }
             let mut fired = Vec::new();
@@ -4379,7 +4382,7 @@ impl Acts {
             }
             fired
         });
-        for (body, step, node, here) in stalled {
+        for (body, step, node, here, to) in stalled {
             self.made_way.insert((body, step));
             let aside = bodies
                 .as_deref_mut()
@@ -4405,6 +4408,17 @@ impl Acts {
             });
             if let Some(why) = ended {
                 blocked.push((body, why));
+                stopped.push((body, to));
+            }
+        }
+        // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
+        // recorded by the ladder as a step aside, as a timed-out walk's is.
+        if let Some(b) = bodies.as_deref_mut() {
+            for (body, to) in stopped {
+                let Some(y) = b.runner.controller.body(body).map(|m| m.pose.position.y) else {
+                    continue;
+                };
+                let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]));
             }
         }
         // A body with no run any more keeps no step aside.

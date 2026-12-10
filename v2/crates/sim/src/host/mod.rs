@@ -1895,6 +1895,19 @@ impl Runner {
         self.crews.contains(&body)
     }
 
+    /// Whether `body` takes part in anything with other bodies now, as the world last said: a member of a live
+    /// activity ([`Runner::activity_memberships`]), in a crew ([`Runner::crews`]), holding another body
+    /// ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]).
+    pub fn takes_part(&self, body: Id) -> bool {
+        self.in_crew(body)
+            || self
+                .activity_memberships
+                .get(&body)
+                .is_some_and(|a| !a.is_empty())
+            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+            || self.carried.iter().any(|l| l.carriers.contains(&body))
+    }
+
     /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
     pub fn thing_of(&self, body: Id) -> Option<Id> {
         let (_, order) = self.asks.get(&body)?;
