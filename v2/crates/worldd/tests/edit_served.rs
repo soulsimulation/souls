@@ -10453,7 +10453,11 @@ async fn put_part(a: &mut GwSoul, c: Id, to: BTreeMap<u64, Value>) -> Got {
             return got;
         }
         println!("asked again after {}", got.reason);
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // #7580: a second of world time, on the test clock when the world is served on one.
+        match &a.clock {
+            Some(c) => c.lock().unwrap().run(1_000_000 / TICK_US),
+            None => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
     }
     panic!("a put refused ten times while walkers moved");
 }
