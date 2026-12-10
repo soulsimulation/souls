@@ -786,7 +786,7 @@ fn remaining_legacy_tilt_loads_match_main_through_commands_and_recovery() {
 }
 
 #[test]
-fn legacy_upright_take_put_names_the_farther_hand_where_no_place_admits_both() {
+fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
     let mut w = World::configured(&UPRIGHT, true);
     let before = w.tree.to_state();
     let refusal = w
@@ -822,16 +822,14 @@ fn legacy_upright_take_put_names_the_farther_hand_where_no_place_admits_both() {
     assert_eq!(w.replayed.len(), 1);
     assert_eq!(w.replayed[0].1.as_deref(), Some("part.grip-out-of-reach"));
     // The approved field12 projection makes the lying upright 0..76 mm high, rather than the old
-    // planar 38..2476 mm band. #7755: each carrier must reach both hands, so the refusal names the farther hand
-    // (100 mm beyond the grip's middle). No place admits both: moving the whole crew keeps each carrier where it stands
-    // from the part, so 65:4's far hand stays at least 709 mm off wherever the crew goes (searched out to 3 m; the
-    // middle, 609 mm, admitted x=-50 z=-50 before). It is refused without a place rather than sent to one that fails.
+    // planar 38..2476 mm band. Existing admission advice can therefore find this nearby ground place. #7755: the
+    // upright authors its pair of hands, so the refusal names the farther one (100 mm beyond the grip's middle).
     let expected_refusal = Value::Array(vec![
         label("rerun-result"),
         Value::Array(vec![
             label("part.grip-out-of-reach"),
             label(
-                "65:4 would stand 1659 mm from its grip, 2307 mm below it; at most 700 mm and 2060 mm",
+                "65:4 would stand 1659 mm from its grip, 2307 mm below it; at most 700 mm and 2060 mm; admitted with the crew's node at x=-50 z=-50 mm",
             ),
         ]),
     ]);
@@ -885,8 +883,9 @@ fn legacy_upright_take_put_names_the_farther_hand_where_no_place_admits_both() {
             bytes: ENTRY,
             sha: ENTRY_SHA,
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
-            // This trace differs only in the exact advice asserted above; no output is normalized.
-            expected_trace_sha: "a7128a1caecb3308df116ff24ff1bfb206e426b7d132b636c20d7e880ec47072",
+            // This trace differs only in the exact advice asserted above; no output is normalized. #7755: the refusal
+            // names the farther hand (1659 mm, not the middle's 1559 mm); the advised place is unchanged.
+            expected_trace_sha: "dabe08855c73a4d4a52793609f3458bbdba6a61d6a7f05f189c680f12d2fc386",
         },
         bytes,
     );

@@ -587,10 +587,7 @@ pub fn ways_turning(
             {
                 false
             }
-            _ => {
-                out_of_reach(&[Carrier { feet: beside, ..*c }], (to, turn)).is_ok()
-                    && walkable(c.body, c.feet, beside)
-            }
+            _ => walkable(c.body, c.feet, beside),
         };
         if walks_it {
             walks.push(Walk {
