@@ -89,6 +89,8 @@ struct World {
     water: Vec<[i64; 4]>,
     /// Floor sealed off from the main ground, each `[x0, z0, x1, z1]` µm: where a climb out never lands.
     sealed: Vec<[i64; 4]>,
+    /// The floor serves every body class, not the standard one alone (#7469: a large body rising).
+    every_class: bool,
 }
 
 const FLOOR: i64 = 5_000_000;
@@ -165,6 +167,7 @@ fn world_with(place: Place, point: Vec3, front: i32, at: i64) -> World {
         served: false,
         water: Vec::new(),
         sealed: Vec::new(),
+        every_class: false,
     }
 }
 
@@ -1027,6 +1030,7 @@ struct Wet<'a> {
     floors: &'a BTreeMap<Id, Surface>,
     water: &'a [[i64; 4]],
     sealed: &'a [[i64; 4]],
+    every_class: bool,
 }
 
 fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
@@ -1037,6 +1041,9 @@ fn in_rects(rects: &[[i64; 4]], at: Vec3) -> bool {
 
 impl crate::mover::Floors for Wet<'_> {
     fn for_build(&self, b: replica::kinds::sizes::Build) -> Option<&BTreeMap<Id, Surface>> {
+        if self.every_class {
+            return Some(self.floors);
+        }
         self.floors.for_build(b)
     }
 
@@ -1064,6 +1071,7 @@ fn run_near(w: &mut World, until: i64) -> Handed {
                     floors: &w.floors,
                     water: &w.water,
                     sealed: &w.sealed,
+                    every_class: w.every_class,
                 },
                 &t,
             )
@@ -1532,6 +1540,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &water,
         sealed: &[],
+        every_class: false,
     };
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
@@ -1556,6 +1565,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
         floors: &w.floors,
         water: &[],
         sealed: &[],
+        every_class: false,
     };
     let r = w
         .slots
@@ -2162,6 +2172,7 @@ fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     w.c.add_built(family(), placed, large).expect("added");
     w.slots.admit(b, large);
     w.bodies.push(b);
+    w.every_class = true;
     assert!(w.sit(&[2], &mv("souls:sit"))[0].1.is_ok(), "seated");
     run_near(&mut w, i64::MAX);
     assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
@@ -2198,10 +2209,7 @@ fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     let me = w.c.body(b).unwrap();
     assert_ne!(me.pose.support, Support::Slot, "out of its slot, on the floor");
     assert_eq!(w.slots.holder(w.chair), None, "let go");
-    assert!(
-        w.c.claim(b, &walk_shape()).is_ok(),
-        "a walk takes its legs"
-    );
+    assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
     for o in crowd {
         let q = w.c.body(o).unwrap().pose.position;
         let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
