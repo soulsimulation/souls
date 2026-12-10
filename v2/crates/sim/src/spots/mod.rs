@@ -1110,6 +1110,13 @@ pub fn within(
     within_by(g, target, reach, from, false).or_else(|| within_by(g, target, reach, from, true))
 }
 
+/// [`within`] for any walker (#7671): with no walker to say from which side it comes, a place at a doorway's mouth
+/// counts too, as a walker through that doorway finds one there. Whatever [`within`] finds for some walker, this finds
+/// a place for, so its `None` holds for every walker.
+pub fn within_any(g: &mut dyn Ground, target: Target, reach: i64) -> Option<Vec3> {
+    within(g, target, reach, None).or_else(|| rings(g, target, reach, None, true))
+}
+
 /// [`within`]'s two passes: without `mouths`, the target itself or the places clear of every passage; with `mouths`,
 /// a walker's places at a doorway's mouth, else the target when a body may stand on it, though no walk reaches it.
 fn within_by(
