@@ -1,6 +1,7 @@
 //! #7496: a thing seeded with no slot points whose entry holds things in slots at a point is given its entry's points at
 //! start-up, with its resting geometry, so what it holds stands where the world holds it: a washing line's linen hangs
-//! on the line, 1.5 m up, not at the line's feet. A body slot is left as it is; a thing with points keeps its own.
+//! on the line, 1.5 m up, not at the line's feet. It gets every slot's row, as a creator's place gives them; a thing with
+//! points keeps its own, and an entry of seats alone gets none.
 use std::collections::BTreeMap;
 
 use replica::effects::{
@@ -206,11 +207,14 @@ fn a_line_seeded_without_points_holds_its_linen_on_the_line_after_the_start() {
             _ => Vec::new(),
         })
         .collect();
-    // The line's thing slot (the entry's second, so numbered 2) only: the bench is a body slot and keeps its entry's.
+    // Every slot's row, as a creator's place writes them: the bench (a body slot, numbered 1) and the line (2).
     let row = |v: [u64; 6]| Value::Array(v.map(Value::Uint).to_vec());
     assert_eq!(
         set,
-        vec![(line_id, Value::Array(vec![row([2, 0, 1500, 0, 0, 3])]))]
+        vec![(
+            line_id,
+            Value::Array(vec![row([1, 0, 450, 0, 0, 1]), row([2, 0, 1500, 0, 0, 3])])
+        )]
     );
     let mut after = tree.frozen();
     apply(&mut after, &header, effects);

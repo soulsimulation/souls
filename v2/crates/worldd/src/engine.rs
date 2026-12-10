@@ -606,24 +606,21 @@ pub fn at_its_thing<'a>(entries: &'a Json, kind: &Name) -> Option<&'a str> {
         .then_some(k.as_str())
 }
 
-/// #7496: the slot points (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm) of the slots of `entry` that hold
-/// things at a point, as a creator's place gives them (`replica::kinds::defined::slots_of`, numbered in the entry's
-/// order); `None` when it has none. A body slot is left out: a seat is at its entry's point already
-/// (`import_eden::body_slots`), and stays as it is.
+/// #7496: the slot points (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm) of `entry`, every slot's row as a
+/// creator's place gives them (`replica::kinds::defined::slots_of`, numbered in the entry's order), when the entry
+/// holds a thing in a slot at a point; `None` otherwise, so an entry of seats alone gets none. A body slot's row is
+/// written too: a step-high one is what keeps the ground under the thing open (`sim::ground::scene::under_slots`), and
+/// an own-kind thing's seats are read from its entry, not from these rows (`import_eden::slots_on`).
 pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
-    let things: BTreeSet<u64> = (1u64..)
-        .zip(entry.get("slots").and_then(Json::obj)?)
-        .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("thing"))
-        .map(|(n, _)| n)
-        .collect();
-    let Value::Array(rows) = replica::kinds::defined::slots_of(entry)? else {
-        return None;
-    };
-    let rows: Vec<Value> = rows
-        .into_iter()
-        .filter(|r| matches!(r, Value::Array(r) if matches!(r.first(), Some(Value::Uint(n)) if things.contains(n))))
-        .collect();
-    (!rows.is_empty()).then_some(Value::Array(rows))
+    entry
+        .get("slots")
+        .and_then(Json::obj)?
+        .iter()
+        .any(|(_, s)| {
+            s.get("admits").and_then(Json::str) == Some("thing") && s.get("at_mm").is_some()
+        })
+        .then(|| replica::kinds::defined::slots_of(entry))
+        .flatten()
 }
 
 /// A lift's way, found: none for a straight way, else the poses of one that turns the load, or its refusal.
@@ -1391,7 +1388,8 @@ impl Engine {
     ///
     /// #7496: so do a thing's slot points (F_SLOTS), where it has none and its entry holds things in slots at a point
     /// ([`thing_slot_rows`]): a thing seeded before its entry had them (Eden's washing lines) holds what hangs on it
-    /// where its entry says, as one a creator places does (`crate::buildsafe`).
+    /// where its entry says, as one a creator places does (`crate::buildsafe`). Like the solids, they are given at
+    /// start and again at every take, seating and lift (`Clock::parts_out`), to any node in the world still without.
     pub fn resting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         let structure = sim::structure::Structure::from_entries(&self.entries);
