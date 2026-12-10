@@ -1,0 +1,18 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the College Green fountain and tells its four corner benches apart. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 5,
+  "with_uses": 0,
+  "bytes": 250
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-5742","kind":"eden:fountain","at":[-12,0,-97],"node":"campus-quad-fountain","title":"stone fountain","aliases":["two-tier fountain","green fountain","campus-quad-fountain"],"what":"A round two-tier stone fountain at the heart of the green, with a bench at each corner around it.","long":true,"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9257","kind":"eden:bench","at":[-21,0,-103],"node":"campus-quad-bench-1","title":"northwest bench","aliases":["corner bench","campus-quad-bench-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9258","kind":"eden:bench","at":[-3,0,-103],"node":"campus-quad-bench-2","title":"northeast bench","aliases":["corner bench","campus-quad-bench-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9259","kind":"eden:bench","at":[-21,0,-91],"node":"campus-quad-bench-3","title":"southwest bench","aliases":["corner bench","campus-quad-bench-3"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9260","kind":"eden:bench","at":[-3,0,-91],"node":"campus-quad-bench-4","title":"southeast bench","aliases":["corner bench","campus-quad-bench-4"],"merge":true}
+ ]
+}

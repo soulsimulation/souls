@@ -1,0 +1,16 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Farm Hamlet: the barn bench and the two farmhouse kitchen chairs. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 3,
+  "with_uses": 0,
+  "bytes": 58
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6072","kind":"eden:bench_seat","at":[-65.532,0.1,121.867],"node":"barn-bench","title":"bench","aliases":["barn bench","barn-bench"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6085","kind":"eden:chair","at":[-55.669,0.1,124.265],"node":"kitchen-chair-1","title":"counter chair","aliases":["chair by the counter","kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6086","kind":"eden:chair","at":[-56.895,0.1,125.018],"node":"kitchen-chair-2","title":"west chair","aliases":["kitchen-chair-2"],"merge":true}
+ ]
+}

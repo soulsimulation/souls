@@ -182,14 +182,14 @@ fn judge_place(
 
 /// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by
 /// thing and slot: each hold's offset from the slot's point in the thing's axes, µm, as `sim::slots::Slots::set_holds`
-/// takes them.
-pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>)> {
+/// takes them, and its grips (#7525) as `set_grips` takes them.
+pub fn holds(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, u64, Vec<Vec3>, Vec<Vec3>)> {
     let (mut found, _) = import_eden::body_slots(&town.tree, kinds);
     found.extend(creator_slots(&town.tree, kinds));
     found
         .into_iter()
         .filter(|s| !s.holds.is_empty())
-        .map(|s| (s.thing, s.slot, s.holds))
+        .map(|s| (s.thing, s.slot, s.holds, s.grips))
         .collect()
 }
 

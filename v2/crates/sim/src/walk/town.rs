@@ -583,8 +583,12 @@ pub struct Rebuilt {
     classes: BTreeMap<Size, (Fresh, Option<&'static str>)>,
     after: Basis,
     before_layout: Arc<SurfaceLayout>,
-    /// Checked canonical pre-state needed by a part whose activity is new to the map tree.
+    /// Checked canonical pre-state needed by a part whose activity is new to the map tree: the nodes it names that the
+    /// map may lack, with their ancestors, as the world holds them (copied, not judged again: #7607).
     prerequisites: Arc<Vec<replica::effects::Effect>>,
+    /// The part's sets that set a thing's words, `(node, field)`, as [`Town::prerequisites`] judged them in the world's
+    /// tree (#7581, #7607): one on a node the map neither holds nor is given is left out of its commit.
+    words: Arc<BTreeSet<(Id, u64)>>,
     /// Why the whole ground was built for a change on the open ground, when it was (G3b).
     pub why: Option<&'static str>,
 }
@@ -609,6 +613,7 @@ impl Rebuilt {
             after: self.after.clone(),
             before_layout: Arc::clone(&self.before_layout),
             prerequisites: Arc::clone(&self.prerequisites),
+            words: Arc::clone(&self.words),
             why: self.why,
         }
     }
@@ -1371,6 +1376,7 @@ impl Town {
         crate::commit::off_clock();
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
+        let words = Arc::new(Self::word_sets(base, part));
         let ids = changed(base, part);
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
@@ -1556,6 +1562,7 @@ impl Town {
         }
         Ok(Rebuilt {
             prerequisites,
+            words,
             after,
             before_layout: Arc::clone(&basis.layout),
             classes,
@@ -2068,6 +2075,27 @@ impl Town {
             .is_some_and(|n| replica::fields::sets_words(n.fields(), field))
     }
 
+    /// The sets of `part` that set a thing's words in `tree` ([`Town::words`]), `(node, field)`: the one predicate both
+    /// [`Town::prerequisites`] and [`Town::install_then`] leave words out by (#7607).
+    fn word_sets(tree: &Tree, part: &Part) -> BTreeSet<(Id, u64)> {
+        part.effects
+            .iter()
+            .filter_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Set { node, field, .. }
+                    if Self::words(tree, *node, *field) =>
+                {
+                    Some((*node, *field))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
     /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
     /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
@@ -2270,27 +2298,38 @@ impl Town {
             })
             .collect();
         let has = |n: &Id| self.tree.handle(*n).is_some() || given.contains(n);
+        // #7607: by the predicate the prerequisites were judged by (a thing's words, never an activity's members), and
+        // only an effect this leaves with no change goes: one that had none keeps its place.
+        let mut emptied = Vec::with_capacity(p.effects.len());
         for e in &mut p.effects {
+            let mut gone = false;
             if let replica::effects::Body::Changes(cs) = &mut e.body {
+                let had = cs.len();
                 cs.retain(|c| match &c.change {
                     replica::effects::Change::Set { node, field, .. } => {
-                        has(node) || !replica::fields::WORDS.contains(field)
+                        has(node) || !r.words.contains(&(*node, *field))
                     }
                     _ => true,
                 });
+                gone = had > 0 && cs.is_empty();
             }
+            emptied.push(gone);
         }
-        p.effects
-            .retain(|e| !matches!(&e.body, replica::effects::Body::Changes(cs) if cs.is_empty()));
+        let mut gone = emptied.into_iter();
+        p.effects.retain(|_| !gone.next().unwrap_or(false));
+        let copied = effects.len();
         effects.append(&mut p.effects);
         p.effects = effects;
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
         let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
-        let committed = self.tree.commit_then(
+        // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
+        // effects are committed with the map's rules.
+        let committed = self.tree.commit_copied_then(
             &self.doors.header,
             &Part::read(&bytes)?,
+            copied,
             &self.doors.rules,
             commit,
         )?;
@@ -5467,6 +5506,7 @@ mod prepared_transport_tests {
             after: town.basis(),
             before_layout: Arc::clone(&town.basis.layout),
             prerequisites: Arc::new(Vec::new()),
+            words: Arc::new(BTreeSet::new()),
             classes: BTreeMap::new(),
             touched: BTreeSet::from([floor]),
             versions: Versions::default(),
