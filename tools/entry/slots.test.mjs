@@ -143,3 +143,20 @@ test('#7525: a line may name grips the hands hold, clear of the line the feet ta
   assert.equal(constant('GRIP_REACH_MM'), String(F.GRIP_REACH_MM));
   assert.equal(constant('GRIP_BAND_MM'), `(${F.GRIP_BAND_MM.join(', ')})`);
 });
+
+test('#7748: a thing slot of several names a place for each; one point for several is refused kind.slot-one-point', () => {
+  const line = load('content/kinds/fibre/laundry_line.json');
+  assert.deepEqual(F.validateEntry(line), []);
+  assert.equal(new Set(line.slots.line.places_mm.map(p => p.join())).size, line.slots.line.most);
+  const shelf = load('content/kinds/storage/shop_shelving.json');
+  assert.deepEqual(F.validateEntry(shelf), []);
+  assert.equal(new Set(shelf.slots.shelf_2.places_mm.map(p => p.join())).size, 8);
+  const one = copy(line); delete one.slots.line.places_mm;
+  refused(one, 'slots.line.places_mm', 'kind.slot-one-point');
+  const short = copy(shelf); short.slots.shelf_2.places_mm = short.slots.shelf_2.places_mm.slice(1);
+  refused(short, 'slots.shelf_2.places_mm', 'kind.slot-places');
+  const same = copy(shelf); same.slots.shelf_2.places_mm[1] = same.slots.shelf_2.places_mm[0];
+  refused(same, 'slots.shelf_2.places_mm', 'kind.slot-places');
+  const bodies = copy(line); bodies.slots.line.hang = 'yes';
+  refused(bodies, 'slots.line.hang');
+});

@@ -1347,6 +1347,55 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
     (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
+/// The places of slot `n` (numbered 1, 2, ... in the entry's order, as [`slots_of`] numbers them) of an entry, `[x, y, z]`
+/// mm in the thing's frame (#7748): its `places_mm`, one for each thing it admits, else its `at_mm` alone. `None` when
+/// the slot names no point. What a slot of several holds stands at these, each at its own, never all at one.
+pub fn slot_places(entry: &Json, n: u64) -> Option<Vec<[i64; 3]>> {
+    let whole = |v: Option<&Json>| match v {
+        Some(Json::Int(k)) => i64::try_from(*k).ok(),
+        _ => None,
+    };
+    let point = |v: &Json| {
+        let a = v.arr()?;
+        (a.len() == 3).then_some(())?;
+        Some([whole(a.first())?, whole(a.get(1))?, whole(a.get(2))?])
+    };
+    let (_, s) = entry
+        .get("slots")?
+        .obj()?
+        .iter()
+        .nth(usize::try_from(n.checked_sub(1)?).ok()?)?;
+    match s.get("places_mm").and_then(Json::arr) {
+        Some(rows) => rows.iter().map(point).collect(),
+        None => Some(vec![point(s.get("at_mm")?)?]),
+    }
+}
+
+/// The point of slot `n` of an entry (its `at_mm`, mm in the thing's frame), as [`slots_of`] writes it: `None` when the
+/// slot names none.
+pub fn slot_at(entry: &Json, n: u64) -> Option<[i64; 3]> {
+    let (_, s) = entry
+        .get("slots")?
+        .obj()?
+        .iter()
+        .nth(usize::try_from(n.checked_sub(1)?).ok()?)?;
+    let a = s.get("at_mm")?.arr()?;
+    let whole = |k: usize| match a.get(k) {
+        Some(Json::Int(v)) => i64::try_from(*v).ok(),
+        _ => None,
+    };
+    (a.len() == 3).then_some([whole(0)?, whole(1)?, whole(2)?])
+}
+
+/// Whether what slot `n` of an entry holds hangs from its place (#7748, `hang`): a cloth on a line, its top edge there.
+pub fn slot_hangs(entry: &Json, n: u64) -> bool {
+    entry
+        .get("slots")
+        .and_then(Json::obj)
+        .and_then(|o| o.iter().nth(usize::try_from(n.checked_sub(1)?).ok()?))
+        .is_some_and(|(_, s)| matches!(s.get("hang"), Some(Json::Bool(true))))
+}
+
 /// The solids each creator kind gives what is placed of it ([`solids_of`]), by full name: kinds with none left out.
 pub fn solids_in(tree: &Tree) -> BTreeMap<String, Value> {
     nodes(tree)
@@ -1492,6 +1541,30 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(rows));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #7748: a slot that admits n things gives n distinct places, on a line (a laundry line, which hangs what it holds)
+    /// and on a slot that is not one (a shop shelf's); a slot of one gives its point alone.
+    #[test]
+    fn a_slot_of_n_things_gives_n_distinct_places() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let read_ = |p: &str| json::parse(&std::fs::read_to_string(format!("{dir}/{p}")).unwrap()).unwrap();
+        for (file, slot, n, hangs) in [
+            ("fibre/laundry_line.json", 1, 3, true),
+            ("storage/shop_shelving.json", 2, 8, false),
+        ] {
+            let entry = read_(file);
+            let places = slot_places(&entry, slot).unwrap();
+            let apart: std::collections::BTreeSet<_> = places.iter().collect();
+            assert_eq!((places.len(), apart.len()), (n, n), "{file}");
+            assert_eq!(slot_hangs(&entry, slot), hangs, "{file}");
+        }
+        let one = json::parse(
+            r#"{"slots": {"seat": {"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(slot_places(&one, 1), Some(vec![[0, 450, 0]]));
+        assert_eq!(slot_places(&one, 2), None);
     }
 
     /// #7307: an activity written as a short file (`tools/entry/activity.mjs`, first key `from`) is defined as it is

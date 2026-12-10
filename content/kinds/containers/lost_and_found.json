@@ -6,7 +6,7 @@
     "stand": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }
   },
   "slots": {
-    "box": { "admits": "thing", "most": 6, "at_mm": [0, 400, 0], "fits_mm": [300, 250, 300], "stand": "stand" }
+    "box": { "admits": "thing", "most": 6, "at_mm": [0, 400, 0], "places_mm": [[-250, 400, 0], [-150, 400, 0], [-50, 400, 0], [50, 400, 0], [150, 400, 0], [250, 400, 0]], "fits_mm": [300, 250, 300], "stand": "stand" }
   },
   "geometry": { "bounds_mm": [700, 600, 450] },
   "forms": {

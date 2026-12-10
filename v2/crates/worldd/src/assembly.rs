@@ -1934,6 +1934,104 @@ pub fn turned_into_slots(
     }
 }
 
+/// A quarter turn about the thing's own width (+x), in its one byte form: what a hanging slot turns its thing by (#7748).
+fn quarter_about_width() -> Option<Quat> {
+    let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).ok()?.parts();
+    Quat::new(w, y, 0, 0).ok()
+}
+
+/// #7748: a creator's place into a slot of several seats the thing at the slot's first free place (its entry's
+/// `places_mm`, [`replica::kinds::defined::slot_places`]), not at the slot's one point, so what the slot holds stands
+/// apart; and into a slot whose entry says its things hang (`hang`) turns it a quarter about its width, its top edge at
+/// the place (the thing's own `geometry.bounds_mm` depth). A place that states its own spot in the slot keeps it. The
+/// places taken are those of the slot's holders in `tree` and of things placed into it earlier in the batch.
+pub fn placed_in_slots(
+    edit: &mut replica::edit::Edit,
+    entries: &replica::rules::json::Value,
+    tree: &Tree,
+) {
+    use replica::edit::{Op, Ref};
+    use replica::kinds::defined::{slot_at, slot_hangs, slot_places};
+    use replica::rules::json::Value as Json;
+    use replica::world_model::plain;
+    let by_kind: BTreeMap<&str, &Json> = entries
+        .obj()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|(_, e)| Some((e.get("kind")?.str()?, e)))
+        .collect();
+    let entry_of = |kind: &str| by_kind.get(plain(kind)).copied();
+    let mm = |p: [i64; 3]| Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+    let mut named: BTreeMap<u64, String> = BTreeMap::new();
+    let mut taken: BTreeMap<(Ref, u64), Vec<Vec3>> = BTreeMap::new();
+    for op in &mut edit.ops {
+        let Op::Place {
+            name,
+            kind,
+            parent,
+            at,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        named.insert(*name, kind.as_str().to_owned());
+        let Some(k) = at.slot else { continue };
+        let of = match parent {
+            Ref::Node(id) => tree
+                .handle(*id)
+                .and_then(|h| tree.node(h))
+                .map(|n| n.kind().as_str().to_owned()),
+            Ref::New(n) => named.get(n).cloned(),
+        };
+        let Some(entry) = of.as_deref().and_then(entry_of) else {
+            continue;
+        };
+        let (Some(places), Some(point)) = (slot_places(entry, k), slot_at(entry, k)) else {
+            continue;
+        };
+        let hangs = slot_hangs(entry, k);
+        if (places.len() < 2 && !hangs) || at.position != Vec3::ZERO {
+            continue;
+        }
+        // Hanging: the thing's middle half its depth below the place, as its depth stands once turned.
+        let drop = hangs
+            .then(|| entry_of(kind.as_str()))
+            .flatten()
+            .and_then(|e| e.get("geometry")?.get("bounds_mm")?.arr()?.get(2).cloned())
+            .and_then(|d| match d {
+                Json::Int(d) => i64::try_from(d / 2).ok(),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let used = taken.entry((*parent, k)).or_insert_with(|| match parent {
+            Ref::Node(id) => tree
+                .handle(*id)
+                .and_then(|h| tree.children(h))
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|c| tree.node(*c))
+                .filter(|c| c.slot() == Some(k))
+                .filter_map(|c| c.place().map(|p| p.position))
+                .collect(),
+            Ref::New(_) => Vec::new(),
+        });
+        let near = |a: Vec3, b: Vec3| a.apart(b) < 1_000; // within a millimetre on each axis
+        let Some(spot) = places
+            .iter()
+            .map(|p| mm([p[0] - point[0], p[1] - point[1] - drop, p[2] - point[2]]))
+            .find(|o| !used.iter().any(|u| near(*u, *o)))
+        else {
+            continue;
+        };
+        used.push(spot);
+        at.position = spot;
+        if hangs && let Some(q) = quarter_about_width().and_then(|q| at.orientation.then(q).ok()) {
+            at.orientation = q;
+        }
+    }
+}
+
 /// The changes that set assembly `bay`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
 /// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]) and its
 /// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]), those the fields do not hold already; empty
@@ -3724,6 +3822,62 @@ impl Assembly {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #7748: two linens a creator places on one laundry line stand at its first two places, not at its one point, and
+    /// hang from them (turned a quarter about their width, the top edge at the place); a third keeps its stated spot.
+    #[test]
+    fn things_placed_into_a_slot_of_several_stand_apart_and_hang() {
+        use replica::edit::{Edit, Op, Ref, Spot};
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/fibre");
+        let read_ = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).expect("an entry");
+        let entries = replica::rules::json::parse(&format!(
+            r#"{{"line": {}, "linen": {}}}"#,
+            read_("laundry_line.json"),
+            read_("camp_linen.json")
+        ))
+        .expect("entries");
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let tree = Tree::start(id(1), Name::new("souls:zone").expect("a name"));
+        let spot = |slot, position| Spot {
+            slot,
+            position,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        let place = |name, kind: &str, parent, at| Op::Place {
+            name,
+            kind: Name::new(kind).expect("a kind"),
+            parent,
+            at,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let stated = Vec3::new(5_000, 0, 0);
+        let mut edit = Edit {
+            intent: id(2),
+            actor: replica::effects::Actor::World,
+            planned: 0,
+            ops: vec![
+                place(1, "eden:laundry_line", Ref::Node(id(1)), spot(None, Vec3::ZERO)),
+                place(2, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
+                place(3, "eden:camp_linen", Ref::New(1), spot(Some(1), Vec3::ZERO)),
+                place(4, "eden:camp_linen", Ref::New(1), spot(Some(1), stated)),
+            ],
+            claim: None,
+        };
+        placed_in_slots(&mut edit, &entries, &tree);
+        let at = |k: usize| match &edit.ops[k] {
+            Op::Place { at, .. } => *at,
+            _ => unreachable!(),
+        };
+        // The line's places are 1794 mm up, its point 1500 mm: a 300 mm deep linen's middle 150 mm below the place.
+        assert_eq!(at(1).position, Vec3::new(-600_000, 144_000, 0));
+        assert_eq!(at(2).position, Vec3::new(0, 144_000, 0));
+        assert_eq!(at(3).position, stated);
+        let hung = at(1).orientation.rotate(Vec3::new(0, 0, 150_000)).expect("turned");
+        assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
+        assert_eq!(at(0).position, Vec3::ZERO);
+    }
 
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier
     /// behind walks it in; the one by the bay, who cannot follow, lets go once the part rests on the beam, never
