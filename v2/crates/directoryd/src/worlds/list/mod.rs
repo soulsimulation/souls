@@ -444,6 +444,27 @@ impl<S: Store> Worlds<S> {
         Ok(out)
     }
 
+    /// The rows of the worlds `creator` made and still holds, unlisted ones too, as the list shows a row, archived and
+    /// archiving ones left out (#7589: the release checks' clean-up finds the worlds they made by it). Read outside
+    /// the list's lock, as [`Worlds::created_by_each`] is (#7591); only the rows that name `creator` and have no
+    /// handoff pending have their name records read (#7586).
+    pub fn mine(&self, creator: Id) -> R<Json> {
+        let (_, rows) = read_rows(&self.reads)?;
+        let mut out = Vec::new();
+        for mut row in rows.into_iter().filter(|r| {
+            r.get(handoff::PENDING).is_none()
+                && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
+        }) {
+            if handoff::ownership(&self.reads, &row)?.creator == Some(creator)
+                && archive::active(&row).is_ok()
+            {
+                handoff::public_row(&mut row);
+                out.push(row);
+            }
+        }
+        Ok(json!({ "worlds": out }))
+    }
+
     /// Rule 11 (#5491, #6540): the machine a new world goes to, `None` for this one when there are no host agents.
     /// With them, the first machine in the list's order that accepts new worlds and has room for one more beside its
     /// own creates still being placed: this machine by its own slice, another by its host agent's `facts` (a machine
