@@ -8,10 +8,12 @@
 
 mod common;
 
-use common::{id, stand, walk};
-use replica::kinds::sizes::Size;
-use replica::pose::Vec3;
+use common::{humanoid, id, route, stand, walk};
+use replica::host::{F_SHORT, Progress};
+use replica::kinds::sizes::{Build, Size};
+use replica::pose::{Frame, Quat, Vec3};
 use sim::host::Runner;
+use sim::walk::World;
 
 const SPEED: i64 = 1_400_000;
 const TICK: i64 = 50_000;
@@ -26,7 +28,10 @@ fn three_walkers_sent_to_one_point_at_once_rest_outside_each_others_room() {
     let cases: [(&str, [[i64; 2]; 3]); 3] = [
         ("in a line", [[-3_000, 0], [-3_600, 0], [-4_200, 0]]),
         ("abreast", [[-3_000, -600], [-3_000, 0], [-3_000, 600]]),
-        ("from three sides", [[-3_000, 0], [2_000, 2_000], [2_000, -2_000]]),
+        (
+            "from three sides",
+            [[-3_000, 0], [2_000, 2_000], [2_000, -2_000]],
+        ),
     ];
     for (name, starts) in cases {
         let (mut t, _) = common::town(b"souls/7557-rest-room/1");
@@ -71,4 +76,165 @@ fn three_walkers_sent_to_one_point_at_once_rest_outside_each_others_room() {
             apart / 1000
         );
     }
+}
+
+/// Runs until every walk ends, at most `ticks`.
+fn run(c: &mut Runner, t: &mut sim::walk::town::Town, ticks: usize) {
+    for _ in 0..ticks {
+        if c.runs.is_empty() {
+            break;
+        }
+        c.tick(t).unwrap();
+    }
+}
+
+/// Not a crowd: a large body sent 0.2 m beside a standard one at rest ends short where the two keep their distance at
+/// rest (both classes' radii, 780 mm), not at the walk's two personal rooms; and a walker sent through a 0.7 m gap
+/// between two bodies at rest passes through it as before: passing keeps the guard's two rooms, only standing keeps
+/// the room at rest.
+#[test]
+fn a_large_body_stops_outside_a_standard_ones_room_and_a_walker_still_passes_a_narrow_gap() {
+    let (mut t, _) = common::town(b"souls/7557-rest-room/2");
+    let ground = t.ground;
+    let mut c = Runner::new(TICK);
+    let still = stand(&t, id(1), ground, Vec3::new(0, 0, 0));
+    c.add_body(humanoid(), still).unwrap();
+    t.prepare_classes([Size::Large]).expect("the large class");
+    let built = Build {
+        size: Size::Large,
+        ..Build::STANDARD
+    };
+    let large = t.surfaces_for(Size::Large).expect("prepared")[&ground]
+        .place_built(
+            id(2),
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            Vec3::new(-3_000_000, 0, 0),
+            Quat::IDENTITY,
+            built,
+        )
+        .expect("a large body stands");
+    let legs = t.plan(&large, ground, Vec3::new(-200_000, 0, 0)).unwrap();
+    c.controller.add_built(humanoid(), large, built).unwrap();
+    c.start(id(2), route(&legs, SPEED, TICK)).unwrap();
+    run(&mut c, &mut t, 600);
+    let at = c.controller.body(id(2)).unwrap().pose.position;
+    let apart = Size::Large.apart_mm(Size::Standard) * 1000;
+    let d = flat(at, Vec3::new(0, 0, 0));
+    println!(
+        "#7557 large beside standard: {} mm apart (both radii {} mm)",
+        d / 1000,
+        apart / 1000
+    );
+    assert!(
+        matches!(c.ended.get(&id(2)), Some((_, Progress::Done))),
+        "the walk is done: {:?}",
+        c.ended.get(&id(2))
+    );
+    assert!(
+        c.fields
+            .get(&id(2))
+            .is_some_and(|f| f.contains_key(&F_SHORT)),
+        "it says it ended short"
+    );
+    assert!(
+        d >= apart - 10_000,
+        "it rests {} mm from the standard body, inside both radii",
+        d / 1000
+    );
+
+    let (mut t, _) = common::town(b"souls/7557-rest-room/3");
+    let ground = t.ground;
+    let mut c = Runner::new(TICK);
+    for (k, z) in [(1, -350_000), (2, 350_000)] {
+        let b = stand(&t, id(k), ground, Vec3::new(0, 0, z));
+        c.add_body(humanoid(), b).unwrap();
+    }
+    let w = stand(&t, id(3), ground, Vec3::new(-3_000_000, 0, 0));
+    let goal = Vec3::new(3_000_000, 0, 0);
+    walk(&mut c, &mut t, w, SPEED, ground, goal).unwrap();
+    let mut ticks = 0;
+    while !c.runs.is_empty() && ticks < 600 {
+        c.tick(&mut t).unwrap();
+        ticks += 1;
+    }
+    let at = c.controller.body(id(3)).unwrap().pose.position;
+    println!(
+        "#7557 through a 0.7 m gap: at ({}, {}) mm after {ticks} ticks",
+        at.x / 1000,
+        at.z / 1000
+    );
+    assert!(
+        matches!(c.ended.get(&id(3)), Some((_, Progress::Done))),
+        "the walk is done"
+    );
+    assert!(
+        !c.fields
+            .get(&id(3))
+            .is_some_and(|f| f.contains_key(&F_SHORT)),
+        "it went through, not short"
+    );
+    assert!(
+        flat(at, goal) <= skills::route::AT_GOAL,
+        "it reached the far side"
+    );
+}
+
+/// No room to stand: a walker inside a ring of six bodies at rest 0.5 m round it, each within the room the two keep
+/// at rest, and every way out between two of them narrower than the guard's rooms. It has no point outside every room
+/// at rest to walk to, so after `CROWD_TICKS` ticks its walk is refused by name, `walk.no-room-to-stand`, and the
+/// refusal moves it nowhere: it stands where it stood.
+#[test]
+fn a_walker_with_no_room_to_stand_is_refused_by_name_where_it_stands() {
+    let (mut t, _) = common::town(b"souls/7557-rest-room/4");
+    let ground = t.ground;
+    let mut c = Runner::new(TICK);
+    // Six ways round, thousandths.
+    let ring = [
+        (1000, 0),
+        (500, 866),
+        (-500, 866),
+        (-1000, 0),
+        (-500, -866),
+        (500, -866),
+    ];
+    for (k, (x, z)) in ring.into_iter().enumerate() {
+        let b = stand(&t, id(k as u64 + 1), ground, Vec3::new(x * 500, 0, z * 500));
+        c.add_body(humanoid(), b).unwrap();
+    }
+    let w = stand(&t, id(9), ground, Vec3::new(0, 0, 0));
+    walk(&mut c, &mut t, w, SPEED, ground, Vec3::new(3_000_000, 0, 0)).unwrap();
+    let mut before = Vec3::new(0, 0, 0);
+    for _ in 0..600 {
+        if c.runs.is_empty() {
+            break;
+        }
+        before = c.controller.body(id(9)).unwrap().pose.position;
+        c.tick(&mut t).unwrap();
+    }
+    let at = c.controller.body(id(9)).unwrap().pose.position;
+    println!(
+        "#7557 no room: {:?}, from ({}, {}) to ({}, {}) µm on its last tick",
+        c.ended.get(&id(9)),
+        before.x,
+        before.z,
+        at.x,
+        at.z
+    );
+    assert!(
+        matches!(c.ended.get(&id(9)), Some((_, Progress::Failed(n))) if n.as_str() == "walk.no-room-to-stand"),
+        "refused by name: {:?}",
+        c.ended.get(&id(9))
+    );
+    assert_eq!(
+        (at.x, at.z),
+        (before.x, before.z),
+        "the refusal moves it nowhere"
+    );
+    assert!(
+        flat(at, Vec3::new(0, 0, 0)) < 250_000,
+        "it stayed inside the ring"
+    );
 }
