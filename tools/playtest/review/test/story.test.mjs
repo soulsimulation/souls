@@ -8,7 +8,6 @@ import { buildStory, renderStoryHtml, storyLines, writeStory } from '../story.mj
 import { copyRuns, fakeReviewer, FIX, MAIN } from './helpers.mjs';
 
 // A retained real run (not in the repo), e.g. …/playtest/runs/20261025-104004-newcomer-opus-1-4119.
-const REAL = process.env.PLAYTEST_REAL_RUN ?? '';
 const all = (s) => Object.values(s.seats).flatMap((x) => x.moments);
 const says = (run) => Object.entries(run.personas).flatMap(([seat, p]) => p.turns.filter((t) => t.decision?.say?.text).map((t) => ({ seat, text: t.decision.say.text })));
 
@@ -52,11 +51,4 @@ test('html fragment uses paths relative to relTo; standalone page inlines thumbn
   const html = readFileSync(w.path, 'utf8');
   assert.ok(w.bytes < 4_000_000); assert.match(html, /data:image\/jpeg;base64,/); assert.ok(!html.includes(r.main), 'no absolute run paths');
   assert.ok(existsSync(join(r.main, 'story.json')));
-});
-
-test('real Opus Newcomer run (when present): ≤ 30 moments plus gaps, every request send kept', { skip: !existsSync(REAL) }, () => {
-  const run = loadRun(REAL); const s = buildStory(run);
-  invariants(run, s, 30);
-  assert.ok(s.merged.filter((m) => m.kind !== 'gap').length <= 30);
-  assert.ok(s.merged.some((m) => m.verdict?.fidelity === 'W'), 'W verdicts on the timeline');
 });

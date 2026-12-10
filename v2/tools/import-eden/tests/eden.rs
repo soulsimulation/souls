@@ -235,7 +235,7 @@ fn tiles_round_trip(im: &Import, facts: &Json) -> usize {
 }
 
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[ignore = "fails: #7700, eden:ground where eden:floor is expected; needs the generated Eden 2026 facts file"]
 fn eden_2026_loads_with_the_bakes_counts_and_its_poses_compose_to_the_world() {
     let path = std::env::var("IMPORT_EDEN_FACTS").unwrap_or_else(|_| {
         format!(

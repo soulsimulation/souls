@@ -111,7 +111,7 @@ fn no_entry_state_field_takes_a_number_the_import_or_engine_writes() {
 }
 
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[ignore = "fails: #7700, mars:stair_flight is refused; needs the generated Eden 2026 facts file (see the module doc)"]
 fn every_entry_naming_an_eden_kind_resolves_on_eden() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts_path = std::env::var("EDEN_FACTS")

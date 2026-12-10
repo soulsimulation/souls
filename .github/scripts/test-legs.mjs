@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Each kind's test directories (the files directly in them, like the shell glob `<dir>/*.test.mjs`) and its leg count. */
 export const TEST_LEGS = {
-  launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/soul'], base: 'tools/world-launcher/' },
+  launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/soul', 'tools/world-launcher/deploy/caddy'], base: 'tools/world-launcher/' },
 };
 
 export function legTestFiles(kind, root = '.') {
