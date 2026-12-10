@@ -6,6 +6,7 @@
 //! deploy <world> <build hash> --rehearse-only [--records 200]
 //! deploy rollback <world> <to hash> --from <hash>
 //! deploy pinned <world>
+//! deploy archived <world>
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
@@ -19,6 +20,11 @@
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
 //! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes.
+//!
+//! `archived` prints the launch guard's verdict on the world (`supervisor::archive_guard`, as `supervisor launch` reads
+//! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
+//! or archived), else `active`. A release's move leaves such a world as it is (#7677): the row changes before the
+//! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -50,7 +56,8 @@ fn main() {
     let get = |n: &str| a.iter().position(|x| x == n).and_then(|k| a.get(k + 1));
     let rollback = a.get(1).map(String::as_str) == Some("rollback");
     let pinned = a.get(1).map(String::as_str) == Some("pinned");
-    let at = if rollback || pinned { 2 } else { 1 };
+    let archived = a.get(1).map(String::as_str) == Some("archived");
+    let at = if rollback || pinned || archived { 2 } else { 1 };
     let world = World::parse(a.get(at).unwrap_or_else(|| fail("no world named")))
         .unwrap_or_else(|e| fail(e));
     let root = std::env::var_os("WORLDS_ROOT")
@@ -77,6 +84,13 @@ fn main() {
     if pinned {
         let (b, _) = supervisor::pin(store, &root, &world).unwrap_or_else(|e| fail(e));
         println!("{}", replica::encode::to_hex(&b));
+        return;
+    }
+    if archived {
+        match supervisor::archive_guard(store, &supervisor::archive_fences(), &world) {
+            Ok(()) => println!("active"),
+            Err(why) => println!("archived {why}"),
+        }
         return;
     }
     let build = from_hex(a.get(at + 1).unwrap_or_else(|| fail("no build named")))
