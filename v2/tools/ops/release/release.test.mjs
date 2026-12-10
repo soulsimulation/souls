@@ -149,6 +149,8 @@ test('move: the directory and the origin go on the release once, after the world
   // ARCHIVED_ROW: the world whose directory row the launch guard reads as archived (#7677); ROW_DURING: a world whose
   // row the first deploy marks so, as an archive asked for while the move runs
   exe(join(bins, 'deploy'), ['if [ "$1" = archived ]; then if [ "$2" = "${ARCHIVED_ROW:-}" ] || { [ -n "${ROW_DURING:-}" ] && [ -e "$LOG.row" ] && [ "$2" = "$ROW_DURING" ]; }; then echo "archived world-archived"; else echo active; fi; exit 0; fi',
+    // #6586: a world ASLEEP names, deployed with --leave-asleep, is pinned and not started: it ends MovedAsleep
+    'case " $* " in *" --leave-asleep "*) case " ${ASLEEP:-} " in *" $1 "*) echo "deploy $1 moved asleep" >> "$LOG"; echo MovedAsleep; exit 0 ;; esac ;; esac',
     'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"; [ -z "${ROW_DURING:-}" ] || touch "$LOG.row"'].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
@@ -198,7 +200,10 @@ test('move: the directory and the origin go on the release once, after the world
     }
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
+    // #6586: worldd@<world> is inactive with last exit 75 (asleep) when ASLEEP names it, else active; unlogged
     exe(join(shim, 'systemctl'), [
+      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
+      'case "$1 $2 $3 $4" in "show -p ExecMainStatus --value") w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac; exit 0 ;; esac',
       'case "$1 $2" in "is-enabled souls-mcp.service") if [ -f "$LOG.mcp-enabled" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;; esac',
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
       'case "$1 $3" in "enable souls-mcp.service") touch "$LOG.mcp-enabled" ;; esac',
@@ -291,6 +296,24 @@ test('move: the directory and the origin go on the release once, after the world
   assert.doesNotMatch(read(`${off.env.LOG}.gateways`), new RegExp(off.worlds[1]));
   assert.match(skipped.stdout, new RegExp(`move: ${off.worlds[1]} stays stopped: worldd@${off.worlds[1]} is disabled`));
   assert.match(skipped.stdout, /is live on 1 worlds/);
+
+  // #6586: a sleeper is deployed --leave-asleep, pinned and not started, and the move is green; with no canary named the
+  // canary is the first awake world. A sleeping canary is restarted and watched (deployed without the flag).
+  const sleepy = machine('asleep');
+  sleepy.env.ASLEEP = sleepy.worlds[0];
+  const slept = run(['move', sha], sleepy.env);
+  assert.equal(slept.status, 0, slept.stdout + slept.stderr);
+  assert.deepEqual(sleepy.lines().filter((l) => l.startsWith('deploy')), [`deploy ${sleepy.worlds[1]}`, `deploy ${sleepy.worlds[0]} moved asleep`]);
+  assert.match(slept.stdout, new RegExp(`move: ${sleepy.worlds[0]} is asleep: it is moved asleep unless it is the canary`));
+  assert.match(slept.stdout, new RegExp(`canary ${sleepy.worlds[1]}, then 2 worlds`));
+  assert.match(slept.stdout, new RegExp(`move: 1 moved asleep \\(pinned, not started; each takes the build at its next wake\\): ${sleepy.worlds[0]}$`, 'm'));
+  assert.match(slept.stdout, /is live on 2 worlds \(1 of them asleep, at their next wake\)/);
+  assert.equal(read(join(sleepy.rel, 'moved', sleepy.worlds[0])), 'asleep\n');
+  const woken = machine('asleep-canary');
+  woken.env.ASLEEP = woken.worlds[0];
+  const named = run(['move', sha, woken.worlds[0]], woken.env);
+  assert.equal(named.status, 0, named.stdout + named.stderr);
+  assert.deepEqual(woken.lines().filter((l) => l.startsWith('deploy')), [`deploy ${woken.worlds[0]}`, `deploy ${woken.worlds[1]}`]);
 
   // #7498: a world being archived carries the archive's fence, which both its units test before they start, so a
   // deploy could only fail (0.163). The move names it and leaves it, and news announces the release without it.
@@ -791,11 +814,11 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   const old = run(['rollback', toOld, from, fresh, kept], env);
   assert.equal(old.status, 3, old.stdout + old.stderr);
   assert.match(old.stdout, new RegExp(`refused: rollback\\.generation: ${fresh} is on store generation g/20261125T010000Z/, which 1220000000000000… cannot read`));
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from}`], 'only the world on no generation');
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep`], 'only the world on no generation');
   rmSync(log);
   const ok = run(['rollback', to, from, fresh], env);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from}`]);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep`]);
 });
 
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {

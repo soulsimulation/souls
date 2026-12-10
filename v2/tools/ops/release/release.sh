@@ -58,6 +58,11 @@
 #                                  And so is one in a restart loop (#7717): its supervisor's restart record holds
 #                                  RELEASE_LOOP_EXITS (3) failed exits in the last RELEASE_LOOP_MIN (10) minutes, so a
 #                                  probe's answer depends on the moment; it is named `left as it is: restarting in a loop`
+#                                  A world asleep (#6586; its unit inactive, last exit 75) is not asked: every world but
+#                                  the canary is deployed `--leave-asleep`, so a sleeper is pinned and given its entries
+#                                  and not started (`MovedAsleep`, counted apart); its next wake runs the build. With no
+#                                  canary named, the canary is the first awake world. The checks after the worlds (the
+#                                  mailbox's, the origin's) ask awake worlds
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -390,6 +395,14 @@ const n = text.split("\n").filter((l) => { const [t, what] = l.split(" "); retur
 if (n < Number(most)) process.exit(1);
 console.log(`${n} failed exits in the last ${min} min`);'
 looping() { node -e "$LOOP_PROBE" "$WORLDS_ROOT/health/$1.log" "${RELEASE_LOOP_MIN:-10}" "${RELEASE_LOOP_EXITS:-3}"; }
+# A world asleep (O2, #6586): its unit inactive with last exit 75, as sleep-rollout.sh's `state` reads it. Its socket is
+# closed, so it is not asked whether it serves: every world but the canary is deployed with `--leave-asleep`, which
+# pins a sleeper and gives it its entries and starts nothing (`MovedAsleep`); its next wake runs the new build. The
+# canary is restarted and watched asleep or not: a release must have seen the new build serve once.
+asleep() {
+  ! systemctl is-active --quiet "worldd@$1.service" 2> /dev/null \
+    && [ "$(systemctl show -p ExecMainStatus --value "worldd@$1.service" 2> /dev/null)" = 75 ]
+}
 serving() {
   [ "${RELEASE_PROBE_SERVING:-1}" != 0 ] || return 0
   node -e "$SERVING_PROBE" "$(served_socket "$1")" "${RELEASE_SERVING_S:-10}"
@@ -633,7 +646,8 @@ mailbox() {
         w=${w%.env}
         if archiving "$w"; then off+=("$w" "its archive fence is set (archived, or being archived)")
         elif [ -n "${LEFT:-}" ] && [ -f "$LEFT/$w" ]; then off+=("$w" "$(cat "$LEFT/$w")")
-        elif stopped "$w"; then off+=("$w" "stopped on purpose (worldd@$w is disabled)"); fi
+        elif stopped "$w"; then off+=("$w" "stopped on purpose (worldd@$w is disabled)")
+        elif asleep "$w"; then off+=("$w" "asleep (#6586): the release asks an awake world"); fi
       done
       node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
       ;;
@@ -751,7 +765,7 @@ eden_alias() {
 }
 
 move() {
-  local sha=$1 canary=${2:-} rel=$DATA/releases/$1 worldd gw page client w order=() all kept=()
+  local sha=$1 canary=${2:-} rel=$DATA/releases/$1 worldd gw page client w order=() all kept=() leave slept
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
@@ -772,6 +786,7 @@ move() {
     elif loop=$(looping "$w"); then
       echo "left as it is: restarting in a loop ($loop), so a deploy could not prove the build" > "$LEFT/$w"
       echo "move: $w $(cat "$LEFT/$w")"
+    elif asleep "$w"; then serving_now+="$w"$'\n'; echo "move: $w is asleep: it is moved asleep unless it is the canary"
     elif serving "$w"; then serving_now+="$w"$'\n'
     else echo "$NOT_SERVING" > "$LEFT/$w"; echo "move: $w $NOT_SERVING"; fi
   done <<< "$all"
@@ -781,6 +796,10 @@ move() {
   if [ "$canary" = @eden ]; then
     canary=$(sed -n 's/^WORLD="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ETC/cutover.env" 2> /dev/null)
     [ -n "$canary" ] || refuse "release.no-such-world: no Eden world in $ETC/cutover.env"
+  fi
+  # with none named, the first awake world: a sleeping canary is woken to be watched
+  if [ -z "$canary" ]; then
+    for w in $all; do asleep "$w" || { canary=$w; break; }; done
   fi
   canary=${canary:-$(head -1 <<< "$all")}
   [ ! -f "$LEFT/$canary" ] || refuse "release.canary-not-serving: $canary does not serve before the move; name another canary"
@@ -809,9 +828,11 @@ move() {
     # restart; a refused or failed stage stages none, and the world deploys on its own entries
     entries_world stage "$rel" "$w" || true
     echo "move: deploy $w$([ "$w" = "$canary" ] && echo ' (the canary)')"
-    # deploy's last line is how it ended (supervisor deploy.rs `Ended`)
-    if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" | tee "$rel/deploy.out"; then
-      touch "$rel/moved/$w"
+    leave=--leave-asleep
+    [ "$w" != "$canary" ] || leave=
+    # deploy's last line is how it ended (supervisor deploy.rs `Ended`); `MovedAsleep` is a sleeper pinned, not started
+    if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
+      if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
     else
       # never left for a later deploy to take
       rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
@@ -827,6 +848,8 @@ move() {
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
   [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (rehearsal failed); every other world moved"
+  slept=$(for w in "${order[@]}"; do [ "$(cat "$rel/moved/$w" 2> /dev/null)" != asleep ] || echo "$w"; done)
+  [ -z "$slept" ] || echo "move: $(wc -l <<< "$slept" | tr -d ' ') moved asleep (pinned, not started; each takes the build at its next wake): $(echo $slept)"
   # The owner's messages (R13): the key and the flags, when missing, before the gateways and the directory restart on
   # the release below and read them. A rerun of a release whose gateways or directory had moved restarts what changed.
   local mb changed
@@ -898,7 +921,7 @@ move() {
         ;;
       origin)
         service "$rel" origin souls-origin.service origin.tar 200 \
-          "${RELEASE_ORIGIN_URL:-http://localhost:7320}$(stream_path "${order[@]}")"
+          "${RELEASE_ORIGIN_URL:-http://localhost:7320}$(stream_path $(for w in "${order[@]}"; do asleep "$w" || echo "$w"; done) "${order[@]}")"
         ;;
       watch)
         # Its token is set (the runbook makes one), so a look asked without it answers 401: up, and still guarded.
@@ -920,7 +943,7 @@ move() {
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
   front_door_move "$rel"
-  echo "moved: ${sha:0:12} is live on ${#order[@]} worlds, their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
+  echo "moved: ${sha:0:12} is live on ${#order[@]} worlds$([ -z "$slept" ] || echo " ($(wc -l <<< "$slept" | tr -d ' ') of them asleep, at their next wake)"), their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
 # The directory's address, from directory.args' --listen. `|| true`: under pipefail a missing directory.args would end
@@ -1319,7 +1342,8 @@ rollback() {
       status=3
       continue
     fi
-    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from"; then
+    # a sleeper is pinned back and stays asleep (#6586)
+    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep; then
       rm -f "$rel/moved/$w"
     else
       status=3
