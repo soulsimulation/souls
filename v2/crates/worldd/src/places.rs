@@ -130,6 +130,10 @@ pub fn register(
     (out, things.len(), all, left, moved)
 }
 
+/// A place as [`judge_place`] judges it: the place, whether its stand point was stepped clear, and the boarding reach
+/// and floor stand point of a seat boarded from below.
+type Judged = (PlaceAt, bool, Option<(i64, Vec3)>);
+
 /// One place found on a thing ([`import_eden::body_slots`]) as [`register`] judges it: where it is on its floor, its
 /// stand point stepped clear when it must be (and whether it was), and, for a seat whose stand point no body can stand
 /// on or near but whose slot has a boarding reach, that reach and its stand point on the floor. None off every floor.
@@ -138,7 +142,7 @@ fn judge_place(
     buildings: &[sim::links::Building],
     ground: Id,
     s: &import_eden::BodySlot,
-) -> Option<(PlaceAt, bool, Option<(i64, Vec3)>)> {
+) -> Option<Judged> {
     let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
     let mut place = PlaceAt {
         turns: s.turns.clone(),
