@@ -479,3 +479,17 @@ test('#7010: the closing wide runs its length when its Souls are chosen under an
   }
   assert.deepEqual(seen, ['closing'], seen.join());
 });
+
+test('#7739: a long conversation does not film the same Soul (or the scene) at the same scale twice within the repeat bound: the sequence varies or holds', () => {
+  // two Souls talk for five minutes, a line each in turn
+  const talk = (t: number): ProgrammeTalk => ({ speaking: new Map([[Math.floor(t / 7) % 2 ? 'b' : 'a', Math.floor(t / 7) * 7]]) });
+  for (const seed of [1, 2, 3]) {
+    const beats = film(new Programme(seed), story(['a', 'b']), group('group:1', 5, ['a', 'b']), 0, 300, -Infinity, talk);
+    const told = beats.map((b) => `${b.why}:${b.lead}:${b.scale}@${b.t}`).join(' ');
+    beats.forEach((b, i) => {
+      const before = beats.slice(0, i).findLast((x) => x.lead === b.lead && x.scale === b.scale && x.lead !== beats[i - 1]?.lead);
+      assert.ok(!before || b.t - before.t >= PROGRAMME.repeat, `seed ${seed}: ${b.why}:${b.lead}:${b.scale}@${b.t} again after ${before ? b.t - before.t : 0} s: ${told}`);
+    });
+    assert.ok(beats.length >= 6, `seed ${seed}: the conversation is still covered: ${told}`);
+  }
+});
