@@ -101,6 +101,9 @@ struct Snap {
     seated: BTreeMap<Id, Vec3>,
     /// No distance is known, when set (#5796: an approach is kept when the reach is unknown).
     unknown: bool,
+    /// Moves every round's point this much farther along x than the distance has it (#7374): a thing whose box is
+    /// in reach while the point it is held by is not.
+    round_off: i64,
 }
 
 impl Geometry for Snap {
@@ -165,6 +168,15 @@ impl Reach for Snap {
     }
     fn aimed(&self, _: Id, _: &Name) -> Option<Id> {
         self.aimed
+    }
+    fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
+        if self.unknown {
+            return None;
+        }
+        let b = self.bodies.get(&body)?;
+        let (t, points) = self.things.get(&target)?;
+        let p = points.get(point.as_str())?;
+        Some(([t.x + p.x - b.x + self.round_off, t.z + p.z - b.z], 0))
     }
 }
 
@@ -4555,4 +4567,127 @@ fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
         println!("#5873 review: {form}: {steps:?} {effects:?}");
         assert!(super::rise_out_only(&steps, &effects, false), "{form}");
     }
+}
+
+/// #7374: a thing held at a point and gone round: its entry, and a bench with the round move loaded, a body at the
+/// origin and the thing 0.5 m along x (its point 1.1 m up, within the move's 650 mm reach of the shoulder).
+fn round_bench() -> (Bench, Id, Id, json::Value) {
+    let entry = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:post", "owner": "thing",
+        "points": {"grip": {"role": "contact", "at_mm": [0, 1100, 0]}},
+        "forms": {"go_round": {"who": "anyone", "starts": "act", "needs": [],
+            "steps": [{"step": "move", "move": "swing_round", "at": "grip"}], "effects": []}}}"#,
+    )
+    .expect("JSON");
+    let mut b = Bench::new();
+    let mv = parse(include_str!(
+        "../../../../../content/moves/swing_round.json"
+    ))
+    .expect("JSON");
+    b.library
+        .push(Move::from_entry(&mv).expect("the round move"));
+    let (body, node) = b.add(&entry, Vec3::ZERO, Vec3::new(500_000, 0, 0));
+    (b, body, node, entry)
+}
+
+fn flat_from(b: &Bench, body: Id, p: Vec3) -> i64 {
+    let at = b.c.body(body).expect("the body").pose.position;
+    skills::round::flat([at.x - p.x, at.z - p.z])
+}
+
+/// #7374: a form whose move goes round its point runs the round's legs under the move's driver from its contact: the
+/// body goes round the point at the distance it stood and back to where it started, the move ends `done` with it, and
+/// the run ends `done` with no driver, timer or move left.
+#[test]
+fn i7374_a_round_goes_once_round_its_point_and_ends_done() {
+    let (mut b, body, node, entry) = round_bench();
+    b.start(body, node, &entry, "go_round", Limits::default());
+    let centre = Vec3::new(500_000, 0, 0);
+    let (mut far, mut walked) = (0, false);
+    while !b.forms.is_empty() && b.now < 12_000_000 {
+        b.tick();
+        let r = flat_from(&b, body, centre);
+        assert!(
+            (r - 500_000).abs() <= 120_000,
+            "{} µs: {r} µm from the point",
+            b.now
+        );
+        far = far.max(flat_from(&b, body, Vec3::ZERO));
+        walked |= b.forms.walking() > 0;
+    }
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    assert_eq!(e.how.as_str(), "done", "{e:?}");
+    assert!(walked, "its legs ran as a walk");
+    assert!(far > 900_000, "it went round to the far side: {far} µm");
+    assert!(
+        flat_from(&b, body, Vec3::ZERO) <= 150_000,
+        "back where it started"
+    );
+    b.clean();
+}
+
+/// #7374: a round ends at once, with its move and nothing left behind, when the Soul leaves, when a walk of its own
+/// takes the legs (`claim-taken`) or at its step's deadline.
+#[test]
+fn i7374_a_round_left_taken_or_past_its_deadline_ends_at_once_and_leaves_nothing() {
+    for how in ["left", "claim-taken", "deadline-passed"] {
+        let (mut b, body, node, entry) = round_bench();
+        let limits = Limits {
+            step_move: if how == "deadline-passed" {
+                2_000_000
+            } else {
+                10_000_000
+            },
+            ..Limits::default()
+        };
+        b.start(body, node, &entry, "go_round", limits);
+        while b.now < 1_500_000 {
+            b.tick();
+        }
+        assert_eq!(b.forms.walking(), 1, "{how}: going round");
+        let mut taken = None;
+        match how {
+            "left" => {
+                let now = b.now;
+                let (mut w, forms) = b.world();
+                forms.leave(&mut w, body, None, now).expect("left");
+            }
+            "claim-taken" => {
+                taken = Some(
+                    b.c.claim(body, &skills::route::Route::sent(0, 0).shape())
+                        .expect("the legs"),
+                );
+            }
+            _ => {}
+        }
+        b.run(12_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{how}: {:?}", b.forms.ended)
+        };
+        assert_eq!(e.how.as_str(), how);
+        assert!(e.at < 2_200_000, "{how}: ends at once, {} µs", e.at);
+        if let Some(d) = taken {
+            b.c.release(body, d).expect("released");
+        }
+        b.clean();
+    }
+}
+
+/// #7374: a round whose point is beyond the move's reach where the body stands, though the thing is within it (as a
+/// tree's box is under its crown), keeps its approach walk; still beyond reach at contact, it is refused
+/// `out-of-reach` and the body does not go round.
+#[test]
+fn i7374_a_round_whose_point_is_beyond_reach_is_refused_out_of_reach() {
+    let (mut b, body, node, entry) = round_bench();
+    b.snap.round_off = 2_000_000;
+    b.start(body, node, &entry, "go_round", Limits::default());
+    b.run(12_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    assert_eq!(e.how.as_str(), "out-of-reach");
+    assert_eq!(b.forms.walking(), 0);
+    b.clean();
 }
