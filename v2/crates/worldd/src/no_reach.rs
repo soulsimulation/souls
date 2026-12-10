@@ -6,12 +6,12 @@
 //!   stands on ([`sim::walk::town::View::on_floor`]), as the planner carries a form's walk. A step that walks to a
 //!   thing argument or an area is not judged here: its place is known only when the act names it. A thing on a course
 //!   (a ride) moves, and is not judged.
-//! - **Seats** ([`NoReach::seats`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's stand point as
-//!   [`crate::places`] registered it (stepped clear, or moved to the ground a place afloat is boarded from). When no
-//!   seat of the thing has a place a standard body may stand within a sit's reach of its stand point
-//!   ([`skills::form_runner::SIT_REACH`]), as for a boat moored out on open water with no ground within its boarding
-//!   reach, each such form of the thing is listed `no-place-to-stand`, its point the walk's (`seat`, an argument).
-//!   A thing on a course is judged here too, where it is moored: it is boarded only there.
+//! - **Seats** ([`NoReach::seats`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's place as
+//!   [`crate::places`] registered it. Which body classes can take each place is the place-classes fact's
+//!   ([`crate::place_classes`], the planner's own rule for where such a walk ends); when it says no class can take any
+//!   place of a thing (a boat moored out on open water, every landing on the water and no ground within its boarding
+//!   reach), each form of the thing that walks to a seat and sits is listed here `no-place-to-stand`, its point the
+//!   walk's (`seat`, an argument). The two facts agree by construction: this one reads that one.
 //! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
 //!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
@@ -143,53 +143,35 @@ impl NoReach {
         out
     }
 
-    /// #7681: the forms that walk a body to a seat of a thing and sit it there (see the module doc), judged on the seats
-    /// `places` as [`crate::places::register`] placed them: listed `no-place-to-stand` when no seat of the thing has a
-    /// place a standard body may stand within a sit's reach of its stand point.
+    /// #7681: the forms that walk a body to a seat of a thing and sit it there (see the module doc), listed
+    /// `no-place-to-stand` when no body class can take any place of the thing (`places`, as
+    /// [`crate::places::register`] placed them), as [`crate::place_classes::PlaceClasses`] judges each place: the
+    /// planner's own rule for where a walk before a `sit` ends. No second check is made here.
     pub fn seats(
         &mut self,
-        town: &mut Town,
+        tree: &replica::tree::Tree,
         kinds: &[(String, Json)],
         places: &[sim::slots::PlaceAt],
+        classes: &crate::place_classes::PlaceClasses,
     ) {
         let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
-        let mut of: BTreeMap<Id, Vec<&sim::slots::PlaceAt>> = BTreeMap::new();
+        let mut usable: BTreeMap<Id, bool> = BTreeMap::new();
         for p in places {
-            of.entry(p.thing).or_default().push(p);
+            let any = usable.entry(p.thing).or_default();
+            *any = *any || !classes.none_can(p.thing, p.place.slot);
         }
-        // Each thing's sitting forms, read off the tree first; the view then judges its seats.
-        let mut judged = Vec::new();
-        for (thing, seats) in of {
-            // A thing on a course (a boat afloat) is judged too: its seats are registered where it is moored, and it
-            // is boarded only there (`sim::slots::Slots::boardable`).
-            let Some(n) = town.tree.handle(thing).and_then(|h| town.tree.node(h)) else {
+        // A thing on a course (a boat afloat) is judged too: its places are registered where it is moored, and it is
+        // boarded only there (`sim::slots::Slots::boardable`).
+        for (thing, _) in usable.into_iter().filter(|(_, any)| !any) {
+            let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
                 continue;
             };
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
             let walks = by_name.get(name).map(|e| seat_walks(e)).unwrap_or_default();
-            if !walks.is_empty() {
-                judged.push((thing, seats, walks));
-            }
-        }
-        let mut found = Vec::new();
-        {
-            let view = town.view();
-            for (thing, seats, walks) in judged {
-                let stood = seats.iter().any(|p| {
-                    p.stand().ok().is_some_and(|s| {
-                        let at = Vec3::new(s.x, p.point.y.saturating_sub(p.place.height), s.z);
-                        view.stand_near(p.floor, at, skills::form_runner::SIT_REACH, None)
-                            .is_some()
-                    })
-                });
-                if !stood {
-                    found.extend(walks.into_iter().map(|(form, point)| (thing, form, point)));
+            for (form, point) in walks {
+                if self.get(thing, &form).is_none() {
+                    self.insert(tree, thing, &form, &point, NO_PLACE);
                 }
-            }
-        }
-        for (thing, form, point) in found {
-            if self.get(thing, &form).is_none() {
-                self.insert(&town.tree, thing, &form, &point, NO_PLACE);
             }
         }
     }

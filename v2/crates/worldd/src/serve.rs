@@ -4374,8 +4374,12 @@ fn serve(args: &[String]) -> R<()> {
     stamp("places registered");
     // #7365: the forms whose walk point no body reaches, worked out once, published beside the entries and read by
     // the acts.
+    // #7671: which body classes each place to sit or lie takes, published beside the entries so an agent knows before it walks.
+    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
+    stamp("place classes judged");
     let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
-    no_reach.seats(&mut town, &kinds, &places);
+    // #7681: a thing none of whose places any class can take: its sitting forms, by the place-classes fact.
+    no_reach.seats(&town.tree, &kinds, &places, &place_classes);
     let (unreached, no_place, sealed) = no_reach.counts();
     println!(
         "walk points no body reaches: {unreached} forms of things ({no_place} {}, {sealed} {})",
@@ -4383,8 +4387,6 @@ fn serve(args: &[String]) -> R<()> {
         worldd::no_reach::NOT_REACHED
     );
     stamp("walk points judged");
-    // #7671: which body classes each place to sit or lie takes, published beside the entries so an agent knows before it walks.
-    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
     let (not_all, by_class) = place_classes.counts();
     println!(
         "places to sit or lie some body class cannot take: {not_all} ({})",
@@ -4394,7 +4396,6 @@ fn serve(args: &[String]) -> R<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    stamp("place classes judged");
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);

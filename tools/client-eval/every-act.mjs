@@ -62,9 +62,6 @@ export const RULES = {
 };
 
 /** The kind's words, as an agent would say them: `eden:floor_lamp` → `floor lamp`. */
-/** How many more things of a kind `find` names the sweep inspects for one that offers every act of its kind. */
-const OTHERS_MOST = 4;
-
 export const kindWords = (kind) => String(kind).split(':').at(-1).replace(/[_-]+/g, ' ').trim();
 
 /** The verdict for one try's answer (`a`: the client's JSON answer to `act … --wait`, or a stand-in for a hang). */
@@ -262,9 +259,10 @@ export async function tryKind(seat, k, catalogNearest) {
   if (!thing) return offers.map((act) => ({ ...base, thing: null, act, result: 'defect', why: 'no-thing-named', reason: `the catalog lists ${k.count ?? '?'} but points to none, and find "${words}" names none` }));
   let looked = await seat.cli('inspect', thing.id);
   // #7681: a thing that does not offer every act of its kind (the world's no-reach fact leaves out a boat's `board`
-  // when it lies out on open water) gives way to the next one `find` names that does, as an agent would choose.
+  // when it lies out on open water) gives way to the nearest one `find` names that does, as an agent would choose:
+  // Eden's six sailboats out on the sea are nearer some Souls than the marina's.
   const offersAll = (l) => offers.every((o) => (l.offers ?? []).some((x) => x.name === o));
-  for (const next of ofKind.slice(1, OTHERS_MOST + 1)) {
+  for (const next of ofKind.slice(1)) {
     if (offersAll(looked)) break;
     const l = await seat.cli('inspect', next.id);
     if (offersAll(l)) { thing = next; looked = l; }

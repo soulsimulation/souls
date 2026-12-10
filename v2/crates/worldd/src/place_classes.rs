@@ -132,6 +132,15 @@ impl PlaceClasses {
             .is_some_and(|(_, cannot)| cannot.contains(&size))
     }
 
+    /// Whether no judged class can take the place of `thing` in `slot` (#7681: `crate::no_reach::NoReach::seats`).
+    pub fn none_can(&self, thing: Id, slot: u64) -> bool {
+        !self.classes.is_empty()
+            && self
+                .places
+                .get(&(thing, slot))
+                .is_some_and(|(_, cannot)| self.classes.iter().all(|c| cannot.contains(c)))
+    }
+
     /// How many places some judged class cannot take, and for each class judged how many places it cannot take.
     pub fn counts(&self) -> (usize, Vec<(Size, usize)>) {
         let unable = |size: &Size| {

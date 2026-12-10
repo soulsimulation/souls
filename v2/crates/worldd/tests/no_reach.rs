@@ -225,8 +225,8 @@ fn places_and_walk_points_are_judged_the_same_on_one_thread_and_on_eight() {
     assert_eq!((one.1, &one.2), (eight.1, &eight.2));
 }
 
-/// #7681: a form that walks a body to a seat and sits it there goes to the seat's stand point as the start registered
-/// it. When no seat of the thing has a place a body may stand within a sit's reach of its stand point (Eden's sailboat
+/// #7681: a form that walks a body to a seat and sits it there goes to the seat's place as the start registered it.
+/// When the place-classes fact (#7671) says no body class can take any seat of the thing (Eden's sailboat
 /// moored out on open water, every seat's landing on the water and no ground within its boarding reach), the form is
 /// published `no-place-to-stand` and refused by that name before any walk, never `souls:no-way` after one. Here the
 /// party table's entry has only two seats, each stand point 900 m off every ground (and no boarding reach: with one,
@@ -273,7 +273,15 @@ fn a_seat_no_body_can_stand_beside_is_published_and_its_form_refused_by_name() {
         no_reach.get(table, "board").is_none(),
         "a walk to a seat is not a walk to an own point"
     );
-    no_reach.seats(&mut town, &found, &places);
+    // The place-classes fact says no class can take either seat; the no-reach fact reads it, with no check of its own.
+    let classes = worldd::place_classes::PlaceClasses::of(&mut town, &found, &places);
+    assert!(
+        places
+            .iter()
+            .filter(|p| p.thing == table)
+            .all(|p| classes.none_can(p.thing, p.place.slot))
+    );
+    no_reach.seats(&town.tree, &found, &places, &classes);
     let board = no_reach
         .get(table, "board")
         .expect("the board form is published");
