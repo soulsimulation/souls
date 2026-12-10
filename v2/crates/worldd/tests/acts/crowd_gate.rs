@@ -2148,10 +2148,11 @@ fn crowd_gate_smoke() {
     s.run.world.stop();
 }
 
-/// #7671: the cafe seat a large body was sent to in indoors-12 (seed 1, `cd:8450`), whose sit was refused
-/// `souls:no-way` (no place for the large class to stand within a sit's reach of its stand point), is not offered to a
-/// large body, by the world's published fact (`souls-place-classes/1`), and is offered to a medium one. The seats of
-/// the named rooms a medium body takes and a large one does not are printed.
+/// #7671: a cafe seat a large body cannot take (indoors-12 seed 1 sent one to such a seat, `cd:8450` in the facts of
+/// 10 Dec, and its sit was refused `souls:no-way`: no place for the large class to stand within a sit's reach of its
+/// stand point) is not offered to a large body, by the world's published fact (`souls-place-classes/1`), and is offered
+/// to a medium and a standard one. Found by what the fact says, not by id: an export of Eden numbers its things anew.
+/// Also how long the start's judging takes on Eden.
 #[test]
 #[ignore = "needs Eden's facts"]
 fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
@@ -2169,47 +2170,52 @@ fn a_seat_a_class_cannot_take_is_not_offered_to_it() {
         seats.len(),
         t0.elapsed().as_millis()
     );
+    let one = worldd::place_classes::PlaceClasses::of_on(&mut town, &e.kinds, &seats, 1);
+    assert_eq!(
+        one.to_json().to_json(),
+        judged.to_json().to_json(),
+        "the same fact on one thread"
+    );
     let fact = judged.to_json();
     let p = places(&e, &town, &seats, &fact);
     let show = replica::world_model::show;
     let none = BTreeSet::new();
     let offered = |room: &str, size: Size, seat: Id| p.offered(room, size, &none).contains(&seat);
-    let (room, seat) = p
+    let cafe: Vec<Id> = p
         .seats
         .iter()
-        .find(|(_, th)| show(*th) == "cd:8450")
-        .cloned()
-        .expect("the cafe seat cd:8450 among the named rooms' seats");
-    assert_eq!(room, "int-cafe");
-    assert!(
-        !offered(&room, Size::Large, seat),
-        "a large body is offered cd:8450"
-    );
-    assert!(
-        offered(&room, Size::Medium, seat),
-        "a medium body is not offered cd:8450"
-    );
-    assert!(
-        offered(&room, Size::Standard, seat),
-        "a standard body is not offered cd:8450"
-    );
-    // The seats a medium body takes and a large one does not.
-    let between: Vec<&(String, Id)> = p
-        .seats
-        .iter()
-        .filter(|(r, th)| offered(r, Size::Medium, *th) && !offered(r, Size::Large, *th))
+        .filter(|(r, th)| r == "int-cafe" && !offered(r, Size::Large, *th))
+        .map(|(_, th)| *th)
         .collect();
+    println!(
+        "cafe seats not offered to a large body: {}",
+        cafe.iter()
+            .map(|th| show(*th))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(
+        !cafe.is_empty(),
+        "every cafe seat is offered to a large body"
+    );
+    for seat in cafe {
+        assert!(
+            offered("int-cafe", Size::Medium, seat),
+            "a medium body is not offered {}",
+            show(seat)
+        );
+        assert!(
+            offered("int-cafe", Size::Standard, seat),
+            "a standard body is not offered {}",
+            show(seat)
+        );
+    }
     let left = |size: Size| p.seats.iter().filter(|(_, th)| !p.takes(*th, size)).count();
     println!(
-        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}; offered to medium, not large: {}",
+        "seats of the named rooms not offered: large {}, medium {}, standard {} of {}",
         left(Size::Large),
         left(Size::Medium),
         left(Size::Standard),
-        p.seats.len(),
-        between
-            .iter()
-            .map(|(r, th)| format!("{} ({r})", show(*th)))
-            .collect::<Vec<_>>()
-            .join(", ")
+        p.seats.len()
     );
 }

@@ -50,22 +50,60 @@ pub struct PlaceClasses {
 }
 
 impl PlaceClasses {
-    /// Every place of `at` judged for each class `town` has a walk map for (see the module doc); `kinds` names the
-    /// slots.
+    /// Every place of `at` judged for each class `town` has a walk map for (see the module doc), on the start's threads
+    /// ([`sim::ground::START_THREADS`]); `kinds` names the slots.
     pub fn of(town: &mut Town, kinds: &[(String, Json)], at: &[PlaceAt]) -> PlaceClasses {
+        PlaceClasses::of_on(town, kinds, at, sim::ground::START_THREADS)
+    }
+
+    /// [`PlaceClasses::of`] on at most `threads` threads: the same answer on any number. Each place is judged on its
+    /// own (the town is only read), a run of them on each thread with its own view of the town (`Town::split`), as
+    /// `crate::no_reach` judges its walks (#7618: Eden's 2700 places took 372 ms of the start on one thread).
+    pub fn of_on(
+        town: &mut Town,
+        kinds: &[(String, Json)],
+        at: &[PlaceAt],
+        threads: usize,
+    ) -> PlaceClasses {
         let mut classes = Vec::new();
         let mut cannot: Vec<Vec<Size>> = vec![Vec::new(); at.len()];
+        let threads = sim::ground::fan_out(threads, at.len());
+        let run = at.len().div_ceil(threads).max(1);
         for size in Size::ALL {
-            let Ok(view) = town.view_for_size(size) else {
+            if town.view_for_size(size).is_err() {
                 continue;
-            };
+            }
             classes.push(size);
             let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
-            for (k, p) in at.iter().enumerate() {
-                let ends = p.walk_end().is_ok_and(|end| {
-                    view.walk_end(p.floor, end, reach, None, None, None, None)
-                        .is_ok()
-                });
+            let split = town.split(threads);
+            let shared = split.shared;
+            let ends: Vec<bool> = std::thread::scope(|s| {
+                let jobs: Vec<_> = at
+                    .chunks(run)
+                    .zip(split.scratches.iter_mut())
+                    .map(|(part, scratch)| {
+                        s.spawn(move || {
+                            let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
+                            let lines = sim::walk::town::Lines::All(&mut lines);
+                            let Ok(view) = shared.view_for(size, scratch, lines, &spent) else {
+                                return vec![false; part.len()];
+                            };
+                            part.iter()
+                                .map(|p| {
+                                    p.walk_end().is_ok_and(|end| {
+                                        view.walk_end(p.floor, end, reach, None, None, None, None)
+                                            .is_ok()
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .collect()
+            });
+            for (k, ends) in ends.into_iter().enumerate() {
                 if !ends {
                     cannot[k].push(size);
                 }
