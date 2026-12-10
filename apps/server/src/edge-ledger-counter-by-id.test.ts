@@ -1,6 +1,7 @@
 // #628 on the real Eden 2026 template (fake minds, in memory): every act the catalog publishes is offered when asked for by id
 // cold. Before, 31 were refused spot.no-room: 29 kitchen counters, each with its own chair on its standing point, a fishing
-// spot and the Eden House 4 easel. A counter's craft act by id now walks to clear floor beside the counter and crafts there.
+// spot and the Eden House 4 easel. A counter's craft act by id walked to clear floor beside the counter and crafted there,
+// until #7464 made Eden's kitchen counters counters, with room around them.
 // #1871: the easel was authored facing the living room's south wall, so its standing point was inside the wall; it now faces
 // the room, and its paint act by id is painted at.
 import test from 'node:test';
@@ -15,7 +16,7 @@ import {activityCapabilities} from './edge/ledger/activities.ts';
 const NO_EDEN = existsSync(new URL('../../../worlds/templates/eden-2026.json', import.meta.url)) ? false : 'needs worlds/templates/eden-2026.json (lane/engine content)';
 type Act = {accepted?: boolean; code?: string; reason?: string; receipt?: {id: string}};
 
-test('Eden 2026: catalog acts by id are offered cold; a kitchen counter is crafted at from beside its chair', {timeout: 900_000, skip: NO_EDEN}, async t => {
+test('Eden 2026: catalog acts by id are offered cold; spots main used keep its point; the easel is painted at', {timeout: 900_000, skip: NO_EDEN}, async t => {
   const w = await bootEden(); t.after(() => w.close());
   const L = w.edge as any, host = w.host;
   const run = async (n: number) => {for (let i = 0; i < n; i++) {host.tickOnce(); if (i % 10 === 0) {await setImmediate(); host.drainInputs();}} await setImmediate(); host.drainInputs();};
@@ -47,21 +48,14 @@ test('Eden 2026: catalog acts by id are offered cold; a kitchen counter is craft
       if (now[0] !== was[0] || now[1] !== was[1]) moved.push(`${s.id} ${was} -> ${now}`);
     }});
     t.diagnostic(`spots main used, compared: ${compared}; of them with a little room and no clear line back: ${band}`);
-    assert.ok(band >= 25, `the little-room spots are covered (${band})`);
+    // 31 before #7464 gave Eden's kitchens room (most were kitchen counters), 7 after
+    assert.ok(band >= 5, `the little-room spots are covered (${band})`);
     assert.deepEqual(moved, [], 'every spot main used walks to main\'s point');
   }
 
-  // a ground-floor kitchen counter whose chair stands on its standing point (Canal Village, canal-west-home-11/kitchen-counter;
-  // its id moves when fitted doors (#2383, #2434) take earlier ids), asked for by id from afar
-  const id = 'craft:craft.e_5fe04b35', counter = host.engine.world.entities.e_5fe04b35!;
-  const out = await accept(host, Promise.resolve(L.act(w.soul, {capability: id, clientRef: 'counter-1'}))) as Act;
-  assert.equal(out.accepted, true, JSON.stringify(out));
+  // The kitchen-counter case (#1832: crafted at from beside the chair on its standing point) went with #7464: Eden's
+  // kitchen counters are counters (no craft act) and no chair stands on a counter's point.
   const body = () => host.engine.world.entities[w.soul.entityId]!;
-  const t0 = host.engine.world.tick;
-  while (body().human?.activity !== 'craft' && host.engine.world.tick - t0 < 600 * 20) await run(20);
-  assert.equal(body().human?.activity, 'craft', `crafting (receipt ${JSON.stringify(L.receipt(w.soul.soulId, out.receipt!.id))})`);
-  const p = body().pose.p, c = counter.pose!.p;
-  assert.ok(Math.hypot(p[0] - c[0], p[2] - c[2]) <= 0.85 + 0.5 + 0.05, `at the counter (${p.map(v => v.toFixed(2))} vs ${c.map(v => v.toFixed(2))})`);
 
   // #1871: the Eden House 4 easel's paint act by id walks into the living room and paints there
   const easelId = 'paint:paint.e_351833a0', easel = host.engine.world.entities.e_351833a0!;

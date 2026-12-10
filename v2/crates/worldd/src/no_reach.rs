@@ -4,8 +4,17 @@
 //! - **What is judged.** Each thing whose entry the world serves, each of its forms, each `walk_to` step of the form
 //!   that names one of the entry's own points (`points.<name>`). Its point is carried up the tree to the floor a body
 //!   stands on ([`sim::walk::town::View::on_floor`]), as the planner carries a form's walk. A step that walks to a
-//!   thing argument, a slot or an area, or one before a `sit` or `lie`, is not judged here: its place is the seat's
-//!   ([`crate::places`]) or is known only when the act names it. A thing on a course (a ride) moves, and is not judged.
+//!   thing argument or an area is not judged here: its place is known only when the act names it. A thing on a course
+//!   (a ride) moves, and is not judged.
+//! - **Seats** ([`NoReach::places_none_take`], #7681). A `walk_to` before a `sit` or `lie` goes to a seat's place as
+//!   [`crate::places`] registered it. Which body classes can take each place is the place-classes fact's
+//!   ([`crate::place_classes`], the planner's own rule for where such a walk ends); when it says no class can take any
+//!   place of a thing (a boat moored out on open water, every landing on the water and no ground within its boarding
+//!   reach), each form of the thing that walks to a seat and sits is listed here `no-place-to-stand`, its point the
+//!   walk's (`seat`, an argument), proved for every class ([`Use::all_classes`]). The two facts agree by
+//!   construction: this one reads that one. A god's edit that changes which things no class can take is told to the
+//!   clock by the edit checker, which judged it ([`crate::answers`] `Event::PlacesNoneTake`), and the acts' listing of
+//!   those things is made again ([`NoReach::thing_places`]); the served file stays as the start wrote it.
 //! - **For a standard body.** The fact is judged on the standard class's ground and reach: a body of another class
 //!   (a smaller one stands closer to a solid, a larger one reaches further) is never refused by it.
 //! - **The reasons.** `no-place-to-stand`: no place a standard body may stand lies within the form's reach of the
@@ -48,6 +57,9 @@ pub struct Use {
     pub why: &'static str,
     pub parent: Option<Id>,
     pub place: Option<replica::tree::Place>,
+    /// Proved for every body class, not the standard one alone: a listing read off the place-classes fact (#7681,
+    /// [`NoReach::thing_places`]), which judges each class.
+    pub all_classes: bool,
 }
 
 /// The forms of the world's things whose walk point no body reaches, by thing and form.
@@ -137,6 +149,63 @@ impl NoReach {
         out
     }
 
+    /// #7681: the forms that walk a body to a place of a thing and sit it there (see the module doc), for each thing
+    /// of `places` (as [`crate::places::register`] placed them) whose every place no body class can take, as
+    /// [`crate::place_classes::PlaceClasses`] judges each place: the planner's own rule for where a walk before a
+    /// `sit` ends. No second check is made here.
+    pub fn places_none_take(
+        &mut self,
+        tree: &replica::tree::Tree,
+        kinds: &[(String, Json)],
+        places: &[sim::slots::PlaceAt],
+        classes: &crate::place_classes::PlaceClasses,
+    ) {
+        let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
+        for (thing, none) in classes.none_take(places) {
+            if !none {
+                continue;
+            }
+            let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let name = import_eden::entry_name(n.kind().as_str(), n.fields());
+            if let Some(entry) = by_name.get(name) {
+                self.thing_places(tree, entry, thing, true);
+            }
+        }
+    }
+
+    /// #7681: `thing`'s listing from the place-classes fact made again: its forms that walk to a place and sit
+    /// (`entry`'s) listed `no-place-to-stand` for every class when `none` (no class can take any place of it), and
+    /// any such listing of it lifted when not. A walk to an own point, judged for a standard body at the start, stays.
+    /// A thing on a course (a boat afloat) is judged where it is moored, where it is boarded
+    /// (`sim::slots::Slots::boardable`).
+    pub fn thing_places(
+        &mut self,
+        tree: &replica::tree::Tree,
+        entry: &Json,
+        thing: Id,
+        none: bool,
+    ) {
+        self.uses.retain(|(t, _), u| *t != thing || !u.all_classes);
+        if !none {
+            return;
+        }
+        for (form, point) in seat_walks(entry) {
+            if self.get(thing, &form).is_none() {
+                self.insert(tree, thing, &form, &point, NO_PLACE);
+                if let Some(u) = self.uses.get_mut(&(thing, form)) {
+                    u.all_classes = true;
+                }
+            }
+        }
+    }
+
+    /// Whether form `form` of `thing` is listed for every body class (see [`Use::all_classes`]).
+    pub fn all_classes(&self, thing: Id, form: &str) -> bool {
+        self.get(thing, form).is_some_and(|u| u.all_classes)
+    }
+
     /// Lists form `form` of `thing` as one whose walk point `point` no body reaches, for `why`, where `tree` has the
     /// thing now.
     pub fn insert(
@@ -155,6 +224,7 @@ impl NoReach {
                 why,
                 parent: n.as_ref().and_then(|n| n.parent()),
                 place: n.as_ref().and_then(|n| n.place()),
+                all_classes: false,
             },
         );
     }
@@ -175,12 +245,17 @@ impl NoReach {
         Some(Refusal {
             name: u.why,
             detail: format!(
-                "{form} walks to {} of {}: {} (for a standard body)",
+                "{form} walks to {} of {}: {} (for {})",
                 u.point,
                 id_text(thing),
                 match u.why {
                     NO_PLACE => "no place a body may stand is within reach of it",
                     _ => "no place within reach of it is joined to the main ground",
+                },
+                if u.all_classes {
+                    "a body of any class"
+                } else {
+                    "a standard body"
                 }
             ),
         })
@@ -226,6 +301,34 @@ fn id_text(id: Id) -> String {
         replica::encode::to_hex(&id.scope().0),
         id.counter()
     )
+}
+
+/// Each form of `entry` that walks to a seat and sits or lies there (see the module doc): the form and its walk's point,
+/// a point's or a slot's name or an argument's.
+fn seat_walks(entry: &Json) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+        let steps = f.get("steps").and_then(Json::arr).unwrap_or(&[]);
+        for (i, s) in steps.iter().enumerate() {
+            let sits = steps
+                .get(i + 1)
+                .and_then(|n| n.get("step"))
+                .and_then(Json::str)
+                .is_some_and(|n| matches!(n, "sit" | "lie"));
+            if s.get("step").and_then(Json::str) != Some("walk_to") || !sits {
+                continue;
+            }
+            let point = s.get("point");
+            let named = point
+                .and_then(Json::str)
+                .or_else(|| point.and_then(|p| p.get("arg")).and_then(Json::str));
+            if let Some(p) = named {
+                out.push((form.clone(), p.to_owned()));
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Each walk of `entry`'s forms to one of its own points (see the module doc): the form, the point and where it is in
@@ -299,6 +402,7 @@ mod tests {
                 why: NO_PLACE,
                 parent: None,
                 place: None,
+                all_classes: false,
             },
         );
         let text = n.to_json().to_json();
