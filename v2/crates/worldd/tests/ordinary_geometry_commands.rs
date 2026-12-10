@@ -786,7 +786,7 @@ fn remaining_legacy_tilt_loads_match_main_through_commands_and_recovery() {
 }
 
 #[test]
-fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
+fn legacy_upright_take_put_names_the_farther_hand_where_no_place_admits_both() {
     let mut w = World::configured(&UPRIGHT, true);
     let before = w.tree.to_state();
     let refusal = w
@@ -823,8 +823,9 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
     assert_eq!(w.replayed[0].1.as_deref(), Some("part.grip-out-of-reach"));
     // The approved field12 projection makes the lying upright 0..76 mm high, rather than the old
     // planar 38..2476 mm band. #7755: each carrier must reach both hands, so the refusal names the farther hand
-    // (100 mm beyond the grip's middle), and no place within the search admits both: the nearest leaves 65:4's far
-    // hand 709 mm off (the middle, 609 mm, admitted x=-50 z=-50 before). No place is advised rather than a wrong one.
+    // (100 mm beyond the grip's middle). No place admits both: moving the whole crew keeps each carrier where it stands
+    // from the part, so 65:4's far hand stays at least 709 mm off wherever the crew goes (searched out to 3 m; the
+    // middle, 609 mm, admitted x=-50 z=-50 before). It is refused without a place rather than sent to one that fails.
     let expected_refusal = Value::Array(vec![
         label("rerun-result"),
         Value::Array(vec![

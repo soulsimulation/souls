@@ -57,19 +57,23 @@
   },
   "grip_back": {
    "role": "grip",
-   "at_mm": [0, 50, -1400]
+   "at_mm": [0, 50, -1400],
+   "hand_offsets_mm": [[0, 0, -100], [0, 0, 100]]
   },
   "grip_l": {
    "role": "grip",
-   "at_mm": [0, 50, -500]
+   "at_mm": [0, 50, -500],
+   "hand_offsets_mm": [[0, 0, -100], [0, 0, 100]]
   },
   "grip_r": {
    "role": "grip",
-   "at_mm": [0, 50, 500]
+   "at_mm": [0, 50, 500],
+   "hand_offsets_mm": [[0, 0, -100], [0, 0, 100]]
   },
   "grip_front": {
    "role": "grip",
-   "at_mm": [0, 50, 1400]
+   "at_mm": [0, 50, 1400],
+   "hand_offsets_mm": [[0, 0, -100], [0, 0, 100]]
   }
  },
  "geometry": {

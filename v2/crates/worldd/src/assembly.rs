@@ -377,8 +377,6 @@ pub struct Assembly {
     pub slot_turns: BTreeMap<(String, u64), i64>,
     /// The part each crew holds in its slot, taken and committed (or waiting to be).
     pub held: BTreeMap<Id, Id>,
-    /// The existing admission's last suggested carry pose, for a member step as well as refusal prose.
-    pub approaches: BTreeMap<Id, (Vec3, Quat)>,
     setting: BTreeMap<Id, Setting>,
     /// Seatings written at their track's end and waiting for their commit.
     committing: BTreeMap<Id, Setting>,
@@ -1682,7 +1680,7 @@ const FEED_COS: i128 = 966;
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
 /// height, then slid level. A blocked load sweep may instead align position and turn to the target's lengthwise
 /// line during the first leg. An admitted original feed retains its complete plan. Each leg is swept by
-/// `feed.clear`; every carrier reaches both actual hand contacts through the timed first leg; on the
+/// `feed.clear`; every carrier reaches its hold through the timed first leg (each hand of an authored pair); on the
 /// slide each stands within reach, or walks beside the part (`feed.walk`), or lets go where its reach ends, the part
 /// borne from then on (`feed.bears`) and another carrier holding it to the end. Else refused by name, saying why.
 pub fn fed<T>(
@@ -1758,7 +1756,7 @@ pub fn fed<T>(
         };
     }
     let tick = sim::activity::carry::HOIST_TICK;
-    // The carriers stand until the slide starts. Judge both real hand contacts at
+    // The carriers stand until the slide starts. Judge each hand of an authored pair at
     // every scheduled first-leg sample, including the endpoints and rotation.
     for k in 0..=rise / tick {
         out_of_reach(carriers, between(from, via, (0, rise), k * tick)?)?;
@@ -2266,7 +2264,6 @@ impl Assembly {
             held_boxes: std::collections::BTreeSet::new(),
             symmetric: std::collections::BTreeSet::new(),
             slot_turns: BTreeMap::new(),
-            approaches: BTreeMap::new(),
             // The ground and audience are each crew's own, set as it acts ([`Assembly::aim`]).
             seating: Seating::new(
                 header.clone(),
@@ -3000,7 +2997,6 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
-        self.approaches.remove(&activity);
         let part = *self
             .held
             .get(&activity)
@@ -3197,7 +3193,6 @@ impl Assembly {
                                 (feed.clear)(&*tree, from, (p, from.1)).is_ok()
                             })
                     {
-                        self.approaches.insert(activity, (p, from.1));
                         r.detail = format!(
                             "{}; {ADMITTED_AT} x={} z={} mm",
                             r.detail,
@@ -3208,15 +3203,12 @@ impl Assembly {
                     }
                     // Where it would work comes first: a refusal's detail is cut short where it is long.
                     let whence = match fed_from(&*tree, end, from.0.y, feed) {
-                        Some((p, front)) => {
-                            self.approaches.insert(activity, (p, end.1));
-                            format!(
-                                "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
-                                p.x / 1000,
-                                p.z / 1000,
-                                if front { "front" } else { "back" }
-                            )
-                        }
+                        Some((p, front)) => format!(
+                            "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
+                            p.x / 1000,
+                            p.z / 1000,
+                            if front { "front" } else { "back" }
+                        ),
                         None => "no place beside it is clear to feed it from".to_owned(),
                     };
                     r.detail = format!(
@@ -3236,7 +3228,6 @@ impl Assembly {
                         feed.is_none_or(|f| (f.clear)(&*tree, from, (p, from.1)).is_ok())
                     })
                 {
-                    self.approaches.insert(activity, (p, from.1));
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
                         r.detail,
@@ -6398,17 +6389,81 @@ mod tests {
         }
     }
 
+    /// Racks first, never racks only (#7755): the timber rail, a shade's part, authors its pair of hands along it, 0.1 m
+    /// either side of each grip. Its crew at its own places reaches both hands; a front stepped back until its hold's
+    /// middle is 650 mm off is refused by name for its farther hand, 750 mm off, though its middle alone would pass.
+    #[test]
+    fn a_timber_rails_authored_pair_is_reached_hand_by_hand() {
+        let e = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/carpentry/timber_rail.json"
+        ))
+        .unwrap();
+        let load = Load::of(&e).unwrap();
+        let g = grips::grips_of(&e).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([0x72; 16]), n).unwrap();
+        let held = load.held().unwrap();
+        let [back, front] = load.places();
+        let stood = |n, x| Stood {
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+        };
+        let carriers = |front_at| {
+            Crew {
+                grips: &g,
+                load: &load,
+                front: stood(1, front_at),
+                back: stood(2, back),
+                sides: &[],
+            }
+            .carriers(held)
+            .unwrap()
+        };
+        let node = (Vec3::ZERO, Quat::IDENTITY);
+        let placed = carriers(front);
+        assert!(placed.iter().all(|c| c.hands.is_some()), "authored pairs");
+        assert_eq!(out_of_reach(&placed, node), Ok(()));
+        let hold = placed.iter().find(|c| c.body == id(1)).unwrap().grip;
+        let back_off = carriers(hold.x + 650_000);
+        let r = out_of_reach(&back_off, node).expect_err("its farther hand");
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert!(
+            r.detail.contains(&show(id(1))) && r.detail.contains("750 mm"),
+            "{}",
+            r.detail
+        );
+        let middles: Vec<Carrier> = back_off
+            .iter()
+            .map(|c| Carrier { hands: None, ..*c })
+            .collect();
+        assert_eq!(
+            out_of_reach(&middles, node),
+            Ok(()),
+            "its middle alone passes"
+        );
+    }
+
+    /// Where a refusal says the crew's node would be admitted ([`ADMITTED_AT`] x= z= mm), µm.
+    fn advised(r: &Refusal) -> Vec3 {
+        let (_, at) = r.detail.split_once(ADMITTED_AT).expect("an advised place");
+        let n = |k: &str| -> i64 {
+            let v = at.split_once(k).expect("a coordinate").1;
+            let v: String = v
+                .chars()
+                .take_while(|c| *c == '-' || c.is_ascii_digit())
+                .collect();
+            v.parse::<i64>().expect("mm") * 1000
+        };
+        Vec3::new(n("x="), 0, n("z="))
+    }
+
     #[test]
     fn a_put_approach_keeps_distance_admitted_after_the_observed_arrival_error() {
         let mut w = PutWorld::new();
         let target = Vec3::new(10_000_000, 0, 0);
-        assert_eq!(
-            w.put_at(1_870_000, [960_000, 960_000], target)
-                .unwrap_err()
-                .name,
-            "part.out-of-reach"
-        );
-        let (p, _) = w.asm.approaches[&w.crew];
+        let r = w.put_at(1_870_000, [960_000, 960_000], target).unwrap_err();
+        assert_eq!(r.name, "part.out-of-reach");
+        let p = advised(&r);
         // The joined part stopped 4.402 mm outward and 0.701 mm across its offered station.
         // Mirror its approach side here; the unchanged Put distance must still admit it.
         let arrived = Vec3::new(p.x - 4_402, p.y, p.z + 701);
@@ -6430,11 +6485,8 @@ mod tests {
         assert_eq!(r.name, "part.out-of-reach");
         assert_eq!(w.tree.to_state(), before);
         assert!(!w.asm.busy(w.crew));
-        let (p, _) = w
-            .asm
-            .approaches
-            .get(&w.crew)
-            .expect("existing admission supplies the nearer position");
+        // The refusal itself names the nearer place an agent carries the crew to (agents build from facts).
+        let p = advised(&r);
         assert!(
             p.x > 5_000_000
                 && i128::from(p.x - target.x).pow(2) + i128::from(p.z - target.z).pow(2)
