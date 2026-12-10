@@ -1013,9 +1013,12 @@ fn a_rise_waits_while_a_body_walks_across_the_stand_point() {
 /// through it. One that already has that room is not moved.
 #[test]
 fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
-    let apart = replica::kinds::sizes::Size::Standard.apart_mm(replica::kinds::sizes::Size::Standard) * 1000;
+    let apart = replica::kinds::sizes::Size::Standard
+        .apart_mm(replica::kinds::sizes::Size::Standard)
+        * 1000;
     let second = Vec3::new(start().x + 317_000, 0, start().z);
-    let mut b = world_of(&Placed::new(), 0, start(), &[(other(), second)], false).expect("the world");
+    let mut b =
+        world_of(&Placed::new(), 0, start(), &[(other(), second)], false).expect("the world");
     let mut now = TICK;
     b.step(now);
     let was = place(&b);
@@ -1044,9 +1047,17 @@ fn a_walk_ended_blocked_inside_anothers_room_steps_back_out_of_it() {
         }
     }
     let d = dist(last, place_of(&b, other()));
-    println!("#7637: stepped from {was:?} to {last:?} (asked {to:?}), {d} µm from the other (both radii {apart} µm)");
+    println!(
+        "#7637: stepped from {was:?} to {last:?} (asked {to:?}), {d} µm from the other (both radii {apart} µm)"
+    );
     assert!(!b.runner.controller.carried(body()), "the step ends");
-    assert!(d >= apart, "{d} µm from the other, inside both radii ({apart} µm)");
+    assert!(
+        d >= apart,
+        "{d} µm from the other, inside both radii ({apart} µm)"
+    );
     // Out of the room already: it stays where it is.
-    assert!(b.step_out_blocked(body(), goal).is_none(), "one with room is not moved");
+    assert!(
+        b.step_out_blocked(body(), goal).is_none(),
+        "one with room is not moved"
+    );
 }
