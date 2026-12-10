@@ -670,6 +670,8 @@ export class WorldDirector {
     const keep = (f: (c: SubjectChoice) => boolean) => { const k = all.filter(f); all.length = 0; all.push(...k); };
     if (share < FLOOR_LOW + (on ? LEAVE : STEP)) {
       if (!all.some(c => c.tier === 1)) return null;
+      // (#7724: nor when every one of them would be a return too soon: Souls just left are not brought back for it)
+      if (!all.some(c => c.tier === 1 && this.allowed(c, input) !== 1)) return null;
       // (#6510: and a fresh tier-2 story: it lives seconds, and the interrupt rule keeps it from Souls together)
       keep(c => c.tier === 1 || (c.tier === 2 && this.fresh(c, now))); return 'only';
     }
@@ -768,14 +770,22 @@ export class WorldDirector {
     if (this.fresh(c, input.now) || (c.story && c.story.developed > since)) return true;
     return c.members.some(id => { const m = this.motion.get(id); return !!m && m.changed > since && !PLAIN.test(m.activity.replace(/^mars:/, '')); });
   }
+  /** #7724: an event new to a tier-1 candidate's Souls since `left`: it began after, and no live story of theirs began
+   *  before (a dance their activity turned into, a talk renamed, is the event already shown). */
+  private newToThem(c: SubjectChoice, input: DirectorInput, left: number): boolean {
+    const born = c.story ? c.story.born : this.eventSeen.get(c.key)?.[0] ?? -Infinity;
+    if (born <= left) return false;
+    return !(input.stories ?? []).some(s => live(s, input.now) && s.born <= left && s.members.some(id => c.members.includes(id)));
+  }
   /** #6507: the first hard bound a candidate breaks (1: a return too soon; 5: a third shot running in one place), or 0.
    *  The choice on screen breaks none (it is not a return). */
   allowed(c: SubjectChoice, input: DirectorInput): number {
     const now = input.now, mem = this.memory.list;
     if (!mem.length || c.key === this.current?.key) return 0;
     const left = this.left(c), mine = !!input.mine?.size && c.members.some(id => input.mine!.has(id));
-    // (#6883: Souls together, tier 1, are not kept away while they last: the viewer is there for them)
-    if (c.tier !== 1 && now - left < (mine ? MINE_RETURN : RETURN) && !this.developed(c, input, left)) return 1;
+    // (#7724: Souls together, tier 1, come back within it only for an event new to them: begun since they left, and not
+    // a new key over an event of theirs already on then; a fresh key or a development is no new event)
+    if (now - left < (mine ? MINE_RETURN : RETURN) && !(c.tier === 1 ? this.newToThem(c, input, left) : this.developed(c, input, left))) return 1;
     const f = input.bodies.find(b => b.id === c.focus), place = f ? cell(f.p) : null, last = mem.filter(r => !r.view).slice(-PLACE_RUN);
     if (place && c.tier !== 1 && last.length === PLACE_RUN && last.every(r => r.place === place && r.key !== c.key)) return 5;
     return 0;
@@ -892,7 +902,7 @@ export class WorldDirector {
       } else if (!curNow && held < 2) return cur; // briefly lost (a moment between chunks): hold the framing
     }
     // #6511: a bridge is followed by the story it was a view of
-    if (cur?.kind === 'landmark' && cur.bridge && held >= MIN_CUT) { const s = all.find(c => c.story?.key === this.bridgeTo); if (s) return s; }
+    if (cur?.kind === 'landmark' && cur.bridge && held >= MIN_CUT) { const s = all.find(c => c.story?.key === this.bridgeTo); if (s && this.allowed(s, input) !== 1) return s; } // (#7724: not to a return)
     // (#6511: while Souls act a view is a beat of BRIDGE_HOLD)
     if (cur?.kind === 'landmark' && held < (cur.bridge || (this.stories && this.acting && cur.key.startsWith('landmark:')) ? BRIDGE_HOLD : this.viewHold(cur)) && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.

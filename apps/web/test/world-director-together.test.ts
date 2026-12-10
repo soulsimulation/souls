@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorldDirector, HOLD_LIMIT, MIN_CUT, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { WorldDirector, HOLD_LIMIT, MIN_CUT, RETURN, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #7667, #7704: while Souls together (tier 1) are live on screen, neither the ride's share of the air, a scheduled town
@@ -93,5 +93,42 @@ test('#7719: a new key over the same Souls (an activity that becomes a dance) do
     }
     const long = runs.filter((r) => { const [a, b] = r.split('-').map(Number); return b - a > HOLD_LIMIT + MIN_CUT + 0.5; });
     assert.deepEqual(long, [], `seed ${seed}: ${runs.join(' ')}`);
+  }
+});
+
+/** #7724: a scene filmed as the page does: each shot is remembered, with its Souls, when the next one begins. */
+function filmed(seed: number, scene: (t: number) => { dance: boolean; acts: StoryActivity[] }, to: number) {
+  const d = new WorldDirector(seed, { cast: true, stories: true });
+  let before: Story[] | null = null, on: { key: string; souls: string[]; t0: number } | null = null;
+  const shots: { key: string; souls: string[]; t0: number; t1: number }[] = [];
+  for (let t = 0; t < to; t += 0.25) {
+    const { dance, acts } = scene(t);
+    const input = { bodies: [body('a', 0, 0, dance ? 'dance' : 'idle'), body('b', 1, 0, dance ? 'dance' : 'idle'), body('r', 40, -5, 'read'), body('p', 30, 40, 'paint'), body('w', 10 + t * 0.5, -20, 'walk')], speaking: new Map(), now: t, landmarks: L };
+    before = stories({ activities: acts, bodies: input.bodies, speaking: input.speaking, now: t, before });
+    const c = d.choose({ ...input, stories: before }), key = c?.key ?? 'none';
+    if (on?.key !== key) {
+      if (on) { shots.push({ ...on, t1: t }); d.remember({ key: on.key, souls: on.souls, t0: on.t0, t1: t, scale: on.key.startsWith('landmark:') ? 'A' : 'M', move: 'still', view: null, place: null, tier: null }); }
+      on = { key, souls: c?.kind === 'subjects' ? [...c.members] : [], t0: t };
+    }
+  }
+  if (on) shots.push({ ...on, t1: to });
+  return shots;
+}
+const ab = (x: { souls: string[] }) => x.souls.includes('a') || x.souls.includes('b');
+
+test('#7724: Souls just shown and left do not come back as a new key over the same event before bound 1; a new activity of theirs brings them back', () => {
+  for (const seed of [1, 2, 3]) {
+    // one activity of a and b all along, that turns into a dance at 40 s: the dance is the same event, not a new one
+    const same = filmed(seed, (t) => ({ dance: t >= 40, acts: [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }] }), 240);
+    const backs: string[] = [];
+    for (let i = 1; i < same.length; i++) if (ab(same[i]) && !ab(same[i - 1])) {
+      const left = same.slice(0, i).findLast(ab);
+      if (left && same[i].t0 - left.t1 < RETURN - 1e-9) backs.push(`${same[i].key}@${same[i].t0} (left ${left.t1})`);
+    }
+    assert.deepEqual(backs, [], `seed ${seed}: ${same.map((x) => `${x.key}@${x.t0}`).join(' ')}`);
+    // their first activity ends at 50 s and they begin another at 90 s: a new event, shown though they were left lately
+    const fresh = filmed(seed, (t) => ({ dance: false, acts: t < 50 ? [{ id: 'x', started: true, members: [{ body: 'a' }, { body: 'b' }] }] : t >= 90 ? [{ id: 'y', started: true, members: [{ body: 'a' }, { body: 'b' }] }] : [] }), 140);
+    const y = fresh.find((x) => x.key === 'activity:y'), last = fresh.filter((x) => ab(x) && x.t1 <= 90).at(-1);
+    assert.ok(y && last && y.t0 - last.t1 < RETURN, `seed ${seed}: the new activity is shown: ${fresh.map((x) => `${x.key}@${x.t0}`).join(' ')}`);
   }
 });
