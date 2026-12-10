@@ -89,8 +89,9 @@ STREAM_URL="http://127.0.0.1:$OPORT/${STREAM#/}"
 echo "rung $N $ARM $RATE cpus=$CPUS: world $WP gateway $GP ($ADDR) origin $OP ($STREAM_URL)"
 REMOTE=ws://$ADDR
 if [ "${RELAY:-0}" = 1 ]; then
+  # A route's stream is a public `/s/...` path; the agents never read it through the relay.
   printf '{"schema":"souls/world-routes/1","worlds":{"ladder":{"gateway":"http://%s","stream":"%s","canonical":true}}}' \
-    "$ADDR" "$STREAM" > "$D/routes.json"
+    "$ADDR" "/s$STREAM" > "$D/routes.json"
   pin env SOULS_WORLD_ROUTES="$D/routes.json" SOULS_MACHINES="$D/no-machines.json" AGENTS_STATS="$D/relay.json" \
     AGENTS_STATS_MS=5000 node "$V2/tools/origin/agents.mjs" 0 127.0.0.1 > "$D/relay.log" 2>&1 &
   RP=$!
