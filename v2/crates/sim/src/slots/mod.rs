@@ -3533,11 +3533,35 @@ impl Slots {
             base: here.point.y - at.place.height,
             build,
         };
+        // #7647: a seated body is stood on its seat's exit at once, way or none (below), and its sit was admitted for
+        // that ([`Slots::can_rise`]). Where bodies take that point it is stood instead at a point beside it, within the
+        // same bound, that the floor reaches from it with no cut between: so an admitted sit can rise wherever bodies
+        // leave it room, never refused `off-surface` because the seat's own point has no straight way to the side.
+        let exit = if stood {
+            None
+        } else {
+            rise_point_by(floor, &from, body, build, &|_| false)?
+                .filter(|&(_, on_exit)| on_exit)
+                .map(|(p, _)| p)
+        };
+        let beside = |p: Vec3| {
+            exit.is_some_and(|e| {
+                Climb {
+                    from: Vec3::new(e.x, 0, e.z),
+                    ..clear
+                }
+                .way_out(p)
+            })
+        };
         // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as
         // before, never newly climbed out or refused.
         let stands = |(p, on_exit): (Vec3, bool)| {
             let way = clear.way_out(p);
-            if stood { way } else { on_exit || way }
+            if stood {
+                way
+            } else {
+                on_exit || way || beside(p)
+            }
         };
         let found = match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_way(q))?
             .filter(|&f| stands(f))
@@ -3565,6 +3589,7 @@ impl Slots {
                 i128::from(placed.pose.position.z - here.point.z),
             );
             let way = clear.way_out(placed.pose.position);
+            let on_exit = on_exit || (!way && beside(placed.pose.position));
             if ask && (way || (!stood && on_exit)) {
                 return Ok(None);
             }

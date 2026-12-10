@@ -2298,6 +2298,68 @@ fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
     }
 }
 
+/// #7647: a large body seated in a chair whose own point has no straight way out to the floor (the floor begins 200 mm
+/// in front of it: as a seat over its own thing's cut), the sit admitted for the stand point on its exit. Another body
+/// stands on that exit, so every point on it is taken: the rise is stood beside the exit point, where the floor reaches
+/// from it, clear of that body. Before: refused `off-surface` and kept seated, though its sit was admitted.
+#[test]
+fn an_admitted_large_sit_rises_beside_its_exit_when_a_body_stands_on_it() {
+    let chair = chair();
+    let point = Vec3::new(0, chair.height, 0);
+    let mut w = world_with(chair, point, 200, 2_000_000);
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let large = replica::kinds::sizes::Build {
+        size: Size::Large,
+        height_mm: 1_750,
+        hover_mm: 0,
+    };
+    let b = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(b, frame, Vec3::new(-100_000, 0, 300_000), Quat::IDENTITY)
+        .expect("placed");
+    w.c.add_built(family(), placed, large).expect("added");
+    w.slots.admit(b, large);
+    w.bodies.push(b);
+    w.every_class = true;
+    assert!(w.sit(&[2], &mv("souls:sit"))[0].1.is_ok(), "seated");
+    run_near(&mut w, i64::MAX);
+    assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
+    let stand = w.slots.place(w.chair).unwrap().stand().unwrap();
+    assert_eq!((stand.x, stand.z), (0, 300_000), "the chair's stand point");
+    let other = w.mint.mint().expect("id");
+    let placed = w.floors[&fixture(1)]
+        .place(
+            other,
+            frame,
+            Vec3::new(0, stand.y, stand.z + 250_000),
+            Quat::IDENTITY,
+        )
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
+    let p = landing(&mut w, b);
+    run_near(&mut w, i64::MAX);
+    assert_ne!(w.c.body(b).unwrap().pose.support, Support::Slot);
+    assert_eq!(w.slots.holder(w.chair), None, "let go");
+    assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
+    assert!(p.z >= 200_000, "on the floor: {p:?}");
+    let q = w.c.body(other).unwrap().pose.position;
+    let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64;
+    assert!(
+        d >= crate::controller::LANDING_ROOM,
+        "lands {d} µm from the other"
+    );
+    let s = (i128::from(p.x - stand.x).pow(2) + i128::from(p.z - stand.z).pow(2)).isqrt() as i64;
+    assert!(
+        s <= super::rise_bound(large),
+        "within its bound of the stand point: {s} µm"
+    );
+}
+
 /// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
 /// keeps it: the rise lands at least two standard bodies apart from where that one is going. Before: on the stand
 /// point, where the other came to rest a moment later (two bodies at rest 50 mm apart in the crowd gate).
