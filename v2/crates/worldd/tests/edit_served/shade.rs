@@ -773,7 +773,22 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
 /// nearest place beyond, on its line from its hold and within reach, and the rail is seated, joined to both bents.
 #[test]
 fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_posts() {
-    let d = scratch("shaderailin");
+    rail_in_then_out("shaderailin", false);
+}
+
+/// #7310: the same rail taken down from crooked ends, a third Soul standing 0.5 m west of where the back end would be
+/// squared to, inside a body's room of it (0.56 m) and nearer than the back stands now: that walk is judged as a put's
+/// step of its own carrier is, and refused, so the back stays where it stands; the front is squared, and the unseat is
+/// still taken.
+#[test]
+fn shade_a_rail_unseated_with_a_body_where_an_end_would_square_keeps_that_end_and_is_taken() {
+    rail_in_then_out("shaderailblock", true);
+}
+
+/// The rail set in by its crew at its own end places, then taken down from crooked ends (`block`: with a body by where
+/// the back end would be squared to).
+fn rail_in_then_out(name: &str, block: bool) {
+    let d = scratch(name);
     let (facts, slots) = shade_world(&d, true);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -876,6 +891,19 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
             "end {k} stands off the rail's line: {p:?}"
         );
     }
+    let stood = body_at(&w, body_of(&w, w.souls[0]));
+    if block {
+        walk_all(
+            &mut hands,
+            g,
+            &[(1, v3(line - 500_000, 0, stood.z))],
+            "Soul 2 by where the back end would be squared to",
+        );
+        println!(
+            "Soul 2 stands at {:?}",
+            body_at(&w, body_of(&w, w.souls[1]))
+        );
+    }
     let c = crew_of_all(&w, &mut hands, 0, &[3]);
     done(
         hands[0].act("part:unseat", c, part(rails[0])),
@@ -885,10 +913,21 @@ fn shade_a_rail_set_in_by_its_crew_at_its_own_end_places_is_seated_beside_the_po
     for k in [0, 3] {
         let p = body_at(&w, body_of(&w, w.souls[k]));
         println!("rail crew {k} unseated at {p:?}");
+        if block && k == 0 {
+            assert_eq!(
+                p, stood,
+                "the back stays where it stands: its walk is refused"
+            );
+            continue;
+        }
         assert!(
             (p.x - line).abs() < 20_000,
             "end {k} squared onto the rail's line as it is unseated: {p:?}"
         );
+    }
+    assert_eq!(where_is(&w, rails[0]).0, Some(c), "rail 1 rides its crew");
+    if block {
+        return;
     }
     walk_all(
         &mut hands,

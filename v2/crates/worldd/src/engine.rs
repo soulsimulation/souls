@@ -2796,7 +2796,7 @@ impl Engine {
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
                     let mut out = Vec::new();
                     let (f, k) = match (a.verb, crew_at(f, k)) {
-                        (Verb::Unseat, Some(crew)) if !c.carried(front) && !c.carried(back) => {
+                        (Verb::Unseat, Some(crew)) => {
                             let check = |(f, k): (Vec3, Vec3), crew: &crate::assembly::Crew| {
                                 asm.take_check(
                                     &tree,
@@ -2894,9 +2894,11 @@ impl Engine {
                                             .unwrap_or_default()
                                         }
                                     };
+                                    let busy = c.carried(front) || c.carried(back);
                                     let ([f, k], walks) = crate::assembly::unseat_ends(
                                         [(front, f), (back, k)],
                                         walks,
+                                        busy,
                                         &mut |[f, k]| {
                                             crew_at(f, k)
                                                 .is_some_and(|crew| check((f, k), &crew).is_ok())
@@ -2925,7 +2927,7 @@ impl Engine {
                         reach,
                         crew.as_ref(),
                     )?;
-                    // Both ends were free of any track (checked above), so each is carried on its walk now.
+                    // Both ends were free of any track ([`crate::assembly::unseat_ends`]): each is carried on its walk now.
                     for w in &out {
                         if let Err(r) = c.carry(w.body, walk_track(ground, w)) {
                             eprintln!(

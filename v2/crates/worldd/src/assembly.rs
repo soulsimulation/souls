@@ -752,16 +752,18 @@ pub(crate) fn unseat_place(
 }
 
 /// Where an unseat's two ends (`old`: front, back) take their part from (#7310): where `walks` (some of the ends', from
-/// [`Assembly::unseat_steps`]) take them, when the take is `admitted` from there; else where they stand, with no walk.
-/// An unseat the world takes from where its ends stand is never refused for where they would go.
+/// [`Assembly::unseat_steps`]) take them, when neither end is `busy` (already carried on a track, mid-walk: a second
+/// track would replace it) and the take is `admitted` from there; else where they stand, with no walk. An unseat the
+/// world takes from where its ends stand is never refused for where they would go.
 pub(crate) fn unseat_ends(
     old: [(Id, Vec3); 2],
     walks: Vec<Walk>,
+    busy: bool,
     admitted: &mut dyn FnMut([Vec3; 2]) -> bool,
 ) -> ([Vec3; 2], Vec<Walk>) {
     let at = |(b, p): (Id, Vec3)| walks.iter().find(|w| w.body == b).map_or(p, |w| w.to);
     let new = [at(old[0]), at(old[1])];
-    match walks.is_empty() || !admitted(new) {
+    match busy || walks.is_empty() || !admitted(new) {
         true => ([old[0].1, old[1].1], Vec::new()),
         false => (new, walks),
     }
@@ -4277,7 +4279,7 @@ mod tests {
         );
         // As a rack bay seats its beam (`rack_bay`): along z between two frames 2.9 m apart, its line 28 mm inside its
         // frame's posts' line (posts at x 28 mm and -1.172 m, z ±1.448 m, a body's room 0.35 m round each). Its end's place
-        // (0.35 m beyond its grip at z 1.3 m) is inside a post's room, so a walk to it ends beyond, here 60 mm off the
+        // (0.35 m beyond its grip, `rack_beam`'s at 1.197 m) is inside a post's room, so a walk to it ends beyond, here 60 mm off the
         // beam's line: it squares onto the line where it stands, and from there its way across is clear, so it goes no
         // farther. The step beyond is not needed on a rack; the squaring is.
         let posts = |a: Vec3, b: Vec3| {
@@ -4301,11 +4303,11 @@ mod tests {
             body: id(7),
             feet: Vec3::new(60_000, 0, 1_800_000),
             reach: 2_060_000,
-            grip: Vec3::new(0, 0, 1_300_000),
+            grip: Vec3::new(0, 0, 1_197_000),
         };
         let seated = (Vec3::new(0, 863_000, 0), turn);
         let place = end_place(
-            Vec3::new(0, 0, 1_300_000),
+            Vec3::new(0, 0, 1_197_000),
             Vec3::ZERO,
             [0, 1_450_000],
             [350_000, 350_000],
@@ -4340,12 +4342,17 @@ mod tests {
         };
         let old = [(id(1), walk.from), (id(2), Vec3::new(0, 0, -1_740_000))];
         assert_eq!(
-            unseat_ends(old, vec![walk], &mut |_| false),
+            unseat_ends(old, vec![walk], false, &mut |_| false),
             ([old[0].1, old[1].1], Vec::new())
         );
         assert_eq!(
-            unseat_ends(old, vec![walk], &mut |_| true),
+            unseat_ends(old, vec![walk], false, &mut |_| true),
             ([walk.to, old[1].1], vec![walk])
+        );
+        // An end already carried on a track (mid-walk): no walk, the take from where they stand, its check not asked.
+        assert_eq!(
+            unseat_ends(old, vec![walk], true, &mut |_| unreachable!("not asked")),
+            ([old[0].1, old[1].1], Vec::new())
         );
         // An axis pointing west: the west end is on its plus side, out by the front's reach.
         assert_eq!(
