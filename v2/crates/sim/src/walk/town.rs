@@ -6031,34 +6031,51 @@ mod probe_7512 {
         for s in shown {
             println!("#7512 probe: {s}");
         }
-        // The bar reads a row's own frame: the point on each node the large class has a surface on, in its frame.
-        for (&node, sf) in t.surfaces_for(Size::Large).expect("prepared") {
-            let fr = Frame { node, slot: None };
-            let mut hits = (0, 0, 0, 0);
-            for dz in (-1_000..=1_000).step_by(100) {
-                for dx in (-1_000..=1_000).step_by(100) {
-                    let p = Vec3::new((cx + dx) * 1000, 0, (cz + dz) * 1000);
-                    let on = sf.place_built(who, fr, p, Quat::IDENTITY, build);
-                    let y = on.as_ref().map_or(0, |m| m.pose.position.y);
-                    let m = map.spot(node, Vec3::new(p.x, y, p.z)).is_some();
-                    match (m, on.is_ok()) {
-                        (true, true) => hits.0 += 1,
-                        (true, false) => hits.1 += 1,
-                        (false, true) => hits.2 += 1,
-                        (false, false) => hits.3 += 1,
-                    }
+        // The walk event-60 gave body 32: from where it walked at tick 11046 to street-firewood-1 (86.1, 40.4) m.
+        let from = Vec3::new(56_437_000, 0, 23_542_000);
+        let body = surface
+            .place_built(who, frame, from, Quat::IDENTITY, build)
+            .expect("the start stands");
+        let goal = [(85_000, 40_400), (86_100, 39_300), (87_200, 40_400), (86_100, 41_500)]
+            .into_iter()
+            .map(|(x, z)| Vec3::new(x * 1000, 0, z * 1000))
+            .find(|g| surface.place_built(who, frame, *g, Quat::IDENTITY, build).is_ok())
+            .expect("a goal by the firewood");
+        let surface = surface.clone();
+        let legs = t
+            .view_for_size(Size::Large)
+            .expect("the large view")
+            .plan(&body, ground, goal);
+        println!("#7512 legs from {from:?} to {goal:?}: {legs:?}");
+        let map = &t
+            .class_maps()
+            .find(|(s, ..)| *s == Size::Large)
+            .expect("the large map")
+            .1
+            .clone();
+        let mut at = body.pose.position;
+        for leg in legs.unwrap_or_default() {
+            let (dx, dz) = (leg.to.x - at.x, leg.to.z - at.z);
+            let len = ((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64).max(1);
+            let mut off = Vec::new();
+            for k in 0..=len / 100_000 {
+                let q = Vec3::new(at.x + dx * k * 100_000 / len, at.y, at.z + dz * k * 100_000 / len);
+                let on_map = map.spot(ground, q).is_some();
+                let on_surface = surface.place_built(who, frame, q, Quat::IDENTITY, build).is_ok();
+                if !on_map || !on_surface {
+                    off.push((q.x / 1000, q.z / 1000, on_map, on_surface));
                 }
             }
-            if hits.0 + hits.1 + hits.2 > 0 {
-                println!(
-                    "#7512 probe node {}: both {}, map only {}, surface only {}, neither {}",
-                    show(node),
-                    hits.0,
-                    hits.1,
-                    hits.2,
-                    hits.3
-                );
-            }
+            println!(
+                "#7512 leg to ({}, {}) mm, link {:?}, {} mm: {} points off (x, z, map, surface), first {:?}",
+                leg.to.x / 1000,
+                leg.to.z / 1000,
+                leg.link,
+                len / 1000,
+                off.len(),
+                off.iter().take(4).collect::<Vec<_>>()
+            );
+            at = leg.to;
         }
     }
 }
