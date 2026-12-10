@@ -9,7 +9,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createRig, type Rig} from '../../../../mars/viewer/app/engine-view/people.ts';
 import {WorldSoulAvatars, soulAvatars} from '../SoulAvatars.ts';
 import {humanoidKit, type HumanoidKit, type KitManifest} from './compose.ts';
-import {appearanceFromSeed, compactLook, describeLook, editLook, HUMANOID_PARAMS, lookKey, resolveLook, COLOR_KEYS, type Look} from './look.ts';
+import {compactLook, describeLook, editLook, HUMANOID_PARAMS, lookKey, resolveLook, COLOR_KEYS, type Look} from './look.ts';
+import {appearanceFromSeed} from './look-seeded.ts';
 
 const CHOICES = ['frame', 'face', 'hair', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'bag', 'pattern'] as const;
 const NAMES: Record<string, string> = {frame: 'Frame', face: 'Face', hair: 'Hair', top: 'Top', bottom: 'Bottom', shoes: 'Shoes', hat: 'Hat', glasses: 'Glasses', bag: 'Bag', pattern: 'Pattern',

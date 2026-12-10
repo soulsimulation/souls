@@ -9,7 +9,7 @@ import { useSession, userAuthHeaders } from '../auth-session.ts';
 import './home-souls.css';
 
 export type HomeSoul = { id: string; name: string; description: string; bornAt: number | null; photoUrl: string | null;
-  body: { family: 'humanoid'; model: string; params: Record<string, unknown> } | null; worlds: { slug: string; name: string; url: string }[] };
+  body: { family: 'humanoid'; model?: string; params: Record<string, unknown> } | null; worlds: { slug: string; name: string; url: string }[] };
 const loadCards = () => import('./HomeSoulCards.tsx');
 const Cards = lazyPart('My Souls', () => loadCards().then((m) => m.default));   // #6356: its own boundary
 
@@ -39,8 +39,11 @@ export function HomeSouls() {
     void loadCards();
     void (async () => {
       try {
-        const list = await readMySouls(await userAuthHeaders());
+        const headers = await userAuthHeaders(), list = await readMySouls(headers);
         if (live && list) { setSouls(list); writeHeld(list.length); }
+        // #7598, #7620: a Soul with no kept photo gets its portrait drawn from its look (or its seeded one), shown and kept (home-portraits.ts)
+        if (live && list?.some((s) => !s.photoUrl && s.bornAt === null)) void import('./home-portraits.ts').then((k) => k.keepHomePortraits(list, k.drawWithKit,
+          k.keepThroughDirectory(BASE, headers), (id, url) => { if (live) setSouls((now) => now?.map((s) => (s.id === id ? { ...s, photoUrl: url } : s)) ?? now); }));
       } catch { if (live) setSouls([]); }
     })();
     return () => { live = false; };

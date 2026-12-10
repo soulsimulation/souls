@@ -2,7 +2,7 @@
 // (or lies, on a bed); a thing whose frame is a body is held by it. Pure: the bridge records these as parts arrive and
 // takes.ts writes them into each chunk as the old server's changes (`activity`, `seatHeight`, `prop`).
 
-import { lookBody } from '../humanoid/look.ts';
+import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
@@ -147,6 +147,18 @@ export function defaultHandsOf(node: { kind: string; body?: string }, family: De
   const resources = rows && bodyResources(rows.map((r) => (r.slot === undefined ? [r.name, r.class] : [r.name, r.class, r.slot])));
   return family && resources?.some((r) => r[1] === MANIPULATOR && r[2] !== undefined) ? { nativeResources: resources, nativeKind: family.kind } : null;
 }
+
+let seeded: ((seed: number) => unknown) | null = null, loading: Promise<void> | null = null;
+/** #7620: loads the seeded looks (humanoid/look-seeded.ts, a chunk of their own, kept off the page's first load). */
+export const seededLooksReady = (): Promise<void> =>
+  (loading ??= import('../humanoid/look-seeded.ts').then((m) => { seeded = m.appearanceFromSeed; }));
+/** #7620: the look a Soul that has none of its own wears on a new-engine world: L4's seeded look, by its page id
+ *  (`s_<hex>-<n>`), so the home's My Souls draws the same face from the same id (god-ui/home-portraits.ts). Null until
+ *  [`seededLooksReady`] has loaded them (asked for here), the page's default person meanwhile. */
+export const seededLookOf = (soulId: string): Record<string, unknown> | null => {
+  if (!seeded) return void seededLooksReady(), null;
+  return lookBody(seeded(seedOf(soulId)));
+};
 
 /** V3: the old body record (BODY-v1, the old renderer's humanoid look) for a body's own look, field 33's params as
  *  JSON (G2's `life:look`); null when there are none or they are not a look the old page's look code takes. */

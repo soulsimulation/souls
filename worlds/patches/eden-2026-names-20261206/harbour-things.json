@@ -1,0 +1,20 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the Harbour district's fish market shop fittings, hotel roof stairs, volleyball court and the boats told apart by pier and side. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 7,
+  "with_uses": 1,
+  "bytes": 207
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6101","kind":"eden:workbench","at":[20.5,0.1,131.063],"node":"shop-counter","title":"counter","aliases":["sales counter","till","shop-counter"],"uses":["buy fish","serve customers"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6107","kind":"eden:bench_seat","at":[24.133,0.1,133.034],"node":"shop-bench","title":"bench","aliases":["seat","shop-bench"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6105","kind":"eden:round_table","at":[16.978,0.1,132.916],"node":"shop-display","title":"display table","aliases":["display","fish display","shop-display"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9982","kind":"eden:volleyball_net","at":[4,-0.118,132],"node":"park-volleyball-court","title":"volleyball court","aliases":["beach volleyball","sand court","park-volleyball-court"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9073","kind":"eden:rowing_boat","at":[16,-0.55,166],"node":"harbour-rowing-boat-1","title":"west pier rowing boat","aliases":["dinghy","harbour-rowing-boat-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9074","kind":"eden:rowing_boat","at":[56,-0.55,170],"node":"harbour-rowing-boat-2","title":"east pier rowing boat","aliases":["dinghy","harbour-rowing-boat-2"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8880","kind":"eden:sailboat","at":[69,-0.55,165],"node":"land-harbour-sailboat","title":"east pier sailboat","aliases":["yacht","land-harbour-sailboat"],"merge":true}
+ ]
+}

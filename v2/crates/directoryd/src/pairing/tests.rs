@@ -3578,6 +3578,289 @@ fn n7074_the_owners_page_keeps_its_souls_portrait_and_the_list_carries_it() {
     );
 }
 
+#[test]
+fn n7598_a_soul_brought_over_and_not_yet_paired_keeps_its_portrait_too() {
+    // soul.game's My Souls showed letters: its Souls came over from today's engine (X11) and are listed by
+    // `mine_with_imports`, but the portrait route only knew paired Souls (`unknown-soul`), and the list never read one
+    use crate::accounts::b64url;
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    // Ada's account first, then X11's tables beside it (the store holds its file exclusively while open)
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let grant = format!("soul-{}-0", "b7".repeat(16));
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
+        let soul = format!("{}:0", "b7".repeat(16));
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+            params![soul],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+            params![soul, ada],
+        )
+        .unwrap();
+        let gone = format!("{}:0", "c8".repeat(16));
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_gone',?1)",
+            params![gone],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Gone','')",
+            params![gone, ada],
+        )
+        .unwrap();
+    }
+    let app = App {
+        store: crate::accounts::store::Store::open(&accounts).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            route::route(&app, "POST", path, None, body.to_string().as_bytes(), None)
+                .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let listed = || post("/v1/account/souls", json!({"test_person": "Ada"})).1["souls"][0].clone();
+    assert_eq!(listed()["soul"], json!(grant), "listed though never paired");
+    assert_eq!(listed()["portrait"], Value::Null);
+    let keep = |who: &str| {
+        post(
+            "/v1/account/souls/portrait",
+            json!({"test_person": who, "soul": grant, "portrait": b64url(&png(96, None))}),
+        )
+    };
+    assert_eq!(keep("Bea").0, 404, "only its owner's page keeps it");
+    assert_eq!(keep("Ada"), (200, json!({"ok": true, "soul": grant})));
+    let url = listed()["portrait"].clone();
+    assert!(
+        url.as_str()
+            .is_some_and(|u| u.starts_with("data:image/png;base64,")),
+        "{url}"
+    );
+    let p = app.pairing.as_ref().unwrap();
+    assert!(
+        p.mine(&ada).unwrap().is_empty(),
+        "keeping a portrait registers nothing"
+    );
+    assert!(!tokens.exists(), "nor writes an authority file");
+
+    // an imported Soul that was retired before it was ever paired is not listed and keeps none
+    let gone = format!("soul-{}-0", "c8".repeat(16));
+    p.db.lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO soul_profiles_v1(grant_text, retired_at) VALUES (?1, ?2)",
+            params![gone, T0],
+        )
+        .unwrap();
+    let keep_gone = post(
+        "/v1/account/souls/portrait",
+        json!({"test_person": "Ada", "soul": gone, "portrait": b64url(&png(96, None))}),
+    );
+    assert_eq!(keep_gone.0, 404, "{keep_gone:?}");
+    assert!(
+        p.mine_with_imports(&app.store, &ada)
+            .unwrap()
+            .iter()
+            .all(|m| m.soul != gone),
+        "a retired Soul is not listed"
+    );
+
+    // once paired, the same portrait is its list's
+    p.register(&grant, &ada).unwrap();
+    assert_eq!(listed()["portrait"], url);
+    p.retire(&ada, &grant, T0).unwrap();
+    assert_eq!(keep("Ada").0, 400, "a retired Soul keeps none");
+}
+
+#[test]
+fn t7620_an_imported_soul_is_listed_with_the_look_it_was_brought_over_with() {
+    // The owner's Souls came over from today's engine; their looks are kept by the import, not by any world until
+    // their agent joins, so My Souls showed their initials
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let look = json!({"hair": "mohawk", "hair1": "#2f6fd0"});
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT); CREATE TABLE legacy_looks_v1(soul TEXT PRIMARY KEY, reason TEXT NOT NULL, body TEXT NOT NULL);").unwrap();
+        for (n, body) in [
+            (
+                "d1",
+                Some(
+                    json!({"family": "humanoid", "model": "humanoid2-0123456789abcdef", "params": look}),
+                ),
+            ),
+            (
+                "d2",
+                Some(json!({"family": "floater", "model": "verdelis"})),
+            ),
+            ("d3", None),
+        ] {
+            let soul = format!("{}:0", n.repeat(16));
+            db.execute(
+                "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+                params![soul],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+                params![soul, ada],
+            )
+            .unwrap();
+            if let Some(body) = body {
+                db.execute(
+                    "INSERT INTO legacy_looks_v1 VALUES(?1,'custom-humanoid',?2)",
+                    params![soul, body.to_string()],
+                )
+                .unwrap();
+            }
+        }
+    }
+    let app = App {
+        store: crate::accounts::store::Store::open(&accounts).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let (status, _, text, _) = route::route(
+        &app,
+        "POST",
+        "/v1/account/souls",
+        None,
+        json!({"test_person": "Ada"}).to_string().as_bytes(),
+        None,
+    )
+    .expect("a pairing path");
+    assert_eq!(status, 200);
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let look_of = |n: &str| {
+        listed["souls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["soul"] == json!(format!("soul-{}-0", n.repeat(16))))
+            .expect("listed")["look"]
+            .clone()
+    };
+    assert_eq!(look_of("d1"), look, "a humanoid look, its params");
+    assert_eq!(look_of("d2"), Value::Null, "not a humanoid look: none");
+    assert_eq!(
+        look_of("d3"),
+        Value::Null,
+        "brought over with no body: none"
+    );
+    // once paired, the look it was brought over with still shows
+    let grant = format!("soul-{}-0", "d1".repeat(16));
+    let p = app.pairing.as_ref().unwrap();
+    p.register(&grant, &ada).unwrap();
+    let row = p.mine_with_imports(&app.store, &ada).unwrap();
+    let row = row.iter().find(|m| m.soul == grant).unwrap();
+    assert_eq!(
+        row.look
+            .as_deref()
+            .map(|t| serde_json::from_str::<Value>(t).unwrap()),
+        Some(look)
+    );
+}
+
+#[test]
+fn t7620_an_unreadable_imported_look_leaves_the_list_whole() {
+    // A looks row the store cannot read (a body that is not text) costs the looks, never the owner's list
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, tokens) = store();
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    let ada = crate::accounts::store::Store::open(&accounts)
+        .unwrap()
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let soul = format!("{}:0", "e1".repeat(16));
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT); CREATE TABLE legacy_looks_v1(soul TEXT, reason TEXT, body);").unwrap();
+        db.execute(
+            "INSERT INTO imported_souls_v1 VALUES('eden','s_old',?1)",
+            params![soul],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+            params![soul, ada],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO legacy_looks_v1 VALUES(?1,'custom-humanoid',NULL)",
+            params![soul],
+        )
+        .unwrap();
+    }
+    let store = crate::accounts::store::Store::open(&accounts).unwrap();
+    assert!(
+        store.imported_looks(&ada).is_err(),
+        "the looks themselves are unreadable"
+    );
+    let app = App {
+        store,
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let (status, _, text, _) = route::route(
+        &app,
+        "POST",
+        "/v1/account/souls",
+        None,
+        json!({"test_person": "Ada"}).to_string().as_bytes(),
+        None,
+    )
+    .expect("a pairing path");
+    assert_eq!(status, 200, "the list is answered");
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let row = listed["souls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["soul"] == json!(format!("soul-{}-0", "e1".repeat(16))))
+        .expect("still listed")
+        .clone();
+    assert_eq!(row["look"], Value::Null);
+}
+
 /// #6591: garden on this machine (`m1`, from the placement's map) and forest on `m2` (from the directory's own copy of
 /// the map, as the starter records it), each machine a stand-in host agent over its own folder. The two worlds' tokens
 /// files, and the stand-in.
@@ -3846,6 +4129,15 @@ fn t7561_a_pairing_carries_a_look_and_a_refused_look_never_fails_it() {
     let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
     assert_eq!(status, 200, "{asked}");
     assert_eq!(asked["look_refused"], "look-new-souls-only", "{asked}");
+    // #7598: the owner's list carries each Soul's look, so the home can draw its portrait; one without a look has null
+    let mine = p.mine("acct_owner").unwrap();
+    let look_of = |g: &str| mine.iter().find(|m| m.soul == g).unwrap().look.clone();
+    assert_eq!(look_of(&fern).as_deref(), Some(params));
+    assert!(look_of(&moss).is_some());
+    assert!(
+        mine.iter().filter(|m| m.look.is_none()).count() >= 3,
+        "the refused looks are not kept"
+    );
     // a retired Soul's look leaves the file
     p.retire("acct_owner", &moss, now()).expect("retired");
     assert!(

@@ -714,16 +714,7 @@ impl<S: Store> Packer<S> {
             .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
         {
             if self.rows.is_none() {
-                let mut rows = Vec::new();
-                let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
-                while let Some(m) = manifest {
-                    manifest = match &m.previous {
-                        Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
-                        None => None,
-                    };
-                    rows.extend(m.rows);
-                }
-                self.rows = Some(rows);
+                self.rows = Some(self.closed_rows()?);
             }
             let Some(r) = self
                 .rows
@@ -746,6 +737,20 @@ impl<S: Store> Packer<S> {
                 .map(Vec::as_slice)
                 == Some(bytes)
         }))
+    }
+
+    /// Every closed object's row, read from the newest manifest back to the first: newest first.
+    fn closed_rows(&self) -> R<Vec<Row>> {
+        let mut rows = Vec::new();
+        let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
+        while let Some(m) = manifest {
+            manifest = match &m.previous {
+                Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
+                None => None,
+            };
+            rows.extend(m.rows.into_iter().rev());
+        }
+        Ok(rows)
     }
 
     /// Closes the open object, if any (at shutdown, or a test's end).
@@ -1586,6 +1591,64 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
+        Ok(())
+    }
+    /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
+    /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
+    /// object at a time, each checked against its manifest's SHA-256, and published as a start whose log was never cut
+    /// publishes them. So the bundles are those of a world that never stopped, and nothing is made up: an object that
+    /// is missing, does not check or leaves a gap is refused by name. Nothing to do from part 0, nor for a based
+    /// archive, whose open already derives its public history from its base and every closed object.
+    pub fn resume_public(&mut self, from: u64) -> R<()> {
+        if self.based.is_some() || from == 0 {
+            return Ok(());
+        }
+        if from > self.packer.open_first {
+            return refuse(
+                "archive-gap",
+                format!(
+                    "the log starts at part {from}; the closed objects reach part {}",
+                    self.packer.open_first
+                ),
+            );
+        }
+        let epoch = self.packer.epoch;
+        let mut rows = self.packer.closed_rows()?;
+        rows.retain(|r| r.epoch == epoch);
+        rows.reverse();
+        let mut at = 0;
+        for r in rows {
+            if at >= from {
+                break;
+            }
+            let object = get(&self.packer.store, &r.key)?;
+            if sha256(&object) != r.sha256 {
+                return refuse("archive-hash", r.key);
+            }
+            let s = Segment::read(&object)?;
+            if r.first != at || s.first != at || s.records.len() as u64 != r.count {
+                return refuse(
+                    "archive-gap",
+                    format!("{}: part {} after {at}", r.key, s.first),
+                );
+            }
+            if s.header != self.packer.header {
+                return refuse(
+                    "archive-source-mismatch",
+                    format!("{}: another header", r.key),
+                );
+            }
+            for raw in s.records.iter().take((from - at) as usize) {
+                self.feed_public(at, raw)?;
+                at += 1;
+            }
+        }
+        if at != from {
+            return refuse(
+                "archive-gap",
+                format!("the closed objects end at part {at}, before {from}"),
+            );
+        }
         Ok(())
     }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.

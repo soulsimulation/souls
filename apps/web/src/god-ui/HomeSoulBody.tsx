@@ -6,6 +6,27 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createRig } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { humanoidKit } from '../humanoid/compose.ts';
+import { lookBody, seedOf } from '../humanoid/look.ts';
+import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
+import { WorldSoulAvatars, soulAvatars } from '../SoulAvatars.ts';
+
+/** #7620: the seeded look of a Soul with none of its own, by its page id: what the world page dresses it in
+ *  (v2-engine/take-bodies.ts seededLookOf), as params. */
+export const seededLook = (id: string): Record<string, unknown> => lookBody(appearanceFromSeed(seedOf(id))).params;
+
+/** #7598: the portrait the world page would draw of this look (WorldSoulAvatars' 96 px framing of the same kit's rig),
+ *  as a `data:` PNG URL, on a small renderer of its own that is let go after; null when it cannot be drawn. */
+export async function homePortrait(id: string, look: Record<string, unknown>): Promise<string | null> {
+  let renderer: THREE.WebGLRenderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch { return null; }
+  try {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const rig = createRig(await humanoidKit(new GLTFLoader()).template(look));
+    rig.holder.updateMatrixWorld(true);
+    await new WorldSoulAvatars(renderer).capture(id, 'home', rig.holder, false, performance.now());
+    return soulAvatars.images.get(id) ?? null;
+  } finally { renderer.dispose(); }
+}
 
 export default function HomeSoulBody({ look, name, onFail }: { look: Record<string, unknown>; name: string; onFail: () => void }) {
   const host = useRef<HTMLDivElement>(null);
