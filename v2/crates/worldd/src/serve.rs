@@ -11,7 +11,10 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. `activities.json`
+//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
+//!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
+//!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
+//!   `activities.json`
 //!   (written at each start, [`served_activities`]): the activities as this start serves them, which the gateway
 //!   hands its clients with the entries.
 //! - `facts.json`: the facts file N1's exporter wrote (`v2/tools/import-eden`, or X6's `v2/tools/import-world` for a
@@ -1368,11 +1371,12 @@ fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
 /// line of each kind its header pins by that revision ([`kept_revisions`]).
 const KEPT_KINDS: &str = "world.kinds";
 
-/// The pins of `header` this build does not make that `kept` (a kinds text, one kind a line) holds, by the same
-/// revision: each is served from its kept line, its rules read from it (with the activities this build admits on a
-/// kind of that name) and its line put in `built`'s kinds text in place of this build's, so the next start keeps it
-/// too and a creator's copy checks it as the world does. Returns the pins taken. A kept text that does not read takes
-/// none (said); a pin it does not hold is left to [`fork_support`]'s refusal.
+/// The pins of `header` this build does not make that `kept` (a kinds text, one kind a line, each named on its own as
+/// the import names it; a name may have two revisions) holds, by the same revision: each is served from its kept line,
+/// its rules read from it (with what this build adds to a line of that name: the activities on it, a body on the
+/// ground) and its line put in `built`'s kinds text in place of this build's other revision of it, so the next start
+/// keeps it too and a creator's copy checks it as the world does. Returns the pins taken; a pin `kept` does not hold
+/// is left to [`fork_support`]'s refusal.
 fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let missing: Vec<&Name> = header
         .kinds
@@ -1382,55 +1386,52 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     if missing.is_empty() {
         return Vec::new();
     }
-    let line_of = |l: &str| {
-        replica::ids::KindSource::parse(l)
-            .ok()
-            .map(|k| k.name().to_owned())
+    let lines = |text: &str| -> BTreeMap<String, (String, replica::world_model::Kind)> {
+        text.lines()
+            .filter_map(|l| {
+                let (name, kind) = parse_kinds(l).ok()?.into_iter().next()?;
+                Some((name, (l.to_owned(), kind)))
+            })
+            .collect()
     };
-    let lines: BTreeMap<String, &str> = kept
-        .lines()
-        .filter_map(|l| Some((line_of(l)?, l)))
-        .collect();
-    let kinds = match parse_kinds(kept) {
-        Ok(k) => k,
-        Err(e) => {
-            eprintln!("worldd: {KEPT_KINDS} does not read ({e:?}); no pinned revision kept");
-            return Vec::new();
-        }
-    };
-    // What this build adds to a kind's rules beyond its line (the activities on it, a body on the ground).
-    let parsed = parse_kinds(&built.kinds_text).unwrap_or_default();
-    let mut swap: BTreeMap<String, &str> = BTreeMap::new();
+    let (kept, today) = (lines(kept), lines(&built.kinds_text));
     let mut taken = Vec::new();
+    let mut added = String::new();
     for pin in missing {
-        let name = plain(pin.as_str());
-        let (Some(kind), Some(line)) = (kinds.get(pin.as_str()), lines.get(name)) else {
+        let Some((line, kind)) = kept.get(pin.as_str()) else {
             continue;
         };
         let mut kind = kind.clone();
-        for (made, now) in built.rules.kinds.iter().filter(|(k, _)| plain(k) == name) {
-            let read = parsed.get(made);
-            kind.children.extend(
-                now.children
-                    .iter()
-                    .filter(|c| read.is_none_or(|r| !r.children.contains(*c)))
-                    .cloned(),
-            );
+        for (made, (_, read)) in today
+            .iter()
+            .filter(|(k, _)| plain(k) == plain(pin.as_str()))
+        {
+            if let Some(now) = built.rules.kinds.get(made) {
+                kind.children
+                    .extend(now.children.difference(&read.children).cloned());
+            }
         }
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
-        swap.insert(name.to_owned(), line);
+        added.push_str(line);
+        added.push('\n');
         taken.push(pin.clone());
     }
-    let mut text = String::new();
-    for l in built.kinds_text.lines() {
-        let kept = line_of(l).and_then(|n| swap.remove(&n));
-        text.push_str(kept.unwrap_or(l));
-        text.push('\n');
-    }
-    for l in swap.values() {
-        text.push_str(l);
-        text.push('\n');
-    }
+    let replaced = |l: &str| {
+        parse_kinds(l)
+            .ok()
+            .and_then(|k| k.into_keys().next())
+            .is_some_and(|name| {
+                !header.kinds.iter().any(|k| k.as_str() == name)
+                    && taken.iter().any(|t| plain(t.as_str()) == plain(&name))
+            })
+    };
+    let mut text: String = built
+        .kinds_text
+        .lines()
+        .filter(|l| !replaced(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    text.push_str(&added);
     built.kinds_text = text;
     taken
 }
