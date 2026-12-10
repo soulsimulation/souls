@@ -1,7 +1,8 @@
 //! #7636: a transfer lands in a timed field of a kind the creator defines. The creator defines a basin whose `water`
 //! (field 28, grams) dries at a gram a second, and places one beside a pitcher holding 500 g. A Soul takes the pitcher
 //! and pours 200 g into the basin: the basin holds 200 g from the pour's tick, drying on from then, and the pitcher
-//! 300 g. On main the pour was refused `field-unknown`: the transfer read timed fields only from the world's entries.
+//! 300 g. On main the pour was refused `bad_input` (its `enough` need found `no_such_field`): the needs check and the
+//! transfer read timed fields only from the world's entries.
 use super::*;
 
 /// The creator's batch `ops`, sent again on `edit.stale`.
