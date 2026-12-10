@@ -181,6 +181,16 @@ export function handTakes(o: { steer: boolean; plannerFilms: boolean }): 'planne
   return o.steer && o.plannerFilms ? 'planner' : 'old';
 }
 
+type Offset = { x: number; y: number; z: number };
+/** #5389: what one gesture asks of the shot, from the camera's offset from its look point before and after it: the turn
+ *  round the look point (radians, on the ground) and the change of the camera's distance on the ground. A zoom scales
+ *  the whole offset, so the ground distance scales with it; a tilt (a drag up or down) keeps the offset's length and
+ *  asks no change of distance, though it moves the camera nearer or farther on the ground. */
+export function handOf(before: Offset, after: Offset): { daz: number; ddist: number } {
+  const turn = Math.atan2(after.z, after.x) - Math.atan2(before.z, before.x), long = Math.hypot(before.x, before.y, before.z);
+  return { daz: Math.atan2(Math.sin(turn), Math.cos(turn)), ddist: long > 0 ? Math.hypot(before.x, before.z) * (Math.hypot(after.x, after.y, after.z) / long - 1) : 0 };
+}
+
 export class NewFollow {
   readonly world = world();
   readonly planner: FollowPlanner;

@@ -922,3 +922,34 @@ test('#5389: a hand in a room keeps the camera in that room', () => {
   const { frames } = steered(space, () => [0, 0, 0], 12, VIEW, 8, 60 * DEG, 8);
   for (const f of frames.filter((x) => x.t >= 8)) assert.ok(Math.abs(f.eye[0]) < 3 && Math.abs(f.eye[2]) < 3, `left the room at ${f.t.toFixed(2)}: ${f.eye.map((v) => v.toFixed(2))}`);
 });
+
+test('#5389: a drag toward a wall nearer than the camera may come keeps the last clear bearing; the Soul is never hidden', () => {
+  // a wall 0.6 m west of a still Soul, nearer than STEER.near: a half-second drag turns the camera to the west
+  const space = mapOf(box('west', -0.65, 0, 0.05, 8, 4)), at = 8, steps = 30;
+  const planner = new FollowPlanner(space), dt = 1 / 60, walk = () => [0, 0, 0] as Vec3;
+  let view = VIEW, turn = 0, refused = 0;
+  for (let i = 0; i < (at + 3) * 60; i++) {
+    const t = i * dt;
+    if (t >= at && i < at * 60 + steps) {
+      if (!turn) turn = wrap(Math.PI - Math.atan2(planner.shot!.anchor ? planner.shot!.anchor[2] : view.eye[2], planner.shot!.anchor ? planner.shot!.anchor[0] : view.eye[0])) / steps;
+      if (!planner.steer(turn, 0)) refused++;
+    }
+    const pose = planner.update(t, dt, input(walk, t), view);
+    view = { ...view, eye: pose.eye, look: pose.look };
+    if (t >= at) {
+      assert.ok(pose.eye[0] > -0.6, `behind the wall at ${t.toFixed(2)}: x ${pose.eye[0].toFixed(2)}`);
+      assert.notEqual(space.sight(pose.eye[0], pose.eye[1], pose.eye[2], 0, 1.55, 0), BLOCKED, `hidden at ${t.toFixed(2)}`);
+    }
+  }
+  assert.ok(refused > 0, 'the bearings behind the wall are refused');
+});
+
+test('#5389: two drags in one frame both count', () => {
+  const planner = new FollowPlanner(mapOf()), dt = 1 / 60, walk = () => [3, 0, 3] as Vec3;
+  let view = VIEW;
+  for (let i = 0; i < 8 * 60; i++) { const pose = planner.update(i * dt, dt, input(walk, i * dt), view); view = { ...view, eye: pose.eye, look: pose.look }; }
+  const b0 = bearingOf({ eye: view.eye, p: [3, 0, 3] } as never);
+  assert.ok(planner.steer(20 * DEG, 0) && planner.steer(20 * DEG, 0));
+  const pose = planner.update(8, dt, input(walk, 8), view);
+  assert.ok(Math.abs(wrap(bearingOf({ ...pose, p: [3, 0, 3] } as never) - b0 - 40 * DEG)) < 3 * DEG, 'both turns');
+});

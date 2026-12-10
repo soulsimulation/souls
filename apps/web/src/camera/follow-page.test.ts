@@ -121,3 +121,19 @@ test('A3: after a jump of the tick the page releases the planner, and its next p
   assert.equal(nf.pose!.cut, true, 'the first pose after the jump is a cut');
   assert.ok(camera.position.distanceTo(new THREE.Vector3(5100 * 0.05 * 1.4, 0, 0)) < 30, 'set down by the Soul where it is now');
 });
+
+test('#5389: a gesture asks a turn and a change of ground distance; a tilt asks no change of distance', async () => {
+  const { handOf } = await import('./follow-page.ts');
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  // a tilt: the camera swings up round the look point at the same range (5 m out, 2 m up, to 3 m out, 4 m up, about)
+  const r = Math.hypot(5, 2), up = { x: Math.sqrt(r * r - 16), y: 4, z: 0 };
+  const tilt = handOf({ x: 5, y: 2, z: 0 }, up);
+  assert.ok(near(tilt.daz, 0) && Math.abs(tilt.ddist) < 1e-9, `tilt asked ${tilt.ddist.toFixed(3)} m`);
+  // a zoom out by half again: the ground distance 5 m grows by 2.5 m
+  const zoom = handOf({ x: 5, y: 2, z: 0 }, { x: 7.5, y: 3, z: 0 });
+  assert.ok(near(zoom.ddist, 2.5) && near(zoom.daz, 0));
+  // a turn of 30 degrees at the same range, across the half-turn line too
+  const at = (deg: number) => ({ x: 5 * Math.cos(deg * Math.PI / 180), y: 2, z: 5 * Math.sin(deg * Math.PI / 180) });
+  assert.ok(near(handOf(at(0), at(30)).daz, Math.PI / 6) && near(handOf(at(170), at(-160)).daz, Math.PI / 6));
+  assert.ok(Math.abs(handOf(at(0), at(30)).ddist) < 1e-9);
+});

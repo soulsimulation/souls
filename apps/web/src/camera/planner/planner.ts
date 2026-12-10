@@ -205,7 +205,7 @@ export class FollowPlanner {
    *  front, and the distance. Kept until Follow starts afresh (`release`, `reset`, a subject found elsewhere). Indoors,
    *  the room's vantage the hand moved the camera from (`handRoom`), so the vantage is not cut back to. */
   hand: { az: number; dist: number } | null = null;
-  private handRoom: Shot | null = null; private handLostAt: number | null = null;
+  private handRoom: Shot | null = null; private handLostAt: number | null = null; private steeredAt = -1;
   private now = 0;
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
@@ -232,11 +232,13 @@ export class FollowPlanner {
    *  frame with no blend: the viewer's hand wins at once. From then on the hand's bearing (in the subject's own frame)
    *  and distance are the shot the planner prefers (shots.ts `HAND`): round a still subject they are kept as they are;
    *  round a moving one they are kept while they work, and where they fail the planner chooses (it never climbs for
-   *  it: every rung of its ladder keeps the camera's height or goes lower). False before a first shot. */
+   *  it: every rung of its ladder keeps the camera's height or goes lower). False before a first shot, and where no
+   *  distance at that bearing is clear (the shot is left as it was). */
   steer(daz: number, ddist: number): boolean {
     const s = this.subject, shot = this.shot;
     if (!s || !shot || !Number.isFinite(daz) || !Number.isFinite(ddist)) return false;
-    const c = s.centre, e = this.rig.eye, sp = this.space, head = c[1] + Math.min(s.height, 2.6) * 0.9, room = sp.roomAt(c[0], c[1] + 1, c[2]);
+    // (a second drag in the same frame starts from where the first put the camera, not from the frame's drawn eye)
+    const c = s.centre, e = shot.anchor && this.steeredAt === this.now ? shot.anchor : this.rig.eye, sp = this.space, head = c[1] + Math.min(s.height, 2.6) * 0.9, room = sp.roomAt(c[0], c[1] + 1, c[2]);
     const plain = { over: undefined, move: undefined, high: undefined, drop: undefined };
     // a camera that stands is turned round the subject where it stands now, at its height; a travelling one rides on
     // at the hand's bearing and distance
@@ -246,11 +248,14 @@ export class FollowPlanner {
       ? { ...shot, ...plain, kind: shot.kind === 'close' || shot.kind === 'wide' ? 'hold' : shot.kind, az: wrap(bearing - shot.frame), dist: d, anchor: [c[0] + Math.cos(bearing) * d, e[1], c[2] + Math.sin(bearing) * d] }
       : { ...shot, ...plain, az: wrap(bearing - shot.frame), dist: d };
     // (the hand turns the camera round the subject, never through what stands round it: where the way out at that
-    // bearing is shut, by a wall, or it leaves the Soul's room or comes indoors from the street, the camera comes in along it, as far as it must and to STEER.near)
+    // bearing is shut, by a wall, or it leaves the Soul's room or comes indoors from the street, the camera comes in along
+    // it as far as it must; where even STEER.near is shut, that bearing is not taken and the shot stays as it is)
     const clear = (d: number) => { const q = eyeOf(at(d), c[0], c[1], c[2], tmp2), r = sp.roomAt(q[0], q[1], q[2]); return sp.clearance(q[0], q[1], q[2], 1) >= ROOM && r === room && sp.sight(q[0], q[1], q[2], c[0], head, c[2]) !== BLOCKED; };
     let d = want;
     while (d > STEER.near && !clear(d)) d = Math.max(STEER.near, d - 0.25);
+    if (!clear(d)) return false;
     const next = at(d);
+    this.steeredAt = this.now;
     this.hand = { az: wrap(next.frame + next.az - s.front), dist: next.dist };
     if (this.room) { this.handRoom ??= this.room; this.room = next; }
     this.take(this.now, next, 'hand'); this.pendingCut = false;
