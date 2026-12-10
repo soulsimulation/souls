@@ -41,6 +41,13 @@ export const SHARE = [
   'tools/entry/activity.mjs',
   'packages/form-rules/placements.json',   // format.mjs reads it
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
+  // The machine's host agent (#6591): the directory writes a world's files and asks for its archive only through it,
+  // so the client's forsake test starts one beside directoryd (#6612). These four are what host.mjs imports.
+  'v2/tools/ops/host-agent/host.mjs',
+  'v2/tools/ops/is-main.mjs',
+  'v2/tools/ops/place-created-world.mjs',
+  'v2/tools/ops/archive-world.mjs',
+  'v2/tools/ops/proxy/route-config.mjs',
 ];
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

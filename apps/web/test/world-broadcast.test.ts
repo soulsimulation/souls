@@ -120,3 +120,21 @@ test('Broadcast waits for real scene and actors; follow response is frame-rate i
   assert.ok(Math.abs(response(30)-response(120))<1e-12);
   assert.equal(followWeight(0),0);
 });
+
+test('#6506 A5: a rundown record is stamped with its frame\'s time, the clock cuts are decided on, whatever the frame\'s work took', async () => {
+  const g = globalThis as unknown as { __soulsRundown?: { t0: number; t1: number }[] };
+  g.__soulsRundown = [];
+  const camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
+  await loaded();
+  const real = Date.now; let wall = 1_000_000_000_000;
+  Date.now = () => wall;
+  try {
+    for (let i = 0; i < 400; i++) { wall += 50 + (i % 7) * 9; camera.sample(frame,records,scene,100+i/3,.05,16/9,i/20,1/20); }
+  } finally { Date.now = real; }
+  const list = g.__soulsRundown!;
+  assert.ok(list.length >= 1);
+  // (frames 1/20 s apart on Broadcast's clock, the epoch's clock running unevenly faster: each record opens and closes
+  // on a frame; stamped by the epoch's clock, the last frame was 3.6 s later than 19.95 s on)
+  for (const r of list) for (const t of [r.t0, r.t1]) { const f = (t - list[0].t0) * 20; assert.ok(Math.abs(f - Math.round(f)) < 1e-6, `${t - list[0].t0} s is a whole number of frames`); }
+  assert.ok(Math.abs(list.at(-1)!.t1 - list[0].t0 - 399 / 20) < 1e-6, `the last frame ${list.at(-1)!.t1 - list[0].t0} s on`);
+});
