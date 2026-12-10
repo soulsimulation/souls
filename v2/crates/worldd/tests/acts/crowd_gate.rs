@@ -1461,9 +1461,14 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     // where both stood over the 20 s before it, each second.
     if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("rest") {
         for &(a, b, mm, t) in &m.rest_pairs {
-            println!("trace rest seed {seed}: bodies {a} and {b} at rest {mm} mm apart at tick {t}");
+            println!(
+                "trace rest seed {seed}: bodies {a} and {b} at rest {mm} mm apart at tick {t}"
+            );
             for k in [a, b] {
-                let last: Vec<_> = orders.iter().filter(|o| o.body == k && o.sent <= t).collect();
+                let last: Vec<_> = orders
+                    .iter()
+                    .filter(|o| o.body == k && o.sent <= t)
+                    .collect();
                 for o in last.iter().rev().take(2) {
                     println!(
                         "trace rest seed {seed}: body {k} ({}) order {:?} to {} sent {} answered {:?}",
@@ -1475,7 +1480,13 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     );
                 }
             }
-            let at = |k: usize, u: i64| tr[k].iter().take_while(|r| r.tick <= u).last().map(|r| r.at);
+            let at = |k: usize, u: i64| {
+                tr[k]
+                    .iter()
+                    .take_while(|r| r.tick <= u)
+                    .last()
+                    .map(|r| r.at)
+            };
             for u in (t - 400..=t).step_by(TPS as usize) {
                 if let (Some(p), Some(q)) = (at(a, u), at(b, u)) {
                     println!(
