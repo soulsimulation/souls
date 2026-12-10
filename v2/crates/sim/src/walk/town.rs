@@ -6087,6 +6087,34 @@ mod probe_7512 {
             .expect("the large view")
             .plan(&body, ground, goal);
         println!("#7512 legs from {from:?} to {goal:?}: {legs:?}");
+        {
+            let (_, _, bs) = t
+                .class_maps()
+                .find(|(s, ..)| *s == Size::Large)
+                .expect("the large map");
+            for leg in legs.iter().flatten() {
+                let Some(id) = leg.link else { continue };
+                for b in bs {
+                    for l in b.links.iter().filter(|l| l.id == id) {
+                        println!(
+                            "#7512 link {}: kind {}, owner {} (kind {:?}), nodes {:?}, width {}, ends {:?}, line {:?}, blocked {:?}",
+                            show(id),
+                            l.kind,
+                            show(l.owner),
+                            t.tree.handle(l.owner).and_then(|h| t.tree.node(h)).map(|n| n.kind().as_str().to_owned()),
+                            l.nodes.map(show),
+                            l.width,
+                            l.ends,
+                            l.line,
+                            l.blocked,
+                        );
+                        for (&f, (lvl, patch)) in &b.floors {
+                            println!("#7512   floor {} level {lvl}: {} pieces", show(f), patch.pieces.len());
+                        }
+                    }
+                }
+            }
+        }
         let map = &t
             .class_maps()
             .find(|(s, ..)| *s == Size::Large)
