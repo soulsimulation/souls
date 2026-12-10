@@ -4439,7 +4439,7 @@ fn plant(w: &Seeded, nodes: &[Id], field: u64, to: Value) {
 /// #7728: an activity whose saved node does not read at a restart is never dropped with its members still linked to
 /// it (a holder the engine no longer knows). Crews A and B hold the two frames in the bay, crew C has put beam 1 in
 /// (joined to both) and carries beam 2; the world stops, and a store from another build leaves each crew's node
-/// unreadable (its pairs field a number). At the restart each is named (`not-an-activity`) and its members are taken
+/// unreadable (its expiry bytes, where a number is read). At the restart each is named (`not-an-activity`) and its members are taken
 /// out as the world takes them out of a withdrawn kind's activity: crew C's carry breaks off and beam 2 is set down;
 /// in crews A and B the first holder lets go with its share kept and the last keeps holding (`souls:hold-kept`), since
 /// letting go would leave beam 1 hanging; crew C, emptied, ends, told `souls:activity-unreadable`. Nothing moves in the

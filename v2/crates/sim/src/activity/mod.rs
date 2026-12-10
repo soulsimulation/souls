@@ -130,11 +130,26 @@ fn talk(kind: &Name) -> bool {
 }
 
 /// #7728: the members of `activity` as the tree links them (`souls:member`, a body to its activity), when its node does
-/// not read: each body, its Soul by its `souls:body-of` link (a body with none is its own, as an act reads it), in its
-/// kind's first role, its membership link as its cause (no intent is kept but in the node).
+/// not read: each body, its Soul by its `souls:body-of` link (a body with none is its own, as an act reads it), in the
+/// role whose link (B10) it holds on the thing the activity is under, else its kind's first role (one that binds
+/// nothing there), its membership link as its cause (no intent is kept but in the node).
 fn linked_members(tree: &Tree, activity: Id, kind: &ActivityKind) -> Vec<Member> {
-    let Some(role) = kind.roles.first().map(|r| r.name.clone()) else {
+    let Some(first) = kind.roles.first().map(|r| r.name.clone()) else {
         return Vec::new();
+    };
+    let place = parent(tree, activity);
+    let role_of = |body: Id, soul: Id| {
+        kind.roles
+            .iter()
+            .find(|r| {
+                r.link.as_ref().is_some_and(|rl| {
+                    let end = if rl.soul { soul } else { body };
+                    place.is_some_and(|p| {
+                        !Activities::role_links_at(tree, p, &rl.ty, end).is_empty()
+                    })
+                })
+            })
+            .map_or_else(|| first.clone(), |r| r.name.clone())
     };
     let soul_of = |body: Id| {
         tree.links_at(body)
@@ -149,10 +164,11 @@ fn linked_members(tree: &Tree, activity: Id, kind: &ActivityKind) -> Vec<Member>
             if ty.as_str() != MEMBER || ends[1] != activity {
                 return None;
             }
+            let soul = soul_of(ends[0]);
             Some(Member {
-                role: role.clone(),
+                role: role_of(ends[0], soul),
                 body: ends[0],
-                soul: soul_of(ends[0]),
+                soul,
                 link: e.link,
                 intent: e.link,
             })
