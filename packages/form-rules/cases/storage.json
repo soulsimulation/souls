@@ -2464,6 +2464,75 @@
       }
     },
     {
+      "name": "book_take_every_need_met",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "book_take_no_free_hand",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:book"
+          },
+          "h1": {
+            "kind": "eden:apple"
+          },
+          "h2": {
+            "kind": "eden:apple"
+          },
+          "b1": {
+            "hands": {
+              "left": "h1",
+              "right": "h2"
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 0,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
       "name": "book_read_every_need_met",
       "act": {
         "this": "x1",
