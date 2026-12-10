@@ -5,7 +5,7 @@
 //!
 //! Built with `wasm-bindgen --target web`: Node loads it with `initSync`, a page with the asynchronous `init()`.
 //!
-//! The resident daemon (Engine v2 R6, #2700; `v2/client/src/daemon/`) builds and reads every frame on the gateway's
+//! The resident daemon (Engine v2 R6, #2700; soul's `src/daemon/`) builds and reads every frame on the gateway's
 //! socket through the `wire*` functions, never in JavaScript (`v2/docs/encoding.md` rule 11). The frames are I1's
 //! (`gatewayd/src/lib.rs`).
 //!
@@ -1065,6 +1065,9 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
             .children
             .insert(base.to_owned());
     }
+    // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
+    // admissions above.
+    crate::world_model::take_revisions(text, &mut kinds)?;
     Ok(kinds)
 }
 

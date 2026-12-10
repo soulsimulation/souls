@@ -972,14 +972,22 @@ impl Hub {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);
-            if self.inside.apply(e) {
-                // A thing hidden in a closed container (#3915): its entry goes to its actor alone.
-                let actor: BTreeSet<Id> = match e.envelope.actor {
+            if let Some(about) = self.inside.apply_about(e) {
+                // A thing hidden in a closed container (#3915): its entry goes to its actor alone, and a body hidden in
+                // one goes to its own Soul too (#7375), as its sync copy keeps it ([`crate::closed`]).
+                let mut actor: BTreeSet<Id> = match e.envelope.actor {
                     replica::effects::Actor::Soul(id) | replica::effects::Actor::Creator(id) => {
                         BTreeSet::from([id])
                     }
                     replica::effects::Actor::World => BTreeSet::new(),
                 };
+                for node in about {
+                    if let Some(owners) = self.body_owners.get(&node)
+                        && owners.len() == 1
+                    {
+                        actor.extend(owners.values().copied());
+                    }
+                }
                 let kept = match &readers {
                     None => actor,
                     Some(r) => actor.intersection(r).copied().collect(),

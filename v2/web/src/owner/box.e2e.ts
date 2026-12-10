@@ -21,7 +21,7 @@ import { MailSocket } from './mail-socket.ts';
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const bin = (n: string) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 // The Soul's daemon (R7, R13), loaded by path: plain JavaScript outside this package.
-// #6739: the client the world serves, the pinned release, never v2/client/src.
+// #6739: the client the world serves, the pinned release, never an older copy.
 const { pinnedClient } = await import(join(v2, 'client/test/compat/pinned/source.mjs'));
 const pinned = await pinnedClient();
 const client = await pinned.module('daemon/client.mjs');

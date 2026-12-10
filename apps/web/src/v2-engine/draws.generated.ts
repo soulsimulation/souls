@@ -21,7 +21,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "point": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "press": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "push_ups": {"activity":"pushups","pose":"pushups","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
-  "raise_glass": {"activity":"keys:raise_glass","keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":400,"hands":[null,[200,320,140]],"look_mrad":-120},{"at_permille":650,"hands":[null,[210,320,160]],"look_mrad":-120},{"at_permille":1000,"hands":[null,[60,20,-600]]}],"us":2000000,"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "raise_glass": {"activity":"keys:raise_glass","keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":400,"hands":[null,[200,120,320]],"look_mrad":-120},{"at_permille":650,"hands":[null,[210,130,340]],"look_mrad":-120},{"at_permille":1000,"hands":[null,[60,20,-600]]}],"us":2000000,"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "shake_head": {"activity":"shake-head","pose":"shake-head","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "shrug": {"activity":"shrug","pose":"shrug","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "sing": {"activity":"sing","pose":"sing","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},

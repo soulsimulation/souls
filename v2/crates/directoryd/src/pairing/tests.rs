@@ -1,4 +1,4 @@
-//! Pairing (W2, #2705): A3, A4 and A5's server side. A1 and A2 run end to end in `v2/client/src/pair/pair.test.mjs`.
+//! Pairing (W2, #2705): A3, A4 and A5's server side. A1 and A2 run end to end in soul's `src/pair/pair.test.mjs`.
 
 use super::*;
 

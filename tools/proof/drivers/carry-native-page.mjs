@@ -149,7 +149,7 @@ const delay = (ms, signal) => new Promise((ok, no) => {
 });
 /** One ordinary command line of `who`'s own client; its answer, accepted or refused. */
 async function asked(state, who, ...words) {
-  const client = await seatClient();   // the client the worlds serve (#7364), never v2/client/src
+  const client = await seatClient();   // the client the worlds serve (#7364)
   state.signal.throwIfAborted();
   const seat = state.seats[who];
   const result = await new Promise((ok, no) => {
@@ -167,7 +167,7 @@ async function cli(state, who, ...words) {
 }
 // Same ordinary pair/approve interface as pairSeat, with every finite subprocess registered before waiting.
 async function pair(state, who) {
-  const client = await seatClient();   // the client the worlds serve (#7364), never v2/client/src
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const folder = join(state.paths.data, 'seats', who), home = join(folder, '.souls'); mkdirSync(folder, { recursive: true });
   let text = '', asked;
   const asking = new Promise((ok, no) => {
@@ -195,7 +195,7 @@ async function pair(state, who) {
 /** The world's creator through the ordinary interface (rack-bay.mjs `pairCreator`): paired with --creator and approved
  *  as the seeded creator, its daemon started and registered like a Soul's, and `souls-god.mjs` asked as a command. */
 async function creatorOf(state) {
-  const client = await seatClient();   // the client the worlds serve (#7364), never v2/client/src
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const { recipe, paths, signal } = state, folder = join(paths.data, 'seats', 'creator'), home = join(folder, '.souls'), worldDir = join(paths.data, 'world');
   mkdirSync(folder, { recursive: true });
   const env = seatEnv(home, recipe.pkg); let text = '', approve;
@@ -230,7 +230,7 @@ async function creatorOf(state) {
 }
 export async function prepare({ paths, recipe, signal }) {
   if (recipe?.kind !== 'native-page' || !recipe.world || !recipe.registerClient) throw Error('carry-proof.recipe');
-  const client = await seatClient();   // the client the worlds serve (#7364), never v2/client/src
+  const client = await seatClient();   // the client the worlds serve (#7364)
   const state = { paths, recipe, signal, seats: {}, bodies: {}, ordinal: 0, loaded: {}, pending: [], pageErrors: [] };
   states.set(paths.dir, state);
   await Promise.all(SCENE.who.map(async who => {
