@@ -5302,6 +5302,30 @@ impl Links for Town {
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
     }
 
+    fn end_on(&self, link: Id, node: Id) -> Option<(Vec3, Vec3)> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        l.ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor == node)
+            .map(|e| (e.a, e.b))
+    }
+
+    /// The open ground is the world's frame; a floor's is its building's (`frame_of`), as a crossing's line is followed
+    /// (`Town::track`).
+    fn line_point(&self, here: Id, to: Id, at: Vec3) -> Option<Vec3> {
+        let world = if to == self.ground {
+            at
+        } else {
+            self.frame_of(to)?.point(at).ok()?
+        };
+        if here == self.ground {
+            Some(world)
+        } else {
+            crate::links::back(&self.frame_of(here)?, world).ok()
+        }
+    }
+
     fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
         let q = self.landing(self.size_of(body), node, at);
         q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))
