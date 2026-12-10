@@ -6,8 +6,9 @@
 //!   whole copy of K2's bench world measured 1.3 to 2.6 ms (the `frozen` bench, `v2/tools/bench/src/frozen.rs`),
 //!   over Step 0's 0.5 ms, so the clock never copies.
 //! - **A publishing thread of its own applies them to a spare copy** and publishes it: spares are the copies earlier
-//!   publishes replaced, reused once no reader holds them, and caught up from the parts kept since. Only when every
-//!   spare is held does it copy the newest whole ([`Replica::frozen`]), on its own thread.
+//!   publishes replaced, reused once no reader holds them, and caught up from the parts kept since. The newest free
+//!   spare is reused; an older free one is let go, so the parts kept stand only behind copies a reader holds (#7531).
+//!   Only when every spare is held does it copy the newest whole ([`Replica::frozen`]), on its own thread.
 //! - **Published behind a plain lock** holding an [`Arc`]: a reader takes the pointer and may keep it as long as it
 //!   likes; the copy never changes. The lock is held only to swap or clone the pointer.
 //! - **Old copies are freed or reused off the clock thread**: by the publishing thread, or by the last reader to drop
@@ -46,6 +47,8 @@ pub struct Counts {
     pub refused: u64,
     /// Time the publishing thread spent building copies, in nanoseconds.
     pub busy_ns: u64,
+    /// Parts kept to catch a spare up, after the last copy built: those since the oldest copy still kept (#7531).
+    pub kept: u64,
 }
 
 struct Shared {
@@ -55,6 +58,7 @@ struct Shared {
     whole: AtomicU64,
     refused: AtomicU64,
     busy_ns: AtomicU64,
+    kept: AtomicU64,
 }
 
 /// Where the clock thread publishes and readers take the newest copy.
@@ -73,6 +77,7 @@ impl Publisher {
             whole: AtomicU64::new(1),
             refused: AtomicU64::new(0),
             busy_ns: AtomicU64::new(0),
+            kept: AtomicU64::new(0),
         });
         let (ticks, rx) = channel();
         let s = Arc::clone(&shared);
@@ -123,6 +128,7 @@ impl Publisher {
             whole: s.whole.load(Relaxed),
             refused: s.refused.load(Relaxed),
             busy_ns: s.busy_ns.load(Relaxed),
+            kept: s.kept.load(Relaxed),
         }
     }
 }
@@ -148,6 +154,9 @@ fn run(s: &Shared, ticks: &Receiver<Vec<Arc<Part>>>) {
         kept.extend(ticks.try_iter().flatten());
         let started = Instant::now();
         let latest = Arc::clone(&s.latest.lock().unwrap_or_else(PoisonError::into_inner));
+        // Spares are newest first: the first free one is reused. A free one older than it is let go here, off the
+        // clock: kept, it would never be reused while a newer one is free, and every part since its version would
+        // wait for it (#7531: 300 agents' motion, half a gigabyte in ten minutes). One a reader holds stays a spare.
         let mut copy = None;
         for spare in std::mem::take(&mut spares) {
             match copy {
@@ -155,7 +164,8 @@ fn run(s: &Shared, ticks: &Receiver<Vec<Arc<Part>>>) {
                     Ok(r) => copy = Some(r),
                     Err(held) => spares.push(held),
                 },
-                Some(_) => spares.push(spare),
+                Some(_) if Arc::strong_count(&spare) > 1 => spares.push(spare),
+                Some(_) => drop(spare),
             }
         }
         let mut copy = copy.unwrap_or_else(|| {
@@ -198,6 +208,8 @@ fn run(s: &Shared, ticks: &Receiver<Vec<Arc<Part>>>) {
         {
             kept.pop_front();
         }
+        s.kept
+            .store(u64::try_from(kept.len()).unwrap_or(u64::MAX), Relaxed);
         let ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         s.busy_ns.fetch_add(ns, Relaxed);
     }
