@@ -145,6 +145,22 @@ fn a4_a_still_world_uploads_nothing() {
     s.push(item(0, false)).expect("pushes");
     std::fs::write(dir.join(format!("ckpt-{:020}", 1)), b"checkpoint 1").expect("writes");
     s.flush().expect("flushes");
+    // The checkpoint at the last record landed names the landed piece that ends there (#7660), never one not landed.
+    let p = Pointer::read(
+        &store
+            .get(&pointer_key(&LINEAGE, zone()))
+            .expect("reads")
+            .expect("a pointer")
+            .bytes,
+    )
+    .expect("a pointer");
+    assert_eq!((p.record, p.from), (1, 0));
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(
+        f.pieces.first().map(|p| p.first),
+        Some(0),
+        "its piece is read"
+    );
     let before = s.mark().uploads();
     let keys = store.keys().len();
     for _ in 0..12_000 {
@@ -287,6 +303,68 @@ fn a_takeover_lost_before_its_first_piece_is_restored_again() {
     assert_eq!(f.checkpoint.map(|c| c.0), Some(20));
     let firsts: Vec<u64> = f.pieces.iter().map(|p| p.first).collect();
     assert_eq!(firsts, vec![20]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #7660 review: a claim that takes over writes the pointer in force again under its own epoch, though it ships none
+/// of its own until its first piece lands, so a fenced writer still running cannot replace it.
+#[test]
+fn a_fenced_writer_cannot_replace_the_pointer_after_a_takeover() {
+    let root = std::env::temp_dir().join(format!("o3-fenced-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir_a, dir_c) = (root.join("a"), root.join("c"));
+    std::fs::create_dir_all(&dir_a).expect("a folder");
+    std::fs::create_dir_all(&dir_c).expect("a folder");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = shipper(&store, clock.clone()).checkpoints(&dir_a, 0);
+    for n in 0..20u64 {
+        a.push(item(n, false)).expect("pushes");
+        if n == 14 {
+            std::fs::write(dir_a.join(format!("ckpt-{:020}", 15)), b"checkpoint 15")
+                .expect("writes");
+        }
+        if n % 10 == 9 {
+            clock.advance(LOSS_BAR_US);
+            a.poll().expect("polls");
+        }
+    }
+    let read = || {
+        Pointer::read(
+            &store
+                .get(&pointer_key(&LINEAGE, zone()))
+                .expect("reads")
+                .expect("a pointer")
+                .bytes,
+        )
+        .expect("a pointer")
+    };
+    let was = read();
+    // C takes over and opens its shipper: the pointer is the same checkpoint, under C's epoch.
+    let mut c = Directory::new(&store, Name::new("machine-c").expect("a name"));
+    let claim = c.claim(&LINEAGE, zone()).expect("claims");
+    let epoch = claim.takeover.epoch;
+    assert!(epoch > was.epoch);
+    let _s = Shipper::open(c, claim, LINEAGE, zone(), b"header", 20, clock.clone())
+        .expect("opens")
+        .checkpoints(&dir_c, 0);
+    assert_eq!(
+        read(),
+        Pointer {
+            epoch,
+            ..was.clone()
+        }
+    );
+    // A, fenced but still running, lands a piece and ships a checkpoint: its pointer write is refused.
+    a.push(item(20, false)).expect("pushes");
+    std::fs::write(dir_a.join(format!("ckpt-{:020}", 21)), b"checkpoint 21").expect("writes");
+    clock.advance(LOSS_BAR_US);
+    assert_eq!(
+        a.poll().err().map(|e| e.name),
+        Some("precondition-failed"),
+        "the fenced writer's pointer is refused"
+    );
+    assert_eq!(read(), Pointer { epoch, ..was }, "the pointer is C's still");
     let _ = std::fs::remove_dir_all(&root);
 }
 

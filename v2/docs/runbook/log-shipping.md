@@ -65,9 +65,11 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
 - **Checkpoints:** K5 writes each checkpoint as one file, so it ships as one object, at
   `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`: the newest whose records are all landed, at most one each ten
   minutes, then the pointer `ckpt/<lineage>/<zone>/newest`, `{1: format, 2: checkpoint key, 3: its record, 4: the
-  first record of the piece the log resumes in}`, replaced on its ETag. That piece is always one this claim landed:
-  the one holding the record, or the one ending at it; a takeover that has landed none yet leaves the pointer in force,
-  so a world lost again before its first piece is restored from what it was restored from (#7660). A rebuild reads the
+  first record of the piece the log resumes in, 5: the epoch of the claim that last wrote it}`, replaced on its ETag.
+  That piece is always one landed by the claim that wrote the pointer's checkpoint: the one holding the record, or the
+  one ending at it. A takeover that has landed none yet leaves the pointer in force, so a world lost again before its
+  first piece is restored from what it was restored from (#7660); it writes that pointer again at once under its own
+  epoch, which changes its ETag, so a fenced writer still running cannot replace it. A rebuild reads the
   directory record, the pointer, one checkpoint and the pieces from the one holding its record, never a world's whole
   life.
 - **Two gauges** (`Mark::gauges`): seconds the oldest record not yet off the machine has waited, and its acts.
