@@ -634,5 +634,17 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     );
     w.kill();
 
+    // A4 (#7660): lost again seconds after A3's takeover, the world is restored again with every shipped record.
+    for (k, _) in files(&bucket_dir) {
+        let k = k.display().to_string();
+        if !k.contains("/h/") && !k.contains("archive") {
+            println!("A4 key: {k}");
+        }
+    }
+    let (_, end_again, _) = shipped(&bucket, root);
+    println!("A4: the bucket holds records through {end_again}");
+    let f = d.join("f");
+    let said = restore(&ops, &instance, &f, &support, &spec, &backup);
+    println!("A4: {said}");
     let _ = std::fs::remove_dir_all(&d);
 }
