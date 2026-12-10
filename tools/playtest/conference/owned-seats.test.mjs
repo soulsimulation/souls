@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
+import { pinnedClient } from '../../lib/pinned-client.mjs';
 import { conferenceJoinReceipt, conferenceCaptureResources, conferenceWorldPage, downloadConferenceClient, ownedConferenceCommand, requireConferenceRecipe, startConferenceResident, conferenceCreatorArgs, verifyConferenceCreatorPermission, pairConferenceCreator } from './owned-seats.mjs';
 
 const scratch = resolve(import.meta.dirname, '../../../.local'); mkdirSync(scratch, { recursive: true });
@@ -54,7 +55,7 @@ test('aborted command is stopped and retained as failure', async () => {
 });
 
 test('post-pair resident readiness failure stays owned and stops on owner cleanup', async () => {
-  const root = join(directory, 'payload'), path = join(root, 'v2/client/src/daemon'); mkdirSync(path, { recursive: true });
+  const root = join(directory, 'payload'), path = join(root, 'src/daemon'); mkdirSync(path, { recursive: true });
   writeFileSync(join(path, 'daemon.mjs'), 'import{writeSync}from"node:fs";writeSync(3,"wrong\\n");setInterval(()=>{},1000);');
   const before = children.length;
   const pending = startConferenceResident({ recipe: { ...recipe, pkg: directory }, clientRoot: root,
@@ -112,7 +113,7 @@ test('capture preflight refuses missing recorder and changed bytes before any ow
 
 
 test('Node permission mode blocks the real daemon auto-start path before a missing-socket child can exist', async () => {
-  const root = resolve(import.meta.dirname, '../../..'), home = join(directory, 'permission-home');
+  const root = (await pinnedClient()).root, home = join(directory, 'permission-home');   // the served payload's layout (#7364)
   mkdirSync(home);
   const soul = 'c_' + 'b'.repeat(32) + '-0';
   const args = conferenceCreatorArgs({ clientRoot: root, home, soul }, ['describe']), opts = { ...options(), cwd: home, env: { ...options().env, SOULS_HOME: home } };
@@ -130,19 +131,19 @@ test('Node permission mode blocks the real daemon auto-start path before a missi
 test('creator capability preflight uses this exact executable and records its Node version without spawning', async () => {
   const data = join(directory, 'creator-preflight'); mkdirSync(data);
   const result = await verifyConferenceCreatorPermission({ recipe, paths: { data, dir: data },
-    clientRoot: resolve(import.meta.dirname, '../../..'), signal: controller.signal });
+    clientRoot: (await pinnedClient()).root, signal: controller.signal });
   assert.equal(result.node, process.version); assert.equal(result.permission, 'ChildProcess');
   assert.equal(children.at(-1).spawnfile, process.execPath);
   assert(!children.at(-1).spawnargs.includes('--allow-child-process'));
 });
 
 test('the exact served-layout creator CLI restores a permitted cwd on long sockets and cannot auto-spawn', async () => {
-  const source = resolve(import.meta.dirname, '../../..'), home = join(directory, 'data/seats/conference-creator/.souls');
+  const home = join(directory, 'data/seats/conference-creator/.souls');
   mkdirSync(home, { recursive: true });
   const root = join(home, 'bin/client/exact-source'), soul = 'c_' + 'a'.repeat(32) + '-0';
   // Exact existing modules in the served layout: the source checkout would give
   // an overly broad read allowance covering cwd and hide the production failure.
-  for (const path of ['v2/client/src', 'tools/lib']) cpSync(join(source, path), join(root, path), { recursive: true });
+  cpSync((await pinnedClient()).root, root, { recursive: true });   // the release the worlds serve, as it unpacks (#7364)
   // Public IPC fixture layout, not an imported or copied client path-resolution algorithm.
   const runtime = join(home, 'souls', soul, 'runtime'); mkdirSync(runtime, { recursive: true });
   assert(Buffer.byteLength(join(runtime, 'daemon.sock')) > 100, 'exercise the ordinary client long socket path');
@@ -211,14 +212,15 @@ for (const [approvalStatus, readyLine, error] of [[403, 'ready', /synthetic crea
     });
     await new Promise(ok => server.listen(0, '127.0.0.1', ok));
     const files = {
-      'v2/client/src/pair/pair.mjs': `import {existsSync} from 'node:fs'; console.log(JSON.stringify({step:'approve',code:'unit-approval'}));
+      'src/pair/pair.mjs': `import {existsSync} from 'node:fs'; console.log(JSON.stringify({step:'approve',code:'unit-approval'}));
 while(!existsSync(${JSON.stringify(approvalFile)})) await new Promise(ok=>setTimeout(ok,10));
 console.log(JSON.stringify({ok:true,soul:'c_${principal}'}));`,
-      'v2/client/src/daemon/daemon.mjs': `import {writeSync} from 'node:fs'; writeSync(3,${JSON.stringify(readyLine + '\n')}); setInterval(()=>{},1000);`,
-      'v2/client/src/cli/souls.mjs': '', 'v2/client/src/creator/souls-god.mjs': '',
+      'src/daemon/daemon.mjs': `import {writeSync} from 'node:fs'; writeSync(3,${JSON.stringify(readyLine + '\n')}); setInterval(()=>{},1000);`,
+      'src/cli/souls.mjs': '', 'src/creator/souls-god.mjs': '',
     };
-    for (const file of ['v2/client/src/daemon/client.mjs', 'v2/client/src/home/home.mjs', 'tools/lib/is-main.mjs'])
-      files[file] = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    const pinned = (await pinnedClient()).root;   // the release's own modules (#7364)
+    for (const file of ['src/daemon/client.mjs', 'src/home/home.mjs', 'src/home/lock.mjs', 'tools/lib/is-main.mjs'])
+      files[file] = readFileSync(join(pinned, file), 'utf8');
     for (const [file, text] of Object.entries(files)) {
       const path = join(root, file); mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(path, text);
     }
@@ -226,7 +228,7 @@ console.log(JSON.stringify({ok:true,soul:'c_${principal}'}));`,
     const bundle = join(run, 'bundle.mjs'); writeFileSync(bundle, 'console.log(JSON.stringify({ok:true}));');
     const worldDir = join(data, 'world'); mkdirSync(worldDir); writeFileSync(join(worldDir, 'creator'), principal);
     const pkg = join(run, 'pkg'); mkdirSync(pkg); for (const file of ['replica.js', 'replica_bg.wasm']) writeFileSync(join(pkg, file), '');
-    const owned = { kind: 'native-page', checkout: root, pkg,
+    const owned = { kind: 'native-page', checkout: root, clientSrc: join(root, 'src'), pkg,
       world: { directory: `http://127.0.0.1:${server.address().port}`, world: 'unit', gateway: 'ws://example.invalid', page: 'http://example.invalid/' },
       registerCommand(child) { localChildren.push(child); children.push(child); },
       registerClient(child) { localChildren.push(child); residents.push(child); children.push(child); } };
