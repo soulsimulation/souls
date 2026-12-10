@@ -531,6 +531,7 @@ impl Track {
     }
 }
 
+#[derive(Clone)]
 struct Slot {
     build: Build,
     claims: Claims,
@@ -601,6 +602,33 @@ pub struct TrackCancel {
     activity: Id,
     generation: u64,
     placed: Moved,
+}
+
+/// Bodies that move one thing together (#6300: a crew carrying a load): a tick moves all of a crew's bodies and
+/// what they hold, or none of them. The controller steps a copy of each of a crew's bodies exactly as the tick would
+/// (its own track, glide or mover step, [`Controller::step_jointly`]) and asks before any of them is kept.
+pub trait Joint {
+    /// The crews of the tick that ends at `at`: each by its key, with its bodies. A body named by two crews is the
+    /// first's.
+    fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
+    /// Whether crew `key` may be where this tick has it: `after` gives each body as its own step leaves it at `at`
+    /// (one the tick does not step: as it is). When it answers `true` those steps are the bodies' and what the crew
+    /// holds goes with them; `false` and every body of the crew stands this tick where it stood, nothing of its
+    /// step kept.
+    fn admit(&mut self, key: Id, at: Micros, after: &dyn Fn(Id) -> Option<Moved>) -> bool;
+}
+
+/// No crews: every body steps on its own ([`Controller::step_on_selected`]).
+pub struct Alone;
+
+impl Joint for Alone {
+    fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+        Vec::new()
+    }
+
+    fn admit(&mut self, _: Id, _: Micros, _: &dyn Fn(Id) -> Option<Moved>) -> bool {
+        true
+    }
 }
 
 /// Every body's claims, input and mover state; the only way any of them is moved or posed.
@@ -1953,6 +1981,22 @@ impl Controller {
         at: Micros,
         threads: usize,
     ) -> Stepped {
+        self.step_jointly(surfaces, dt, at, threads, &mut Alone)
+    }
+
+    /// [`Controller::step_on_selected`] with `joint`'s crews (#6300): each crew's bodies are stepped first, on copies,
+    /// by the one step every body takes here, and kept only when `joint` admits them together; a crew it refuses
+    /// stands this tick where it stood (its tracks, glides and mover state as they were; its voices and input records
+    /// go on). Every other body steps as ever, and what the tick gives is joined in body order all the same. With no
+    /// crew (every world's tick but a carry's), none of this runs: no copy, no map, no lock.
+    pub fn step_jointly<'a>(
+        &mut self,
+        surfaces: impl Fn(Id, Size, Ground) -> Option<&'a BTreeMap<Id, Surface>> + Sync,
+        dt: Micros,
+        at: Micros,
+        threads: usize,
+        joint: &mut dyn Joint,
+    ) -> Stepped {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
@@ -2097,34 +2141,53 @@ impl Controller {
                 s.back = None;
             }
         }
+        let hold = &hold;
+        // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
+        let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
+            match surfaces(id, s.build.size, s.stands_on()) {
+                Some(_) if hold.contains(&id) => {
+                    // Held at its track's end: it stands there, still carried, out of "who is near".
+                    s.stand_held(id, at, o);
+                }
+                Some(on) => {
+                    let put = s.step_one(id, on, dt, at, o);
+                    o.put.push(put);
+                }
+                None => {
+                    o.refused.push((
+                        id,
+                        Refusal {
+                            name: "body-class-unprepared",
+                            detail: "the admitted class has no prepared surfaces".into(),
+                        },
+                    ));
+                    o.put.push(false);
+                }
+            }
+        };
+        // #6300: each crew's bodies stepped on copies, and kept together or not at all. What each gave waits for its
+        // place in body order. No crew, no map: every body steps in its run as on its own.
+        let crews = joint.crews(at);
+        let joined = (!crews.is_empty())
+            .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
-        let hold = &hold;
         let step_run = |run: &mut [(Id, &mut Slot)]| {
             let mut o = Gave::default();
+            let Some(joined) = &joined else {
+                for (id, s) in run.iter_mut() {
+                    step_body(*id, s, &mut o);
+                }
+                return o;
+            };
             for (id, s) in run.iter_mut() {
-                match surfaces(*id, s.build.size, s.stands_on()) {
-                    Some(_) if hold.contains(id) => {
-                        // Held at its track's end: it stands there, still carried, out of "who is near".
-                        s.speak(*id, at, &mut o.said);
-                        s.log(*id, at, &mut o.log);
-                        s.moved.linear = Vec3::ZERO;
-                        o.put.push(false);
-                    }
-                    Some(on) => {
-                        let put = s.step_one(*id, on, dt, at, &mut o);
-                        o.put.push(put);
-                    }
-                    None => {
-                        o.refused.push((
-                            *id,
-                            Refusal {
-                                name: "body-class-unprepared",
-                                detail: "the admitted class has no prepared surfaces".into(),
-                            },
-                        ));
-                        o.put.push(false);
-                    }
+                let own = joined
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(id);
+                match own {
+                    Some(own) => o.join(own),
+                    None => step_body(*id, s, &mut o),
                 }
             }
             o
@@ -2164,6 +2227,55 @@ impl Controller {
                 .is_some_and(|s| s.track.as_ref().is_some_and(|t| t.link.is_some()))
         });
         out
+    }
+}
+
+impl Controller {
+    /// Each of `crews`' bodies stepped by `step_body` on a copy, and kept when `joint` admits its crew, else stood
+    /// where it was (#6300, [`Controller::step_jointly`]): what each gave, by body.
+    fn step_crews(
+        &mut self,
+        crews: Vec<(Id, Vec<Id>)>,
+        joint: &mut dyn Joint,
+        step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
+        at: Micros,
+    ) -> BTreeMap<Id, Gave> {
+        let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
+        for (key, crew) in crews {
+            let mut tried: Vec<(Id, Slot, Gave)> = Vec::new();
+            for id in crew {
+                if joined.contains_key(&id) || tried.iter().any(|t| t.0 == id) {
+                    continue;
+                }
+                let Some(s) = self.bodies.get(&id) else {
+                    continue;
+                };
+                let (mut copy, mut o) = (s.clone(), Gave::default());
+                step_body(id, &mut copy, &mut o);
+                tried.push((id, copy, o));
+            }
+            if tried.is_empty() {
+                continue;
+            }
+            let after = |id: Id| {
+                let stepped = tried.iter().find(|t| t.0 == id).map(|t| t.1.moved);
+                stepped.or_else(|| self.body(id).copied())
+            };
+            let admitted = joint.admit(key, at, &after);
+            for (id, copy, mut o) in tried {
+                let Some(s) = self.bodies.get_mut(&id) else {
+                    continue;
+                };
+                if admitted {
+                    *s = copy;
+                } else {
+                    o = Gave::default();
+                    s.stand_held(id, at, &mut o);
+                }
+                joined.insert(id, o);
+            }
+        }
+        joined
     }
 }
 
@@ -2207,7 +2319,28 @@ struct Gave {
     put: Vec<bool>,
 }
 
+impl Gave {
+    /// What one body gave on its own, after what the bodies before it gave.
+    fn join(&mut self, own: Gave) {
+        self.said.extend(own.said);
+        self.log.extend(own.log);
+        self.samples.extend(own.samples);
+        self.refused.extend(own.refused);
+        self.put.extend(own.put);
+    }
+}
+
 impl Slot {
+    /// A tick it stands through where it is, held (at its track's end while a body is in its landing's way, or with
+    /// its crew, #6300): its voice and its input's record go on, it moves at no speed, and it is not put again in "who
+    /// is near".
+    fn stand_held(&mut self, id: Id, at: Micros, o: &mut Gave) {
+        self.speak(id, at, &mut o.said);
+        self.log(id, at, &mut o.log);
+        self.moved.linear = Vec3::ZERO;
+        o.put.push(false);
+    }
+
     /// The ground whose surfaces it steps on: its own, or, while carried, the one its carry lands it on.
     fn stands_on(&self) -> Ground {
         match self.track {

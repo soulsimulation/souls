@@ -671,8 +671,10 @@ export class V2Bridge {
     const on = moving ? (t: number) => { const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
     const t = this.tracks.get(id) ?? this.tracks.set(id, { samples: [], node: this.nodes.get(id) ?? null, gone: null, held: [], said: [], gestures: [] }).get(id)!;
     const last = t.samples[t.samples.length - 1];
-    if (last && at <= last.at) { if (at === last.at) { last.p = p; last.seat = seat; last.on = on; this.recordStandingSample(id, frame, slot, at); } return; }
-    t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(on ? { on } : {}) });
+    // #7796: in any slot but a ride's the world holds the body at the slot's point, with no hover (takes.ts atSlotAt)
+    const atSlot = slot !== null && !thing?.course;
+    if (last && at <= last.at) { if (at === last.at) { last.p = p; last.seat = seat; if (atSlot) last.atSlot = true; else delete last.atSlot; last.on = on; this.recordStandingSample(id, frame, slot, at); } return; }
+    t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(atSlot ? { atSlot: true as const } : {}), ...(on ? { on } : {}) });
     this.recordStandingSample(id, frame, slot, at);
   }
 

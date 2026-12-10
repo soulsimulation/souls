@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSeat, listenMessages, wakeText, onboardingText } from './seat.mjs';
-import { assertKind, worldEnv } from './provision.mjs';
+import { assertKind } from './provision.mjs';
 
 test('listen output: Soul CLI messages and god CLI latest', () => {
   const soul = JSON.stringify({ messages: [{ id: 'm_1', text: 'a' }, { id: 'm_2', text: 'b' }], next: 'ack each …' }, null, 1);
@@ -99,12 +99,9 @@ test('createSeat: empty folder plus only the identity seed and the record switch
   assert.equal(c.info.wake, false, 'codex seats do not wake unless seat.wake === true');
 });
 
-test('provision: only dev worlds; §0 env names the SOUL3 clients and the 2.0 guides', () => {
+test('provision: only dev worlds', () => {
   assert.doesNotThrow(() => assertKind('dev'));
   for (const k of ['fork', 'template-eden2', 'live']) assert.throws(() => assertKind(k), /reserved/);
-  const e = worldEnv('/srv');
-  assert.equal(e.INVITE_REQUIRED, '0'); assert.equal(e.EDGE_CONTROLLER_CLI_FILE, '/srv/tools/world-launcher/soul/eden.mjs');
-  assert.equal(e.EDGE_INSTRUCTIONS_FILE, '/srv/tools/world-launcher/soul/instructions.md'); assert.equal(e.WEB_DIR, '/srv/apps/web/dist');
 });
 
 test('renderedChatSince splits chat-as-rendered.md at turn markers; turnCount reads turns.jsonl', async () => {

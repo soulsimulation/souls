@@ -240,61 +240,42 @@ test('passing assertions cannot qualify without required screenshot and accessib
   const report = await f.runner(f.o); assert.equal(report.status, 'EVIDENCE_FAIL'); assert.equal(report.qualified, false);
   assert.equal(report.teardown.worldStopped, true); assert.ok(report.evidence.some(e => e.file.endsWith('.unavailable.txt')));
 });
-test('real owned tiny child receives forced fake/data/auth settings and exits after success and boot abort', async t => {
+/** A stand-in for the checkout's v2/tools/dev/run.sh: it logs its mind mode and folder, serves its page port, says
+ *  `ready`, then `after` (a shell line: `wait`, or a crash). `before` runs first (a failed boot exits there). */
+function fakeRunSh(product, { before = '', after = 'wait' } = {}) {
+  mkdirSync(join(product, 'v2/tools/dev'), { recursive: true });
+  writeFileSync(join(product, 'v2/tools/dev/run.sh'), `while [ $# -gt 0 ]; do case "$1" in --port) PORT=$2; shift 2;; --dir) DIR=$2; shift 2;; *) shift;; esac; done
+echo "{\\"brain\\":\\"$BRAIN_MODE\\",\\"dir\\":\\"$DIR\\"}" >&2
+${before}
+node -e "require('node:http').createServer((q,r)=>r.end('ok')).listen($PORT,'127.0.0.1',()=>console.log('ready fixture'))" &
+${after}
+`);
+}
+const freePort = () => new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+test('#7780: the default world is run.sh\'s (the new engine): fake minds forced, its own folder, stopped after success, boot abort and death', async t => {
   let owned;
   const f = setup(t, { boot: undefined, stop: undefined });
-  // Use production boot/teardown with an isolated tiny native-entry fixture; browser remains an injected observation.
+  // production boot/teardown (tools/god-skill/dev-world.mjs → run.sh) with a stand-in run.sh; the browser stays injected
   const { startWorld } = await import('../god-skill/dev-world.mjs');
-  const server = join(f.product, 'apps/server/src'); mkdirSync(server, { recursive: true });
-  writeFileSync(join(server, 'main.ts'), `import {createServer} from 'node:http';\nconsole.log(JSON.stringify({brain:process.env.BRAIN_MODE,auth:process.env.DEV_AUTH,data:process.env.DATA_DIR}));\ncreateServer((q,r)=>r.end('ok')).listen(Number(process.env.PORT));\n`);
-  const port = await new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  fakeRunSh(f.product);
+  const port = await freePort();
   const runner = createTestRunner({ source: r => ({root:resolve(r),head:resolve(r).endsWith('/product')?'p1':'t1'}), changed: () => ['fix.ts'], browser: async (o, paths, base) => ({ page: {
     on() {}, goto: async () => {}, url: () => base, screenshot: async () => Buffer.from('PNG'), locator: () => ({ ariaSnapshot: async () => '- fixture' }) }, close: async () => {} }),
-    boot: async o => startWorld({ ...o, onSpawn(c) { owned = c; o.onSpawn(c); } }) });
-  f.o.world.port = port; f.o.world.env = { BRAIN_MODE: 'live', DEV_AUTH: '0', DATA_DIR: 'old-data' };
-  const result = await runner(f.o); assert.equal(result.status, 'PASS'); assert.ok(owned.exitCode !== null || owned.signalCode !== null);
-  const env = JSON.parse(readFileSync(result.paths.log, 'utf8').trim()); assert.equal(env.brain, 'fake'); assert.equal(env.auth, '1'); assert.equal(env.data, result.paths.data);
-  assert.equal(result.qualified, false);
-  const g = setup(t); mkdirSync(join(g.product, 'apps/server/src'), { recursive: true });
-  writeFileSync(join(g.product, 'apps/server/src/main.ts'), "throw Error('fixture boot failed');\n");
-  g.o.world.port = port; g.o.world.timeoutMs = 1000;
+    boot: async o => startWorld({ ...o, onSpawn(c, mode) { owned = c; o.onSpawn(c, mode); } }) });
+  f.o.world.port = port; f.o.world.env = { BRAIN_MODE: 'live' };
+  const result = await runner(f.o); assert.equal(result.status, 'PASS');
+  assert.ok(owned.spawnargs.some(a => String(a).endsWith('v2/tools/dev/run.sh')), 'the world is run.sh, never apps/server');
+  await new Promise(r => setTimeout(r, 300));
+  assert.ok(owned.exitCode !== null || owned.signalCode !== null);
+  const env = JSON.parse(readFileSync(result.paths.log, 'utf8').trim().split('\n')[0]); assert.equal(env.brain, 'fake');
+  assert.ok(env.dir === result.paths.data || /\/souls-w-[0-9a-f]+$/.test(env.dir), 'its folder, or the short link to it run.sh gets'); assert.equal(result.qualified, false);
+  const g = setup(t); fakeRunSh(g.product, { before: 'exit 1' });
+  g.o.world.port = port; g.o.world.timeoutMs = 3000;
   const aborted = await runner({ ...g.o, journey: async c => c.check('must-not-run', true) });
   assert.equal(aborted.status, 'BOOT_ABORT'); assert.equal(aborted.assertions.length, 0);
-  assert.ok(owned.exitCode !== null || owned.signalCode !== null);
-  const h = setup(t); mkdirSync(join(h.product, 'apps/server/src'), { recursive: true });
-  writeFileSync(join(h.product, 'apps/server/src/main.ts'), "import {createServer} from 'node:http';createServer((q,r)=>r.end('ok')).listen(Number(process.env.PORT));setTimeout(()=>process.exit(1),180);\n");
-  h.o.world.port = port; h.o.journey = async c => { await new Promise(r => setTimeout(r, 250)); c.check('contact', true); };
+  const h = setup(t); fakeRunSh(h.product, { after: 'sleep 0.3; exit 1' });
+  h.o.world.port = port; h.o.journey = async c => { await new Promise(r => setTimeout(r, 800)); c.check('contact', true); };
   const death = await runner(h.o); assert.equal(death.status, 'FAIL'); assert.match(death.error, /owned-world-exited/);
-});
-test('default checkout caller and ownership-callback error retain default entrypoint and stop the spawned child', async t => {
-  const f = setup(t); const { startWorld } = await import('../god-skill/dev-world.mjs'); let child;
-  const data = join(f.root, 'default-data');
-  await assert.rejects(startWorld({ slug: 'default-fixture', port: 19049, data, log: join(f.root, 'default.log'),
-    onSpawn(c) { child = c; assert.equal(c.spawnargs[1], 'apps/server/src/main.ts'); throw Error('stop before entry'); } }), /stop before entry/);
-  await new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
-  assert.ok(existsSync(data)); assert.ok(child.exitCode !== null || child.signalCode !== null);
-});
-for (const explicit of [false, true]) test(`public world adapter resolves relative genesis from ${explicit ? 'explicit checkout' : 'legacy caller cwd'}`, async t => {
-  const f = setup(t), { startWorld } = await import('../god-skill/dev-world.mjs'), previous = process.cwd();
-  const caller = join(f.root, 'caller'); mkdirSync(caller); mkdirSync(join(f.product, 'apps/server/src'), { recursive: true });
-  writeFileSync(join(f.product, 'apps/server/src/main.ts'), "throw Error('probe must exit before the real entry');\n");
-  writeFileSync(join(caller, 'relative-seed.json'), 'caller fixture'); writeFileSync(join(f.product, 'relative-seed.json'), 'checkout fixture');
-  const port = await new Promise(resolve => { const server = createServer().listen(0, () => { const p = server.address().port; server.close(() => resolve(p)); }); });
-  const probe = "import{readFileSync}from'node:fs';console.log(JSON.stringify({genesis:process.env.GENESIS_FILE,content:readFileSync(process.env.GENESIS_FILE,'utf8')}));process.exit(0);";
-  const log = join(f.root, 'genesis-probe.log'); let child;
-  try {
-    process.chdir(caller);
-    await assert.rejects(startWorld({ slug: 'genesis-probe', port, data: join(f.root, 'data'), genesis: 'relative-seed.json',
-      ...(explicit ? { checkout: f.product } : {}), log, timeoutMs: 1500, onSpawn: c => { child = c; },
-      env: { NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(probe), GENESIS_FILE: 'must-not-override-owned-recipe' } }), /world exited before healthy/);
-  } finally {
-    process.chdir(previous);
-    if (child && child.exitCode === null && child.signalCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)); }
-  }
-  assert.equal(child.exitCode, 0, 'the actual child could read the selected fixture before its controlled exit');
-  const selected = JSON.parse(readFileSync(log, 'utf8').trim());
-  assert.equal(selected.genesis, join(explicit ? f.product : caller, 'relative-seed.json'));
-  assert.equal(selected.content, explicit ? 'checkout fixture' : 'caller fixture');
 });
 test('actual public API rejects arbitrary running URLs before any browser or child work', async () => {
   await assert.rejects(runOwnedAttempt({ owner: 'agent', cycle: { id: 'x', plan: [{}] }, ledger: 'unused', url: 'https://example.com' }), /existing-resource-override/);
@@ -363,8 +344,7 @@ test('public production preflight refuses a dirty helper, or reaches owned boot 
     GIT_AUTHOR_NAME: 'Proof Fixture', GIT_AUTHOR_EMAIL: 'proof@example.com', GIT_COMMITTER_NAME: 'Proof Fixture', GIT_COMMITTER_EMAIL: 'proof@example.com' };
   const git = (...args) => execFileSync('git', ['-C', f.root, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init'); writeFileSync(join(f.root, '.gitignore'), 'runs/\nledger.json*\n');
-  mkdirSync(join(f.root, 'apps/server/src'), { recursive: true });
-  writeFileSync(join(f.root, 'apps/server/src/main.ts'), "import {createServer} from 'node:http';createServer((q,r)=>r.end('ok')).listen(Number(process.env.PORT));\n");
+  fakeRunSh(f.root);
   writeFileSync(join(f.root, 'driver.mjs'), 'export default async c=>c.check("fixture",true);\n');
   git('add', '.'); git('commit', '-m', 'Initial fixture'); const from = git('rev-parse', 'HEAD');
   writeFileSync(join(f.root, 'driver.mjs'), 'export default async c=>c.check("fixture",true,"corrected fixture");\n');

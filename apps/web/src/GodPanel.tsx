@@ -49,6 +49,8 @@ const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN)
 // Phones keep their own remembered choice and start compact: the open panel covers most of a small screen.
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
 const INTRO_KEY = `sim.godIntro:${worldKey}`;
+/** A modal dialog other than God's own open on the page (a pairing card, Explore). */
+const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal])';
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
@@ -213,10 +215,12 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   useEffect(() => () => offerApproval(null), []);
   const approvalModal = shownId && !inCard && <ApprovalDialog id={shownId} signedIn={signedIn} onDone={approvalDone} signIn={!signedIn && <>{signInButton}{signInForm}</>} />;
   const canUndo = !!v2 || (edits ?? []).some((e) => !e.undone && e.kind !== 'undo' && e.ops.length > 0);
-  // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent)
+  // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent), but
+  // never over another dialog: a Soul's pairing card keeps the page, and approving it never needs God (#7772)
   useEffect(() => {
     if (!owner || !status || shotMode || joinHash) return;
     if ((status.agents ?? 0) > 0) return;
+    if (document.querySelector(OTHER_MODAL)) return;
     try { if (localStorage.getItem(INTRO_KEY) === '1') return; localStorage.setItem(INTRO_KEY, '1'); } catch { return; }
     openGod('agent');
   }, [owner, status?.agents, joinHash]);   // eslint-disable-line react-hooks/exhaustive-deps

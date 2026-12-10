@@ -116,23 +116,14 @@ if [ -n "${SERVER_TEST_FILES:-}" ] && [ "$BASELINE" != none ] && [ "$BASELINE" !
   step V5-server-baseline 9000 bash -c 'server_tests "$1"' _ "$BASELINE"
 fi
 ! want V5-server-full || [ -z "$(busy)" ] || echo "WARNING: listeners left in 5400-5449 after V5" | tee -a "$OUT/V5-server-full.log"
-# V6 new worlds: god + Soul e2es (real servers, fake minds, $0), Clerk via synthetic issuer, under /worlds
-step V6-scenarios 1500 node tools/god-skill/e2e/scenarios.mjs --port 5420
-step V6-party 1500 node tools/god-skill/e2e/party.mjs --no-shots --port 5421
-step V6-souls-r2 1500 node tools/god-skill/e2e/souls-r2.mjs --no-shots --port 5422
+# V6 new worlds: the join e2es (fake minds, $0), Clerk via synthetic issuer, under /worlds; the old server's god and
+# Soul e2es went with it (#7780)
 step V6-join-clerk 900 node tools/god-skill/e2e/join.mjs --mode clerk --base /worlds --port 5425 --range 5426-5429
 step V6-join-dev 900 node tools/god-skill/e2e/join.mjs --mode dev --no-shots --port 5430 --range 5431-5434
-for e in souls-ux mars-two lm-two; do [ -f tools/god-skill/e2e/$e.mjs ] && step V6-$e 1500 node tools/god-skill/e2e/$e.mjs --no-shots --port 5423; done
 # V7 real input in real Chrome (lease, GPU), dpr 1 and 2
-#   old worlds: local root-path eden/mars/LM from this tree (5401-5403) beside the baseline tree (5411-5413)
 #   new world:  launcher under /worlds (5441, children 5442-5444): home → New world → arrival, camera, Join line
 #   God modal:  its own launcher under /worlds (5445, children 5446-5447): tools/god-skill/e2e/launcher.mjs
 if ! skipped V7 && want V7; then
-OLD_WORLDS_OUT="$OUT/old-worlds" node tools/test-harness/old-worlds.mjs "$ROOT" 5401 head > "$OUT/V7-servers-head.log" 2>&1 & P1=$!
-OLD_WORLDS_OUT="$OUT/old-worlds" node tools/test-harness/old-worlds.mjs "$BASELINE" 5411 base > "$OUT/V7-servers-base.log" 2>&1 & P2=$!
-for p in 5403 5413; do for i in $(seq 1 90); do curl -s -m 2 "http://127.0.0.1:$p/w/littlemartians/v1/config" >/dev/null && break; sleep 2; done; done
-export WALK_BUILDS='{"base":5411,"head":5401}'; step V7-old-worlds 1800 node tools/test-harness/walk-old.mjs "$OUT/V7-old-worlds"
-kill $P1 $P2 2>/dev/null; sleep 3
 node tools/world-launcher/launcher.mjs --port 5441 --range 5442-5444 --data "$OUT/launcher-data" --base /worlds --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --dev-auth > "$OUT/V7-launcher.log" 2>&1 & P3=$!
 for i in $(seq 1 30); do curl -s -m 2 http://127.0.0.1:5441/worlds/__sim/worlds.json >/dev/null && break; sleep 1; done
 step V7-new-world 1800 node tools/test-harness/walk-new.mjs http://127.0.0.1:5441 "$OUT/V7-new-world"

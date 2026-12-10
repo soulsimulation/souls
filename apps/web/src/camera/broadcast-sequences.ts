@@ -31,6 +31,7 @@
 export { inView } from './broadcast-programme.ts';
 import { D, ease, headInView, Moves, MOVES, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
+import { overWide } from './broadcast-wides.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
@@ -350,6 +351,8 @@ export class Sequences {
 
   /** A beat made from a step. */
   private held(t: number, choice: ProgrammeChoice, step: Step, i: number, n: number, kind: Beat['kind'], lead: string, scene: string | null, order: readonly string[], seq: Held['seq']): Held {
+    // (#6513: a wide step over the wides' cap, broadcast-wides.ts, is taken at M; a move round the story as a pan)
+    if (step.scale === 'W' && overWide()) step = { ...step, scale: 'M', move: step.move === 'round' ? 'pan' : step.move };
     return { kind, lead, wide: false, scene, why: step.why, scale: step.scale, move: step.move, on: step.on, ...(step.fresh ? { fresh: true as const } : {}),
       key: choice.key, until: t + this.length(step.len, scene ?? lead, n), n, step: i, at: t, order, seq, ...(step.line ? { line: true as const } : {}) };
   }

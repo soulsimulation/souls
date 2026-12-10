@@ -36,12 +36,12 @@ function hasReceipt(runDir, n, step) { const r = readJson(join(runDir, 'receipts
 export async function loadModules() {
   const m = {};
   const tryImport = async (k, p) => { try { m[k] = await import(p); } catch (e) { m[k] = null; log(`module ${k} unavailable: ${e.message.split('\n')[0]}`); } };
-  await tryImport('provision', './arena/provision.mjs');
-  await tryImport('seat', './arena/seat.mjs');
-  await tryImport('owner', './arena/owner.mjs');
-  await tryImport('godSeat', './arena/god-seat.mjs');
-  await tryImport('truth', './observer/world-truth.mjs');
-  await tryImport('browser', './observer/browser.mjs');
+  // #7780: the world, its seats and their owners are the new engine's (arena/new-engine/director.mjs, as `direct` plays
+  // a cast): a template served by v2/tools/dev/run.sh, scripted-owner seats paired through the new client, owners'
+  // messages through the directory's mailbox. Nothing here starts the old server (apps/server).
+  const { newEngineModules } = await import('./arena/new-engine/director.mjs');
+  const v2 = newEngineModules({ log });
+  Object.assign(m, { provision: v2.provision, seat: v2.seat, owner: v2.owner, godSeat: null, swarmTruth: v2.swarmTruth });
   await tryImport('evidence', './observer/evidence.mjs');
   await tryImport('persona', './director/persona.mjs');
   await tryImport('director', './director/director.mjs');
@@ -67,7 +67,7 @@ export async function machineCheck() {
 export async function preflight({ serverRoot, scenario = {} }) {
   const policy = providerPolicy(scenario);
   const q = policy.claude ? await quota() : { skipped: 'no Claude roles' };
-  const checks = { quota: q, serverRoot: existsSync(join(serverRoot, 'tools/god-skill/dev-world.mjs')), webDist: existsSync(join(serverRoot, 'apps/web/dist/index.html')), controllerCli: existsSync(join(serverRoot, 'tools/world-launcher/soul/eden.mjs')), playwright: resolvePlaywright({ serverRoot })?.from ?? false, claude: null, codex: null };
+  const checks = { quota: q, serverRoot: existsSync(join(serverRoot, 'v2/tools/dev/run.sh')), controllerCli: existsSync(join(serverRoot, 'v2/client/release.json')), playwright: resolvePlaywright({ serverRoot })?.from ?? false, claude: null, codex: null };
   const { run } = await import('./lib/proc.mjs');
   for (const provider of policy.required) {
     const version = await run(provider, ['--version'], { maxWallMs: 20000 });
@@ -82,7 +82,7 @@ export async function preflight({ serverRoot, scenario = {} }) {
   // macOS: os.freemem() excludes inactive and purgeable pages; vm_stat gives the reclaimable total (Linux: MemAvailable).
   Object.assign(checks, await machineCheck());
   const allow = policy.claude ? quotaAllows(q, { stopPct: 85 }) : { allowed: true, note: 'Claude unused; Codex limit errors stop the seat' };
-  const ok = checks.serverRoot && checks.webDist && checks.controllerCli && checks.playwright && checks.providersOk && allow.allowed && (checks.machineOk || process.argv.includes('--force-machine'));
+  const ok = checks.serverRoot && checks.controllerCli && checks.playwright && checks.providersOk && allow.allowed && (checks.machineOk || process.argv.includes('--force-machine'));
   return { ok, allow, checks };
 }
 
@@ -126,6 +126,8 @@ export async function cmdRun(a, hooks = null) {
     if (!m.provision) throw new Error('arena/provision.mjs missing');
     checkAbort('provision');
     if (scenario.world.kind !== 'dev') throw new Error(`world kind ${scenario.world.kind} is not available in this stage`);
+    if (scenario.world.snapshot) throw new Error('world.snapshot seeds the old engine; a new-engine run starts from world.genesis (#7780)');
+    if (scenario.god) throw new Error('a god seat is the old engine\'s; no god seat plays on the new engine yet (#7780)');
     const slug = scenario.world.slug ?? `pt-${scenario.name}`.slice(0, 31);
     ctx.world = await m.provision.startWorld({ serverRoot, slug, port: scenario.world.port, ...worldFiles(scenario.world, serverRoot), dataDir: join(runDir, 'server', 'data'), log: join(runDir, 'server', 'world.log'), requestRecord: join(runDir, 'server', 'requests.jsonl'), fresh: true, natives: scenario.world.natives === true, onSpawn: (child) => own('world', slug, () => m.provision.stopWorld({ pid: child.pid }), { pid: child.pid, port: scenario.world.port, dataDir: join(runDir, 'server', 'data') }) });
     try { ctx.world = { ...ctx.world, ...(await m.provision.describeWorld({ base: ctx.world.base, slug, port: scenario.world.port, pid: ctx.world.pid, build: ctx.world.build, startedAt: new Date().toISOString() })) }; } catch (e) { log('describeWorld failed', e.message); }
@@ -176,32 +178,17 @@ export async function cmdRun(a, hooks = null) {
       if (!m.director) throw new Error('director/director.mjs missing');
       checkAbort('play');
       let observer = null;
-      const obsMode = scenario.observer?.mode ?? 'cameras';
-      if (obsMode === 'passive' && m.evidence && m.truth) {
-        // Passive observation (#754): world-truth evidence packs only, no browser and no cameras.
-        observer = { camera: () => null, cameras: {}, truth: m.truth, evidence: m.evidence, browser: null, sampleSec: scenario.observer?.sampleSec ?? 5 };
-        log('observer: passive (evidence packs, no cameras)');
-      } else if (obsMode === 'off') log('observer: off');
-      else if (m.browser && m.evidence && m.truth) {
-        ctx.browser = await m.browser.openBrowser({ headless: true, gpu: scenario.observer?.gpu ?? 'metal', serverRoot });
-        own('browser', 'observer', () => ctx.browser.close(), { gpu: ctx.browser.gpu ?? null });
-        const vpRaw = scenario.observer?.viewport ?? [1280, 800]; const vp = Array.isArray(vpRaw) ? { width: vpRaw[0], height: vpRaw[1] } : vpRaw;
-        // Recording (#754): the cameras named in observer.record (true = all) record one uncut real-speed video each, at
-        // observer.recordSize (#802: compact by default; "viewport" for full size), from observer.recordStart (#888: at arrival by
-        // default; "load" from page creation).
-        const rec = scenario.observer?.record ?? null, recDir = join(runDir, 'recordings');
-        const recMeta = { attempt: scenario.observer?.recordMeta?.attempt ?? 1, ...(scenario.observer?.recordMeta ?? {}), world: { slug: scenario.world?.slug ?? null, port: scenario.world?.port ?? null } };
-        const recordFor = (name, kind) => (rec === true || (Array.isArray(rec) && (rec.includes(name) || (kind === 'follow' && rec.includes('follow')))) ? { dir: (mkdirSync(recDir, { recursive: true }), recDir), meta: recMeta, size: scenario.observer?.recordSize ?? 'compact', start: scenario.observer?.recordStart ?? 'arrival' } : null);
-        ctx.cameraLog = [];
-        const openCam = async (opts) => { try { const c = await ctx.browser.openCamera({ ...opts, record: recordFor(opts.name, opts.kind), arrivalTimeoutMs: scenario.observer?.arrivalTimeoutMs ?? 180000 }); ctx.cameraLog.push({ name: opts.name, kind: opts.kind, ok: true, arrivedMs: c.arrivedMs, follow: c.follow, free: c.free }); return c; } catch (e) { log(`camera ${opts.name} failed: ${String(e.message).split('\n')[0]}`); ctx.cameraLog.push({ name: opts.name, kind: opts.kind, ok: false, reason: String(e.message).split('\n')[0] }); return null; } };
-        for (const seat of ctx.seats) { const info = infoOf(seat); if (info.soulId) { const cam = await openCam({ base: ctx.world.base, identity: info.ownerIdentity, kind: 'follow', soulId: info.soulId, viewport: vp, dpr: scenario.observer?.dpr ?? 1, runDir, name: info.id }); if (cam) ctx.cameras[info.id] = cam; } }
-        if ((scenario.observer?.cameras ?? []).includes('wide')) { const cam = await openCam({ base: ctx.world.base, identity: null, kind: 'wide', viewport: vp, dpr: scenario.observer?.dpr ?? 1, runDir, name: 'wide' }); if (cam) ctx.cameras.wide = cam; }
-        if ((scenario.observer?.cameras ?? []).includes('free')) { const cam = await openCam({ base: ctx.world.base, identity: null, kind: 'free', composition: scenario.observer?.freeComposition ?? null, viewport: vp, dpr: scenario.observer?.dpr ?? 1, runDir, name: 'free' }); if (cam) ctx.cameras.free = cam; }
-        writeJson(join(runDir, 'cameras.json'), { ...now(), cameras: ctx.cameraLog });
-        // The creator sees the whole world page as its owner (dev:admin on a dev world): a wide camera named after the god seat.
-        if (ctx.god) { const gid = infoOf(ctx.god).id ?? 'god'; const cam = await openCam({ base: ctx.world.base, identity: 'admin', kind: 'wide', viewport: vp, dpr: scenario.observer?.dpr ?? 1, runDir, name: gid }); if (cam) ctx.cameras[gid] = cam; }
-        observer = { camera: (id) => ctx.cameras[id] ?? null, cameras: ctx.cameras, truth: m.truth, evidence: m.evidence, browser: ctx.browser, sampleSec: scenario.observer?.sampleSec ?? 5 };
-      } else log('observer modules missing: playing without screenshots/evidence');
+      // #7780: on the new engine the observer is passive: evidence packs from what the public stream shows of each
+      // Soul (newEngineModules' swarmTruth), no browser. The old page's follow and wide cameras (observer/browser.mjs)
+      // are not opened; a scenario that asks for them is played passive.
+      const obsMode = scenario.observer?.mode ?? 'passive';
+      if (obsMode === 'off') log('observer: off');
+      else if (m.evidence) {
+        if (obsMode !== 'passive') log(`observer: ${obsMode} is the old page's; passive on the new engine`);
+        const st = m.swarmTruth?.();
+        observer = { camera: () => null, cameras: {}, truth: st ? { snapshotSoul: ({ soulId }) => st.soul(soulId) } : null, evidence: m.evidence, browser: null, sampleSec: scenario.observer?.sampleSec ?? 5 };
+        log('observer: passive (evidence packs from the public stream, no cameras)');
+      } else log('observer modules missing: playing without evidence');
       const quotaCheck = async () => { if (!policy.claude) return true; const q = await quota(); const r = quotaAllows(q, { stopPct: scenario.rails?.quotaStopPct ?? 90 }); if (!r.allowed) log('QUOTA STOP', r.note); return r.allowed; };
       const play = await m.director.runPlay({ runDir, scenario, world: { ...ctx.world, name: scenario.world.slug, skillPath: join(runDir, 'server', 'skill.md') }, seats: Object.fromEntries(ctx.seats.map((s) => [infoOf(s).id, s])), god: ctx.god, observer, owner: m.owner, seed, quotaCheck });
       ctx.browser?.markComplete?.();
