@@ -206,10 +206,20 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     let six: &mut [&mut GwSoul] =
         &mut [&mut *s5, &mut *s6, &mut *s7, &mut *s8, &mut *s9, &mut *s10];
     // E209: the front and the back inside its end grips from the take on, clear of the frames' holders at the mouth.
-    walk_all(&s, six, &places(at, &l, 6, BEAM_END), "six gather").await;
+    let asked = places(at, &l, 6, BEAM_END);
+    walk_all(&s, six, &asked, "six gather").await;
+    for (k, a) in six.iter().enumerate() {
+        println!("probe six gathered: carrier {k} at {:?}, asked {:?}", where_is(&w, body_of(&w, a.soul)).2, asked[k]);
+    }
     let c = crew_all(&s, six).await;
+    for (k, a) in six.iter().enumerate() {
+        println!("probe six crewed: carrier {k} at {:?}", where_is(&w, body_of(&w, a.soul)).2);
+    }
     let got = six[0].act("part:take", c, part_of(beam)).await;
     println!("six take the beam: {got:?}");
+    for (k, a) in six.iter().enumerate() {
+        println!("probe six at the take: carrier {k} {:?} at {:?}", body_of(&w, a.soul), where_is(&w, body_of(&w, a.soul)).2);
+    }
     assert_eq!(got.kind, 1, "six take the beam");
     let slot = v3(m_hl.x, 0, m_hl.z);
     let west = v3(slot.x - 2_500_000, 0, slot.z);
