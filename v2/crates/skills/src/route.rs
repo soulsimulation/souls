@@ -776,12 +776,30 @@ impl Skill for Route {
             if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
                 self.name_way(host, body, None);
             }
-            if gap < KEEP && gap > 0 {
+            // Out of the mouth: away from the end; standing on it (a gap of 0, the closest case, #7664: it reached
+            // the end in the tick another was let in from the far one), back the way it came, else away from the
+            // nearest body, so the one let in never lands on it.
+            let out = if gap > 0 {
+                Some(([p.x - leg.to.x, p.z - leg.to.z], gap))
+            } else {
+                self.last
+                    .map(|(_, s, _)| ([-s[0], -s[1]], len(s)))
+                    .filter(|(_, l)| *l > 0)
+                    .or_else(|| {
+                        near.iter()
+                            .map(|n| ([p.x - n.position.x, p.z - n.position.z], dist(n), n.id))
+                            .filter(|(_, d, _)| *d > 0)
+                            .min_by_key(|(_, d, id)| (*d, *id))
+                            .map(|(o, d, _)| (o, d))
+                    })
+            };
+            if gap < KEEP
+                && let Some((o, norm)) = out
+            {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
                 // let in next reaches the end (N8's keep-clear, A2-2).
-                let o = [p.x - leg.to.x, p.z - leg.to.z];
                 let half = self.speed / 2;
-                let want = [o[0] * half / gap, o[1] * half / gap];
+                let want = [o[0] * half / norm, o[1] * half / norm];
                 let step = guard(
                     [p.x, p.z],
                     want,

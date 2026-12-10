@@ -1238,7 +1238,11 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
     let down = t0
         .plan(&stand(&t0, id(9), f1, high), f0, low)
         .expect("a way down");
-    let down = down.iter().find(|l| l.link.is_some()).expect("the stair").to;
+    let down = down
+        .iter()
+        .find(|l| l.link.is_some())
+        .expect("the stair")
+        .to;
     let mut nearest = Vec::new();
     for lead in [-20_000, -10_000, 0, 10_000, 20_000] {
         let (mut t, _) = town();
@@ -1280,7 +1284,9 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         nearest.push((lead, near));
     }
     assert!(
-        nearest.iter().all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
+        nearest
+            .iter()
+            .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
