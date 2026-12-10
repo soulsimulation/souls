@@ -25,8 +25,10 @@
 //!   is walked again from the start, its length on the plan times the line's cosine, so the distance covered on a
 //!   slope is the speed's. Across a top's edge (a step onto ground cover) the rise is the edge's whatever the length,
 //!   so a move still longer than the reach (by more than 0.1 %) is walked a third time, across what the tick's reach
-//!   leaves after the rise (#6817). The height part of
-//!   the velocity stored is the climb.
+//!   leaves after the rise (#6817). An edge that rises or falls the reach or more is climbed at the edge, at the same
+//!   speed, over as many ticks as it takes: the body rises at its foot or sinks just past it, in the air over the
+//!   lower ground until it stands on the top or the ground again (#6960). The height part of the velocity stored is
+//!   the climb.
 //!
 //! Not here: other people (N7), the gaits' table (`crate::gaits`), the controller's resources (B1), facing (B1's
 //! separate input), drawing.
@@ -755,6 +757,58 @@ impl Surface {
         }
     }
 
+    /// A tick's move across a top's edge that rises or falls the tick's reach or more (#6960: Eden's footpaths, 150 mm
+    /// up, a 70 mm reach at 1.4 m/s and 50 ms): the body is carried from the foot of the edge to its top at walking
+    /// speed, never through the top. Going up, it walks to the foot (the last point of the move on its own side of
+    /// the edge, found by halving the move) and rises there with what the reach leaves; going down, it walks just past
+    /// the edge and sinks there. Between the two heights it stands over the lower ground, in the air by what is left
+    /// of the climb (its position above the surface's height plus its support's), and the next tick goes on from
+    /// that height: up, the rest of the rise, then onto the top once it is within the reach (the third walk); down,
+    /// the rest of the fall. A body that stops mid-climb (no move asked) stands on the ground again at once.
+    /// Returns where the tick ends: piece, triangle, point and height.
+    fn edge(
+        &self,
+        body: &Body,
+        p: [i128; 2],
+        want: [i128; 2],
+        reach: i128,
+        offset: i128,
+    ) -> (u32, u32, [i128; 2], i128) {
+        const PARTS: i128 = 1 << 10;
+        let y0 = i128::from(body.pose.position.y);
+        let at = |s: i128| {
+            let to = [
+                p[0] + div_round(want[0] * s, PARTS),
+                p[1] + div_round(want[1] * s, PARTS),
+            ];
+            let (q, t, e) = self.walk(body.piece, body.tri, p, to);
+            (q, t, e, i128::from(self.height(q, t, e)) + offset)
+        };
+        let end = at(PARTS).3;
+        let (up, half) = (end > y0, y0 + (end - y0) / 2);
+        // On the body's own side of the edge: up, at most half way up from the body; down, above half way down.
+        let near = |h: i128| if up { h <= half } else { h > half };
+        let foot = if !near(at(0).3) {
+            0
+        } else {
+            let (mut lo, mut hi) = (0, PARTS);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if near(at(mid).3) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            if up { lo } else { hi }
+        };
+        let (q, t, f, under) = at(foot);
+        let (ax, az) = (f[0] - p[0], f[1] - p[1]);
+        let left = (reach * reach - ax * ax - az * az).max(0).isqrt();
+        let y = if up { (y0 + left).min(end) } else { y0 - left };
+        (q, t, f, y.max(under))
+    }
+
     /// One tick of walking: `body` moves by `input` for `dt` µs, ending at world time `at`. Returns T6's motion
     /// sample when its pose or velocity changed, and nothing when neither did.
     pub fn step(
@@ -808,8 +862,8 @@ impl Surface {
                 // so the move on the surface would be longer than the speed allows (#6817: 73 mm a tick onto a path
                 // 40 mm up): it is walked a third time, across what the tick's reach leaves after the rise. On an even
                 // slope the second walk is within the reach and this never runs; where a slope eases within the tick
-                // (a crest) it may, and keeps that tick within the speed too. A rise past the reach is still climbed in
-                // the tick (#6816).
+                // (a crest) it may, and keeps that tick within the speed too. A rise or fall of the reach or more is
+                // climbed at the edge (#6960, [`Surface::edge`]).
                 let reach = (want[0] * want[0] + want[1] * want[1]).isqrt();
                 let rise = y - i128::from(body.pose.position.y);
                 let (hx, hz) = (e[0] - p[0], e[1] - p[1]);
@@ -822,6 +876,8 @@ impl Surface {
                     ];
                     (q, t, e) = self.walk(body.piece, body.tri, p, [p[0] + w[0], p[1] + w[1]]);
                     y = i128::from(self.height(q, t, e)) + offset;
+                } else if len * 1000 > reach * 1001 {
+                    (q, t, e, y) = self.edge(body, p, want, reach, offset);
                 }
             }
         }

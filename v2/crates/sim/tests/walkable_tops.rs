@@ -402,6 +402,81 @@ fn kit_shapes_are_stood_on_when_wide_walked_round_when_narrow_and_never_sunk_int
     }
 }
 
+/// #6960: a top whose edge rises more than a tick's walk (150 mm, against 70 mm at 1.4 m/s and 50 ms ticks, as Eden's
+/// footpaths stand) is climbed onto and stepped down from at walking speed: no tick moves the body further than the
+/// walk allows, counted in three dimensions, and none leaves it standing still at an edge before it arrives. Before,
+/// the tick across each edge climbed or fell the whole 150 mm at once. Two tops are crossed: a box (a god's kit shape)
+/// and a drum, whose edge the walk meets on a curve, not square on.
+#[test]
+fn a_top_rising_past_a_ticks_walk_is_climbed_onto_and_left_at_walking_speed() {
+    let things = [
+        Placed {
+            name: "low_wide_box".into(),
+            entry: kit_box("low_wide_box", [2_000, 150, 2_000]),
+            at: [0, 0],
+        },
+        Placed {
+            name: "low_drum".into(),
+            entry: kit(
+                "low_drum",
+                [1_600, 180, 1_600],
+                r#"{"kind": "cyl", "at": [0, 0, 0], "r": 800, "h": 180}"#,
+            ),
+            at: [8_000, 300],
+        },
+    ];
+    let (mut t, ground, _) = yard(&things, [-20_000, -20_000, 20_000, 20_000]);
+    let reach = SPEED * TICK / 1_000_000;
+    for p in &things {
+        let from = stood(&t, ground, id(2), p.at[0] - 3_000, p.at[1]).expect("beside it");
+        let mut c = Runner::new(TICK);
+        let to = Vec3::new((p.at[0] + 3_000) * 1000, 0, p.at[1] * 1000);
+        walk(&mut c, &mut t, from, SPEED, ground, to).expect("a walk across");
+        let (mut top, mut most, mut ticks) = (0, 0, 0);
+        let mut was = from.pose.position;
+        while !c.runs.is_empty() && ticks < 400 {
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            ticks += 1;
+            let b = c.controller.body(id(2)).unwrap();
+            let now = b.pose.position;
+            let d = (((now.x - was.x) as f64).powi(2)
+                + ((now.y - was.y) as f64).powi(2)
+                + ((now.z - was.z) as f64).powi(2))
+            .sqrt() as i64;
+            assert!(
+                d <= reach * 1001 / 1000 + 2,
+                "{}: tick {ticks} moved {d} µm ({} up), past the walk's {reach} µm",
+                p.name,
+                now.y - was.y
+            );
+            assert_eq!(t.sunk(b), None, "{}: never below what it stands on", p.name);
+            if !c.runs.is_empty() {
+                assert!(
+                    d > 0,
+                    "{}: tick {ticks} stood still at ({}, {}, {}) µm",
+                    p.name,
+                    now.x,
+                    now.y,
+                    now.z
+                );
+            }
+            (top, most, was) = (top.max(now.y), most.max(d), now);
+        }
+        println!(
+            "{}: {ticks} ticks, up to {top} µm, at most {most} µm a tick",
+            p.name
+        );
+        assert!(arrived(&c, id(2)).is_some(), "{}: arrived", p.name);
+        assert!(
+            top >= 150_000,
+            "{}: walked over its top, up to {top} µm",
+            p.name
+        );
+        assert_eq!(was.y, 0, "{}: down on the ground again", p.name);
+    }
+}
+
 /// #5916: god edits about a standing Soul. A body stands where a low wide box is then placed under it, beside it, and
 /// where a bucket-sized box is placed under it: found again on the ground each edit leaves, it is on the wide box's
 /// top, at the ground beside one, and off the ground in the bucket-sized one (the never-stuck ladder walks it out),

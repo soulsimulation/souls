@@ -643,9 +643,8 @@ fn most(g: Ground) -> i64 {
 
 /// Runs `who`'s walk on `r` over `t` until it ends (at most `ticks`), checking every tick: no move longer than the
 /// fastest of the grounds it began and ended the tick on (within 2 %, the mover's walk again for a slope), and never
-/// on ground the body may not stand on. A tick that rises or falls more than it moves across has crossed a top's edge
-/// (ground cover within a step, #5906), not a slope: its move across is held to that speed and its rise to a step
-/// ([`sim::ground::STEP`]), as `cover_slopes.rs` judges the same move (#5984): a step, not a teleport (#6816).
+/// on ground the body may not stand on. That holds across a top's edge too (ground cover within a step, #5906): its
+/// rise is climbed at walking speed (#6960), as a slope's is.
 fn run(r: &mut Runner, t: &mut Town, who: Id, has: Mask, ticks: usize) -> Walked {
     let tick = r.tick;
     let mut w = Walked {
@@ -661,16 +660,7 @@ fn run(r: &mut Runner, t: &mut Town, who: Id, has: Mask, ticks: usize) -> Walked
         let (now, g1) = (at(r), r.controller.ground(who));
         let d = common::dist(was, now);
         let bar = most(g0).max(most(g1)) * tick / 1_000_000 * 102 / 100 + 1;
-        let across = common::dist(Vec3::new(was.x, 0, was.z), Vec3::new(now.x, 0, now.z));
-        let rise = (now.y - was.y).abs();
-        if rise > across {
-            assert!(
-                across <= bar && rise <= sim::ground::STEP * 1000,
-                "no jump: {across} µm across and {rise} µm up or down in a tick from {g0:?} to {g1:?}"
-            );
-        } else {
-            assert!(d <= bar, "no jump: {d} µm in a tick from {g0:?} to {g1:?}");
-        }
+        assert!(d <= bar, "no jump: {d} µm in a tick from {g0:?} to {g1:?}");
         assert!(sim::routes::may_stand(g1, has), "{g1:?} with {has}");
         w.grounds.push(g1);
         w.steps.push((g0, g1, d));
