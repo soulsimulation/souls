@@ -30,7 +30,7 @@
 //!    next sync takes each one it reaches from there instead of asking for it again; what it does not reach is let go
 //!    when it finishes. A hash names the same record for ever, so a loose record is still the one it names.
 //!
-//! Not here: missed events (speech to me) are not state and are not restored. The library a client checks with is loaded by its build hash in `v2/client/src/sync/library.mjs`.
+//! Not here: missed events (speech to me) are not state and are not restored. The library a client checks with is loaded by its build hash in soul's `src/sync/library.mjs`.
 
 use crate::effects::Refusal;
 use crate::encode::{Value, decode, encode};

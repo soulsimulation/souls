@@ -10,7 +10,7 @@
 import { createServer } from 'node:net';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
@@ -98,6 +98,15 @@ async function whyRefused(home) {
 /** Waits until `f()` is truthy or `ms` passes; gives f's last value. */
 async function until(f, ms, every = 2000) { const end = Date.now() + ms; for (;;) { const v = f(); if (v || Date.now() > end) return v; await sleep(every); } }
 
+/** The result with no device paths (the client's answers name the files it removed): the run's folder, the temporary
+ * folder and the user's home become placeholders, so the result can be published. */
+function published(result, work) {
+  const at = [[work, '<run folder>'], [tmpdir(), '<temp>'], [homedir(), '<user home>']].filter(([p]) => p);
+  const clean = (v) => typeof v === 'string' ? at.reduce((t, [p, name]) => t.split(p).join(name), v)
+    : Array.isArray(v) ? v.map(clean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v;
+  return clean(result);
+}
+
 async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true') { console.error('native.mjs installs a real OS job; it runs only on a disposable CI runner (GITHUB_ACTIONS=true).'); process.exit(2); }
   const idleMin = Number(opt('idle-minutes', '60'));
@@ -177,7 +186,7 @@ async function main() {
     server.close();
     result.ok = checks.length > 0 && checks.every((c) => c.pass);
     result.turns = turns().length;
-    if (opt('out')) writeFileSync(opt('out'), JSON.stringify(result, null, 2) + '\n');
+    if (opt('out')) writeFileSync(opt('out'), JSON.stringify(published(result, work), null, 2) + '\n');
     console.log(JSON.stringify({ ok: result.ok, platform: result.platform, turns: result.turns, failed: checks.filter((c) => !c.pass).map((c) => c.id) }));
   }
   process.exit(result.ok ? 0 : 1);
