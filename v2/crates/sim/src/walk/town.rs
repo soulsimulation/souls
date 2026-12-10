@@ -6031,5 +6031,34 @@ mod probe_7512 {
         for s in shown {
             println!("#7512 probe: {s}");
         }
+        // The bar reads a row's own frame: the point on each node the large class has a surface on, in its frame.
+        for (&node, sf) in t.surfaces_for(Size::Large).expect("prepared") {
+            let fr = Frame { node, slot: None };
+            let mut hits = (0, 0, 0, 0);
+            for dz in (-1_000..=1_000).step_by(100) {
+                for dx in (-1_000..=1_000).step_by(100) {
+                    let p = Vec3::new((cx + dx) * 1000, 0, (cz + dz) * 1000);
+                    let on = sf.place_built(who, fr, p, Quat::IDENTITY, build);
+                    let y = on.as_ref().map_or(0, |m| m.pose.position.y);
+                    let m = map.spot(node, Vec3::new(p.x, y, p.z)).is_some();
+                    match (m, on.is_ok()) {
+                        (true, true) => hits.0 += 1,
+                        (true, false) => hits.1 += 1,
+                        (false, true) => hits.2 += 1,
+                        (false, false) => hits.3 += 1,
+                    }
+                }
+            }
+            if hits.0 + hits.1 + hits.2 > 0 {
+                println!(
+                    "#7512 probe node {}: both {}, map only {}, surface only {}, neither {}",
+                    show(node),
+                    hits.0,
+                    hits.1,
+                    hits.2,
+                    hits.3
+                );
+            }
+        }
     }
 }
