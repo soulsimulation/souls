@@ -2473,7 +2473,9 @@ impl Town {
         let terrain = open.terrain().cloned().map(Arc::new);
         // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
         // ground cover it finds, as a local edit's do ([`Town::recut`]). It reads nothing the cut makes, so a start
-        // reads it beside the cut (#7618: a quarter second of every start).
+        // reads it beside the cut (#7618: a quarter second of every start). A thread of its own does not see
+        // `scene::without_under_boxes`' flag, which is per thread; nor did the cut's threads before it. Its only
+        // callers are checks that cut one floor or the open ground on the calling thread, never a town on threads.
         let (cuts, index) = if threads > 1 {
             std::thread::scope(|s| {
                 let index = s.spawn(|| Index::of(tree, ground, terrain.clone()));
@@ -5770,6 +5772,22 @@ mod start_classes_tests {
         ]
     }
 
+    /// [`shape`] of `size`'s geometry in `town`: a prepared class's, or the standard class's (the town's own fields).
+    fn shape_of(town: &Town, size: Size) -> [String; 7] {
+        if size != Size::Standard {
+            return shape(&town.classes[&size]);
+        }
+        shape(&Geometry {
+            map: town.map.clone(),
+            surfaces: town.surfaces.clone(),
+            buildings: town.buildings.clone(),
+            basis: town.basis.clone(),
+            link_at: town.link_at.clone(),
+            passages: town.passages.clone(),
+            square_pieces: town.square_pieces.clone(),
+        })
+    }
+
     /// S12: a world's start cuts each class once on its threads, beside the standard cut, and copies it to the
     /// planner; both towns hold the geometry the old path gave (one thread, then [`Town::prepare_classes`] on each).
     #[test]
@@ -5783,7 +5801,7 @@ mod start_classes_tests {
             "known reach joined",
             "link_at",
         ];
-        let classes = [Size::Large, Size::Giant];
+        let classes = [Size::Standard, Size::Large, Size::Giant];
         for seed in [1, 7] {
             let towns = |new: bool| {
                 let facts = testworld::generate(seed, 0).unwrap();
@@ -5818,7 +5836,7 @@ mod start_classes_tests {
                     "seed {seed} {which}: the classes"
                 );
                 for size in classes {
-                    let (x, y) = (shape(&a.classes[&size]), shape(&b.classes[&size]));
+                    let (x, y) = (shape_of(a, size), shape_of(b, size));
                     assert!(x[4] != "[]", "seed {seed} has buildings");
                     for (k, (x, y)) in x.iter().zip(&y).enumerate() {
                         assert!(
