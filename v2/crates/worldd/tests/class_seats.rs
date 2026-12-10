@@ -148,6 +148,96 @@ fn rises(size: Size) -> Vec<Rise> {
         .collect()
 }
 
+/// #7671: the published place classes agree with the planner's own answer on the party scene. For every place and every
+/// class, a body of that class standing west of the table asks the planner's rule for where a walk before a sit ends
+/// (`View::walk_end`, with the sit's reach for its class) and its route there (`View::plan`): the fact names the class
+/// as unable exactly when the planner finds no end; here no place is out of any class's reach.
+#[test]
+fn the_place_classes_fact_agrees_with_the_planner() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = party_facts();
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&import_eden::load(&text).unwrap(), &mut found);
+    let texts: Vec<(String, String)> = found
+        .iter()
+        .map(|(k, e)| (k.clone(), e.to_json()))
+        .collect();
+    let im = import_eden::load_with(&text, &texts).unwrap();
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .unwrap();
+    let sizes = [Size::Standard, Size::Medium, Size::Large, Size::Giant];
+    town.prepare_classes(sizes).unwrap();
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let fact = worldd::place_classes::PlaceClasses::of(&mut town, &found, &places);
+    let frame = replica::pose::Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut ends = 0;
+    for size in sizes {
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let surface = &town.surfaces_for(size).unwrap()[&ground];
+        let body = surface
+            .place_built(
+                Id::new(Scope([0xc2; 16]), 1).unwrap(),
+                frame,
+                replica::pose::Vec3::new(-5_000_000, 0, -1_000_000),
+                replica::pose::Quat::IDENTITY,
+                build,
+            )
+            .expect("a body of the class west of the table");
+        let view = town.view_for_size(size).unwrap();
+        let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
+        for p in &places {
+            let end = p.walk_end().unwrap();
+            let planner = view
+                .walk_end(p.floor, end, reach, None, None, None, Some(&body))
+                .and_then(|(floor, to)| view.plan(&body, floor, to).map_err(|r| r.detail))
+                .and_then(|legs| {
+                    if legs.is_empty() {
+                        Err("no route".into())
+                    } else {
+                        Ok(legs)
+                    }
+                });
+            println!(
+                "{} | slot {} | {}: planner {:?}, fact cannot {}",
+                replica::world_model::show(p.thing),
+                p.place.slot,
+                size.name(),
+                planner.as_ref().map(|legs| legs.len()),
+                fact.cannot(p.thing, p.place.slot, size)
+            );
+            assert_eq!(
+                fact.cannot(p.thing, p.place.slot, size),
+                planner.is_err(),
+                "the fact and the planner disagree on a {} body at {} slot {}",
+                size.name(),
+                replica::world_model::show(p.thing),
+                p.place.slot
+            );
+            ends += usize::from(planner.is_ok());
+        }
+    }
+    assert_eq!(
+        ends,
+        places.len() * sizes.len(),
+        "every class reaches every place"
+    );
+    assert_eq!(fact.counts().0, 0, "no place is listed");
+}
+
 /// Every seat of the scene, the cake's standing place and the benches' four seats, holds a body of `size` rising.
 fn every_seat_holds(size: Size) {
     let rows = rises(size);

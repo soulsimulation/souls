@@ -4520,6 +4520,13 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// Whether this view's body size has dry ground at `at` (µm, `node`'s frame) on its walk map: the spot a walk's
+    /// route ends at ([`Map::spot_for`], no water abilities), so a walk there is not refused `destination-gone` for
+    /// want of one (#7671). One lookup, no route search.
+    pub fn on_map(&self, node: Id, at: Vec3) -> bool {
+        self.map.spot_for(node, at, 0).is_some()
+    }
+
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
     /// [`crate::spots::within`] over this town's ground.
     pub fn stand_near(&self, node: Id, at: Vec3, reach: i64, from: Option<&Body>) -> Option<Vec3> {
@@ -4739,6 +4746,87 @@ impl<'a> View<'a> {
             }
             None => crate::spots::within(&mut g, Target::new(node, at), reach, from),
         }
+    }
+
+    /// Where a form's walk to `at` (µm, `node`'s frame) ends for the step after it, within `reach` of the point: the
+    /// planner's one rule for it (#7671; [`crate::planner`]'s form walk and worldd's published place classes both ask
+    /// it), as the floor it is on and the point in that floor's frame. The point is carried onto the floor a body
+    /// stands on; a `ring` (a footprint) and an `aim` are given on that floor itself. Then the places within reach,
+    /// clear of passages at the aim or at the point before one at a doorway's mouth ([`View::stand_near_shape`]).
+    /// With a walker `from`, failing those, the point itself when the walker stands on that floor (its route search
+    /// then answers). With none (any walker): a place at a doorway's mouth ([`crate::spots::within_any`]), else the
+    /// point itself when this class's walk map holds it ([`View::on_map`]), so an `Err` holds for every walker of
+    /// the class, and an `Ok` is not a route (none is searched). `Err`: why there is no end, in a no-way's words.
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk_end(
+        &self,
+        node: Id,
+        at: Vec3,
+        reach: i64,
+        ring: Option<(&[Vec3], bool)>,
+        door: Option<Id>,
+        aim: Option<Vec3>,
+        from: Option<&Body>,
+    ) -> Result<(Id, Vec3), String> {
+        let mm = |p: Vec3| {
+            let mm = |um: i64| (um + 500 * um.signum()) / 1000;
+            format!("[{}, {}, {}] mm", mm(p.x), mm(p.y), mm(p.z))
+        };
+        let Some((floor, at, _)) = self.on_floor(node, at) else {
+            return Err(format!(
+                "{} in {} is on no floor a body walks",
+                mm(at),
+                show(node)
+            ));
+        };
+        let ring = ring.filter(|_| floor == node);
+        let aim = aim.filter(|_| floor == node);
+        let near = |p: Vec3, mouths: bool| {
+            self.stand_near_shape(floor, p, ring, reach, from, door, mouths)
+        };
+        // Every place clear of a passage, at the aim or at the point, before one at a doorway's mouth.
+        let to = match aim {
+            Some(aim) => near(aim, false)
+                .or_else(|| near(at, false))
+                .or_else(|| near(aim, true))
+                .or_else(|| near(at, true)),
+            None => near(at, true),
+        };
+        let to = match from {
+            Some(body) => to.or_else(|| (floor == node_of(body)).then_some(at)),
+            None => to
+                .or_else(|| {
+                    ring.is_none()
+                        .then(|| self.stand_near_any(floor, at, reach, door))
+                        .flatten()
+                })
+                .or_else(|| self.on_map(floor, at).then_some(at)),
+        };
+        to.map(|to| (floor, to)).ok_or_else(|| {
+            format!(
+                "no place to stand within {} mm of {} in {}",
+                reach / 1000,
+                mm(at),
+                show(floor)
+            )
+        })
+    }
+
+    /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
+    /// any walker of this view's class, a doorway's mouth included.
+    fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door,
+            mouths: true,
+        };
+        crate::spots::within_any(&mut g, Target::new(node, at), reach)
     }
 
     /// A thing's footprint `corners` (its own frame, [`crate::spots::footprint`]) and its middle, the thing placed at

@@ -432,6 +432,17 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
+**Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
+for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can
+have places to stand for a medium body and none for a large one, and a large body sent there is refused
+`souls:no-way`. At each start `worldd serve` judges every seat for each class it has a walk map for, by the planner's
+one rule for where a walk before a sit ends (`View::walk_end`, from `PlaceAt::walk_end`, within the sit's reach), and
+writes `place-classes.json` (`souls-place-classes/1`) beside the entries, served by `gatewayd --entries` after them:
+the classes judged, then each seat some class cannot take, with its thing, its slot's name and those classes
+(`cannot`). Unusable is certain; usable is not proved, as no route is searched (`"proves": "cannot"`). A seat not
+listed is one every judged class can use, as far as the fact proves. An agent does not offer its body a seat its class
+cannot take. The fact is the world as it starts: a god's edit since is not judged until the next start.
+
 ## Moves from the gateway (I4b)
 
 `v2/crates/worldd/src/bodies.rs` (I4b #3156) lets an intent from the gateway drive a body. A form's verb named `walk`,
