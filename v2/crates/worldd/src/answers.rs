@@ -1985,9 +1985,22 @@ pub struct PartMaps {
     /// None for a lift or landing whose own holder has no place on its prepared ground (#7128): written without them.
     maps: Option<buildsafe::PreparedMaps>,
     guard: sim::edit::safety::Guard,
+    /// The guard of each body class among the bodies it was judged with (#7230): a body is judged on its own class's.
+    class_guards: BTreeMap<replica::kinds::sizes::Size, sim::edit::safety::Guard>,
     souls: Vec<sim::edit::safety::Who>,
     /// The bodies the guard does not judge: a lift's or landing's own carriers (#7128), [`crew_holders`].
     holders: BTreeSet<Id>,
+}
+
+impl PartMaps {
+    /// The guard's verdict on `bodies`, each on its own class's guard (#7230; `classes` as the controller has them now).
+    fn judge(
+        &self,
+        bodies: &[sim::edit::safety::Who],
+        classes: &BTreeMap<Id, replica::kinds::sizes::Size>,
+    ) -> Vec<replica::edit::Unsafe> {
+        sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
+    }
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -3554,7 +3567,7 @@ impl Clock {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            crate::setdown::part_verdict(&pm.guard.judge(&bodies))
+                            crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes()))
                         });
                         match verdict {
                             Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies)),
@@ -3594,7 +3607,7 @@ impl Clock {
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let mut bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                 bodies.retain(|w| !pm.holders.contains(&w.body));
-                if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
+                if let Err(e) = crate::setdown::part_verdict(&pm.judge(&bodies, &b.classes())) {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                     checked = Err(e);
                 }
@@ -9901,17 +9914,22 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    let (guard, v) = sim::edit::safety::check_on(
-                                        copy.tree(),
-                                        copy.header(),
-                                        &p,
-                                        &bodies,
-                                        &known,
-                                    )
-                                    .map_err(|e| Refusal {
-                                        name: "part.unsafe-check",
-                                        detail: e,
-                                    })?;
+                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    let (guard, class_guards, v) =
+                                        sim::edit::safety::check_on_classes(
+                                            copy.tree(),
+                                            copy.header(),
+                                            &p,
+                                            &bodies,
+                                            &known,
+                                            &snapshot.classes,
+                                        )
+                                        .map_err(|e| {
+                                            Refusal {
+                                                name: "part.unsafe-check",
+                                                detail: e,
+                                            }
+                                        })?;
                                     // The bodies in the way are kept by name: a landing waits for them (#7128).
                                     if let Err(error) = crate::setdown::part_verdict(&v) {
                                         unsafe_bodies = error.unsafe_bodies;
@@ -9957,6 +9975,7 @@ fn edit_checker(
                                     Ok(Some(PartMaps {
                                         maps,
                                         guard,
+                                        class_guards,
                                         souls,
                                         holders,
                                     }))
