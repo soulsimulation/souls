@@ -1024,6 +1024,40 @@ fn a2_4_a_walk_to_a_free_spot_arrives_past_bodies_near_its_line() {
     }
 }
 
+/// #7640: a walk arrives on its granted spot, settled; its body is then handed into a place (a seat), and stood back on
+/// the floor where it was, as a rise stands it. Held in the place it has left its standing spot: no spot is granted it
+/// and it is not settled, seated or risen, so a walk to its own spot near it keeps the room at rest of a body risen
+/// there. Before: settled still once risen, and a walker to the next seat's stand point ended done inside its room
+/// (the crowd gate's indoors scene, 518 mm apart).
+#[test]
+fn a_body_handed_into_a_place_leaves_its_granted_spot() {
+    let (mut c, mut t) = sent_past(-6_000_000, &[], false);
+    assert!(c.settled(id(1)), "arrived on its spot");
+    let at = c.controller.body(id(1)).unwrap().pose.position;
+    let shape = replica::bodies::SkillShape {
+        name: replica::encode::Name::new("test:sit").unwrap(),
+        claims: vec![replica::bodies::Want::All(
+            replica::bodies::Class::Locomotion,
+        )],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let d = c.controller.claim(id(1), &shape).unwrap();
+    let seat = Frame {
+        node: t.ground,
+        slot: Some(1),
+    };
+    c.controller.slot_in(id(1), d, seat, c.now).unwrap();
+    c.tick(&mut t).unwrap();
+    assert!(!c.granted.contains_key(&id(1)), "no spot held while seated");
+    assert!(!c.settled(id(1)), "seated, not settled on a spot");
+    let placed = stand(&t, id(1), t.ground, at);
+    c.controller.stand(id(1), d, placed, c.now).unwrap();
+    c.controller.release(id(1), d).unwrap();
+    c.tick(&mut t).unwrap();
+    assert!(!c.settled(id(1)), "risen, not settled on the spot it left");
+}
+
 /// 0.133 A2-4 (review of #4364): a walk whose granted spot a body at rest stands on ends short of it, as near as the
 /// crowd allows, and gives the spot back: it is not settled, and the spot is released at the next tick. The body comes
 /// to rest there after the grant; one at rest before it keeps its room and is never granted over (#5617).

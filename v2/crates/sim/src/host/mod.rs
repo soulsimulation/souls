@@ -1522,6 +1522,30 @@ impl Runner {
         .then_some(*metrics)
     }
 
+    /// A body whose walk has ended and that is now held in a place (a seat, a bed) has left the standing spot that walk
+    /// was granted (#7640): its ask and its spot go. Else, risen from that place, it would count as settled on a spot it
+    /// no longer stands on, and a walk to its own spot nearby would keep no room from it at rest (`skills::route`'s
+    /// room at rest leaves out a body settled on its spot), ending done inside that room.
+    fn leave_spots_for_places(&mut self) {
+        let running = self.running_bodies();
+        let left: Vec<Id> = self
+            .granted
+            .keys()
+            .filter(|b| !running.contains(*b))
+            .filter(|b| {
+                self.controller
+                    .body(**b)
+                    .is_some_and(|m| matches!(m.pose.support, replica::pose::Support::Slot))
+            })
+            .copied()
+            .collect();
+        for b in left {
+            self.asks.remove(&b);
+            self.granted.remove(&b);
+            self.overflow.remove(&b);
+        }
+    }
+
     /// Whether `body` stands on the standing spot it was granted: its walk there arrived, and it still holds it.
     pub fn settled(&self, body: Id) -> bool {
         self.granted.contains_key(&body)
@@ -1982,6 +2006,7 @@ impl Runner {
         town.water.grounds = self.controller.grounds();
         wants.classes.clone_from(&town.body_classes);
         self.reground(town);
+        self.leave_spots_for_places();
         let at = self.now + self.tick;
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
