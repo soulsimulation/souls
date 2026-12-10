@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { WORLD_PARTS } from '../ops/archive-world.mjs';
 
 const V2 = resolve(import.meta.dirname, '../..'), KINDS = resolve(V2, '../content/kinds');
 const EDEN = process.env.EDEN_FACTS ? resolve(process.env.EDEN_FACTS) : resolve(V2, '../.local/import-eden/eden-2026.facts.json');
@@ -113,6 +114,10 @@ test('a template published from a seed forks with the same build, and is never w
     const fork = run('worldd', ['fork', '--from', join(template, 'ckpt'), '--template', template, '--to', forked, '--through', `${'ab'.repeat(16)}:1`, '--scope', 'cd'.repeat(16)]);
     assert.equal(fork.status, 0, `fork: ${fork.stderr}`);
     assert.equal(JSON.parse(readFileSync(join(forked, 'world.json'), 'utf8')).fork, true);
+    // #7582: what the archive reads of a made world (archive-world.mjs WORLD_PARTS) is what the fork lays down; the log
+    // comes with the first serve. It read `ckpt`, which only a template has, and every archive was refused.
+    for (const part of ['metadata', 'facts', 'checkpoints']) assert.ok(existsSync(join(forked, WORLD_PARTS[part])), `the fork has the archive's ${part} (${WORLD_PARTS[part]})`);
+    assert.ok(readdirSync(join(forked, WORLD_PARTS.checkpoints)).length > 0, 'with a checkpoint in it');
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
