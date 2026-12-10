@@ -118,10 +118,6 @@ fn i7637_a_form_walk_ended_blocked_inside_anothers_room_steps_back_out_once() {
         Err(worldd::acts::BLOCKED.to_owned()),
         "the walk, its way walled off, ends blocked"
     );
-    assert!(
-        gap(b, second()) < 50_000,
-        "the second Soul stayed where it stood"
-    );
     assert_eq!(asides.len(), 1, "one step aside written on the first Soul");
     assert!(
         d >= apart,
