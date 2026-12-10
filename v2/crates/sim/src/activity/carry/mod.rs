@@ -1714,6 +1714,19 @@ pub struct Carry {
     /// from the world, its load set down on the nearest clear ground, [`Carry::clear_aside`]). Taken by that
     /// break-off's track: the node goes down and across to it together.
     pub aside: Option<Xz>,
+    /// A step its carriers have taken with it whose sample is not written yet (#6300, [`Carry::stage`]).
+    pub staged: Option<Staged>,
+}
+
+/// A carry's step checked and taken with its carriers' own, before its sample is written (#6300): the controller may
+/// tick more than once before the world writes, and each of its ticks moves the crew and the load together or not at
+/// all. Where its carriers have the frame, the node's sample there (a lift's is its track's), and the lift's track it
+/// was on before the first such step, for the one that ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub node: (Vec3, Quat),
+    pub sample: (Vec3, Quat),
+    pub lift: Option<Hoist>,
 }
 
 /// How far the carriers may drift from their span at the lift before the carry breaks off, µm (0.135 C3): a partner
@@ -1769,6 +1782,7 @@ impl Carry {
             hoist: None,
             back: true,
             held: None,
+            staged: None,
             aside: None,
         }
     }
@@ -1798,6 +1812,7 @@ impl Carry {
             back: self.back,
             held: self.held,
             aside: self.aside,
+            staged: self.staged,
         }
     }
 
@@ -2338,10 +2353,17 @@ impl Carry {
     /// along the sample's turn, about the node (#6152: where its carriers stood, but for the offset it is held at,
     /// [`Carry::held_ends`]). None before its first.
     pub fn ends(&self) -> R<Option<(Xz, Xz)>> {
-        let Some(&(_, c, q)) = self.track.last() else {
+        let Some((c, q)) = self.last() else {
             return Ok(None);
         };
         self.ends_at((c, q)).map(Some)
+    }
+
+    /// Where its carriers last had the frame: its staged step's ([`Carry::stage`]), else its last sample's.
+    fn last(&self) -> Option<(Vec3, Quat)> {
+        self.staged
+            .map(|s| s.node)
+            .or_else(|| self.track.last().map(|t| (t.1, t.2)))
     }
 
     /// One tick of the carry: the frame's sample where its carriers at `front` and `back` hold it (µm, the open
@@ -2349,7 +2371,10 @@ impl Carry {
     /// last sample is checked first against `fixed`, the fixed geometry of its ground (0.135 C7, [`way`]): a step
     /// that would take the load into it is refused `carry-load-blocked` and nothing is written, so the load stays at
     /// its last sample. On a lift's track (#5067) the sample written is the lift's toward that frame, no corner of the
-    /// load below the track's floor ([`Hoist::floor`]); the way is checked all the same.
+    /// load below the track's floor ([`Hoist::floor`]); the way is checked all the same. The check and the write are
+    /// [`Carry::stage`] and [`Carry::write_staged`], apart where its carriers' own steps wait on the check (#6300). A
+    /// write refused leaves the carry as when they were one: its track and lift's track as before the step, and what
+    /// it began in as the check left it (read at its first step, kept from there; [`Carry::began_in`]).
     pub fn step(
         &mut self,
         tree: &mut Tree,
@@ -2358,6 +2383,38 @@ impl Carry {
         back: Vec3,
         fixed: &Fixed,
     ) -> R<()> {
+        let was = (self.began_in.clone(), self.began_deep.clone(), self.hoist);
+        let began = self.stage_from(at, front, back, fixed)?;
+        let written = self.write_staged(tree, at);
+        if written.is_err() {
+            self.track.pop();
+            self.hoist = was.2;
+            (self.began_in, self.began_deep) = match began {
+                Some((boxes, deep)) => (Some(boxes), deep),
+                None => (was.0, was.1),
+            };
+        }
+        written
+    }
+
+    /// The check of one step, and the step taken when it passes (#6300): with its carriers at `front` and `back` at
+    /// `at`, the way from where they last had the frame (its staged step, else its last sample) against `fixed`,
+    /// exactly as [`Carry::step`] says. Passed, the step is the carry's: what it began in and its lift's track are as
+    /// after it, and its sample waits to be written ([`Carry::write_staged`], [`Carry::staged`]). Refused, nothing is
+    /// taken, and it rests on what it was carried over when set down from there ([`Carry::raise`]).
+    pub fn stage(&mut self, at: Micros, front: Vec3, back: Vec3, fixed: &Fixed) -> R<()> {
+        self.stage_from(at, front, back, fixed).map(|_| ())
+    }
+
+    /// [`Carry::stage`], and what it began in and how deep when this step is the first to read them (`None` when an
+    /// earlier step did): a write refused after it keeps those, as [`Carry::step`] always has.
+    fn stage_from(
+        &mut self,
+        at: Micros,
+        front: Vec3,
+        back: Vec3,
+        fixed: &Fixed,
+    ) -> R<Option<(Vec<Quad>, Vec<i64>)>> {
         if self.lowering() {
             return refuse("carry-setting-down", "the load is on its way down");
         }
@@ -2373,16 +2430,15 @@ impl Carry {
             None => (c, q),
         };
         // #5733: where the node is now, its last sample (a lift's track's, else its carriers').
-        let was = lift
-            .map(|h| h.at)
-            .or_else(|| self.track.last().map(|t| (t.1, t.2)))
-            .unwrap_or((p, o));
+        let was = lift.map(|h| h.at).or_else(|| self.last()).unwrap_or((p, o));
+        let mut first = None;
         if self.began_in.is_none() {
             let boxes = fixed.hits(&outline(from.0, from.1, &plan));
             let mut deep = Vec::with_capacity(boxes.len());
             for f in &boxes {
                 deep.push(depth_in(fixed, &self.load, was, f)?);
             }
+            first = Some((boxes.clone(), deep.clone()));
             (self.began_in, self.began_deep) = (Some(boxes), deep);
         }
         let boxes = self.began_in.clone().unwrap_or_default();
@@ -2405,6 +2461,37 @@ impl Carry {
             .filter(|(f, _)| but.contains(f))
             .copied()
             .unzip();
+        (self.began_in, self.began_deep) = (Some(kept), deep);
+        // The lift's track as it was before the first step not yet written: the write that ends it says so once.
+        let begun = self.staged.map_or(lift, |s| s.lift);
+        if let Some(h) = lift {
+            self.hoist = (at < h.t1).then_some(Hoist {
+                to: (c, q),
+                at: (p, o),
+                ..h
+            });
+        }
+        self.staged = Some(Staged {
+            node: (c, q),
+            sample: (p, o),
+            lift: begun,
+        });
+        Ok(first)
+    }
+
+    /// Writes the sample of its staged step ([`Carry::stage`]) at `at`, the node where that step has it, and counts
+    /// it in the board's track; nothing when no step waits. The step was taken with its carriers' own, so it is in
+    /// the track whether or not its entry is written; a refused write is returned.
+    pub fn write_staged(&mut self, tree: &mut Tree, at: Micros) -> R<()> {
+        let Some(Staged {
+            node: (c, q),
+            sample: (p, o),
+            ..
+        }) = self.staged.take()
+        else {
+            return Ok(());
+        };
+        self.track.push((at, c, q));
         let e = (
             self.activity,
             self.audience,
@@ -2413,17 +2500,7 @@ impl Carry {
                 rest: Rest::new(),
             }]),
         );
-        self.write(tree, at, vec![e])?;
-        (self.began_in, self.began_deep) = (Some(kept), deep);
-        self.track.push((at, c, q));
-        if let Some(h) = lift {
-            self.hoist = (at < h.t1).then_some(Hoist {
-                to: (c, q),
-                at: (p, o),
-                ..h
-            });
-        }
-        Ok(())
+        self.write(tree, at, vec![e])
     }
 
     /// Sets the board down at rest on `node`, the node both carriers stand on, between them where they stand
