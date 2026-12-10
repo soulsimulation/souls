@@ -230,3 +230,23 @@ test('the same Souls chosen under another name while their scene is on screen: i
   const other = p.next(40, choice('conversation:u', 'd', ['d', 'e']), group('group:3', 5, ['d', 'e']), 0, 0);
   assert.ok(isBeat(other) && other.kind === 'scene' && other.lead === 'group:3');
 });
+
+test('a scene just shown does not open on all its Souls again: from the member on screen, else a member not just shown (#6883)', () => {
+  const g = group('group:1', 5, ['a', 'b', 'c'], ['b', 'a', 'c']), scene = choice('conversation:t', 'a', ['a', 'b', 'c']);
+  // the scene, then the director's choice of one of its Souls alone (a plain Soul beat), then the scene's choice again
+  const p = new Programme(1);
+  assert.deepEqual(film(p, scene, g, 0, 5).map((b) => b.kind), ['scene']);
+  assert.equal(film(p, choice('soul:b', 'b'), null, 5, 10, 0).map((b) => `${b.kind}:${b.lead}`).at(-1), 'soul:b', 'once the cut rule allows');
+  const back = p.next(15, scene, { ...g, age: 20 }, 5, 0);
+  assert.ok(isBeat(back) && back.kind === 'member' && back.lead === 'b' && back.scene === 'group:1', `${isBeat(back) ? `${back.kind}:${back.lead}` : back.why}: b's beat goes on as the scene's`);
+  // after a cutaway to another Soul: a member of the scene not just shown, never the whole scene
+  const q = new Programme(1);
+  film(q, scene, g, 0, 5); film(q, choice('soul:x', 'x'), null, 5, 10, 0);
+  const open = q.next(15, scene, { ...g, age: 20 }, 5, 0);
+  assert.ok(isBeat(open) && open.kind === 'member' && ['a', 'b', 'c'].includes(open.lead), `${isBeat(open) ? `${open.kind}:${open.lead}` : open.why}`);
+  // two minutes later the scene opens as before
+  const r = new Programme(1);
+  film(r, scene, g, 0, 5); film(r, choice('soul:x', 'x'), null, 5, 10, 0);
+  const later = r.next(15 + PROGRAMME.again, scene, { ...g, age: 200 }, 5, 0);
+  assert.ok(isBeat(later) && later.kind === 'scene', `${isBeat(later) ? later.kind : later.why}`);
+});

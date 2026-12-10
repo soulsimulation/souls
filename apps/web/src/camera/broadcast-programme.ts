@@ -241,6 +241,17 @@ export class Programme {
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
       const wide = this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
+      // #6883: a scene whose Souls left the screen less than `again` ago does not open on them all again: from the
+      // member on screen when there is one (its beat goes on as the scene's), else from the first member not just shown;
+      // the timetable then goes on through the others. Only with none left is the scene opened (the director's call).
+      if (this.back(souls(group.members), t)) {
+        if (cur && cur.kind !== 'scene' && group.members.includes(cur.lead) && drawn(cur.lead)) {
+          Object.assign(cur, { kind: 'member', scene: group.id, key: choice.key, order, wide: false, until: Number.isFinite(cur.until) ? cur.until : t + this.length('member', group.id, cur.n + 1) });
+          return cur;
+        }
+        const lead = order.find((id) => group.members.includes(id) && drawn(id) && !this.back(id, t));
+        if (lead) return { kind: 'member', lead, wide: false, scene: group.id, why: 'closer', key: choice.key, until: t + this.length('member', group.id, 1), n: 1, order };
+      }
       return { kind: 'scene', lead: group.id, wide, scene: group.id, why: wide ? 'scene' : 'scene-again', key: choice.key, until: pair ? Infinity : t + this.length('scene', group.id, 0), n: 0, order };
     }
     if (t < cur.until && drawn(cur.lead)) return cur;
