@@ -1,12 +1,15 @@
 //! Which body classes each seat takes (#7671): worked out once at start-up, after [`crate::places::register`] places
 //! the seats, and published as a fact, so an agent knows before it walks which seats its body can use.
 //!
-//! - **What is judged.** Each registered seat ([`sim::slots::PlaceAt`]): the point a walk to sit there ends at, its
+//! - **What is judged.** Each registered seat ([`sim::slots::PlaceAt`]): the point a walk to sit there aims at, its
 //!   stand point on its floor at the seat's floor height (as the act's walk aims, `crate::acts`). For each body class
-//!   the world prepared a walk map for ([`Town::prepare_classes`]), whether that class's map has dry ground there
-//!   ([`sim::walk::town::View::on_map`], the walk map's `spot_for`). A class without it cannot be walked there: its walk
-//!   is refused `destination-gone` and its sit `souls:no-way`. A larger body keeps its radius from every solid, so a
-//!   stand point between a table and a wall can be ground for a medium body and none for a large one.
+//!   the world prepared a walk map for ([`Town::prepare_classes`]), the planner's own question for a walk before a
+//!   `sit` or `lie` (`sim::planner`): a place that class may stand within the step's reach of that point
+//!   ([`skills::form_runner::SIT_REACH`] and the class's extra reach, `Size::reach_more_mm`; `View::stand_near`), or,
+//!   failing one, dry ground at the point itself on the class's walk map ([`sim::walk::town::View::on_map`]). A class
+//!   with neither cannot be walked there: its walk is refused `destination-gone` and its sit `souls:no-way`. A larger
+//!   body keeps its radius from every solid, so a stand point between a table and a wall can have places for a medium
+//!   body and none for a large one.
 //! - **What is published.** `worldd serve` writes [`FILE`] (`souls-place-classes/1`) beside the entries, which
 //!   `gatewayd --entries` serves after them: the classes judged, then each seat some judged class cannot take (its
 //!   thing, its slot's name and the classes that take it). A seat not listed is taken by every judged class; a class
@@ -64,8 +67,11 @@ impl PlaceClasses {
                 continue;
             };
             classes.push(size);
+            let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
             for (k, end) in ends.iter().enumerate() {
-                if end.is_some_and(|(floor, at)| view.on_map(floor, at)) {
+                if end.is_some_and(|(floor, at)| {
+                    view.stand_near(floor, at, reach, None).is_some() || view.on_map(floor, at)
+                }) {
                     takes[k].push(size);
                 }
             }
