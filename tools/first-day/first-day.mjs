@@ -39,7 +39,7 @@ import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCa
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, SOUL_LOOK, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 
 /** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
@@ -392,7 +392,7 @@ export async function firstDay(opts) {
     })();
     let cardShot = null;
     const p = await pairToApproval({
-      prompt, name: SOUL_NAME, look: SOUL_LOOK,
+      prompt, name: SOUL_NAME,
       turn: (text) => agent.turn('S4', text, { onEvent: firstEventCheck }),
       told: (text) => agent.turn('S6', text, { live: true }),
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
