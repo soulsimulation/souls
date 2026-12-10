@@ -5,6 +5,9 @@
 type StreamMsg = { t: string; s?: unknown; p?: unknown };
 
 export const newCamera = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera') !== 'old';
+/** #5389: `?steer=1` (off by default): a drag or a zoom in Follow steers the planner instead of handing the camera to
+ *  the old Follow (camera/follow-page.ts `handTakes`). The default once the owner prefers it (#6516). */
+export const steerFollow = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('steer') === '1';
 /** #6506: `?director=stories` (off by default): Broadcast's director offers what Souls do together first and keeps
  *  their shots at 60 to 70% of the air time (the reel reads 60 to 85%, #7069). Off until the planner films a story with its moving and close shots (#6507). */
 export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';

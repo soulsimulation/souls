@@ -12,6 +12,7 @@ import './god-modal.css';
 import { useDraft } from '../input-draft.ts';
 import { worldKey } from '../world-path.ts';
 import { creatorPrompt } from './god-api.ts';
+import { gatewayState } from './god-agent-state.ts';
 
 const BOLT = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.5 2 4.5 11.2h4.6L8 18l7.5-9.6h-4.7z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
 const GO = <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" strokeWidth="1.4"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 .8v2.6M8 12.6v2.6M.8 8h2.6M12.6 8h2.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>;
@@ -61,14 +62,17 @@ export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, fors
   // the command box and its tools appear once it is connected, and a drop brings the gateway back (the draft is kept).
   // #5006: on a world the new engine runs the page edits on its own creator socket (`ownTools`), so its tools (Build,
   // undo, weather) are there with or without the agent; only the prayers and the command box wait for it.
-  const live = paired && connected;
+  // #7517: until the inbox has said, a 'checking' state, never "Not connected" and the line for an agent already connected
+  const gate = gatewayState(paired, inbox, grant ?? null), live = gate === null;
   return <Frame label="God Mode" wide>
     <Head right={pill} />
     <div className="gm-scroll" data-god-panel="1" data-section="agent" data-gateway={live ? undefined : '1'}>
       {banner}
-      {/* #7516: opened before the world has answered: what is known now, and what is still loading, in place */}
-      {loading && <p className="gm-loading" data-god-loading="1" role="status">{connectUrl ? 'Checking your sign-in with this world…' : 'Loading God Mode for this world…'}</p>}
-      {!live && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={loading ? 'checking' : grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting'} />}
+      {/* #7516: opened before the world has answered, at once: what is still loading, in place; #7517: a returning owner's
+          panel says it is checking, and the line waits until the inbox has said */}
+      {loading && gate !== 'checking' && <p className="gm-loading" data-god-loading="1" role="status">Loading God Mode for this world…</p>}
+      {gate === 'checking' && <Checking />}
+      {!loading && gate && gate !== 'checking' && connectUrl && <Connect url={connectUrl} grant={grant ?? null} state={gate} />}
       {!live && ownTools && <div className="gm-tools" data-god-tools="1">{tools}</div>}
       {live && <GodConsole paired={paired} tools={tools} prayers={prayers} />}
       {live && more}
@@ -78,7 +82,17 @@ export function OwnerGod({ banner, connectUrl, grant, tools, prayers, more, fors
   </Frame>;
 }
 
-const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected', checking: 'Checking' } as const;
+/** #7517: the inbox has not said yet whether the agent is connected (a page just loaded): it says so, and nothing more. */
+function Checking() {
+  const { inboxError } = useGod();
+  return <section className="gm-connect" data-connect="checking" aria-labelledby="gm-connect-h">
+    <h3 id="gm-connect-h"><i className="gm-connect-dot" aria-hidden="true" />Your agent
+      <span className="gm-state checking" data-gateway-state="checking" role="status">Checking</span></h3>
+    <p className="gm-checking">{inboxError ? 'This world has not answered yet. Trying again.' : 'Checking whether your agent is connected.'}</p>
+  </section>;
+}
+
+const STATE_WORD = { 'not-paired': 'Not paired', connecting: 'Connecting', 'not-connected': 'Not connected' } as const;
 /** Until the agent is connected: its state, the one line to give it, and the steps after it. With `grant` (a world the
  *  new engine runs, #5006) the line names the creator grant the agent pairs with, and the request it makes comes up on
  *  this page as an approval card (V2PairDialog.tsx); the state is only whether the agent is connected now. */
@@ -88,8 +102,7 @@ export function Connect({ url, grant = null, state }: { url: string; grant?: str
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
   const copy = async () => { if (await copyText(line)) setCopied(true); else setManual(true); };
   return <section className="gm-connect" data-connect="1" aria-labelledby="gm-connect-h">
-    {/* #7516: while the world checks the sign-in, a neutral heading: nothing is known to be wrong yet */}
-    <h3 id="gm-connect-h">{state === 'checking' ? 'Your agent\u2019s line' : <><i className="gm-connect-dot" aria-hidden="true" />Connect your agent to God mode</>}
+    <h3 id="gm-connect-h"><i className="gm-connect-dot" aria-hidden="true" />Connect your agent to God mode
       <span className={'gm-state ' + state} data-gateway-state={state} role="status">{STATE_WORD[state]}</span></h3>
     <ol className="gm-steps">
       <li className={state === 'connecting' ? 'done' : 'now'}>Give your agent this line:</li>

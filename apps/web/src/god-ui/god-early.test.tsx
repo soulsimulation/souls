@@ -85,21 +85,18 @@ test('a successful create keeps the hint under the new world\'s key, as the worl
   store.clear();
 });
 
-test('#7516: God opened before the world answers shows God Mode at once: the kept line for the hint\'s own account, and that it is checking', () => {
+test('#7516: God opened before the world answers shows God Mode at once, saying it is checking; the kept line is the hint\'s own account\'s only', () => {
   const GRANT = `creator-${'cd'.repeat(16)}-1`;
   keepGodGrant('acct_god', GRANT);
   assert.equal(keptGodGrant('acct_god'), GRANT);
   assert.equal(keptGodGrant('acct_other'), null, 'another account\'s line is never shown');
   assert.equal(keptGodGrant(null), null);
   const early = renderToStaticMarkup(<OwnerGod loading connectUrl="https://soul.example/w/hamlet/creator.md" grant={keptGodGrant('acct_god')} paired={false} tools={null} forsake={null} />);
-  assert.match(early, /data-god-loading="1"/);
-  assert.match(early, new RegExp(`data-connect-line="[^"]*--creator ${GRANT}`), 'the line to copy, at once');
-  assert.match(early, /data-gateway-state="checking"/, 'not "Not connected": the world has not said yet');
+  assert.match(early, /data-connect="checking"[^]*data-gateway-state="checking"/, 'not "Not connected": the world has not said yet');
+  assert.doesNotMatch(early, /data-connect-line|Not connected/, '#7517: no line for an agent that may be connected already');
   assert.doesNotMatch(early, /data-forsake-open|data-god-tools/, 'nothing that needs the world\'s answer');
   const first = renderToStaticMarkup(<OwnerGod loading connectUrl={null} grant={null} paired={false} tools={null} forsake={null} />);
   assert.match(first, /data-god-loading="1"[^>]*>Loading God Mode/, 'no line kept yet: what is loading, in place');
-  assert.doesNotMatch(early, /gm-connect-dot|Connect your agent/, 'a neutral heading while it checks');
-  assert.match(early, /Your agent\u2019s line/);
   dropGodHint();
   assert.equal(keptGodGrant('acct_god'), null, 'dropped with the hint');
   keepGodGrant('acct_god', GRANT);

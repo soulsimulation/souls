@@ -174,6 +174,23 @@ export function plannerFilms(o: { following: boolean; viewing: string; focus: bo
   return o.following && o.viewing === 'follow' && o.focus && o.soul && !o.flight && !o.shot && !o.eyes;
 }
 
+/** #5389: who has the camera after a drag or a zoom in a Follow the planner films. With the switch (`?steer=1`,
+ *  stream-tap.ts `steerFollow`) the planner keeps it and the hand steers it (`NewFollow.steer`); without it the old
+ *  Follow carries the viewer's view, as before. A Follow the planner does not film is the old Follow's either way. */
+export function handTakes(o: { steer: boolean; plannerFilms: boolean }): 'planner' | 'old' {
+  return o.steer && o.plannerFilms ? 'planner' : 'old';
+}
+
+type Offset = { x: number; y: number; z: number };
+/** #5389: what one gesture asks of the shot, from the camera's offset from its look point before and after it: the turn
+ *  round the look point (radians, on the ground) and the change of the camera's distance on the ground. A zoom scales
+ *  the whole offset, so the ground distance scales with it; a tilt (a drag up or down) keeps the offset's length and
+ *  asks no change of distance, though it moves the camera nearer or farther on the ground. */
+export function handOf(before: Offset, after: Offset): { daz: number; ddist: number } {
+  const turn = Math.atan2(after.z, after.x) - Math.atan2(before.z, before.x), long = Math.hypot(before.x, before.y, before.z);
+  return { daz: Math.atan2(Math.sin(turn), Math.cos(turn)), ddist: long > 0 ? Math.hypot(before.x, before.z) * (Math.hypot(after.x, after.y, after.z) / long - 1) : 0 };
+}
+
 export class NewFollow {
   readonly world = world();
   readonly planner: FollowPlanner;
@@ -240,6 +257,11 @@ export class NewFollow {
   /** The viewer took the camera, or Follow ended: the next `frame` starts again from the view it finds. */
   release(): void { if (this.live) { this.live = false; this.planner.reset(); this.pose = null; this.clock.reset(); } }
 
+  /** #5389: a drag or a zoom while the planner films: the bearing round the subject turns by `daz` (radians) and the
+   *  distance changes by `ddist` (metres); the planner keeps the camera (planner.ts `steer`). False when it is not
+   *  filming. */
+  steer(daz: number, ddist: number): boolean { return this.live && this.planner.steer(daz, ddist); }
+
   /** The subject: the followed body, its near partners, and what it rides or uses (world-facts.ts). */
   subject(f: PlanFrame): SubjectIn | null {
     const me = f.entities[f.id];
@@ -302,7 +324,9 @@ export class NewFollow {
   readout(): Record<string, unknown> {
     const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
     return {
-      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
+      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next,
+      // (#5389: the viewer's hand, and whether the running shot is still the one it chose)
+      hand: p.hand ? { az: p.hand.az, dist: p.hand.dist, holds: p.handHolds } : null, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
       frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
       facts, partners: node ? w.facts.partners(node) : [],
       map: { tiles: w.space.map.tiles.size, updates: w.space.stats.updates, room: eye ? w.space.map.roomAt(eye[0], eye[1], eye[2]) : 0 },

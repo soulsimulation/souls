@@ -772,16 +772,22 @@ where
 }
 
 /// The world's kind entries, `GET /v2/entries` at the gateway (plain HTTP, as `--remote` is), signed in with `token`.
+/// A socket under a world's path (the agents' relay's `/w/<world>/v2/ws`) reads them under the same path.
 pub async fn read_entries(url: &str, token: &str) -> Result<Json, String> {
-    let host = url
+    let rest = url
         .strip_prefix("ws://")
-        .and_then(|r| r.split('/').next())
         .ok_or("targets: the gateway's address")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let base = format!("/{path}");
+    let base = base
+        .strip_suffix(gatewayd::socket::PATH)
+        .unwrap_or("")
+        .trim_end_matches('/');
     let mut s = tokio::net::TcpStream::connect(host)
         .await
         .map_err(|e| format!("targets: entries: {e}"))?;
     let req = format!(
-        "GET /v2/entries HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+        "GET {base}/v2/entries HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
     );
     s.write_all(req.as_bytes())
         .await

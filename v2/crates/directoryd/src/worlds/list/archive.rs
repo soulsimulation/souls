@@ -303,12 +303,14 @@ pub(super) fn would_begin<S: Store>(store: &S, world: &str) -> bool {
 }
 
 /// Asks the placement of the machine `row` names (its host agent's `request`, #6591) to run archive request
-/// `request`; `archive-unavailable` when there is no host agent or it does not take it.
+/// `request`; `archive-unavailable` when there is no host agent or it does not take it. → the name of the refusal
+/// that stopped the request's last run, when the host agent has one (#7507): the asker sees which step failed, not a
+/// bare pending. A name not of a refusal's form is given as `archive-refused`.
 pub(super) fn enqueue(
     hosts: Option<&crate::host::Hosts>,
     row: Option<&Json>,
     request: &str,
-) -> R<()> {
+) -> R<Option<String>> {
     let hosts = hosts.ok_or_else(|| Refusal {
         name: "archive-unavailable",
         detail: "archive initializer is not configured".into(),
@@ -316,7 +318,18 @@ pub(super) fn enqueue(
     let machine = row.and_then(|r| r.get("machine")).and_then(Json::as_str);
     hosts
         .call(machine, "request", &serde_json::json!({"request": request}))
-        .map(|_| ())
+        .map(|answer| {
+            answer.get("last_refused").map(|name| {
+                name.as_str()
+                    .filter(|n| {
+                        (2..=64).contains(&n.len())
+                            && n.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    })
+                    .unwrap_or("archive-refused")
+                    .to_owned()
+            })
+        })
         .or_else(|e| {
             refuse(
                 "archive-unavailable",

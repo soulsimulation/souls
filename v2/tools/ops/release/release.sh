@@ -49,7 +49,9 @@
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
 #                                  A world other than the canary whose rehearsal fails keeps its build and the other
-#                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it
+#                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it.
+#                                  A world whose socket does not answer before the move (#7527) is left as it is, named
+#                                  `left as it is: not serving before the move`, and news announces the release without it
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -334,11 +336,36 @@ every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /d
 # gateway is not upgraded, and it is not a world the release must move or announce.
 archiving() { [ -e "$ETC/placement-data/archived/$1" ]; }
 stopped() { archiving "$1" || [ "$(systemctl is-enabled "worldd@$1.service" 2> /dev/null)" = disabled ]; }
-# Why `stopped` holds, in words.
-why_stopped() { if archiving "$1"; then echo "its archive fence is set (archived, or being archived)"; else echo "worldd@$1 is disabled"; fi; }
+# What the move does with a world `stopped` holds for, in words: a fenced world may still run (the fence is set before its
+# units stop), so it is left as it is, never said to be stopped.
+why_stopped() {
+  if archiving "$1"; then echo "left as it is: its archive fence is set (archived, or being archived), so it would not start again"
+  else echo "stays stopped: worldd@$1 is disabled"; fi
+}
 worlds() {
   local w
   for w in $(every_world); do stopped "$w" || echo "$w"; done
+}
+# A world that does not serve before the move (#7527) is dead on any build: 0.164's move deployed one, the canary watch
+# saw it end while starting, pinned it back, and the old build did not serve either (`canary.not-serving`), so one dead
+# world held every release. The move asks each world's socket first, as the canary watch does (supervisor deploy.rs
+# `served_socket`: a placed world's under <root>/../run/, else its folder's own), for RELEASE_SERVING_S seconds; a world
+# that never answers is left as it is (not deployed, its gateway not upgraded), named, and recorded in the release's
+# `left/<world>` for the mailbox check and news. A world that served before and fails after still stops the release.
+# RELEASE_PROBE_SERVING=0 skips the probe (a machine with no world programs, as the release tests' stand-ins).
+NOT_SERVING="left as it is: not serving before the move (no answer on its socket), so a deploy could not prove the build"
+served_socket() {
+  if [ -d "$WORLDS_ROOT/../run" ]; then echo "$WORLDS_ROOT/../run/$1.sock"; else echo "$WORLDS_ROOT/worlds/$1/gateway.sock"; fi
+}
+# The socket is asked by its name from its folder: a world's path can be longer than a socket address allows.
+SERVING_PROBE='const net = require("net"), path = require("path"), [sock, within] = process.argv.slice(1), end = Date.now() + Number(within) * 1000;
+try { process.chdir(path.dirname(sock)); } catch { process.exit(1); }
+const once = () => { const s = net.connect(path.basename(sock)); s.once("connect", () => { s.destroy(); process.exit(0); });
+  s.once("error", () => { if (Date.now() >= end) process.exit(1); setTimeout(once, 250); }); };
+once();'
+serving() {
+  [ "${RELEASE_PROBE_SERVING:-1}" != 0 ] || return 0
+  node -e "$SERVING_PROBE" "$(served_socket "$1")" "${RELEASE_SERVING_S:-10}"
 }
 # The directory's store for deploy's pins: the one worldd@'s launcher reads (#1960 B6). The install's drop-in gives
 # worldd@ the secrets file after the unit's directory.env, so its store settings (only those) come from there and win,
@@ -521,7 +548,7 @@ console.log(`changed: ${changed.join(" ")}`);'
 # unless every gateway accepted. MAILBOX_PROBE <etc> [<world> ...]: the worlds named after <etc> were stopped on purpose
 # (worldd disabled): their gateways are not asked, as the move leaves them stopped.
 MAILBOX_PROBE='const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const etc = process.argv[1], off = new Set(process.argv.slice(2)), GRANT = `soul-${"f".repeat(32)}-0`;
+const etc = process.argv[1], off = new Map(process.argv.slice(2).flatMap((w, i, a) => (i % 2 ? [] : [[w, a[i + 1]]]))), GRANT = `soul-${"f".repeat(32)}-0`;
 const files = fs.readdirSync(etc).filter((f) => /^gateway-.+\.env$/.test(f)).sort();
 const flag = (v, f) => { const w = v.replace(/^(["\x27])(.*)\1$/, "$2").split(/\s+/), i = w.indexOf(f); return i < 0 ? null : w[i + 1]; };
 const cborText = (s) => { const b = Buffer.from(s); const h = b.length < 24 ? [0x60 + b.length] : b.length < 256 ? [0x78, b.length] : [0x79, b.length >> 8, b.length & 255]; return Buffer.concat([Buffer.from(h), b]); };
@@ -551,7 +578,7 @@ const probe = (world, listen, viewKey) => new Promise((done) => {
   if (!files.length) console.log("mailbox: no gateway here to check");
   for (const f of files) {
     const world = f.slice(8, -4), v = fs.readFileSync(path.join(etc, f), "utf8").match(/^\s*(?:export\s+)?GATEWAYD_ARGS=(.*)$/m)?.[1] ?? "";
-    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, stopped on purpose (worldd@${world} is disabled)`); continue; }
+    if (off.has(world)) { console.log(`mailbox: ${world}: not asked, ${off.get(world)}`); continue; }
     const listen = flag(v, "--listen"), viewKey = flag(v, "--view-key");
     const got = !listen ? "refused no-listen" : !viewKey ? "refused no-view-key" : await probe(world, listen, viewKey);
     if (!got.startsWith("accepted")) bad++;
@@ -577,7 +604,9 @@ mailbox() {
         [ -e "$f" ] || continue
         w=${f##*/gateway-}
         w=${w%.env}
-        ! stopped "$w" || off+=("$w")
+        if archiving "$w"; then off+=("$w" "its archive fence is set (archived, or being archived)")
+        elif [ -n "${LEFT:-}" ] && [ -f "$LEFT/$w" ]; then off+=("$w" "$(cat "$LEFT/$w")")
+        elif stopped "$w"; then off+=("$w" "stopped on purpose (worldd@$w is disabled)"); fi
       done
       node -e "$MAILBOX_PROBE" "$ETC" ${off[@]+"${off[@]}"}
       ;;
@@ -700,14 +729,26 @@ move() {
   worldd=$(artifact "$rel/manifest.json" worldd) gw=$(artifact "$rel/manifest.json" gatewayd)
   page=$(artifact "$rel/manifest.json" page.tar) client=$(artifact "$rel/manifest.json" client.tar)
   all=$(worlds)
-  for w in $(every_world); do ! stopped "$w" || echo "move: $w stays stopped: $(why_stopped "$w")"; done
+  for w in $(every_world); do ! stopped "$w" || echo "move: $w $(why_stopped "$w")"; done
   [ -n "$all" ] || refuse "release.no-worlds: nothing under $WORLDS_ROOT/worlds"
+  # #7527: a world not serving now is left as it is; one this release already moved is not asked again
+  LEFT=$rel/left
+  rm -rf "$LEFT"
+  mkdir -p "$LEFT"
+  local serving_now=""
+  while IFS= read -r w; do
+    if [ -f "$rel/moved/$w" ] || serving "$w"; then serving_now+="$w"$'\n'
+    else echo "$NOT_SERVING" > "$LEFT/$w"; echo "move: $w $NOT_SERVING"; fi
+  done <<< "$all"
+  all=${serving_now%$'\n'}
+  [ -n "$all" ] || refuse "release.no-worlds: no world serves before the move"
   # @eden: Eden's world (the cut-over's, $ETC/cutover.env), the canary of a release that reseeded it (0.133 R13)
   if [ "$canary" = @eden ]; then
     canary=$(sed -n 's/^WORLD="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ETC/cutover.env" 2> /dev/null)
     [ -n "$canary" ] || refuse "release.no-such-world: no Eden world in $ETC/cutover.env"
   fi
   canary=${canary:-$(head -1 <<< "$all")}
+  [ ! -f "$LEFT/$canary" ] || refuse "release.canary-not-serving: $canary does not serve before the move; name another canary"
   grep -qxF -- "$canary" <<< "$all" || refuse "release.no-such-world: $canary"
   order=("$canary")
   while IFS= read -r w; do [ "$w" = "$canary" ] || order+=("$w"); done <<< "$all"
@@ -718,6 +759,11 @@ move() {
   for w in "${order[@]}"; do
     if [ -f "$rel/moved/$w" ]; then
       echo "move: $w already moved by this release"
+      continue
+    fi
+    # an archive asked for while the move ran fences the world: its deploy could only fail, so it is left (#7498)
+    if archiving "$w"; then
+      echo "move: $w $(why_stopped "$w") (set during the move)"
       continue
     fi
     # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
@@ -767,7 +813,10 @@ move() {
   else
     echo "move: gateway-upgrade to ${gw:0:16}…"
     install -m 755 "$rel/bin/assets-check" "$LIB/.assets-check.new" && mv "$LIB/.assets-check.new" "$LIB/assets-check"
-    "$rel/bin/gateway-upgrade" "$WORLDS_ROOT/builds/$gw/gatewayd" "${order[@]}" --lib "$LIB" || refuse "release.gateway-failed"
+    # a world fenced during the move keeps its gateway: the fence refuses its start too (#7498)
+    local up=()
+    for w in "${order[@]}"; do archiving "$w" || up+=("$w"); done
+    "$rel/bin/gateway-upgrade" "$WORLDS_ROOT/builds/$gw/gatewayd" ${up[@]+"${up[@]}"} --lib "$LIB" || refuse "release.gateway-failed"
     touch "$rel/moved/gateway"
   fi
   if [ -f "$rel/moved/page" ]; then
@@ -1507,7 +1556,12 @@ news() {
   local sha=$1 version=$2 link=$3 date=$4 rel=$DATA/releases/$1 w f=$DATA/news.jsonl
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
   # Only what is live is announced: every world this release moved and none rolled back.
-  for w in $(worlds); do [ -f "$rel/moved/$w" ] || refuse "release.not-live: $w is not on ${sha:0:12}"; done
+  # A world the move left as it is, not serving before it (#7527), is named, and the release is announced without it.
+  for w in $(worlds); do
+    [ ! -f "$rel/moved/$w" ] || continue
+    if [ -f "$rel/left/$w" ]; then echo "news: $w $(cat "$rel/left/$w")"; continue; fi
+    refuse "release.not-live: $w is not on ${sha:0:12}"
+  done
   if [ -f "$f" ] && grep -qF "\"link\":\"$link\"" "$f"; then
     echo "news: already has $link"
     return 0

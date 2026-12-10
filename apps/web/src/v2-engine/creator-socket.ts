@@ -397,10 +397,12 @@ export class V2Creator {
 
   /** The old command box's inbox (god-store.ts `GodInbox`) from the creator's mailbox: `text` sent first when given.
    *  Connected while the gateway says a socket is signed in for the creator's grant (#5006 rows 2 and 5: it said
-   *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. */
-  async inbox(text?: string): Promise<{ v2: true; connected: boolean; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
+   *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. #7517:
+   *  `unknown` until the gateway has said either (its first word comes as the box's socket starts watching), so a page
+   *  just loaded says it is checking, never that a connected agent is not connected. */
+  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
     const box = this.mailbox(), a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a);
-    return { v2: true, connected: a.connected, presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
+    return { v2: true, connected: a.connected, ...(a.link === undefined && !a.unavailable ? { unknown: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
   }
 
   /** The creator's mailbox: the command box's words to the creator's agent (its `listen` prints them). */

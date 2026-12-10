@@ -301,7 +301,11 @@ and the world carries it to the stand point at walking speed and no faster up or
 steepest ground (`slots::step_down_track`, `slots::CLIMB_RATE`): at most 70 mm sideways and 35 mm up or down a tick.
 While its line is over the floor's cut (its thing's own boxes, the solids a thing is registered with) it keeps the
 slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
-With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
+With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`.
+A form's rise (#7472) asks that first without moving anything (`Slots::way_out`). With no way out, it does not start:
+the body stays held standing in its place. The run waits, named once on its receipt (`souls:way-out-blocked`; field 8
+says what is in the way). It is due by its intent's expiry, and steps out once a spot clears. A form that is not a
+leave waits the same way, and its act ends `act.timed-out` if no spot clears. A gateway rise is unchanged. A
 stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
 line through its drawn deck: steps or a ramp are content. A place reached by a line of holds (its slot's `holds_mm`, #7373: a stepladder's top, a bunk's upper berth) is
 climbed instead (`slots::holds`): the sit, lie or stand glides the body from where it stands through each hold in turn

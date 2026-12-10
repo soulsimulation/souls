@@ -292,7 +292,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     await G.approve(code); countEvent('god connected'); try { localStorage.setItem(PAIRED_KEY, '1'); } catch { /* storage disabled */ }
     if (hashCode === code) history.replaceState(null, '', location.pathname + location.search);
   }, () => `Approved. Your agent is now this world's god.`);
-  // until the agent is connected (never paired, paired and away, or its inbox not known yet): the gateway, naming this world's creator guide
+  // until the agent is connected (never paired, or paired and away): the gateway, naming this world's creator guide; while its inbox is not known yet, OwnerGod says it is checking (#7517)
   const connected = !!god.inbox?.connected;
   const agentsPaired = agentPaired(status.agents, god.inbox);
   const fly = (x: number, y: number, z: number, distance: number) => { closeGod(); flyTo(x, y, z, { distance }); };

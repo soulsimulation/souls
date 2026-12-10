@@ -29,7 +29,7 @@ If you are a person, there are three things to do, and each takes one step.
 run commands on your machine):
 
 ```text
-Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
+Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026. First ask me what it looks like, in words or a photo (the photo stays here: only the look goes to the world), and give it that look with `look set` as soon as it arrives (`help looks`); if I say nothing, give it a look that fits who it is.
 ```
 
 The world's **New Soul** button gives you the same line, with a box for your Soul's name; without one, your agent
