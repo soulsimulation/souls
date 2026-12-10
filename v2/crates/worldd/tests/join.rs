@@ -1522,6 +1522,68 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
     run.stop();
 }
 
+/// #7561: a Soul paired with a look is born wearing it. The directory's file names it (`look <grant> <params hex>`);
+/// the Soul's first act births its body with the look on it (field 33), in the birth's own entry, so its first drawn
+/// frame shows it. A Soul already born is left as it is, and a line that is not a look is passed over.
+#[test]
+fn t7561_a_soul_paired_with_a_look_is_born_wearing_it() {
+    let (run, mut a, mut b) = serve("t7561");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let ada_body = run.body_of(ada()).expect("born");
+    let params = br##"{"height":1.82,"hair":{"style":"bob","color":"#3a2a1a"}}"##;
+    let hex = replica::encode::to_hex;
+    let _ = tell(
+        &run,
+        &format!(
+            "# the directory's file\nlook {} {}\nlook {} {}\n",
+            grant(bo()),
+            hex(params),
+            grant(ada()),
+            hex(params)
+        ),
+    );
+    // the world has the file before Bo's first act, as it has it before the token that act needs
+    std::thread::sleep(Duration::from_millis(300));
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    let bo_body = run.body_of(bo()).expect("born");
+    let r = run.replay();
+    let look_of = |body: Id| {
+        r.tree()
+            .node(r.tree().handle(body).expect("the body"))
+            .expect("the body")
+            .fields()
+            .get(&skills::wear::LOOK)
+            .cloned()
+    };
+    assert_eq!(
+        look_of(bo_body),
+        Some(Value::Bytes(params.to_vec())),
+        "born wearing it"
+    );
+    assert_eq!(
+        look_of(ada_body),
+        None,
+        "a body already born is left as it is"
+    );
+    // the birth's own entry carries it: no later write of the look
+    let created_with_look = run.log().iter().flat_map(|p| p.effects.clone()).any(|e| match &e.body {
+        replica::effects::Body::Changes(cs) => cs.iter().any(|c| matches!(&c.change,
+            Change::Create { node, fields, .. } if *node == bo_body && fields.get(&skills::wear::LOOK) == Some(&Value::Bytes(params.to_vec())))),
+        _ => false,
+    });
+    assert!(created_with_look, "the body is created wearing the look");
+    // the directory keeps a look to the world's own limit
+    assert_eq!(
+        directoryd::pairing::souls::LOOK_MOST,
+        skills::wear::LOOK_MOST
+    );
+    // a line that is not a look is passed over
+    let d = worldd::directory::Directory::read(&format!("look {} {}\n", grant(bo()), hex(b"[1]")));
+    assert!(d.looks.is_empty());
+    run.stop();
+}
+
 #[path = "join/base_forms.rs"]
 mod base_forms;
 
