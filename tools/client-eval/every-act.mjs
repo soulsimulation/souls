@@ -271,26 +271,32 @@ export const soulsNeeded = (entry) => Math.max(1, Object.values(entry?.roles ?? 
 /** The links a form makes for its actor (`{"change": "link", "from": "actor"}`). */
 const linksMade = (form) => (form?.effects ?? []).filter((e) => e?.change === 'link' && e.from === 'actor').map((e) => e.link);
 
-/** The order a kind's how-tos give its acts, each with the Soul that does it and its step's values, from the entry
- *  alone: a form that makes a link is done by the first Soul holding none here (one Soul takes one part), a form
- *  whose `who` is a link by the Soul that made it; any other by the first Soul. → [{form, soul, args}] */
-export function planOf(entry) {
+/** The links a form ends for its actor (`{"change": "unlink", "from": "actor"}`): leaving a side, getting up. */
+const endsOwnLink = (form) => (form?.effects ?? []).some((e) => e?.change === 'unlink' && e.from === 'actor');
+
+/** The order a kind's acts are tried in, each with the Soul that does it and its step's values, from the entry alone:
+ *  its how-tos' steps first, then each other offer (`offers`, when given). A form that makes a link no Soul holds yet
+ *  is done by the next Soul holding none here (one Soul takes one part, up to `souls`), a form whose `who` is a link by
+ *  the Soul holding it, any other by the first Soul. A form that ends its actor's own link (leave, get up) comes after
+ *  the rest, so what that link allows is tried first. → {plan: [{form, soul, args}], holder: Map link → Soul} */
+export function planOf(entry, { offers = null, souls = Infinity } = {}) {
   const forms = entry?.forms ?? {}, holder = new Map(), plan = [];
-  for (const h of Object.values(entry?.howtos ?? {})) {
-    for (const step of h?.steps ?? []) {
-      const f = forms[step?.form];
-      if (!f) continue;
-      let soul = soulOf(f, holder);
-      const made = linksMade(f);
-      if (made.length && !holder.has(made[0])) {
-        soul = 0;
-        while ([...holder.values()].includes(soul)) soul++;
-        for (const l of made) holder.set(l, soul);
-      }
-      plan.push({ form: step.form, soul, args: step.args ?? {} });
+  const add = (form, args) => {
+    const f = forms[form];
+    if (!f || plan.some((p) => p.form === form) || (offers && !offers.includes(form))) return;
+    let soul = soulOf(f, holder);
+    const made = linksMade(f);
+    if (made.length && !holder.has(made[0])) {
+      let next = 0;
+      while ([...holder.values()].includes(next)) next++;
+      soul = next < souls ? next : 0;
+      for (const l of made) holder.set(l, soul);
     }
-  }
-  return { plan, holder };
+    plan.push({ form, soul, args: args ?? {} });
+  };
+  for (const h of Object.values(entry?.howtos ?? {})) for (const step of h?.steps ?? []) add(step?.form, step?.args);
+  for (const form of offers ?? []) if (forms[form]) add(form, null); else if (!plan.some((p) => p.form === form)) plan.push({ form, soul: 0, args: {} });
+  return { plan: [...plan.filter((p) => !endsOwnLink(forms[p.form])), ...plan.filter((p) => endsOwnLink(forms[p.form]))], holder };
 }
 
 /** The Soul a form needs by its `who` (a link): the one holding it, else the first. */
@@ -340,9 +346,7 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
   const walked = walk?.ongoing ? { result: 'defect', why: 'walk-not-arrived' } : judge(walk);
   const rows = [];
   // The how-to's order and Souls first, then every other offer; each act by the Soul its `who` names.
-  const { plan, holder } = planOf(entry);
-  const planned = plan.filter((p) => offers.includes(p.form)).filter((p, i, a) => a.findIndex((q) => q.form === p.form) === i);
-  const steps = [...planned, ...offers.filter((o) => !planned.some((p) => p.form === o)).map((form) => ({ form, soul: soulOf(entry?.forms?.[form], holder), args: {} }))];
+  const { plan: steps } = planOf(entry, { offers, souls: team.length });
   const pending = steps.map((p) => p.form);
   const stepOf = new Map(steps.map((p) => [p.form, p]));
   const arrived = new Set([seat.name]);

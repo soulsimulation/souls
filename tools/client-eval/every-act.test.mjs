@@ -97,6 +97,12 @@ test('#7615: a kind\'s acts are set up from its entry: its Souls, its how-to\'s 
   // each side taken by its own Soul, begun by the first, each move by the side that holds it
   const { plan } = planOf(chess);
   assert.deepEqual(plan.map((p) => [p.form, p.soul]), [['play_white', 0], ['play_black', 1], ['begin', 0], ['move_white', 0], ['move_black', 1]]);
+  // every other offer after the how-to; a form that makes a link nobody holds goes to the next Soul, leaving comes last
+  const petanque = JSON.parse(readFileSync(new URL('../../content/kinds/play/petanque_piste.json', import.meta.url), 'utf8'));
+  const offers = ['gather', 'join_side_a', 'join_side_b', 'leave_side_a', 'leave_side_b', 'score_side_a', 'score_side_b'];
+  assert.deepEqual(planOf(petanque, { offers, souls: 2 }).plan.map((p) => [p.form, p.soul]),
+    [['join_side_a', 0], ['gather', 0], ['join_side_b', 1], ['score_side_a', 0], ['score_side_b', 1], ['leave_side_a', 0], ['leave_side_b', 1]]);
+  assert.deepEqual(planOf(petanque, { offers, souls: 1 }).plan.map((p) => p.soul), [0, 0, 0, 0, 0, 0, 0], 'one Soul does all a lone Soul can');
   const offer = { usage: 'move_white:<id> from=<count> to=<count> promotion=<count>', params: { from: { type: 'count' }, to: { type: 'count' }, promotion: { type: 'count' } } };
   assert.deepEqual(argsFromFacts(chess, 'move_white', offer, [], plan[3].args), { args: ['from=12', 'to=28', 'promotion=0'], missing: null });
   // a count no how-to step gives is the missing fact, named
