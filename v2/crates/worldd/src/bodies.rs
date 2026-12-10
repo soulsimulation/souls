@@ -2850,8 +2850,9 @@ impl Bodies {
                         // #7483: a point another body keeps (its place, or it stands there, within both radii), the walk
                         // at a fine place beside it (`sim::spots::NEAR_MOST` off, reached within `AT_SPOT`): done as
                         // near as the crowd allows at once, naming that body (below), not sent again.
-                        None if asked * 1_000 <= sim::spots::NEAR_MOST + skills::route::AT_SPOT
-                            && self.taken_by(body, t, p).is_some() =>
+                        None if i64::try_from(asked).is_ok_and(|mm| {
+                            mm * 1_000 <= sim::spots::NEAR_MOST + skills::route::AT_SPOT
+                        }) && self.taken_by(body, t, p).is_some() =>
                         {
                             self.short.insert(id);
                         }
