@@ -1011,7 +1011,9 @@ fn r6370_a_failed_activity_with_a_node_under_it_is_not_ended_with_that_node() {
 }
 
 /// #6370: a node that does not read as an activity, and an activity of a kind with no entry, are each named by the
-/// restore and left in the tree; the other activities are restored.
+/// restore and left in the tree; the other activities are restored. #7728: the unreadable one's members, as the tree
+/// links them, are restored withdrawn: they take no claims, are each let go by the ordinary leave, and the last leave
+/// takes the node and its memberships, as for a withdrawn kind.
 #[test]
 fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored() {
     let mut w = world(6, 0x64);
@@ -1098,7 +1100,34 @@ fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored(
         w.tree.handle(broken).is_some() && w.tree.handle(talking).is_some(),
         "left in the tree"
     );
-    assert!(w.acts.members(broken).is_none() && w.acts.members(talking).is_none());
+    assert!(w.acts.members(talking).is_none());
+    let members: Vec<Id> = w
+        .acts
+        .members(broken)
+        .expect("restored withdrawn")
+        .iter()
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(members, vec![b[2], b[3]]);
+    let withdrawing: Vec<Id> = w.acts.withdrawing().iter().map(|(a, _)| *a).collect();
+    assert_eq!(withdrawing, vec![broken]);
+    for body in [b[2], b[3]] {
+        assert_eq!(w.acts.holder(body), None);
+        assert!(w.free(body), "no claim taken for an unreadable activity");
+    }
+    for who in [2, 3] {
+        w.leave(who, broken, 1);
+    }
+    w.acts
+        .end_withdrawn(&mut w.tree, &mut w.c, broken, &[b[2], b[3]], 1);
+    assert!(
+        w.tree.handle(broken).is_none(),
+        "its node goes with its last member"
+    );
+    assert!(w.acts.members(broken).is_none() && w.acts.withdrawing().is_empty());
+    for body in [b[2], b[3]] {
+        assert!(w.memberships(body).is_empty());
+    }
     for (id, k, r) in &unrestored {
         println!("r6370: activity {id:?} of {} not restored: {r}", k.as_str());
     }

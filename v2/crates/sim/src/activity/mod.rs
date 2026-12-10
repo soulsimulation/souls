@@ -129,6 +129,37 @@ fn talk(kind: &Name) -> bool {
     plain(kind.as_str()) == CONVERSATION
 }
 
+/// #7728: the members of `activity` as the tree links them (`souls:member`, a body to its activity), when its node does
+/// not read: each body, its Soul by its `souls:body-of` link (a body with none is its own, as an act reads it), in its
+/// kind's first role, its membership link as its cause (no intent is kept but in the node).
+fn linked_members(tree: &Tree, activity: Id, kind: &ActivityKind) -> Vec<Member> {
+    let Some(role) = kind.roles.first().map(|r| r.name.clone()) else {
+        return Vec::new();
+    };
+    let soul_of = |body: Id| {
+        tree.links_at(body)
+            .iter()
+            .find(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
+            .map_or(body, |e| e.other)
+    };
+    tree.links_at(activity)
+        .iter()
+        .filter_map(|e| {
+            let (ty, ends, ..) = tree.link(e.link)?;
+            if ty.as_str() != MEMBER || ends[1] != activity {
+                return None;
+            }
+            Some(Member {
+                role: role.clone(),
+                body: ends[0],
+                soul: soul_of(ends[0]),
+                link: e.link,
+                intent: e.link,
+            })
+        })
+        .collect()
+}
+
 /// The node `id` is under, if it is in the tree.
 fn parent(tree: &Tree, id: Id) -> Option<Id> {
     tree.handle(id)
@@ -296,6 +327,9 @@ pub const THING_GONE: &str = "souls:thing-gone";
 pub const EXPIRED: &str = "souls:activity-expired";
 /// Why (#7320): its kind was withdrawn: a creator undid the definition that made it.
 pub const KIND_WITHDRAWN: &str = "souls:kind-withdrawn";
+/// Why (#7728): its saved node did not read at a restart (a store written by another build, say), so its members were
+/// taken out of it as for a withdrawn kind, from the membership links the tree keeps.
+pub const ACTIVITY_UNREADABLE: &str = "souls:activity-unreadable";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
@@ -375,6 +409,9 @@ pub struct Activities {
     /// offered or joined again, as a kind the world does not know; each live one ends ([`Activities::withdrawing`]).
     /// Kept in `kinds` while a live activity of it is let go.
     withdrawn: BTreeSet<Name>,
+    /// Activities whose saved node did not read at a restart but whose members the tree still links (#7728): each is
+    /// let go as one of a withdrawn kind is ([`Activities::withdrawing`]), told [`ACTIVITY_UNREADABLE`].
+    unreadable: BTreeSet<Id>,
 }
 
 impl Activities {
@@ -399,11 +436,12 @@ impl Activities {
         }
     }
 
-    /// #7320: the live activities of a withdrawn kind, by id, with their members.
+    /// #7320: the live activities of a withdrawn kind, by id, with their members; #7728: and those whose saved node
+    /// did not read at a restart.
     pub fn withdrawing(&self) -> Vec<(Id, Vec<Member>)> {
         self.live
             .iter()
-            .filter(|(_, l)| self.withdrawn.contains(&l.kind))
+            .filter(|(a, l)| self.withdrawn.contains(&l.kind) || self.unreadable.contains(*a))
             .map(|(a, l)| (*a, l.node.members.clone()))
             .collect()
     }
@@ -421,8 +459,11 @@ impl Activities {
         at: Micros,
     ) {
         let by = (at, Actor::World, Cause::World);
-        let why =
-            |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(KIND_WITHDRAWN)))]);
+        let word = match self.unreadable.contains(&activity) {
+            true => ACTIVITY_UNREADABLE,
+            false => KIND_WITHDRAWN,
+        };
+        let why = |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(word)))]);
         if let Some(l) = self
             .live
             .get(&activity)
@@ -498,6 +539,7 @@ impl Activities {
             unplaced: Vec::new(),
             unrestored: Vec::new(),
             withdrawn: BTreeSet::new(),
+            unreadable: BTreeSet::new(),
         }
     }
 
@@ -1685,6 +1727,7 @@ impl Activities {
     /// Forgets `activity`, whose node is gone (0.135 A2: a kept hold removed with its part's set-down).
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
+        self.unreadable.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
         if self.offers.pairs.remove(&activity).is_some() {
@@ -2976,6 +3019,37 @@ impl Activities {
                 Ok(node) => node,
                 Err(r) => {
                     a.unrestored.push((*id, n.kind.clone(), r));
+                    // #7728: its members, as the tree links them, are taken out of it at the first step, as from one
+                    // of a withdrawn kind; none takes its role's claims, and none is invented.
+                    let members = linked_members(tree, *id, &a.kinds[&n.kind]);
+                    if members.is_empty() {
+                        continue;
+                    }
+                    let under = parent(tree, *id).unwrap_or(*id);
+                    let bound = a.binds(tree, &n.kind, under);
+                    let revision = match n.fields.get(&replica::activity::F_REVISION) {
+                        Some(Value::Uint(r)) => *r,
+                        _ => 0,
+                    };
+                    a.unreadable.insert(*id);
+                    a.live.insert(
+                        *id,
+                        Live {
+                            kind: n.kind.clone(),
+                            audience: n.audience,
+                            node: Node {
+                                revision,
+                                state: State::Started,
+                                expires: 0,
+                                members,
+                                pairs: Vec::new(),
+                            },
+                            drivers: BTreeMap::new(),
+                            moves: BTreeMap::new(),
+                            bound,
+                            under,
+                        },
+                    );
                     continue;
                 }
             };

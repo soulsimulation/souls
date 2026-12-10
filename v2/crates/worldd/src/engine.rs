@@ -1807,6 +1807,11 @@ impl Engine {
         self.activities
             .end_withdrawn_offers(&mut tree, &mut self.due, now);
         for (activity, members) in self.activities.withdrawing() {
+            // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
+            // members are let go at the next.
+            if self.riding.iter().any(|(a, _)| *a == activity) {
+                continue;
+            }
             let mut left = Vec::new();
             for m in &members {
                 if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
@@ -1858,7 +1863,8 @@ impl Engine {
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
-        // read is left in the tree. Each is named here.
+        // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
+        // [`Engine::withdraw_members`]). Each is named here.
         for (id, kind, why) in self.activities.take_unrestored() {
             eprintln!(
                 "worldd: activity {} of {} not restored: {why}",
