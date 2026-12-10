@@ -2847,14 +2847,22 @@ impl Bodies {
                         Some(why) => {
                             self.goal_moved.insert(id, (asked, Some(why)));
                         }
-                        // #7483: a point another body keeps (its place, or it stands there, within both radii), the walk
-                        // at a fine place beside it (`sim::spots::NEAR_MOST` off, reached within `AT_SPOT`): done as
-                        // near as the crowd allows at once, naming that body (below), not sent again.
+                        // #7483: a point another body keeps (its place, or it stands there, within both radii) on ground
+                        // the walker may stand on and reach (`View::stand_reached`, as the crowd below; a point off its
+                        // ground is moved by the ground, not the crowd), the walk at a fine place beside it
+                        // (`sim::spots::NEAR_MOST` off, reached within `AT_SPOT`): done as near as the crowd allows at
+                        // once, naming that body (below), not sent again (`held`).
                         None if i64::try_from(asked).is_ok_and(|mm| {
                             mm * 1_000 <= sim::spots::NEAR_MOST + skills::route::AT_SPOT
-                        }) && self.taken_by(body, t, p).is_some() =>
+                        }) && self.taken_by(body, t, p).is_some()
+                            && self.pose(body).is_some_and(|from| {
+                                self.town
+                                    .view_for(body)
+                                    .is_ok_and(|v| v.stand_reached(t, p, from).is_some())
+                            }) =>
                         {
                             self.short.insert(id);
+                            held = true;
                         }
                         None if asked <= STOPPED_SHORT_MM => {
                             self.goal_moved.insert(id, (asked, None));
