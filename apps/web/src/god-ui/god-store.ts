@@ -14,7 +14,7 @@ export type Outcome = 'done' | 'failed' | 'withdrawn';
 export type Presence = 'listening' | 'working' | 'recent' | 'away';
 export type TicketFocus = { x: number; y: number; z: number; span: number; label?: string; count: number };
 export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number };
-export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
+export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
 
 type State = { open: boolean; section: Section; inbox: GodInbox | null; inboxError: boolean };
 let state: State = { open: false, section: 'agent', inbox: null, inboxError: false };
@@ -64,7 +64,7 @@ async function pollNow() {
   inflight = true; const gen = generation; clearTimeout(timer);
   try { const inbox = await call('/v1/god/inbox'); if (gen === generation) set({ inbox, inboxError: false }); }
   catch { if (gen === generation) set({ inboxError: true }); }
-  finally { inflight = false; if (watchers) timer = setTimeout(() => whenVisible(() => void pollNow()), state.open ? 2000 : 12000); }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden
+  finally { inflight = false; if (watchers) timer = setTimeout(() => whenVisible(() => void pollNow()), state.inbox?.unknown ? 250 : state.open ? 2000 : 12000); }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden; #7517: a quarter second while the gateway's word on the agent is still to come (a local read)
 }
 /** Start polling the owner's inbox; the returned function stops this watcher. */
 export function watchInbox() {

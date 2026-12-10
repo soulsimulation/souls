@@ -689,11 +689,25 @@ test('#6378 A5 full, by the directory\'s own rule (#5491, directoryd worlds/list
   assert.deepEqual(sent, [], 'six worlds: room for one more');
   m.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
-  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds are refused) (3 looks over 20 s)']);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world on any machine (new worlds are refused): add a machine (3 looks over 20 s)']);
   m.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
   assert.match(sent[1], /^Souls recovered:\n- full on a \(down since/);
   A.server.close();
+});
+
+test('#6540 a full machine while another has room is told so; every machine full says to add a machine', async () => {
+  const [a, b] = [machine(), machine()];
+  for (const m of [a, b]) { m.set(W(1), { state: 'running' }); m.pids(6 * 45, 4096); }
+  a.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  b.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
+  const A = await instance('a', a), B = await instance('b', b), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env, memoryPct: 101 };
+  let state = await run([A.inst, B.inst], {}, send, io);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds go to the next machine with room) (3 looks over 20 s)']);
+  b.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  state = await run([A.inst, B.inst], state, send, io);
+  assert.match(sent[1], /full on b: full: no room for one more world on any machine \(new worlds are refused\): add a machine/);
+  A.server.close(); B.server.close();
 });
 
 test('#6378 a look with services null tells no service; facts print the services, disk, tasks and room, a gateway by its public name', async () => {

@@ -171,13 +171,17 @@ fn group_at() -> ActivityKind {
 }
 
 /// [`dance`] (its move on the beat, as the story ring's and the jumping jacks' are) whose second role stands in a ring
-/// sized by its count (#6481), facing its middle, the first on it too.
+/// sized by its count (#6481), facing its middle, the first on it too: up to 30, as `oral_story_circle.json`'s link says.
 fn ring() -> ActivityKind {
     let mut k = ActivityKind {
         name: name(&full(RING)),
         proposal_lasts: 180_000_000,
+        most: 30,
         ..dance()
     };
+    if let Some(link) = &mut k.roles[1].link {
+        link.most = Some(29);
+    }
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Ring,
         apart: Some(900_000),
@@ -3090,6 +3094,145 @@ fn i6481_a_ring_forms_from_members_clustered_where_they_accepted() {
     run.stop();
 }
 
+/// #6481 A1: twelve Souls make a story ring, four leave and it closes. Soul 1 offers the ring (the story circle's: 0.9 m
+/// apart, facing its middle, up to 30) to eleven, who accept one a second, none refused `activity-full`. All twelve
+/// stand on one ring of 1.72 m (`replica::arrange`: 0.9 m times twelve round) facing its middle; then Souls 2, 5, 8 and
+/// 11 leave, one a second, and the eight who stay close up on the ring for eight (1.15 m), facing its middle. Each
+/// place is walked to (never more than 0.2 m a tick). A lockstep world, the intents at set ticks (#7470).
+#[test]
+fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
+    const N: u64 = 12;
+    const SECOND: i64 = 20;
+    let store = Mem::with(Vec::new());
+    let w = lockstep_of(store.clone(), N, worldd::away::GONE_AFTER);
+    let run = Run {
+        world: w,
+        store,
+        path: std::path::PathBuf::new(),
+    };
+    let w = &run.world;
+    let arrive = |tick: i64, bytes: Vec<u8>| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    // The answer: a receipt, or the refusal's name.
+    let answer = |rx: &std::sync::mpsc::Receiver<Vec<u8>>, what: &str| -> Result<(), String> {
+        let f = rx
+            .try_recv()
+            .unwrap_or_else(|_| panic!("{what}: no answer"));
+        let Value::Map(m) = decode(&f).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => Ok(()),
+            (_, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            other => panic!("{what}: {other:?}"),
+        }
+    };
+    let asked = Value::Array((2..=N).map(|n| soul(n).to_value()).collect());
+    let offer = [
+        (1, Value::Text(name(&full(RING)))),
+        (2, Value::Text(name(GIVER))),
+        (3, asked),
+    ];
+    let offered = arrive(2, intent_bytes(1, 1, "activity:offer", ground(), &offer));
+    run_to(w, 4);
+    answer(&offered, "offered to eleven").expect("offered");
+    let ring = run
+        .entries()
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str() == full(RING) => Some(*node),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the ring offered");
+    // Eleven accept, one a second.
+    let mut tick = 5;
+    for n in 2..=N {
+        let rx = arrive(tick, intent_bytes(n, 1, "activity:accept", ring, &[]));
+        run_to(w, tick + 1);
+        assert_eq!(answer(&rx, "accepted"), Ok(()), "Soul {n} joins the ring");
+        tick += SECOND;
+    }
+    // 20 s for every place to be walked to.
+    tick += 20 * SECOND;
+    run_to(w, tick);
+    // A ring of `who`, `radius` µm round their middle, each facing it, no two nearer than a body's clearance.
+    let check = |who: &[u64], radius: i64| {
+        let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
+        let k = ps.len() as i64;
+        let s = ps.iter().fold((0, 0), |s, (p, _)| (s.0 + p.x, s.1 + p.z));
+        let m = Vec3::new(s.0 / k, 0, s.1 / k);
+        for (n, (p, q)) in who.iter().zip(&ps) {
+            let (r, f) = (apart(*p, m), ahead(*q));
+            let inward =
+                i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
+            println!(
+                "i6481 a1: {k} on the ring: Soul {n} {r} µm from the middle, off it by {:.1} degrees",
+                off(*q, *p, m)
+            );
+            assert!(
+                (r - radius).abs() <= 60_000,
+                "Soul {n} on the ring of {radius} µm for {k}: {r} µm"
+            );
+            assert!(
+                inward > i128::from(r) * 900_000,
+                "Soul {n} faces the middle: {f:?}"
+            );
+        }
+        for (i, (a, _)) in ps.iter().enumerate() {
+            for (b, _) in &ps[i + 1..] {
+                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+            }
+        }
+    };
+    let all: Vec<u64> = (1..=N).collect();
+    check(&all, 900_000 * 12 * 1000 / 6283);
+    // Four leave, one a second; the eight who stay close up.
+    let leavers = [2, 5, 8, 11];
+    let from = run.poses().len();
+    // Each at a tick the world has not run yet.
+    tick += 1;
+    let mut left = Vec::new();
+    for n in leavers {
+        left.push((
+            n,
+            arrive(tick, intent_bytes(n, 2, "activity:leave", ring, &[])),
+        ));
+        tick += SECOND;
+        run_to(w, tick - 1);
+    }
+    tick += 20 * SECOND;
+    run_to(w, tick);
+    for (n, rx) in &left {
+        assert_eq!(answer(rx, "left"), Ok(()), "Soul {n} leaves");
+    }
+    let stay: Vec<u64> = all
+        .iter()
+        .copied()
+        .filter(|n| !leavers.contains(n))
+        .collect();
+    check(&stay, 900_000 * 8 * 1000 / 6283);
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let mut step = 0;
+    for (b, p) in run.poses().into_iter().skip(from) {
+        if let Some(l) = last.insert(b, p.position) {
+            step = step.max(apart(p.position, l));
+        }
+    }
+    assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+    run.stop();
+}
+
 /// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
 /// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and each pair on one beat holds
 /// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
@@ -3222,6 +3365,19 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
 /// world's, never a loaded machine's timing (#7470).
 #[test]
 fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
+    twenty_in_rows(|_| 5);
+}
+
+/// [`i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat`] with the accepts spread over the ticks, as a loaded machine
+/// or nineteen agents spread them (#7475): the rows end the same, 1.5 m apart, every member on one beat. One accept
+/// every two ticks left members 1.41 m apart before each walk to a place ended on it.
+#[test]
+fn i7475_staggered_accepts_end_in_the_same_rows() {
+    twenty_in_rows(|n| 5 + 2 * (n as i64 - 2));
+}
+
+/// Twenty Souls in content's group jumping jacks, Soul `n`'s accept at tick `accept_at(n)` (#6481 A2, #7475).
+fn twenty_in_rows(accept_at: impl Fn(u64) -> i64) {
     const N: u64 = MOST_SOULS;
     const TICK: Micros = 50_000;
     let store = Mem::with(Vec::new());
@@ -3274,15 +3430,19 @@ fn i6481_a2_twenty_do_jumping_jacks_in_rows_on_one_beat() {
         })
         .expect("the rows offered");
     let accepts: Vec<_> = (2..=N)
-        .map(|n| arrive(5, intent_bytes(n, 1, "activity:accept", rows, &[])))
+        .map(|n| {
+            let bytes = intent_bytes(n, 1, "activity:accept", rows, &[]);
+            arrive(accept_at(n), bytes)
+        })
         .collect();
-    run_to(w, 6);
+    let accepted = (2..=N).map(&accept_at).max().unwrap() + 1;
+    run_to(w, accepted);
     for a in &accepts {
         receipt(a, "accepted");
     }
     // Until every member has made a move, or 40 s of world time; then 2 s more.
-    let mut tick = 6;
-    while tick < 6 + 800 {
+    let mut tick = accepted;
+    while tick < accepted + 800 {
         let moved: BTreeSet<Id> = run.starts(rows).into_iter().map(|s| s.0).collect();
         if moved.len() == N as usize {
             break;
