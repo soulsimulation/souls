@@ -1525,6 +1525,8 @@ impl Spots {
         // rest for the ways into places (#6040), as is each body that asks for no place.
         let mut rest: Vec<(Id, Vec3, Size)> = Vec::new();
         let mut on_way: Vec<(Id, Vec3)> = Vec::new();
+        // Every holder in no crew on its way, a thing's place's (a seat's stand point) among them (#7640).
+        let mut coming: Vec<Id> = Vec::new();
         for (a, size) in asks {
             let Some(h) = self.held.get(&a.who) else {
                 continue;
@@ -1537,8 +1539,11 @@ impl Spots {
             };
             if (w.y - h.world.y).abs() < LEVEL && flat(w, h.world) <= ARRIVED {
                 rest.push((a.who, h.world, h.size));
-            } else if !self.crews.contains(&a.who) && !self.places_of.contains_key(&a.who) {
-                on_way.push((a.who, w));
+            } else if !self.crews.contains(&a.who) {
+                coming.push(a.who);
+                if !self.places_of.contains_key(&a.who) {
+                    on_way.push((a.who, w));
+                }
             }
         }
         // Held where it stands for [`STUCK`] (#6040).
@@ -1584,7 +1589,8 @@ impl Spots {
         }
         self.revoked.extend(shut.iter().copied());
         // #7640: a body come to rest since a holder on its way was granted its place (it rose from a seat, or its walk
-        // ended short), inside the room that place keeps from a body at rest ([`stand`]): the holder lets the place go
+        // ended short), inside the room that place keeps from a body at rest ([`stand`]; a thing's place, as a seat's
+        // stand point, keeps it from every body at rest but a member of its own activity): the holder lets the place go
         // and is granted again, in this pass, by the same rule a new ask is (`room-taken`), so its walk never ends
         // inside that body's room. Asked again only when the bodies at rest have changed since the last pass.
         let resting: Vec<(Id, Id, Vec3)> = others.iter().map(|&(w, n, p, _)| (w, n, p)).collect();
@@ -1596,7 +1602,7 @@ impl Spots {
                     grounds.start(size, node, p).map(|(_, w)| (who, w, size))
                 })
                 .collect();
-            for &(who, _) in &on_way {
+            for &who in &coming {
                 let h = self.held[&who];
                 if h.overflow.is_some() || h.stepped || shut.contains(&who) {
                     continue;
