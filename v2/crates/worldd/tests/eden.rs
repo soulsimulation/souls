@@ -7800,9 +7800,14 @@ const AT_THE_PARK: &[Ask] = &[
     ),
 ];
 
-/// Eden seeded at its old entry with its arrival place named `place`, as production Eden is, and served: its Souls
-/// are born round that place.
-fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
+/// Eden seeded at its old entry with its arrival place named `place`, as production Eden is, and served with `envs`:
+/// its Souls are born round that place.
+fn serve_arriving(
+    facts: &str,
+    place: &str,
+    tag: &str,
+    envs: &[(&str, &str)],
+) -> (Served, PathBuf) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!("eden-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -7833,6 +7838,7 @@ fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
     let mut child = Command::new(worldd)
         .args(["serve", "--dir"])
         .arg(&dir)
+        .envs(envs.iter().copied())
         .stdout(Stdio::piped())
         .spawn_world()
         .unwrap();
@@ -7846,70 +7852,96 @@ fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
     (served, dir)
 }
 
-/// Each ask of `asks` by its own Soul, joined in `dir` in turn and acting at once on its own thread: one line each,
-/// `kind | ask | act | ending`. A sit or lie that is done says whether the body is logged in one of the thing's slots.
+/// Each ask of `asks` by its own Soul, joined in `dir` in turn, all acting at once on the world's test clock: one line
+/// each, `kind | ask | act | ending`. Each act is sent on the tick the one before it of the same Soul is answered (its
+/// `first`, else its join), so a run repeats tick for tick. A sit or lie that is done says whether the body is logged
+/// in one of the thing's slots.
 fn ask_all(
     dir: &Path,
     asks: &'static [Ask],
     ids: &BTreeMap<String, Id>,
     lineage: Scope,
 ) -> Vec<String> {
-    let souls: Vec<(Client, Id)> = (0..asks.len())
+    let mut clock = Clock::connect(dir);
+    let mut souls: Vec<(Client, Id)> = (0..asks.len())
         .map(|n| {
-            let soul = join(dir, n as u64 + 2, lineage);
+            let mut soul = reconnect(dir, n as u64 + 2, 0, lineage);
+            soul.act_clocked(&mut clock, JOIN, None)
+                .expect("born by the entry");
             let body = births(dir).last().expect("its birth logged").0;
             (soul, body)
         })
         .collect();
-    std::thread::scope(|s| {
-        let runs: Vec<_> = asks
-            .iter()
-            .zip(souls)
-            .map(|(a, (mut soul, body))| {
-                s.spawn(move || {
-                    soul.0
-                        .set_read_timeout(Some(Duration::from_secs(900)))
-                        .unwrap();
-                    // An agent's act does not lapse while its walk goes on: 10 minutes for a walk across Eden.
-                    let within = 600_000_000;
-                    let thing = ids[a.thing];
-                    let first = a.first.map(|(verb, on)| {
-                        soul.act_within(verb, Some(ids[on]), BTreeMap::new(), within)
-                    });
-                    let done = match a.arg {
-                        Some(arg) => {
-                            let arg = args(&[(arg, thing.to_value())]);
-                            soul.act_within(a.verb, Some(body), arg, within)
-                        }
-                        None => soul.act_within(a.verb, Some(thing), BTreeMap::new(), within),
-                    };
-                    let seated = last_frames(dir).get(&body).copied();
-                    let how = match (&done, seated) {
-                        (Err(name), _) => format!("refused {name}"),
-                        (Ok(_), Some((on, Some(slot)))) if on == thing => {
-                            format!("done, in its slot {slot}")
-                        }
-                        (Ok(_), _) if a.verb.ends_with(":sit") || a.verb.ends_with(":lie") => {
-                            "done, but not in its slot".to_owned()
-                        }
-                        (Ok(_), _) => "done".to_owned(),
-                    };
-                    let first = first.map_or(String::new(), |f| format!(" (first {f:?})"));
-                    format!(
-                        "{} | {} | {} {}{first} | {how}",
-                        a.kind, a.ask, a.verb, a.thing
-                    )
-                })
-            })
-            .collect();
-        runs.into_iter().map(|r| r.join().unwrap()).collect()
-    })
+    // An agent's act does not lapse while its walk goes on: 10 minutes for a walk across Eden.
+    let within = 600_000_000;
+    let main = |a: &Ask, soul: &mut Client, body: Id, clock: &mut Clock| {
+        let thing = ids[a.thing];
+        match a.arg {
+            Some(arg) => soul.send(
+                a.verb,
+                Some(body),
+                args(&[(arg, thing.to_value())]),
+                within,
+            ),
+            None => soul.send(a.verb, Some(thing), BTreeMap::new(), within),
+        }
+        clock.sent_one();
+    };
+    // Each Soul's first answer, when it has a first act, and its line once its own act is answered.
+    let mut firsts: Vec<Option<Result<Vec<u64>, String>>> = vec![None; asks.len()];
+    let mut lines: Vec<Option<String>> = vec![None; asks.len()];
+    for (a, (soul, body)) in asks.iter().zip(souls.iter_mut()) {
+        match a.first {
+            Some((verb, on)) => {
+                soul.send(verb, Some(ids[on]), BTreeMap::new(), within);
+                clock.sent_one();
+            }
+            None => main(a, soul, *body, &mut clock),
+        }
+    }
+    while lines.iter().any(Option::is_none) {
+        clock.run(1);
+        for (k, (a, (soul, body))) in asks.iter().zip(souls.iter_mut()).enumerate() {
+            if lines[k].is_some() || !clock.is_answered(soul) {
+                continue;
+            }
+            if let (Some((verb, _)), None) = (a.first, &firsts[k]) {
+                firsts[k] = Some(soul.answer(verb));
+                main(a, soul, *body, &mut clock);
+                continue;
+            }
+            let done = soul.answer(a.verb);
+            let thing = ids[a.thing];
+            let seated = last_frames(dir).get(body).copied();
+            let how = match (&done, seated) {
+                (Err(name), _) => format!("refused {name}"),
+                (Ok(_), Some((on, Some(slot)))) if on == thing => {
+                    format!("done, in its slot {slot}")
+                }
+                (Ok(_), _) if a.verb.ends_with(":sit") || a.verb.ends_with(":lie") => {
+                    "done, but not in its slot".to_owned()
+                }
+                (Ok(_), _) => "done".to_owned(),
+            };
+            let first = firsts[k]
+                .as_ref()
+                .map_or(String::new(), |f| format!(" (first {f:?})"));
+            lines[k] = Some(format!(
+                "{} | {} | {} {}{first} | {how}",
+                a.kind, a.ask, a.verb, a.thing
+            ));
+        }
+    }
+    lines.into_iter().map(Option::unwrap).collect()
 }
 
 /// Eden's outdoor things do what a person asks: from the campus quad, where every new Soul arrives, and from the
 /// park, each [`Ask`] of [`AT_THE_QUAD`] and [`AT_THE_PARK`] by its own Soul, all at once (four Souls sit on the
 /// fountain's edge together; one first sits on a bench). Prints `kind | ask | act | ending`; every ask a person would
 /// expect done is done (a sit or lie in one of the thing's slots), and each other ask names why not.
+// On the test clock (#6999's protocol, as w9): every act lands on a named tick, so a run repeats tick for tick. On the
+// real clock the Souls' starts drifted with the machine's load, and on a loaded runner one walk met another and ended
+// `walk.blocked` (the flower garden's, 10 Dec's nightly).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn eden_outdoor_things_do_what_a_person_asks() {
@@ -7930,15 +7962,27 @@ fn eden_outdoor_things_do_what_a_person_asks() {
         .collect();
     let lines = std::thread::scope(|s| {
         let quad = s.spawn(|| {
-            let (served, dir) = serve_arriving(&facts, "place-region-campus-quad", "outdoor-quad");
+            let (served, dir) = serve_arriving(
+                &facts,
+                "place-region-campus-quad",
+                "outdoor-quad",
+                &[("WORLDD_TEST_CLOCK", "1")],
+            );
             let out = ask_all(&dir, AT_THE_QUAD, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
             out
         });
         let park = s.spawn(|| {
-            let (served, first, dir) = serve(&facts, "18.0,99.0", "outdoor-park", lineage);
-            drop(first);
+            let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+            let (served, dir, _) = seed_and_serve(
+                &facts,
+                &format!("{root}/content/kinds"),
+                &[],
+                "18.0,99.0",
+                "outdoor-park",
+                &[("WORLDD_TEST_CLOCK", "1")],
+            );
             let out = ask_all(&dir, AT_THE_PARK, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
