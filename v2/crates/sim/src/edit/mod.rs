@@ -38,7 +38,7 @@ use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Event, 
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
 use replica::kinds::sizes::Size;
-use replica::pose::Frame;
+use replica::pose::{Frame, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
@@ -672,10 +672,25 @@ fn effects(
                 frames.insert(names[name], (p, spot.slot));
                 let mut made = fields.clone();
                 timed.fill(kind.as_str(), &mut made, at);
+                let mut pose = spot.pose(p);
+                // #7503: a thing put in another thing with neither a slot nor a support named rests on that thing's
+                // top (the highest of its boxes over the spot), as a set-down on it would: not at its origin, under it.
+                if spot.slot.is_none()
+                    && spot.support == Support::None
+                    && let Some(top) =
+                        crate::setdown::top_over(tree, p, pose.position.x, pose.position.z)
+                    && pose.position.y < top
+                {
+                    pose.position.y = top;
+                    pose.support = Support::Surface {
+                        surface: p,
+                        height: 0,
+                    };
+                }
                 let change = Change::Create {
                     node: names[name],
                     kind: kind.clone(),
-                    pose: spot.pose(p),
+                    pose,
                     audience: *audience,
                     fields: made,
                 };
@@ -1125,6 +1140,120 @@ mod doorway_lowering_tests {
         assert_eq!(saw, (true, true, true, true));
         println!(
             "G1f lowered Part canonical reader PASS; qualified eden:door row, exact link endpoints, leaf backlink and owned geometry present"
+        );
+    }
+}
+
+#[cfg(test)]
+mod on_top_tests {
+    use super::*;
+    use crate::ground::scene::F_SOLIDS;
+    use replica::edit::{Edit, Spot};
+    use replica::effects::Actor;
+    use replica::pose::{Quat, Vec3};
+
+    /// #7503: a creator's place in another thing, naming neither a slot nor a support, rests on that thing's top (the
+    /// highest of its boxes over the spot), supported by it; over no box of it, with a slot named, or above the top
+    /// already, the place is as written. The parent is the test world's first node with one unturned box.
+    #[test]
+    fn a_thing_placed_in_a_thing_with_no_slot_rests_on_its_top() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let tree = &im.tree;
+        let (parent, [cx, cz, hx, y1]) = im
+            .nodes
+            .values()
+            .find_map(|id| {
+                let n = tree.node(tree.handle(*id)?)?;
+                let Value::Array(rows) = n.fields().get(&F_SOLIDS)? else {
+                    return None;
+                };
+                let [Value::Array(r)] = rows.as_slice() else {
+                    return None;
+                };
+                let n: Vec<i64> = r
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Uint(u) => i64::try_from(*u).ok(),
+                        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+                        _ => None,
+                    })
+                    .collect();
+                let [cx, cz, hx, _, 0, _, y1, ..] = n[..] else {
+                    return None;
+                };
+                (y1 > 0).then_some((*id, [cx * 1000, cz * 1000, hx * 1000, y1 * 1000]))
+            })
+            .expect("a node with one unturned box");
+        let lowered = |position: Vec3, slot: Option<u64>| {
+            let checked = Checked {
+                edit: Edit {
+                    claim: None,
+                    intent: Id::new(Scope([0xec; 16]), 1).unwrap(),
+                    actor: Actor::Creator(Id::new(Scope([0xed; 16]), 1).unwrap()),
+                    planned: 0,
+                    ops: vec![Op::Place {
+                        name: 1,
+                        kind: Name::new("test:cup@00").unwrap(),
+                        parent: Ref::Node(parent),
+                        at: Spot {
+                            slot,
+                            position,
+                            orientation: Quat::IDENTITY,
+                            support: Support::None,
+                        },
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    }],
+                },
+                reads: Vec::new(),
+                parents: Vec::new(),
+                geometry: BTreeMap::new(),
+            };
+            let made = Id::new(Scope([0xee; 16]), 1).unwrap();
+            let effects = effects(
+                tree,
+                0,
+                &checked,
+                &BTreeMap::from([(1, made)]),
+                0,
+                &Defaults::default(),
+            );
+            effects
+                .iter()
+                .find_map(|e| match &e.body {
+                    Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                        Change::Create { pose, .. } => Some((pose.position, pose.support)),
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .expect("the create")
+        };
+        let on = Support::Surface {
+            surface: parent,
+            height: 0,
+        };
+        assert_eq!(
+            lowered(Vec3::new(cx, 0, cz), None),
+            (Vec3::new(cx, y1, cz), on),
+            "at its origin, it rests on the top"
+        );
+        let beside = Vec3::new(cx + hx + 1_000_000, 0, cz);
+        assert_eq!(
+            lowered(beside, None),
+            (beside, Support::None),
+            "over no box of it: as written"
+        );
+        let above = Vec3::new(cx, y1 + 500_000, cz);
+        assert_eq!(
+            lowered(above, None),
+            (above, Support::None),
+            "above the top already: as written"
+        );
+        assert_eq!(
+            lowered(Vec3::new(cx, 0, cz), Some(1)).0,
+            Vec3::new(cx, 0, cz),
+            "a slot named: as written"
         );
     }
 }

@@ -212,6 +212,20 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
         .collect()
 }
 
+/// The top of `node`'s highest box (its solids) over the point `(x, z)` of its own frame, µm in that frame: where a
+/// thing put in it with no slot and no support rests (#7503, a creator's place in a table). None when no box of it is
+/// under the point (the ground, a floor, a place).
+pub fn top_over(tree: &Tree, node: Id, x: i64, z: i64) -> Option<i64> {
+    let h = tree.handle(node)?;
+    boxes(tree, h)
+        .into_iter()
+        .filter(|(bx, half, _)| {
+            into(bx, Vec3::new(x, 0, z)).is_ok_and(|p| p.x.abs() <= half[0] && p.z.abs() <= half[1])
+        })
+        .map(|(_, _, ys)| ys[1])
+        .max()
+}
+
 fn then(a: &Xform, b: &Xform) -> R<Xform> {
     Ok(Xform {
         pos: a.point(b.pos).map_err(err)?,
