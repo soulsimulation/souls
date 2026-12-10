@@ -297,8 +297,8 @@ export function planOf(entry) {
 const soulOf = (form, holder) => (form?.who?.link && holder.has(form.who.link) ? holder.get(form.who.link) : 0);
 
 /** The arguments of form `name` an agent fills from published facts: a how-to step's own values (`given`, else any
- *  how-to step of the form), a choice's first value, a text a word, a part its first listed name. A count, a thing or
- *  a slot no fact gives is the missing fact. Arguments the world chooses (`select`) and optional ones are left out.
+ *  how-to step of the form), a choice's first value, a text a word, a part its first listed name. A count no how-to
+ *  step gives, or a thing or slot the entry neither selects nor names, is the missing fact. Arguments the world chooses (`select`) and optional ones are left out.
  *  → {args: ['name=value'], missing: string | null} */
 export function argsFromFacts(entry, name, offer, parts = [], given = null) {
   const form = entry?.forms?.[name], optional = optionalArgs(offer?.usage);
@@ -310,6 +310,7 @@ export function argsFromFacts(entry, name, offer, parts = [], given = null) {
     if (Object.hasOwn(stepArgs, k)) out.push(`${k}=${stepArgs[k]}`);
     else if (Array.isArray(t?.of) && t.of.length) out.push(`${k}=${t.of[0]}`);
     else if (t?.type === 'text' || t?.type === 'part') continue;
+    else if (t?.type === 'thing' || t?.type === 'slot') return { args: out, missing: `${name}'s ${k}: a ${t.type} its entry neither selects (\`select\`) nor names the kind of` };
     else return { args: out, missing: `no how-to step gives ${name}'s ${k} (${t?.type ?? 'a value'})` };
   }
   return { args: out, missing: null };

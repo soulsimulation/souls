@@ -106,7 +106,7 @@ test('#7615: a kind\'s acts are set up from its entry: its Souls, its how-to\'s 
   // a choice takes its first value; a thing argument with no select is the missing fact
   const pick = { forms: { tune: { takes: { station: { type: 'value', of: ['jazz', 'news'] } } }, give: { takes: { to: { type: 'thing' } } } } };
   assert.deepEqual(argsFromFacts(pick, 'tune', {}), { args: ['station=jazz'], missing: null });
-  assert.match(argsFromFacts(pick, 'give', {}).missing, /give's to \(thing\)/);
+  assert.equal(argsFromFacts(pick, 'give', {}).missing, "give's to: a thing its entry neither selects (`select`) nor names the kind of");
   assert.equal(soulsNeeded(pick), 1);
   // the entries a Soul's client keeps, read from its home
   const home = mkdtempSync(join(tmpdir(), 'every-act-'));
