@@ -1030,6 +1030,9 @@ pub struct Config {
     /// Debug-only observation of the live map after a form's atomic effect/map commit (#7820).
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
+    /// A debug build's test rendezvous after a part's maps are checked (#7760, [`Config::test_part_checked`]).
+    #[cfg(any(test, debug_assertions))]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1368,10 +1371,24 @@ impl Config {
         self.form_committed = Some(Box::new(hook));
     }
 
+    /// A debug build's test rendezvous (#7760): `hook` is called with each part checked against the walkers' maps and
+    /// whether it carries prepared maps (false for the off-surface fallback), before the result reaches the clock.
+    /// Release builds have neither this setter
+    /// nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
             #[cfg(any(test, debug_assertions))]
             form_committed: None,
+            #[cfg(any(test, debug_assertions))]
+            part_checked: None,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -6229,6 +6246,7 @@ impl Clock {
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+            e.controller_tick = Some(b.runner.tick);
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -6651,14 +6669,17 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
-                (Some(e), Some(b)) => e.act(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &mut b.slots,
-                    &b.town,
-                    &a,
-                    now,
-                ),
+                (Some(e), Some(b)) => {
+                    e.controller_tick = Some(b.runner.tick);
+                    e.act(
+                        self.replica.tree(),
+                        &mut b.runner.controller,
+                        &mut b.slots,
+                        &b.town,
+                        &a,
+                        now,
+                    )
+                }
                 _ => Err(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
@@ -8977,6 +8998,15 @@ fn time(e: replica::time::TimeRefusal) -> Refusal {
 /// The mappings a start applies, and the one in force, for its first tick to write (E7b).
 type Publish = (Vec<Mapping>, Mapping);
 
+/// A part's check, seen by a debug build's test ([`Config::test_part_checked`]).
+#[cfg(any(test, debug_assertions))]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
+#[cfg(any(test, debug_assertions))]
+fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
+    matches!(checked, Ok(Some(part)) if part.maps.is_some())
+}
+
 /// The world's time line at a start (E7b, #3516): the first mapping (world time is real time), then each the log
 /// holds; with a rate (`Config::rate`), a new mapping at real time `real0` when the last one's rate differs, on its
 /// line, so world time does not jump. Gives the line, the mapping in force, and what the first tick writes: the
@@ -9663,6 +9693,8 @@ pub fn start<S: Storage + 'static>(
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
                 place_classes,
+                #[cfg(any(test, debug_assertions))]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -10413,6 +10445,7 @@ fn edit_checker(
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -10428,6 +10461,10 @@ fn edit_checker(
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
+            // #7820 A4: actor-to-stand reach for a legal endpoint at a place.
+            let seat_reach = crate::moves::library()
+                .map(|l| crate::edit_places::seat_reach(&l))
+                .unwrap_or(replica::moves::REACH_MOST);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -10874,6 +10911,10 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
+                        #[cfg(any(test, debug_assertions))]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, part_maps_prepared(&checked));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -10991,8 +11032,13 @@ fn edit_checker(
                         })
                         .and_then(|mut p| {
                             let kept = p.take_map();
-                            let places =
-                                crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
+                            let (mut places, places_part) =
+                                crate::edit_places::Projection::prepare(
+                                    &copy,
+                                    &p,
+                                    &entries,
+                                    reserved.clone(),
+                                )?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
@@ -11012,6 +11058,15 @@ fn edit_checker(
                                     )
                                 })
                                 .transpose()?;
+                            // #7820 A4: final stand admission on this batch's geometry, including new doorways.
+                            if let Some(t) = town.on(&copy, ground, false) {
+                                places.passages_after(
+                                    t,
+                                    &places_part,
+                                    maps.as_ref().map(|m| &m.live),
+                                    seat_reach,
+                                )?;
+                            }
                             stages.end(measures::EDIT_MAPS);
                             if let Some(m) = &maps {
                                 let classes = m.live.whole_classes();
@@ -14615,6 +14670,17 @@ mod commit_verdict_tests {
         (maps, who)
     }
 
+    #[test]
+    fn part_check_hook_does_not_count_the_off_surface_fallback_as_prepared_maps() {
+        let (part, _) = part_maps(&[Size::Small]);
+        assert!(
+            part.maps.is_none(),
+            "the accepted fallback retains guards without maps"
+        );
+        assert!(!part_maps_prepared(&Ok(Some(part))));
+        assert!(!part_maps_prepared(&Ok(None)));
+    }
+
     /// #7584: at its commit a crew's part refuses a body whose class has no prepared guard (one it took after the
     /// check) by name, `edit.class-unchecked`, as an edit's commit does, naming the body and claiming no unsafe body;
     /// and that refusal is prepared again with the classes as they are, so a landing is never set down unchecked. A body
@@ -14695,3 +14761,7 @@ mod commit_verdict_tests {
 #[cfg(test)]
 #[path = "../tests/setdown_restart/mod.rs"]
 mod setdown_restart_tests;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;
