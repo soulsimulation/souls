@@ -726,28 +726,41 @@ mod tests {
                 .expect("a clear map point inside the doorway clearance")
         };
         let apply = |copy: &mut Replica, changes: Vec<Change>| {
-            let effect = Effect {
-                envelope: Envelope {
-                    sequence: copy.version(),
-                    at: 0,
-                    cause: Cause::Intent(id(3)),
-                    actor: Actor::Creator(id(4)),
-                    audience: Audience::Everyone,
-                    node: owner,
-                },
-                body: Body::Changes(
-                    changes
-                        .into_iter()
-                        .map(|change| ChangeRec {
+            let effects: Vec<_> = changes
+                .into_iter()
+                .enumerate()
+                .map(|(index, change)| {
+                    let writer = match &change {
+                        Change::Create { pose, .. } => pose.frame.node,
+                        Change::Set { node, .. } => *node,
+                        Change::Link { ends, owner, .. } => {
+                            ends[usize::from(*owner == End::Second)]
+                        }
+                        Change::Unlink { link } => {
+                            let (_, ends, owner, _) = copy.tree().link(*link).unwrap();
+                            ends[usize::from(owner == End::Second)]
+                        }
+                        _ => unreachable!("fixture changes"),
+                    };
+                    Effect {
+                        envelope: Envelope {
+                            sequence: copy.version() + index as u64,
+                            at: 0,
+                            cause: Cause::Intent(id(3)),
+                            actor: Actor::Creator(id(4)),
+                            audience: Audience::Everyone,
+                            node: writer,
+                        },
+                        body: Body::Changes(vec![ChangeRec {
                             change,
                             rest: Rest::new(),
-                        })
-                        .collect(),
-                ),
-                events: None,
-                rest: Rest::new(),
-            };
-            sim::commit::write(copy, &[effect]).unwrap()
+                        }]),
+                        events: None,
+                        rest: Rest::new(),
+                    }
+                })
+                .collect();
+            sim::commit::write(copy, &effects).unwrap()
         };
         let set = |node, field, to| Change::Set {
             node,
