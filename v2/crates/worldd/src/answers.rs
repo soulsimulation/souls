@@ -6794,29 +6794,38 @@ impl Clock {
         if self.bodies.is_none() || self.edits.is_none() || effects.is_empty() {
             return effects;
         }
+        // Only the entries that move the thing are held: a transfer's leave and its arrive, a reparent, a removal. The
+        // run's own entries (its reservation's unlink, its end) are written now, as they were made for.
+        let tree = self.replica.tree();
+        let moved: BTreeSet<Id> = effects
+            .iter()
+            .filter(|e| sim::ground::moves_solid(tree, std::slice::from_ref(*e)))
+            .filter_map(|e| match &e.body {
+                Body::Transfer(replica::effects::TransferRec::Leave { transfer, .. }) => {
+                    Some(*transfer)
+                }
+                _ => None,
+            })
+            .collect();
+        let holds = |e: &Effect| {
+            matches!(e.envelope.cause, Cause::Intent(_))
+                && match &e.body {
+                    Body::Transfer(
+                        replica::effects::TransferRec::Leave { transfer, .. }
+                        | replica::effects::TransferRec::Arrive { transfer, .. },
+                    ) => moved.contains(transfer),
+                    _ => sim::ground::moves_solid(tree, std::slice::from_ref(e)),
+                }
+        };
+        if !effects.iter().any(holds) {
+            return effects;
+        }
+        let (held, mut rest): (Vec<Effect>, Vec<Effect>) = effects.into_iter().partition(holds);
         let of = |e: &Effect| match e.envelope.cause {
             Cause::Intent(id) => Some(id),
             _ => None,
         };
-        let mut hold = BTreeSet::new();
-        for id in effects.iter().filter_map(of).collect::<BTreeSet<_>>() {
-            let group: Vec<Effect> = effects
-                .iter()
-                .filter(|e| of(e) == Some(id))
-                .cloned()
-                .collect();
-            if self.held.contains_key(&id) || sim::ground::moves_solid(self.replica.tree(), &group)
-            {
-                hold.insert(id);
-            }
-        }
-        if hold.is_empty() {
-            return effects;
-        }
-        let (held, mut rest): (Vec<Effect>, Vec<Effect>) = effects
-            .into_iter()
-            .partition(|e| of(e).is_some_and(|id| hold.contains(&id)));
-        for id in hold {
+        for id in held.iter().filter_map(of).collect::<BTreeSet<_>>() {
             let group: Vec<Effect> = held.iter().filter(|e| of(e) == Some(id)).cloned().collect();
             if let Some(h) = self.held.get_mut(&id) {
                 h.after.push(group);
