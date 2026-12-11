@@ -1289,6 +1289,11 @@ impl Forms {
         })
     }
 
+    /// The run `body`'s form is on, if any: with [`Forms::at`], which walk of it is under way.
+    pub fn run_of(&self, body: Id) -> Option<RunId> {
+        self.by_body.get(&body).copied()
+    }
+
     /// The number of the step in progress of `body`'s run.
     pub fn at(&self, body: Id) -> Option<usize> {
         let run = self.by_body.get(&body)?;
