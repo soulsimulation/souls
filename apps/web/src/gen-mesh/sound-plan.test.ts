@@ -253,7 +253,7 @@ test('a dance floor plays its track while a DJ plays, on the world\'s beat, and 
 });
 
 // #6484 (#6832): a band's tune row names its `player` link; its piece is its `tune` field
-import { endsGain, givesWay, pieceOf, tuneEnds, type LinkEnds } from './sound-plan.ts';
+import { endsGain, givesWay, pieceOf, tuneEnds, tunesNow, type LinkEnds, type Sounder } from './sound-plan.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 const tunesList = [{ id: 'tune:a', moods: ['calm'] }, { id: 'tune:b', moods: ['calm'] }];
 const stand = 'stand', linkRow: LookRow = { do: 'sound', sound: 'tune', field: 'playing', at: { true: 700, false: 0 }, tune_from: 'tune', link: 'player', reach_mm: 24000 };
@@ -298,4 +298,20 @@ test('#6832: a tune row whose piece is a state field\'s is a tune spec, not the 
   assert.equal(spec.tune_from, 'tune');
   assert.equal(spec.mood, undefined);
   assert.equal(spec.when, undefined);
+});
+
+test('#6832: an instrument played alone sounds its own tune from the rows the world publishes, though its drawing has none', () => {
+  const pick = (m: string) => tunesList.find((t) => t.moods.includes(m));
+  // the piano is drawn by a library def with no looks table: only the world's entry and fields say it plays
+  const published: Record<string, Sounder> = {
+    piano: { table: [ownRow], state: { music: 'calm' }, values: () => undefined },
+    harp: { table: [ownRow], state: { music: 'silent' }, values: () => undefined },
+    [stand]: { table: [linkRow], state: { playing: true, tune: 'night_train' }, values: () => ['none', 'night_train'] },
+  };
+  const drawnDefs: Record<string, Sounder> = { piano: { table: [], state: {}, values: () => undefined } };
+  const heard = (E: LinkEnds | null, from: Record<string, Sounder>) => tunesNow(['piano', 'harp', stand], (t) => from[t] ?? null, E, tunesList, pick).map((r) => [r.id, 'tune' in r.piece ? r.piece.tune.id : r.piece.record]);
+  assert.deepEqual(heard(ensemble([]), drawnDefs), [], 'read from the drawing: silent (the page before #6832)');
+  assert.deepEqual(heard(ensemble([]), published), [['piano', 'tune:a'], [stand, 'night_train']], 'played alone: its own tune; the silent harp plays none');
+  assert.deepEqual(heard(ensemble(['p1']), published), [[stand, 'night_train']], 'its player joined: it gives way to the band');
+  assert.deepEqual(heard(null, published), [['piano', 'tune:a'], [stand, 'night_train']], 'no links known: every thing plays its own rows');
 });
