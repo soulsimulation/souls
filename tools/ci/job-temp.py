@@ -34,8 +34,7 @@ def root_dir(value):
 def create(root, owner):
     path = Path(tempfile.mkdtemp(prefix='job-', dir=root))
     (path / 'tmp').mkdir(mode=0o700)
-    (path / 'owner.json').write_text(json.dumps({'pid': owner, 'identity': identity(owner),
-        'created_ticks': int(float(Path('/proc/uptime').read_text().split()[0]) * os.sysconf('SC_CLK_TCK'))}))
+    (path / 'owner.json').write_text(json.dumps({'pid': owner, 'identity': identity(owner)}))
     return path
 
 
@@ -55,7 +54,7 @@ def owned_tree(path):
     return blocks
 
 
-def references(since):
+def references():
     """Read paths only, never process environments or command lines (which can contain secrets)."""
     paths = []
     for proc in Path('/proc').iterdir():
@@ -64,11 +63,8 @@ def references(since):
         try:
             if proc.stat().st_uid != os.getuid():
                 continue
-            started = int((proc / 'stat').read_text().rsplit(')', 1)[1].split()[19])
-            # An older process cannot inherit a directory that did not yet exist.
-            # Shared daemons are started before create(), with separate cache storage.
-            if started < since:
-                continue
+            # Older services can open a newly created file after receiving its path.
+            # Process age cannot prove that a process has no live reference.
             for link in [proc / 'cwd', proc / 'exe', *list((proc / 'fd').iterdir())]:
                 try:
                     value = os.readlink(link).removesuffix(' (deleted)')
@@ -97,8 +93,7 @@ def remove(path, refs):
 
 
 def finish(path):
-    record = json.loads((path / 'owner.json').read_text())
-    size = remove(path, references(record['created_ticks']))
+    size = remove(path, references())
     print(json.dumps({'event': 'job-temp-completed', 'removed': size is not None,
                       'freed_bytes': size or 0}), flush=True)
 
@@ -174,7 +169,7 @@ def sweep(root, age, dry):
             if record['identity'] is None or identity(record['pid']) == record['identity']:
                 counts['skipped'] += 1
                 continue
-            refs = references(record['created_ticks'])
+            refs = references()
             if refs is None or any(p == str(path) or p.startswith(str(path) + '/') for p in refs):
                 size = None
             else:

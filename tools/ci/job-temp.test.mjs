@@ -8,5 +8,5 @@ test('Linux job temporary lifecycle and ownership fixtures', { skip: process.pla
     encoding: 'utf8', timeout: 30_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
   });
   assert.equal(result.status, 0, result.stderr || String(result.error));
-  assert.match(result.stderr, /Ran 7 tests/);
+  assert.match(result.stderr, /Ran 8 tests/);
 });

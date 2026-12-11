@@ -3,7 +3,10 @@
 `job-temp.py` runs on Linux with Python 3.9 or later. It sets `TMPDIR`, `TMP` and `TEMP` to a unique
 private job directory. The wrapper preserves the command's exit status, forwards cancellation to its process group,
 ends remaining group members, and removes temporary files after success or failure. Files still referenced by a live
-process are retained for the daily sweep. It never reads process environments or command lines.
+process are retained for the daily sweep. Every same-user process is checked, including processes started before
+the job: a persistent service can open a new file after receiving its path. If any such process cannot be inspected,
+cleanup refuses deletion and retains the directory; a shared host with protected processes can therefore retain all
+managed temporary data until complete inspection is possible. It never reads process environments or command lines.
 
 ## Farm installation
 
@@ -60,6 +63,9 @@ one-day acceptance check as passed before that observation exists.
 ## Verification
 
 `python3 tools/ci/job-temp.test.py` exercises successful and failing commands, cancellation, runner hook file commands,
-live owners, open files, foreign-owner rejection, symlinks and persistent cache storage on Linux. The foreign-owner
+live owners, open files (including an older process opening a new file), unreadable process refusal,
+foreign-owner rejection, symlinks and persistent cache storage on Linux. On a shared host with unreadable same-user
+processes, integration fixtures require retention instead of deletion; the isolated real-process fixture also checks
+that cleanup removes the directory once its last reference closes. The foreign-owner
 unit fixture injects a different identity; it does not substitute for the acceptance check with an administrator-planted
 file of a different real owner. Check that separately after runner installation is authorized and available.
