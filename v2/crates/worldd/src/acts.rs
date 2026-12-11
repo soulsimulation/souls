@@ -2054,6 +2054,8 @@ fn aim_places(
 }
 
 pub struct Acts {
+    /// The world has an off-clock map checker for form effects (#7820).
+    pub defer_solids: bool,
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
     kinds: Arc<Json>,
@@ -3112,6 +3114,7 @@ impl Acts {
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
+            defer_solids: false,
             forms,
             kinds,
             due: DueList::new(),
@@ -3580,6 +3583,7 @@ impl Acts {
         seed: u64,
         f: impl FnOnce(&mut Forms, &mut World<'_, Sight<'_>, Sight<'_>>) -> T,
     ) -> T {
+        self.forms.defer_solids = self.defer_solids && bodies.is_some();
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
@@ -4376,6 +4380,20 @@ impl Acts {
         });
     }
 
+    /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
+    pub fn committed(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        intent: Id,
+        result: R<()>,
+        now: Micros,
+    ) {
+        self.with(tree, bodies, 0, |forms, w| {
+            forms.committed(w, intent, result, now)
+        });
+    }
+
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
     /// every timer of theirs due by `now`.
     pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
@@ -4679,7 +4697,13 @@ impl Acts {
     /// cleared come off it (C24).
     pub fn out(&mut self) -> Vec<Effect> {
         let out = std::mem::take(&mut self.forms.out);
-        for e in &out {
+        self.effect_timers(&out);
+        out
+    }
+
+    /// Install timers only once their effect group is accepted for writing.
+    pub fn effect_timers(&mut self, effects: &[Effect]) {
+        for e in effects {
             let Body::Timers(ts) = &e.body else { continue };
             for t in ts {
                 match t {
@@ -4702,7 +4726,6 @@ impl Acts {
                 }
             }
         }
-        out
     }
 
     /// Entries [`Acts::out`] handed back that the world refused to write: the timers they set come off the due list.

@@ -1143,7 +1143,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
   const [verdict, command, ...more] = plan.stdout.trim().split('\n');
   assert.deepEqual(more, [], plan.stdout);
-  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds \S+\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
+  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds uploads uploads\/1220\[0-9a-f\]\{64\}\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
   assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);

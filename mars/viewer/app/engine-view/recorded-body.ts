@@ -23,10 +23,15 @@ export function groundPoses<E extends {p:readonly number[];activity?:string;stat
  }
  return entities;
 }
+/** #7821: a hovering body is drawn at the hover the world publishes (its record's `poseLift`, the kind's `hover`), in
+ *  every slot: the page keeps no hover number of its own beside it. A record without one (the old engine's) keeps its
+ *  `hoverHeight`. */
 export function recordedBody(fallback:unknown,state:Readonly<Record<string,unknown>>):RenderBody|null{
  const value=Object.hasOwn(state,'body')?state.body:fallback;
  if(!value||typeof value!=='object'||Array.isArray(value))return null;const b=value as Record<string,unknown>;
- if(b.family!=='humanoid'&&b.family!=='floater')return null;return b as RenderBody;
+ if(b.family!=='humanoid'&&b.family!=='floater')return null;
+ const lift=b.poseLift;
+ return(b.family==='floater'&&typeof lift==='number'&&lift>0&&lift<=3&&b.hoverHeight!==lift?{...b,hoverHeight:lift}:b)as RenderBody;
 }
 /** Only public hash-addressed, same-origin admission URLs become model requests. Any world slug the launcher can mint
  * (registry SLUG_RE) is admitted: uploads on /w/<launcher-slug> are stored with that prefix. */

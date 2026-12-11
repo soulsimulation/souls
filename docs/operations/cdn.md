@@ -61,8 +61,7 @@ with `Authorization` never gets the header. The cache rule for these two paths i
 origin's headers", applied only to requests without `Authorization`. Add them to the rule set with the hashed and
 stable classes.
 
-The world page itself is not edge-cached. The launcher keeps it for 2 s
-([load contract §2](../architecture/load.md#2-request-classes)), so a burst of arrivals costs the world one page
+The world page itself is not edge-cached. The launcher keeps it for 2 s, so a burst of arrivals costs the world one page
 build every 2 s.
 
 ## The client

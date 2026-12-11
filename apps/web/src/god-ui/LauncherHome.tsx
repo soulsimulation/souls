@@ -58,12 +58,11 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
   // Clerk: a new world belongs to whoever makes it, so making one starts with signing in.
   const session = useSession();
   const needsSignIn = (session.mode === 'clerk' || session.mode === 'dev') && !session.authed;
-  // a new world belongs to whoever makes it: signing in comes first, and the dialog opens once they are back (?new)
+  // Keep the intent while sign-in resolves in this page too (#7843); the form below waits for authentication.
   const setDialog = (open: boolean) => {
-    if (open && needsSignIn) return homeSignIn(session, true);
     setDialogRaw(open);
+    if (open && needsSignIn) homeSignIn(session, true);
   };
-  useEffect(() => { if (dialog && needsSignIn && session.ready) setDialogRaw(false); }, [dialog, needsSignIn, session.ready]);
   // #7073: "Enter your agent into Eden" opens Eden's New Soul dialog here, the same one Eden's page has
   const [joining, setJoining] = useState(false);
   // #2305: every 6 s while the page is shown; a hidden page does not poll, and reads once as soon as it is shown again
@@ -129,7 +128,7 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
         <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
       </footer>
       {joining && (() => { const w = heroWorld(worlds); return w && <NewSoulDialog worldUrl={location.origin + w.basePath} worldName={w.name} onClose={() => setJoining(false)}/>; })()}
-      {dialog && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}
+      {dialog && session.ready && !needsSignIn && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}
     </main>
   );
 }

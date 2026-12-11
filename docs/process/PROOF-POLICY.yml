@@ -77,7 +77,7 @@ paths:
   # The original * keeps top-level names (edge-*.ts, soul-*.ts); nested family directories need **.
   - { glob: "apps/server/src/{edge,intent,soul,brain,body,purpose,lifecycle,nav}/**", tier: T3 }
   # These god modules implement Soul navigation/perception, engine edits and BUILDSAFE, not ordinary admin logic.
-  # See architecture/map.md (God mode / EngineBridge) and architecture/split.md (the read-facade boundary).
+  # See architecture/map.md (God mode / EngineBridge).
   - { glob: "apps/server/src/god/{nav,perceive,engine-bridge,buildsafe}*", tier: T3 }
   # The split read model, menu facade, deltas and worker transport must preserve the authoritative Soul view.
   - { prefix: "apps/server/src/split/", tier: T3 }

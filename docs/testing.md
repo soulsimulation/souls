@@ -15,12 +15,22 @@ All of them use fake minds and isolated data directories. None touches productio
 
 ## Unit tests and typecheck
 
+Every world runs on the new engine, `v2/` (Rust: `worldd`, `gatewayd`, `directoryd`, the page's replica). Its checks:
+
+```sh
+v2/tools/ci.sh quick                         # before each push of a v2/ change: format, Clippy, the small checks
+(cd v2 && cargo test -p gatewayd)            # one crate's tests
+(cd v2 && cargo test -p worldd --test <file>)  # one test file
+```
+
+`v2/tools/ci.sh <leg>` runs one CI leg as CI does ([CI window](#ci-window)). The rest of the repository is TypeScript
+and JavaScript:
+
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
-pnpm --filter @souls/server test               # one package
-node --test apps/server/src/god/buildsafe.test.ts   # one file
+node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
-pnpm test:mars                               # the vendored engine's deterministic suite
+pnpm test:mars                               # the old engine's deterministic suite (mars/viewer/engine)
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
@@ -66,25 +76,26 @@ current.
 
 ## Walk gate
 
-Walkability is a release invariant. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
-a fresh genesis and a generated fuzz world (every building type at several yaws and grounds, packed, furnished,
-stacked and nested), and the gate fails when any place is worse than `tools/test-harness/walk/baseline/`: more
-destinations a Soul cannot walk to and back, more one-way links, more goalless things, or floating things.
+Walkability is a release invariant (#7805). `v2/tools/walk-gate` judges each committed template's world
+(`worlds/templates`) as `worldd serve` judges it at its start, by the engine's own rules: the walk map from the
+world's entry, the seats and beds it places, the body classes that can take each, and the walk points no body
+reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
+predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
+that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
+place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 
 ```sh
-node tools/test-harness/walk/walk.mjs                       # audit and compare (about a minute)
-node tools/test-harness/walk/walk.mjs --world fuzz,bench-hamlet
-node tools/test-harness/walk/walk.mjs --write               # accept a deliberate change as the new baseline
-node tools/test-harness/walk/walk.mjs --from <gate out>/candidate/out/suite/walk --write
-node tools/test-harness/walk/walk.mjs --keep                # keep each audit's walk-audit-* scratch world copy
+node v2/tools/walk-gate/walk.mjs                            # export, walk and compare every template (about 3 minutes)
+node v2/tools/walk-gate/walk.mjs --template mars-camp,pond-village
+node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberate change as the new baseline
+node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-Each audit copies its world into a `walk-audit-*` folder in the temp directory and removes it when it exits, also
-after a failure or a kill (a detached watcher removes a killed audit's copy); `--keep` keeps it (`WALK_KEEP=1` for
-`walk-gate.test.mjs`).
-
-The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
-its own reviewed commit before the final gate.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
+`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why.
 
 ## Crowd gate
 
@@ -157,7 +168,8 @@ against the live site.
 
 ## Replay corpus
 
-Old history must keep its meaning. `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
+The old engine's replay corpus, which leaves with `apps/server` (#2839); a new-engine world's history is kept by its
+own log ([durability](../v2/docs/durability.md)). `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
 worlds recorded in a temporary database (never production): a toy world, a green-field god world with world-edits that
 adopts the boot runtime-policy chain at its first boot, and a Mars campus world with decisions, a body assignment and a
 retire that adopts the chain mid-history, so it has pins before and after. Each entry is `<name>.log.json` (the world
@@ -545,7 +557,7 @@ other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 | Change | Run before the PR |
 |---|---|
 | Docs, tools only | links resolve; the tool's own tests if it has them |
-| Server or package logic | `node --test` on touched files, `tsc -p` of touched packages |
+| Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
 | Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
 | Anything that can move geometry, navigation or god builds | add the walk gate |
 | Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |

@@ -7,14 +7,15 @@ the current tree from intended destinations.
 
 | Location | Responsibility and current exceptions |
 |---|---|
-| `apps/` | Runnable server and browser applications. An optional music studio can be a separate app without entering the game's bundle or production deployment. |
-| `packages/` | First-party reusable code with explicit interfaces. The current `engine-mars` adapter still loads code from `mars/viewer/engine`; it is not yet an isolated engine package. |
+| `v2/` | The engine every world runs: the Rust crates (`worldd`, `gatewayd`, `directoryd`, `sim`, `replica`, …), their tools, the served client's pin and the engine's docs ([development](../development.md#layout)). |
+| `apps/` | The page (`apps/web`) and the old engine's server (`apps/server`, leaving with #2839). An optional music studio can be a separate app without entering the game's bundle or production deployment. |
+| `packages/` | First-party reusable TypeScript with explicit interfaces. `engine-mars`, the old engine's adapter over `mars/viewer/engine`, leaves with the old server. |
 | `worlds/` | Curated templates, content definitions, source manifests and examples. Named worlds are legitimate data. Historical patch scripts need a documented role and are not automatically part of world startup. |
 | `tools/` | Maintained development, asset, test, proof, authoring and release CLIs. Consult the relevant tool's README; this is where most repository scripts live. |
 | `scripts/` | Environment entrypoints. `bootstrap.sh` is the provider-neutral checkout bootstrap; `cloud-session-start.sh` is the thin Claude cloud hook around it. |
 | `changes/` | Unreleased changelog fragments. Release compilation consumes them into `CHANGELOG.md`; a README-only directory is normal. |
 | `vendor/` | Source treated as externally maintained. `vendor/sim-score` is a temporary compatibility symlink to the first-party music source, not an external copy. |
-| `mars/` | A mixed historical boundary containing the live deterministic engine, viewer, Lab, content and asset tools. Preserve capabilities while extracting them; do not delete it as cosmetic cleanup. |
+| `mars/` | The people's character kit and renderer parts the page uses, and the old engine (`viewer/engine`), which no world runs ([mars/AGENTS.md](../../mars/AGENTS.md)). Do not delete it as cosmetic cleanup. |
 | `docs/` | Current contracts, instructions and durable design intent. Issues and PRs hold execution status and proof. |
 
 ## World data versus world-specific behavior
@@ -23,10 +24,9 @@ A world-agnostic platform can contain a Mars template or a Little Martians asset
 from declared capabilities, body definitions and content contracts, rather than a world's spelling or a character's
 display name. A new compatible world should not require editing the engine.
 
-The current engine still has scene-specific constructors and a named-character floating-body selection in
-`packages/engine-mars/src/engine.ts`. Server startup/runtime rules and some browser asset defaults also distinguish
-legacy worlds. These paths need a consumer and compatibility audit: some preserve historical replay or deliberate
-feature exclusions. [#579](https://github.com/soulsimulation/souls/issues/579) tracks the migration to explicit contracts.
+The new engine names no kind: what a kind needs, its entry in `content/kinds` says, and CI fails on a kind name in
+engine source ([AGENTS.md](../../AGENTS.md#engine-invariants)). Some browser asset defaults still distinguish legacy
+worlds.
 
 The retired `/old` world-list bookmarks redirect to the current Worlds page without serving legacy HTML
 ([#582](https://github.com/soulsimulation/souls/issues/582)). Queries are retained; fragments are deliberately cleared:

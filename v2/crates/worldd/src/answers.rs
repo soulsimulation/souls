@@ -409,6 +409,9 @@ pub enum Event {
     /// A form's things made where its body stands, placed off the clock by the edit checker's thread (#6520), or its
     /// refusal: handed to the forms at the next tick (`Acts::made`).
     Made(Box<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>),
+    /// A form run's held entries (#7820) with the walkers' maps prepared from them off the clock (none when the world
+    /// has no map to prepare from yet), or why not.
+    Held(Box<(Id, R<Option<buildsafe::PreparedMaps>>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
@@ -1024,6 +1027,12 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 pub type Entries = Vec<(String, replica::rules::json::Value)>;
 
 pub struct Config {
+    /// Debug-only observation of the live map after a form's atomic effect/map commit (#7820).
+    #[cfg(any(test, debug_assertions))]
+    form_committed: Option<FormCommitHook>,
+    /// A debug build's test rendezvous after a part's maps are checked (#7760, [`Config::test_part_checked`]).
+    #[cfg(any(test, debug_assertions))]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1352,9 +1361,34 @@ pub type Definitions = Vec<Name>;
 /// See [`Config::follow`].
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
+#[cfg(any(test, debug_assertions))]
+type FormCommitHook = Box<dyn Fn(&Bodies) + Send>;
+
 impl Config {
+    /// Observe the installed live map in a debug test; absent from release builds.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_form_committed(&mut self, hook: impl Fn(&Bodies) + Send + 'static) {
+        self.form_committed = Some(Box::new(hook));
+    }
+
+    /// A debug build's test rendezvous (#7760): `hook` is called with each part checked against the walkers' maps and
+    /// whether it carries prepared maps (false for the off-surface fallback), before the result reaches the clock.
+    /// Release builds have neither this setter
+    /// nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
+            #[cfg(any(test, debug_assertions))]
+            form_committed: None,
+            #[cfg(any(test, debug_assertions))]
+            part_checked: None,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -1710,6 +1744,8 @@ struct Tick {
 }
 
 struct Clock {
+    #[cfg(any(test, debug_assertions))]
+    form_committed: Option<FormCommitHook>,
     replica: Replica,
     /// The world's joined-part rule, read from its kinds at start (B18, B20 #3356): every act, form and creator's edit
     /// is checked on it before it applies.
@@ -1787,6 +1823,11 @@ struct Clock {
     set_down: Vec<(Id, R<SetDownChecked>)>,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
+    /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
+    /// prepared from them off the clock ([`Clock::hold_solids`]).
+    held: BTreeMap<Id, Held>,
+    /// Those maps back since the last tick, committed (or refused) at the next ([`Clock::helds`]).
+    held_back: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
@@ -1983,6 +2024,7 @@ impl EditQueue {
                 | CheckJob::Undo(_)
                 | CheckJob::SetDown(_)
                 | CheckJob::Make(_)
+                | CheckJob::Held(_)
                 | CheckJob::Part(_)
         ) {
             self.walkers.want();
@@ -2027,6 +2069,9 @@ enum CheckJob {
     SetDown(crate::setdown::Ask),
     /// A form's things made where its body stands (#6520), by its run's cursor.
     Make(Box<(acts::MakeKey, crate::setdown::MakeAsk)>),
+    /// #7820: a form run's entries that move a thing walkers go round, by intent, with the replica's version when they
+    /// were held: the walkers' maps prepared from them.
+    Held(Box<(Id, Vec<Effect>, u64)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
     Wear(Box<WearRequest>),
@@ -6201,6 +6246,7 @@ impl Clock {
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+            e.controller_tick = Some(b.runner.tick);
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -6623,14 +6669,17 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
-                (Some(e), Some(b)) => e.act(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &mut b.slots,
-                    &b.town,
-                    &a,
-                    now,
-                ),
+                (Some(e), Some(b)) => {
+                    e.controller_tick = Some(b.runner.tick);
+                    e.act(
+                        self.replica.tree(),
+                        &mut b.runner.controller,
+                        &mut b.slots,
+                        &b.town,
+                        &a,
+                        now,
+                    )
+                }
                 _ => Err(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
@@ -6674,6 +6723,7 @@ impl Clock {
     /// of their own, and an act whose entries are refused is refused by that name, its run left and nothing of it
     /// written but the end of a run that started in an earlier part, which names the refusal ([`refused_ends`]).
     fn write_forms(&mut self, now: Micros) {
+        let held = std::mem::take(&mut self.forms.forms.map_effects);
         let mut effects = self.forms.out();
         let mut assembled = (Vec::new(), Vec::new());
         if let Some(e) = self.engine.as_mut() {
@@ -6710,40 +6760,7 @@ impl Clock {
                 let Err(r) = self.commit_forms(group.clone()) else {
                     continue;
                 };
-                eprintln!("worldd: a form's entries were not written: {r}");
-                // A timer's run has no intent to answer (#3991): its refusal is written on its thing, by name.
-                let at = group.first().map_or(now, |e| e.envelope.at);
-                if let Some(e) = of.and_then(|id| self.forms.timer_unwritten(id, &r, at))
-                    && let Err(e) = self.commit_forms(vec![e])
-                {
-                    eprintln!("worldd: a refused timer's entry was not written: {e}");
-                }
-                // A run that ended with them still ends (0.133 F1b): its end, which unlinks its reservation, goes in a
-                // part of its own and names the refusal, so a refused effect never leaves its thing reserved.
-                let (ends, group) = refused_ends(group, r.name, self.replica.tree());
-                // The intent's run ended in this tick: there is nothing of it left to leave, and the body's run now may
-                // be another act's, started as this one ended (#4187).
-                let ended = !ends.is_empty() || group.iter().any(ends_run);
-                self.forms.unwritten(&group);
-                if !ends.is_empty()
-                    && let Err(e) = self.commit_forms(ends)
-                {
-                    eprintln!("worldd: a refused run's end was not written: {e}");
-                }
-                let Some(o) = of.and_then(|id| self.open.get(&id).map(|o| (id, o))) else {
-                    continue;
-                };
-                let (id, actor, sequence, body) = (o.0, o.1.actor, o.1.sequence, o.1.body);
-                if !ended {
-                    self.forms.leave(
-                        self.replica.tree(),
-                        self.bodies.as_mut(),
-                        body,
-                        Some(id),
-                        now,
-                    );
-                }
-                self.end(id, |c| c.refused(actor, sequence, &r));
+                self.group_refused(of, group, &r, false, now);
             }
         }
         // #5374: the start's bay waits, each in a part of its own: a refusal takes nothing else with it.
@@ -6779,6 +6796,8 @@ impl Clock {
             }
         }
         self.parts_out(assembled);
+        // The run's start/reservation must be published before its transfer is prepared.
+        self.hold_solids(held, now);
         for (id, how, why) in self.forms.ended() {
             self.role_parts.2.ended(id, how == "done", now);
             self.form_ended(id, how, why, now);
@@ -6797,6 +6816,216 @@ impl Clock {
             self.note(id, WAY_OUT_BLOCKED, None, now);
             self.form_started(id, run, now);
         }
+    }
+
+    /// #7820: the forms' entries of each intent whose entries move a thing walkers go round
+    /// ([`sim::ground::moves_solid`]: a form's take of it from the ground, its put of it) are held, and its walkers'
+    /// maps prepared from them off the clock ([`CheckJob::Held`]), as a set-down's are; they are written at a later tick
+    /// through those maps ([`Clock::helds`]), so the ground walkers route on is cut again with them. The form stays
+    /// at its effect boundary until this commit; a leave cancels it without moving the thing.
+    fn hold_solids(&mut self, groups: Vec<(Id, Vec<Effect>)>, now: Micros) {
+        for (id, group) in groups {
+            if !self.forms.forms.committing(id) {
+                continue;
+            }
+            if self.held_job(id, group.clone()) {
+                self.held.insert(
+                    id,
+                    Held {
+                        first: group,
+                        tries: 0,
+                    },
+                );
+            } else {
+                self.forms.committed(
+                    self.replica.tree(),
+                    self.bodies.as_mut(),
+                    id,
+                    Err(Refusal {
+                        name: EDIT_NO_CHECKER,
+                        detail: "the form's map checker stopped".into(),
+                    }),
+                    now,
+                );
+            }
+        }
+    }
+
+    /// One intent's held entries to the edit checker's thread (#7820), counted outstanding until they come back.
+    fn held_job(&mut self, id: Id, effects: Vec<Effect>) -> bool {
+        let job = CheckJob::Held(Box::new((id, effects, self.replica.version())));
+        let sent = self.edits.as_ref().is_some_and(|tx| tx.send(job).is_ok());
+        if sent {
+            self.outstanding += 1;
+        }
+        sent
+    }
+
+    /// #7820: the held entries whose walkers' maps came back, each intent's written as one part through them
+    /// (`Bodies::commit_map`), as a set-down's are, then its paused form resumes. Maps gone stale while
+    /// they were prepared (the map moved on, or a body walked out of its prepared triangle) are prepared again, up to
+    /// [`HELD_TRIES`] times; past that, or refused, the entries are refused as a form's unwritten entries are.
+    fn helds(&mut self, now: Micros) {
+        let mut kept = Vec::new();
+        for (id, checked) in std::mem::take(&mut self.held_back) {
+            let mut checked = checked;
+            let Some(mut h) = self.held.remove(&id) else {
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                continue;
+            };
+            if !self.forms.forms.committing(id) {
+                self.forms.unwritten(&h.first);
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                continue;
+            }
+            let stale = match (&checked, &self.bodies) {
+                (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
+                    name: r.name,
+                    detail: r.detail,
+                }),
+                (Err(r), _) if prepared_again(r.name) => Some(r.clone()),
+                _ => None,
+            };
+            if let Some(r) = stale {
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                if h.tries < HELD_TRIES && self.held_job(id, h.first.clone()) {
+                    h.tries += 1;
+                    self.held.insert(id, h);
+                    continue;
+                }
+                checked = Err(r);
+            }
+            let first = std::mem::take(&mut h.first);
+            let done = checked.and_then(|maps| {
+                let (replica, structure) = (&mut self.replica, &self.structure);
+                let mut effects = first.clone();
+                for (k, e) in effects.iter_mut().enumerate() {
+                    e.envelope.sequence = replica.version() + k as u64;
+                    // Held over ticks: the entries happen at their commit, as a delayed part's do (`crews_parts`).
+                    e.envelope.at = e.envelope.at.max(now);
+                }
+                let write = || {
+                    sim::commit::write_guarded(replica, &effects, structure)
+                        .map(|part| sim::edit::Committed {
+                            part,
+                            names: BTreeMap::new(),
+                        })
+                        .map_err(|r| Refused {
+                            op: None,
+                            name: r.name,
+                            detail: r.detail,
+                        })
+                };
+                let done = match (&mut self.bodies, maps) {
+                    (Some(b), Some(maps)) => b.commit_map(maps, write),
+                    // A thing walkers go round never moves without its maps.
+                    _ => Err(Refused {
+                        op: None,
+                        name: "edit.map-unchecked",
+                        detail: "no walkers' map was prepared for the form's entries".into(),
+                    }),
+                };
+                done.map_err(|r| Refusal {
+                    name: r.name,
+                    detail: r.detail,
+                })
+            });
+            match done {
+                Ok(c) => {
+                    self.unsealed = true;
+                    // The edit checker's town takes it too, as a set-down's (G1e).
+                    if let Some(w) = &self.walkers {
+                        w.committed(Arc::clone(&c.part), self.replica.version(), None);
+                    }
+                    for e in &c.part.effects {
+                        self.forms.forms.logged(e);
+                    }
+                    self.receipts.index(&c.part.effects);
+                    self.forms.effect_timers(&c.part.effects);
+                    self.effects.extend(c.part.effects.iter().cloned());
+                    self.parts.push(c.part);
+                    #[cfg(any(test, debug_assertions))]
+                    if let (Some(hook), Some(b)) = (&self.form_committed, &self.bodies) {
+                        hook(b);
+                    }
+                    self.forms.committed(
+                        self.replica.tree(),
+                        self.bodies.as_mut(),
+                        id,
+                        Ok(()),
+                        now,
+                    );
+                }
+                Err(r) => {
+                    self.forms.unwritten(&first);
+                    self.forms.committed(
+                        self.replica.tree(),
+                        self.bodies.as_mut(),
+                        id,
+                        Err(r),
+                        now,
+                    );
+                }
+            }
+        }
+        if !kept.is_empty()
+            && let Some(tx) = &self.edits
+        {
+            let _ = tx.send(CheckJob::Release(kept));
+        }
+    }
+
+    /// One intent's form entries the world refused as `r` (`of`: its intent; none for a timer's run): a timer's refusal
+    /// written on its thing, the ends of runs it carried written on their own, naming the refusal, then its act
+    /// refused. Unless its run has ended (`ran`, or an end among them), the body leaves it.
+    fn group_refused(
+        &mut self,
+        of: Option<Id>,
+        group: Vec<Effect>,
+        r: &Refusal,
+        ran: bool,
+        now: Micros,
+    ) {
+        eprintln!("worldd: a form's entries were not written: {r}");
+        // A timer's run has no intent to answer (#3991): its refusal is written on its thing, by name.
+        let at = group.first().map_or(now, |e| e.envelope.at);
+        if let Some(e) = of.and_then(|id| self.forms.timer_unwritten(id, r, at))
+            && let Err(e) = self.commit_forms(vec![e])
+        {
+            eprintln!("worldd: a refused timer's entry was not written: {e}");
+        }
+        // A run that ended with them still ends (0.133 F1b): its end, which unlinks its reservation, goes in a
+        // part of its own and names the refusal, so a refused effect never leaves its thing reserved.
+        let (ends, group) = refused_ends(group, r.name, self.replica.tree());
+        // The intent's run ended in this tick: there is nothing of it left to leave, and the body's run now may
+        // be another act's, started as this one ended (#4187).
+        let ended = ran || !ends.is_empty() || group.iter().any(ends_run);
+        self.forms.unwritten(&group);
+        if !ends.is_empty()
+            && let Err(e) = self.commit_forms(ends)
+        {
+            eprintln!("worldd: a refused run's end was not written: {e}");
+        }
+        let Some(o) = of.and_then(|id| self.open.get(&id).map(|o| (id, o))) else {
+            return;
+        };
+        let (id, actor, sequence, body) = (o.0, o.1.actor, o.1.sequence, o.1.body);
+        if !ended {
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(id),
+                now,
+            );
+        }
+        self.end(id, |c| c.refused(actor, sequence, r));
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
@@ -7907,6 +8136,7 @@ impl Clock {
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
         self.set_downs(now);
+        self.helds(now);
         self.crews_parts(now);
         self.start_forms(now);
         self.start_moves(now);
@@ -8768,6 +8998,15 @@ fn time(e: replica::time::TimeRefusal) -> Refusal {
 /// The mappings a start applies, and the one in force, for its first tick to write (E7b).
 type Publish = (Vec<Mapping>, Mapping);
 
+/// A part's check, seen by a debug build's test ([`Config::test_part_checked`]).
+#[cfg(any(test, debug_assertions))]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
+#[cfg(any(test, debug_assertions))]
+fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
+    matches!(checked, Ok(Some(part)) if part.maps.is_some())
+}
+
 /// The world's time line at a start (E7b, #3516): the first mapping (world time is real time), then each the log
 /// holds; with a rate (`Config::rate`), a new mapping at real time `real0` when the last one's rate differs, on its
 /// line, so world time does not jump. Gives the line, the mapping in force, and what the first tick writes: the
@@ -9454,6 +9693,8 @@ pub fn start<S: Storage + 'static>(
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
                 place_classes,
+                #[cfg(any(test, debug_assertions))]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -9562,6 +9803,8 @@ pub fn start<S: Storage + 'static>(
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
     let build = move || Clock {
+        #[cfg(any(test, debug_assertions))]
+        form_committed: cfg.form_committed.take(),
         replica: world,
         structure,
         timed,
@@ -9606,6 +9849,8 @@ pub fn start<S: Storage + 'static>(
         editing,
         set_down: Vec::new(),
         made: Vec::new(),
+        held: BTreeMap::new(),
+        held_back: Vec::new(),
         seated: Vec::new(),
         together: BTreeMap::new(),
         alone: BTreeSet::new(),
@@ -9620,6 +9865,7 @@ pub fn start<S: Storage + 'static>(
         walkers,
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
+            acts.defer_solids = judges;
             acts.stocks(Arc::clone(&cfg.stocks));
             acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
@@ -9841,6 +10087,10 @@ pub fn start<S: Storage + 'static>(
                     Event::SetDown(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.set_down.push(*k);
+                    }
+                    Event::Held(k) => {
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.held_back.push(*k);
                     }
                     Event::Made(k) => {
                         c.outstanding = c.outstanding.saturating_sub(1);
@@ -10195,6 +10445,7 @@ fn edit_checker(
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -10210,6 +10461,10 @@ fn edit_checker(
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
+            // #7820 A4: actor-to-stand reach for a legal endpoint at a place.
+            let seat_reach = crate::moves::library()
+                .map(|l| crate::edit_places::seat_reach(&l))
+                .unwrap_or(replica::moves::REACH_MOST);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -10430,6 +10685,55 @@ fn edit_checker(
                     }
                     // A form's things made where its body stands (#6520): E4's makes and G2's rule on the town, off
                     // the clock, as a set-down's; flat things only, so no walkers' maps.
+                    // #7820: a form run's entries that move a thing walkers go round: the walkers' maps from their
+                    // part, on the same basis a set-down's are prepared from.
+                    CheckJob::Held(job) => {
+                        let (id, mut effects, planned) = *job;
+                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
+                            Ok(s) => (s, false),
+                            Err(s) => (s, true),
+                        };
+                        let needed = snapshot
+                            .map
+                            .as_ref()
+                            .map_or(edited, |m| edited.max(m.version))
+                            .max(planned);
+                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let checked = if late || copy.version() < needed {
+                            Err(Refusal {
+                                name: "edit.stale",
+                                detail: if late {
+                                    "the bodies at the job's tick were not built in time".into()
+                                } else {
+                                    "the published copy has not reached the map basis".into()
+                                },
+                            })
+                        } else {
+                            for (k, e) in effects.iter_mut().enumerate() {
+                                e.envelope.sequence = copy.version() + k as u64;
+                            }
+                            match &snapshot.map {
+                                None => Ok(None),
+                                Some(source) => part_of(copy.header(), &effects).and_then(|p| {
+                                    buildsafe::PreparedMaps::prepare_part(
+                                        &copy,
+                                        Arc::new(p),
+                                        source,
+                                        &snapshot.movers,
+                                    )
+                                    .map(Some)
+                                    .map_err(|r| Refusal {
+                                        name: r.name,
+                                        detail: r.detail,
+                                    })
+                                }),
+                            }
+                        };
+                        if events.send(Event::Held(Box::new((id, checked)))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     CheckJob::Make(job) => {
                         let (key, a) = *job;
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
@@ -10607,6 +10911,10 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
+                        #[cfg(any(test, debug_assertions))]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, part_maps_prepared(&checked));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -10724,8 +11032,13 @@ fn edit_checker(
                         })
                         .and_then(|mut p| {
                             let kept = p.take_map();
-                            let places =
-                                crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
+                            let (mut places, places_part) =
+                                crate::edit_places::Projection::prepare(
+                                    &copy,
+                                    &p,
+                                    &entries,
+                                    reserved.clone(),
+                                )?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
@@ -10745,6 +11058,15 @@ fn edit_checker(
                                     )
                                 })
                                 .transpose()?;
+                            // #7820 A4: final stand admission on this batch's geometry, including new doorways.
+                            if let Some(t) = town.on(&copy, ground, false) {
+                                places.passages_after(
+                                    t,
+                                    &places_part,
+                                    maps.as_ref().map(|m| &m.live),
+                                    seat_reach,
+                                )?;
+                            }
                             stages.end(measures::EDIT_MAPS);
                             if let Some(m) = &maps {
                                 let classes = m.live.whole_classes();
@@ -10775,6 +11097,16 @@ fn edit_checker(
         })
         .map_err(io)?;
     Ok(tx)
+}
+
+/// #7820: how many times a form run's held entries are prepared again when their maps went stale.
+const HELD_TRIES: u8 = 8;
+
+/// #7820: one intent's form entries that move a thing walkers go round, held until the walkers' maps are prepared
+/// from them ([`Clock::hold_solids`]): the complete effect group and its stale-map retry count.
+struct Held {
+    first: Vec<Effect>,
+    tries: u8,
 }
 
 /// An edit whose check panicked (#3958): answered by this name, the checker kept.
@@ -14338,6 +14670,17 @@ mod commit_verdict_tests {
         (maps, who)
     }
 
+    #[test]
+    fn part_check_hook_does_not_count_the_off_surface_fallback_as_prepared_maps() {
+        let (part, _) = part_maps(&[Size::Small]);
+        assert!(
+            part.maps.is_none(),
+            "the accepted fallback retains guards without maps"
+        );
+        assert!(!part_maps_prepared(&Ok(Some(part))));
+        assert!(!part_maps_prepared(&Ok(None)));
+    }
+
     /// #7584: at its commit a crew's part refuses a body whose class has no prepared guard (one it took after the
     /// check) by name, `edit.class-unchecked`, as an edit's commit does, naming the body and claiming no unsafe body;
     /// and that refusal is prepared again with the classes as they are, so a landing is never set down unchecked. A body
@@ -14418,3 +14761,7 @@ mod commit_verdict_tests {
 #[cfg(test)]
 #[path = "../tests/setdown_restart/mod.rs"]
 mod setdown_restart_tests;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;

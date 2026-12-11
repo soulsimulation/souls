@@ -40,10 +40,12 @@ const ENTRY_SHA: &str = "6ac71c65bcaac31a9e9580652a0eb4943b57bb6908898d7b4a3072d
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-// #7755 moves the uprights' traces: their grips name both hands' offsets (`hand_offsets_mm`), so the entry hash at the
-// trace's head and the hands each carrier is said to hold change. Before it: a9253aad (rack_upright), e1fb5271 (12ft),
-// 1e8467e5 (6m), baa6b7a2 (take/put).
-const MAIN_TRACE_SHA: &str = "1f33da75ba851fdfef388b62a4b86e2eb6416088fe478d396880e3f7b0ddceef";
+// #7755 moves the uprights' traces: their grips name both hands' offsets (`hand_offsets_mm`), so the entry hash and
+// the hands each carrier is said to hold change. #7792 adds the load's origin to a lift or take from rest, and keeps
+// to the take/put trace's assembly facts. The combined pins retain every physical/contact assertion. Without those
+// origin/keeps writes, the traces match main's pins: 1f33da75 (rack_upright), 4e8244b4 (12ft), a603cccc (6m),
+// 960a2957 (timber_bent), dabe0885 (take/put).
+const MAIN_TRACE_SHA: &str = "1e8a928c6e2c177eff1facd412a0452c0b7e95db9dea0b04906753b232cbe1d2";
 
 struct Entry {
     label: &'static str,
@@ -64,21 +66,21 @@ const REMAINING: [Entry; 3] = [
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "4141ae8c1a24a580d992361fa34818a431bca881898370b2780eaf3bdede09af",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
-        expected_trace_sha: "4e8244b4344d4abf645c9b764cbd1f89149af759093450789a4748078b172690",
+        expected_trace_sha: "74221b4ab56a5cac2b8582ff30685997c0f9ca9533cab0a7701dc2e39ddde672",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "4a6812ffb18e8117435ee8c7a8053f10a544f67b4f379b8b111fc8f86428d2dd",
         // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
-        expected_trace_sha: "a603ccccc4a1e98f990bf5a48c3b3ab95d796569d8b9716c694a790e2dca74d6",
+        expected_trace_sha: "8601895fd3b05167bea313e52953ca48f18fee5b3c633d268dd264d73eb906b6",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
-        expected_trace_sha: "960a295775169012662e5f4faf8eea0d592b1dc04db424711c26889b442a40c6",
+        expected_trace_sha: "30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801",
     },
 ];
 
@@ -883,9 +885,9 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
             bytes: ENTRY,
             sha: ENTRY_SHA,
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
-            // This trace differs only in the exact advice asserted above; no output is normalized. #7755: the refusal
-            // names the farther hand (1659 mm, not the middle's 1559 mm); the advised place is unchanged.
-            expected_trace_sha: "dabe08855c73a4d4a52793609f3458bbdba6a61d6a7f05f189c680f12d2fc386",
+            // #7755 names the farther hand (1659 mm); the advised place is unchanged. #7792 adds origin and keeps.
+            // No output is normalized; the physical and advice assertions above are unchanged.
+            expected_trace_sha: "5bf83110a4487d2aceda1dc014047cd90891a577bf45e26ed37ba32c23df174b",
         },
         bytes,
     );

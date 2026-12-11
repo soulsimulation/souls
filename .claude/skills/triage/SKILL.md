@@ -63,7 +63,7 @@ physical device, a GPU, a specific account, or live model calls; say so in the c
 2. Boot an isolated fake-mind world with the template closest to the report:
    `node tools/god-skill/dev-world.mjs triage-$N 4730 --genesis worlds/templates/<t>.json --fresh`
    (the new engine through `v2/tools/dev/run.sh`, on four ports from 4730: `BRAIN_MODE=fake`, dev sign-in, its own
-   data dir; it prints the page's URL and run.sh's pid).
+   data dir; it prints the page's URL and run.sh's pid). See [development](../../../docs/development.md#a-local-world-on-the-new-engine).
 3. Follow the reporter's steps with real input. If the behavior reproduces, record it with the `proof` skill
    (`.claude/skills/proof/record.mjs`, phone viewport if the report is from a phone) so the comment can show it.
 4. `kill -- -<pid>` (run.sh's process group) when done. Non-UI bugs: a focused `node --test` or a short script under `.e2e/triage/` that shows the

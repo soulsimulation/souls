@@ -4,7 +4,7 @@
   "gateway": {
     "answers": "the world's own gatewayd, at /v2/<path> (the front door strips /w/<slug>)",
     "under": "/w/<slug>/v2/",
-    "paths": ["ws", "creator-token", "creator-upload", "creator-edit", "creator-helper", "entries", "kinds", "uploads/1220[0-9a-f]{64}"]
+    "paths": ["ws", "creator-token", "creator-upload", "creator-edit", "creator-helper", "entries", "kinds", "uploads", "uploads/1220[0-9a-f]{64}"]
   },
   "directory": {
     "answers": "directoryd (loopback 7310); the visitor's address in X-Forwarded-For, replaced, never appended",

@@ -12,7 +12,8 @@
 //! 4. **Per-account limits** ([`Limits`], today's): five worlds an account; an account in its first day two, and one
 //!    an hour. A refusal names the limit and when to retry. They stop abuse and count toward no bar. They count only
 //!    worlds made through New world: an imported world (its row's template [`IMPORTED`], [`register`]) counts toward
-//!    no account's limits. A site owner ([`SITE_OWNERS_ENV`]) has none.
+//!    no account's limits. Completed archives free ownership allowance but still count toward first-day creation
+//!    limits; unfinished operations retain their allowance. A site owner ([`SITE_OWNERS_ENV`]) has none.
 //! 5. **The label is free text, not identity.** A label already on another account's world is refused.
 //! 6. **A world's settings** (W9, #2827), today's two owner switches, by its creator alone: `unlisted` takes the row
 //!    off the list (the row's flag alone: it wakes no world), and `closed` closes it to visitors (today's one travel
@@ -158,9 +159,15 @@ pub struct Over {
 }
 
 impl Limits {
-    /// Whether an account made at `account_made` may make a world at `now`, given the times it made its others.
-    pub fn check(&self, account_made: u64, made: &[u64], now: u64) -> Result<(), Over> {
-        if made.len() >= self.most {
+    /// Whether an account may create, given its occupied allowance and all its creation times (archives included).
+    pub fn check(
+        &self,
+        account_made: u64,
+        occupied: usize,
+        made: &[u64],
+        now: u64,
+    ) -> Result<(), Over> {
+        if occupied >= self.most {
             return Err(Over {
                 name: "world-limit",
                 limit: format!("{} worlds an account", self.most),
@@ -277,6 +284,8 @@ pub struct Worlds<S: Store> {
     /// Rule 4: accounts no limit applies to ([`SITE_OWNERS_ENV`]).
     pub site_owners: std::collections::BTreeSet<String>,
     starter: Starter,
+    /// Read-only placement confirmation and publication for an interrupted create, when the host path is configured.
+    recovery: Option<recovery::Placement>,
     /// The host agent of every world machine (#6591): where a world is placed, and its Souls asked (rule 9).
     pub hosts: Option<crate::host::Hosts>,
     /// Rule 9: the counts asked of the worlds' machines: when (seconds), and by world folder.
@@ -340,6 +349,7 @@ impl<S: Store> Worlds<S> {
             limits: Limits::default(),
             site_owners: Default::default(),
             starter,
+            recovery: None,
             hosts: None,
             counts_read: Mutex::new((0, BTreeMap::new())),
             fit: fit::Fit::default(),
@@ -817,13 +827,28 @@ impl<S: Store> Worlds<S> {
                 crate::worlds::create::check_name(&ask.name)?;
                 self.end_stale(inner, now)?;
                 let (_, rows) = read_rows(&inner.dir.store)?;
-                let made: Vec<u64> = rows
+                let owned: Vec<_> = rows
                     .iter()
                     .filter(|r| row_creator(r) == Some(&who))
                     .filter(|r| r.get("template").and_then(Json::as_str) != Some(IMPORTED))
+                    .collect();
+                // Only a completed archive frees a slot. Pending creation, archiving, restoring and unknown
+                // states remain charged; retained creation times still enforce the first-day abuse limits.
+                let occupied = owned
+                    .iter()
+                    .filter(|r| {
+                        r.get("ready") == Some(&Json::Bool(false))
+                            || r.get(archive::FIELD)
+                                .and_then(|a| a.get("state"))
+                                .and_then(Json::as_str)
+                                != Some("archived")
+                    })
+                    .count();
+                let made: Vec<u64> = owned
+                    .iter()
                     .filter_map(|r| r.get("made").and_then(Json::as_u64))
                     .collect();
-                if limited && let Err(o) = self.limits.check(account_made, &made, now) {
+                if limited && let Err(o) = self.limits.check(account_made, occupied, &made, now) {
                     return Err(Refusal {
                         name: o.name,
                         detail: json!({"limit": o.limit, "retry_after": o.retry_after}).to_string(),
@@ -1232,8 +1257,9 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
         let mut worlds = Worlds::new(
             Directory::new(store, machine),
             found,
-            placement::starter(hosts.clone(), placed, crate::accounts::serve::now),
+            placement::starter(hosts.clone(), placed.clone(), crate::accounts::serve::now),
         );
+        worlds.recovery = Some(recovery::Placement::new(hosts.clone(), placed));
         worlds.hosts = Some(hosts);
         worlds.fit = fit::Fit::from_env();
         let slice = var(fit::SLICE_ENV, fit::SLICE_DEFAULT);
@@ -1259,5 +1285,8 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
     Some(run())
 }
 
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;

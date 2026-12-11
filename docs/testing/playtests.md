@@ -398,10 +398,15 @@ declared kit byte for byte. Its starting load is recorded, not gated, since the 
 ## Request ceilings on local test worlds
 
 Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: the new engine's `v2/tools/dev/run.sh`
-(`arena/new-engine/world.mjs`) on `127.0.0.1:<port>` and the three ports after it, with the release defaults. Nothing
-under `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). Set no load variables (`SIM_ADMISSION`, `SIM_FLOOD`, `SIM_LOAD_*`,
-`SIM_WAKING_LIMIT`). The world then admits like production, so a test world measures what the live one does
-([load contract](../architecture/load.md) §2b). What applies there:
+(`arena/new-engine/world.mjs`) on four ports beginning at `<port>`, with the release defaults. Nothing under
+`tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
+[scaling contract](../architecture/scaling.md) for the new engine's limits.
+
+### Old-server request ceilings (history)
+
+The rules and release-402 measurements below describe the old engine (`apps/server`), not the new-engine test
+worlds above. They are retained to interpret earlier playtest reports; they are not setup instructions for a current
+world.
 
 - **No per-address limit.** The world's flood guard (`apps/server/src/flood.ts`) and the launcher's address ceilings
   (`tools/world-launcher/flood.mjs` `SOUL_CEILINGS.ipPer10s/ipConcurrent/ipListen`) both key on `x-forwarded-for`, which

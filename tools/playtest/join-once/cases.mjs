@@ -129,6 +129,7 @@ export const dance = {
  *  why and its leave, which each reads (`wait`) before it leaves. */
 export const danceOver = {
   ...dance, name: 'dance-over', title: 'Dance floor, the music stops',
+  endBeforeLeave: 'the_music_stopped',
   people: [
     { ...dance.people[0], beforeLeave: ['act', 'stop_the_music:{thing}'] },
     ...dance.people.slice(1, 4).map((p) => ({ ...p, beforeLeave: ['wait', '5'] })),
@@ -293,6 +294,6 @@ export const panel = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
+export const CASES = { meal, party, game, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
   'lecture-hearing': lectureHearing, panel };

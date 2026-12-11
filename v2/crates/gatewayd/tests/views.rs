@@ -451,6 +451,79 @@ fn outcome_name(v: &Value) -> Option<String> {
 
 const KEY: [u8; 32] = [0x5a; 32];
 
+/// #7842: a new owner page must receive presence for grants beyond the live
+/// mailbox queue, even when no agent changes state after the page reloads.
+#[tokio::test]
+async fn i7842_reloaded_view_receives_all_owned_presence_and_later_changes() {
+    let r = start("i7842-owner-presence", Receipts::off()).await;
+    let _ = r.gw.view_key.set(ViewKey::new(KEY));
+    let grants: Vec<_> = (1..=gatewayd::OUTBOUND as u64 + 3).map(soul).collect();
+    let active = *grants.last().unwrap();
+    let held = r.gw.attach(
+        active,
+        None,
+        1,
+        Arc::new(gatewayd::receipts::Who::default()),
+    );
+    r.gw.set_listening(active, held.session, true);
+    let token = view_token(&ViewKey::new(KEY), &grants, gatewayd::unix_now() + 60);
+    async fn text(ws: &mut Ws) -> String {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match ws.next().await.expect("open view socket").unwrap() {
+                    Message::Text(frame) => return frame.to_string(),
+                    Message::Ping(bytes) => ws.send(Message::Pong(bytes)).await.unwrap(),
+                    other => panic!("expected presence, got {other:?}"),
+                }
+            }
+        })
+        .await
+        .expect("every owned grant is reported without waiting for a change")
+    }
+    for _ in 0..2 {
+        let (mut page, outcome) = sign_in_as(&r.url, &token).await;
+        assert_eq!(outcome, socket::VIEW_STARTED);
+        for grant in &grants {
+            assert_eq!(
+                text(&mut page).await,
+                gatewayd::mailbox::agent(*grant, *grant == active, *grant == active)
+            );
+        }
+        page.close(None).await.unwrap();
+    }
+    let (mut page, outcome) = sign_in_as(&r.url, &token).await;
+    assert_eq!(outcome, socket::VIEW_STARTED);
+    for _ in &grants {
+        text(&mut page).await;
+    }
+    r.gw.set_listening(active, held.session, false);
+    assert_eq!(
+        text(&mut page).await,
+        gatewayd::mailbox::agent(active, true, false)
+    );
+    r.gw.detach(active, held.session);
+    assert_eq!(
+        text(&mut page).await,
+        gatewayd::mailbox::agent(active, false, false)
+    );
+    let back = r.gw.attach(
+        active,
+        None,
+        1,
+        Arc::new(gatewayd::receipts::Who::default()),
+    );
+    assert_eq!(
+        text(&mut page).await,
+        gatewayd::mailbox::agent(active, true, false)
+    );
+    r.gw.set_listening(active, back.session, true);
+    assert_eq!(
+        text(&mut page).await,
+        gatewayd::mailbox::agent(active, true, true)
+    );
+    page.close(None).await.unwrap();
+}
+
 /// V13b (#3407) A1: a view token the directory signed watches its own Souls' views (their audiences, never another
 /// owner's private entry) and cannot act; one under another key, or expired, is refused.
 #[tokio::test]
