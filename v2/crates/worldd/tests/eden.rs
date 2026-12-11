@@ -1948,7 +1948,9 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
             }
             let node = op.get("node").and_then(J::str).unwrap().to_owned();
             if placed.contains(&node) {
-                said.push(format!("{node} placed by a showcase batch, not measured here"));
+                said.push(format!(
+                    "{node} placed by a showcase batch, not measured here"
+                ));
                 continue;
             }
             let at: Vec<f64> = op
