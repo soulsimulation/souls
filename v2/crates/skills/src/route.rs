@@ -9,9 +9,7 @@
 //!   below a tenth of free speed, and sideways; the sum never exceeds free speed.
 //! - **Its own space** (#4215). Under the push, a hard guard: over a tick a walker closes on each body near it by at
 //!   most half the gap beyond two radii ([`ROOM`] each), and not at all when already inside; the other keeps its own
-//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. The part of
-//!   a step the mover slides along an edge keeps within each bound too, along the edge it met last, which it
-//!   remembers while it stands (#6719). Under the
+//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. Under the
 //!   ladder's shoulder turn the still bodies the world names keep one radius and [`SLACK`], not two (E16), so one
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
@@ -1242,15 +1240,13 @@ impl Skill for Route {
             Some((q, w, _)) if w != [0, 0] => {
                 let moved = [p.x - q.x, p.z - q.z];
                 let asked = [w[0] * self.tick / 1_000_000, w[1] * self.tick / 1_000_000];
-                if len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
-                    // Slid, or cut to nothing by an edge (#6719: either is an edge against it).
-                    Some((if moved == [0, 0] { asked } else { moved }, SLID))
+                if moved != [0, 0] && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
+                    Some((moved, SLID))
                 } else {
                     self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1)))
                 }
             }
-            // A walker standing learns nothing of the edge it last slid along (#6719): it is still beside it.
-            _ => self.slide,
+            _ => self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1))),
         };
         // The shoulder turn (N10's rung, E16): a body the world named as it began keeps one radius and slack, not two,
         // so one standing still in the only way (a doorway, the one gap, by its own order to stay) never walls it in:
