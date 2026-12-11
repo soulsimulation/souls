@@ -812,6 +812,8 @@ pub struct Forms {
 
 /// A hand boundary awaiting the host's atomic effect/map commit. Move endings can arrive while it waits.
 struct Committing {
+    /// Every existing node moved by this effect group, including arguments of a body-owned form.
+    moved: BTreeSet<Id>,
     next: Next,
     wakes: Vec<Woke>,
 }
@@ -1035,6 +1037,7 @@ impl Forms {
         let run = self
             .reserved
             .get(&thing)
+            .or_else(|| self.pending_holder(thing))
             .or_else(|| self.sharing.get(&thing).and_then(|runs| runs.first()))
             .or_else(|| {
                 self.slot_runs
@@ -1042,6 +1045,13 @@ impl Forms {
                     .find_map(|(_, runs)| runs.first())
             })?;
         self.runs.get(run).map(|fr| fr.body)
+    }
+
+    /// A map boundary reserves every moved argument, even when the form belongs to the body itself.
+    fn pending_holder(&self, thing: Id) -> Option<&RunId> {
+        self.committing
+            .iter()
+            .find_map(|(run, held)| held.moved.contains(&thing).then_some(run))
     }
 
     /// The bodies whose runs hold the seat of `thing` in `slot` (#4575), by run.
@@ -2062,6 +2072,7 @@ impl Forms {
             forms
                 .reserved
                 .get(&thing)
+                .or_else(|| forms.pending_holder(thing))
                 .and_then(|r| forms.runs.get(r))
                 .map(|fr| fr.body)
                 .filter(|h| *h != body)
@@ -2482,6 +2493,12 @@ impl Forms {
                     .filter(|(_, rs)| rs.iter().any(|r| *r != run))
                     .map(|(t, _)| *t),
             )
+            .chain(
+                self.committing
+                    .iter()
+                    .filter(|(r, _)| **r != run)
+                    .flat_map(|(_, held)| held.moved.iter().copied()),
+            )
             .collect();
         let (len, mut keys) = (self.out.len(), Vec::new());
         // The places the world planned for the things made where the body stands (#6520), in the effects' order.
@@ -2745,10 +2762,28 @@ impl Forms {
         }
         if self.defer_solids && crate::ground::moves_solid(w.tree, &self.out[emitted..]) {
             let intent = self.runs[&run].intent.id;
-            self.map_effects.push((intent, self.out.split_off(emitted)));
+            let effects = self.out.split_off(emitted);
+            let moved = effects
+                .iter()
+                .flat_map(|e| match &e.body {
+                    Body::Changes(changes) => changes
+                        .iter()
+                        .filter_map(|c| match c.change {
+                            Change::Remove { node } | Change::Reparent { node, .. } => Some(node),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    Body::Transfer(replica::effects::TransferRec::Leave { node, .. }) => {
+                        vec![*node]
+                    }
+                    _ => Vec::new(),
+                })
+                .collect();
+            self.map_effects.push((intent, effects));
             self.committing.insert(
                 run,
                 Committing {
+                    moved,
                     next,
                     wakes: Vec::new(),
                 },

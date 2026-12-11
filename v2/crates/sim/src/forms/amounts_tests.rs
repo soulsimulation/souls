@@ -2518,3 +2518,120 @@ fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
         }
     }
 }
+
+/// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
+/// first form's argument from the second. Both arrival orders and cancellation/replacement release the reservation.
+#[test]
+fn i7820_body_owned_takes_reserve_the_pending_argument() {
+    for bodies in [[id(2), id(3)], [id(3), id(2)]] {
+        for outcome in ["commit", "leave", "replace"] {
+            let mut b = Bench::new(2, 1, &[0]);
+            let thing = id(100);
+            let mut solid = world_set(thing, 0);
+            let Body::Changes(cs) = &mut solid.body else {
+                unreachable!()
+            };
+            cs[0].change = Change::Set {
+                node: thing,
+                field: crate::ground::scene::F_SOLIDS,
+                to: Value::Array(vec![Value::Array(
+                    [0, 0, 100, 100, 0, 0, 200].map(Value::Uint).to_vec(),
+                )]),
+                by: None,
+            };
+            b.commit(vec![solid]);
+            b.p.forms.defer_solids = true;
+            let entry = b.entry.clone();
+            let intents = [intent(bodies[0], 910), intent(bodies[1], 911)];
+            for (body, it) in bodies.into_iter().zip(intents) {
+                b.ask(&entry, body, body, "lift_other", Some(thing), it)
+                    .expect("both body-owned forms start before contact");
+            }
+            for _ in 0..100 {
+                b.tick();
+                b.flush();
+            }
+            let callbacks = std::mem::take(&mut b.p.forms.map_effects);
+            assert_eq!(
+                callbacks.len(),
+                1,
+                "one argument, one map job; the rival is refused before preparing a transfer"
+            );
+            let (first, effects) = callbacks.into_iter().next().unwrap();
+            let winner = b.p.forms.holder(thing).expect("pending argument reserved");
+            let loser = *bodies.iter().find(|&&body| body != winner).unwrap();
+            assert!(
+                b.p.forms.reserved.is_empty(),
+                "neither body-owned form reserves its own node"
+            );
+            assert_eq!(
+                b.p.forms.ended.len(),
+                1,
+                "winner still waits for its callback"
+            );
+            assert_eq!(b.p.forms.ended[0].body, loser);
+            assert_eq!(b.p.forms.ended[0].how.as_str(), "thing-reserved");
+            assert_eq!(
+                b.tree.node(b.tree.handle(thing).unwrap()).unwrap().parent(),
+                Some(id(1))
+            );
+            b.p.forms.ended.clear();
+            let (done, effects, holder) = if outcome == "commit" {
+                (first, effects, winner)
+            } else {
+                if outcome == "leave" {
+                    let now = b.now;
+                    let (mut w, forms) = b.world();
+                    forms.leave(&mut w, winner, Some(first), now).unwrap();
+                    assert_eq!(forms.holder(thing), None);
+                }
+                let next_body = if outcome == "replace" { winner } else { loser };
+                let next = intent(next_body, 912);
+                b.ask(
+                    &entry,
+                    next_body,
+                    next_body,
+                    "lift_other",
+                    Some(thing),
+                    next,
+                )
+                .expect("cancelled boundary releases its argument");
+                assert!(!b.p.forms.committing(first));
+                // The old callback cannot revive the canceled transfer or clear the new run's reservation.
+                let now = b.now;
+                let (mut w, forms) = b.world();
+                forms.committed(&mut w, first, Ok(()), now);
+                for _ in 0..100 {
+                    b.tick();
+                    b.flush();
+                }
+                let [(next_id, next_effects)] = std::mem::take(&mut b.p.forms.map_effects)
+                    .try_into()
+                    .unwrap();
+                assert_eq!(next_id, next.id);
+                assert_eq!(b.p.forms.holder(thing), Some(next_body));
+                assert_eq!(b.p.forms.ended.len(), 1);
+                assert_eq!(b.p.forms.ended.pop().unwrap().how.as_str(), "left");
+                (next_id, next_effects, next_body)
+            };
+            b.commit(effects.clone());
+            for e in &effects {
+                b.p.forms.logged(e);
+            }
+            let now = b.now;
+            let (mut w, forms) = b.world();
+            forms.committed(&mut w, done, Ok(()), now);
+            b.flush();
+            assert_eq!(b.p.forms.ended.len(), 1);
+            assert_eq!(b.p.forms.ended[0].how.as_str(), "done");
+            assert_eq!(b.p.forms.ended[0].body, holder);
+            assert_eq!(
+                b.tree.node(b.tree.handle(thing).unwrap()).unwrap().parent(),
+                Some(holder)
+            );
+            assert_eq!(b.p.forms.holder(thing), None);
+            assert!(b.p.forms.is_empty());
+            assert!(b.p.forms.map_effects.is_empty());
+        }
+    }
+}
