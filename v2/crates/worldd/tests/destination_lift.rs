@@ -246,7 +246,7 @@ impl Case {
             Scope([0xd3; 16]),
         )
         .with_loads(&Arc::new(Json::Obj(vec![(CRATE.into(), entry())])));
-        let effects = engine.resting_solids(world.tree(), 0).unwrap();
+        let effects = engine.resting_geometry(world.tree(), 0).unwrap();
         apply(&mut world, effects);
         let town = Town::new(
             world.tree().frozen(),
