@@ -92,7 +92,7 @@ jobs:
           echo "Gate: candidate $(git rev-parse --short "$sha"), baseline $baseline ($(git rev-parse --short "$bsha")), scope $SCOPE, dry_run=$DRY, gates today $used/$cap" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ steps.refs.outputs.sha }}', fetch-depth: 0 }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Baseline cache
         # restore only; "Save the gate cache" below saves it whatever the gate's result (#5817)
