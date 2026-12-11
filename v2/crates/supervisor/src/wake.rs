@@ -15,7 +15,13 @@
 //!   woken for), else `asked` (an intent, or its unit): an alarm's world sleeps again as soon as that due change is
 //!   committed and no intent has come, and never before it (#5487).
 //! - **By an intent:** `wake <world>` (the gateway holds an intent for it) starts the world now, if it is asleep.
-//!   Nothing else wakes one: a viewer never reaches this socket.
+//! - **Lazy when nobody could see (#6531):** `agents <world> <n>` (its gateway, when its open agent sockets go between
+//!   zero and more) and `watched <world>` (the viewers' origin, when it serves the world's stream pointer, at most once
+//!   a minute) say who could see a world. An alarm is lazy when its gateway said `agents 0` and neither that nor a
+//!   `watched` came in the last [`QUIET_US`]: its wake time passes and it is not started. It is started at once, as an
+//!   alarm start, when it becomes eager: `agents` above 0 or `watched`; `wake` starts it too. The world then runs every
+//!   owed tick, each due change at its due world time, before it answers. This is in memory only: a daemon restarted
+//!   has heard no `agents`, so every alarm is eager, which is safe.
 //! - **Only a world it knows is asleep (#6377):** a world is asleep from the alarm the daemon acknowledged until it
 //!   says `awake`, or an operator says `stopped <world>` (`supervisor stopped`, sent by `world-stop.sh`): its line in
 //!   the record. `wake` for a world with no line is answered `no not-asleep` and starts nothing, so a world an
@@ -65,6 +71,8 @@ pub const GOING_DOWN_US: i64 = 20_000_000;
 pub const WAKE_MAX_US: i64 = 30_000_000;
 /// The longest the daemon blocks before it reads the wall clock again, µs.
 pub const RECHECK_US: i64 = 1_000_000;
+/// How long a world nobody is connected to must also go unwatched before its alarm is lazy, µs (#6531): ten minutes.
+pub const QUIET_US: i64 = 600_000_000;
 /// Wakes measured that the lead is the longest of.
 const MEASURED: usize = 16;
 
@@ -128,6 +136,10 @@ pub enum Msg {
     Awake(String, Option<i64>, Sender<String>),
     /// An operator stopping a world: it is not asleep, so no intent starts it.
     Stopped(String, Sender<String>),
+    /// #6531: how many agent sockets the world's gateway holds open, when that goes between zero and more.
+    Agents(String, u64, Sender<String>),
+    /// #6531: the viewers' origin served the world's stream pointer.
+    Watched(String, Sender<String>),
 }
 
 /// The longest line the socket reads, its newline included: a longer one is closed with no answer.
@@ -240,7 +252,11 @@ fn serve(s: &mut UnixStream, root: &Path, to: &Sender<Msg>) {
     };
     let (tx, rx) = mpsc::channel();
     let msg = match line.split_whitespace().collect::<Vec<_>>()[..] {
-        ["alarm" | "wake" | "awake" | "stopped", world, ..] if !known(root, world) => {
+        [
+            "alarm" | "wake" | "awake" | "stopped" | "agents" | "watched",
+            world,
+            ..,
+        ] if !known(root, world) => {
             let _ = s.write_all(b"no name\n");
             return;
         }
@@ -251,6 +267,8 @@ fn serve(s: &mut UnixStream, root: &Path, to: &Sender<Msg>) {
             .map(|d| Msg::Alarm(world.into(), Some(d), tx)),
         ["wake", world] => Some(Msg::Wake(world.into(), tx)),
         ["stopped", world] => Some(Msg::Stopped(world.into(), tx)),
+        ["agents", world, n] => n.parse().ok().map(|n| Msg::Agents(world.into(), n, tx)),
+        ["watched", world] => Some(Msg::Watched(world.into(), tx)),
         ["awake", world] => Some(Msg::Awake(world.into(), None, tx)),
         ["awake", world, took] => Some(Msg::Awake(world.into(), took.parse().ok(), tx)),
         _ => None,
@@ -286,6 +304,9 @@ pub struct Daemon<S: Store> {
     /// #7823: intent wakes asked while their world was still going down (a start then is lost on a unit still up), each
     /// with when it is down: it is started again then, unless the world said `awake`, set an alarm or was stopped.
     held: BTreeMap<String, i64>,
+    /// #6531: each world whose gateway said its open agent sockets went between zero and more: whether it holds any, and
+    /// when it said so or the origin last said `watched`, the later. In memory only.
+    seen: BTreeMap<String, (bool, i64)>,
     wakes: VecDeque<i64>,
 }
 
@@ -297,8 +318,17 @@ impl<S: Store> Daemon<S> {
             starting: Vec::new(),
             armed: BTreeMap::new(),
             held: BTreeMap::new(),
+            seen: BTreeMap::new(),
             wakes: VecDeque::new(),
         }
+    }
+
+    /// #6531: whether `world`'s alarm is lazy at `now`: its gateway said it holds no agent socket, and neither that nor
+    /// a `watched` came within [`QUIET_US`]. A world the daemon heard nothing of is eager.
+    pub fn lazy(&self, world: &str, now: i64) -> bool {
+        self.seen
+            .get(world)
+            .is_some_and(|(agents, since)| !agents && now - since >= QUIET_US)
     }
 
     /// The lead a world is woken with: the longest wake measured lately and a quarter more (a large world's start
@@ -379,6 +409,10 @@ impl<S: Store> Daemon<S> {
             if at > now {
                 next = Some(next.map_or(at, |n| n.min(at)));
                 break;
+            }
+            // #6531: nobody could see its due change: it waits for an agent, a viewer or an intent.
+            if self.lazy(&world, now) {
+                continue;
             }
             // Still going down: held back until it is, never started while its unit is up (#5487).
             if let Some(down) = self.armed.get(&world).map(|a| a + GOING_DOWN_US)
@@ -472,6 +506,18 @@ impl<S: Store> Daemon<S> {
                 }
                 // Up: no longer asleep. Written at the next idle second, never one write per world.
                 self.record.forget(&world);
+            }
+            // #6531: who could see the world, in memory only. A lazy alarm past due that becomes eager is started at
+            // the next `fire`, which follows every message.
+            Msg::Agents(world, n, answer) => {
+                self.seen.insert(world, (n > 0, now));
+                let _ = answer.send("ok".into());
+            }
+            Msg::Watched(world, answer) => {
+                if let Some(seen) = self.seen.get_mut(&world) {
+                    seen.1 = now;
+                }
+                let _ = answer.send("ok".into());
             }
             Msg::Stopped(world, answer) => {
                 // In memory at once, so no wake after this answer starts it. Written now too: an operator's stop is
@@ -819,6 +865,109 @@ mod tests {
         assert_eq!(w.0, ["a", "a", "a", "a"], "and its alarm fires at its time");
     }
 
+    /// `agents <world> <n>` at `now`.
+    fn agents<S: Store>(d: &mut Daemon<S>, w: &mut Woken, world: &str, n: u64, now: i64) {
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Agents(world.into(), n, tx), now, w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+    }
+
+    /// `watched <world>` at `now`.
+    fn watched<S: Store>(d: &mut Daemon<S>, w: &mut Woken, world: &str, now: i64) {
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Watched(world.into(), tx), now, w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+    }
+
+    /// #6531 A1: a world nobody is connected to and nobody has watched for ten minutes is not started at its alarm;
+    /// past due, it is started at once by `watched`, by `agents` above 0, or by `wake`, each an alarm start but the last.
+    #[test]
+    fn a_lazy_alarm_waits_past_its_due_time_for_a_viewer_an_agent_or_an_intent() {
+        let due = 3_600_000_000;
+        let lazy = |name: &str| {
+            let store: &'static Memory = Box::leak(Box::default());
+            let mut d = daemon(store);
+            let mut w = Woken::default();
+            d.record.set(name, Some(due)).expect("set");
+            agents(&mut d, &mut w, name, 0, 0);
+            d.fire(due, &mut w);
+            d.fire(due + 3_600_000_000, &mut w);
+            assert!(
+                w.0.is_empty(),
+                "not started at its due time, nor an hour after"
+            );
+            (d, w)
+        };
+        let late = due + 3_600_000_000 + 1;
+
+        let (mut d, mut w) = lazy("a");
+        watched(&mut d, &mut w, "a", late);
+        d.fire(late, &mut w);
+        assert_eq!(w.0, ["a"], "a viewer starts it");
+        assert_eq!(
+            up(&mut d, &mut w, "a", None, late + 2_000_000),
+            format!("alarm {due}")
+        );
+
+        let (mut d, mut w) = lazy("b");
+        agents(&mut d, &mut w, "b", 1, late);
+        d.fire(late, &mut w);
+        assert_eq!(w.0, ["b"], "an agent starts it");
+
+        let (mut d, mut w) = lazy("c");
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Wake("c".into(), tx), late, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        assert_eq!(w.0, ["c"], "an intent starts it");
+        assert_eq!(up(&mut d, &mut w, "c", None, late + 2_000_000), "asked");
+    }
+
+    /// #6531 A1: a world with an agent connected, one whose last agent left or that was watched within ten minutes, and
+    /// one the daemon has heard nothing of (as after its restart), are each started before their due time, as before.
+    #[test]
+    fn an_alarm_is_eager_while_an_agent_is_connected_or_lately_watched_or_unheard() {
+        let due = 3_600_000_000;
+        let early = due - WAKE_FLOOR_US;
+        let started = |set: &dyn Fn(&mut Daemon<&Memory>, &mut Woken)| {
+            let store: &'static Memory = Box::leak(Box::default());
+            let mut d = daemon(store);
+            let mut w = Woken::default();
+            d.record.set("a", Some(due)).expect("set");
+            set(&mut d, &mut w);
+            d.fire(early - 1, &mut w);
+            assert!(w.0.is_empty(), "not before its wake time");
+            d.fire(early, &mut w);
+            w.0
+        };
+        assert_eq!(
+            started(&|d, w| agents(d, w, "a", 3, 0)),
+            ["a"],
+            "an agent connected"
+        );
+        assert_eq!(started(&|_, _| {}), ["a"], "heard nothing of");
+        assert_eq!(
+            started(&|d, w| agents(d, w, "a", 0, early - QUIET_US + 1)),
+            ["a"],
+            "its last agent left under ten minutes ago"
+        );
+        assert_eq!(
+            started(&|d, w| {
+                agents(d, w, "a", 0, 0);
+                watched(d, w, "a", early - QUIET_US + 1);
+            }),
+            ["a"],
+            "watched under ten minutes ago"
+        );
+        assert!(
+            started(&|d, w| {
+                agents(d, w, "a", 0, 0);
+                watched(d, w, "a", early - QUIET_US);
+            })
+            .is_empty(),
+            "watched ten minutes before: lazy"
+        );
+    }
+
     /// #5487 (review 6): a lost alarm start answered hours later by an intent's start is no measure: the lead stays
     /// as it was, so one bad measure never refuses every alarm.
     #[test]
@@ -1148,6 +1297,8 @@ mod tests {
                 format!("awake {name}"),
                 format!("awake {name} 100"),
                 format!("stopped {name}"),
+                format!("agents {name} 0"),
+                format!("watched {name}"),
             ] {
                 assert_eq!(said(&d, &line), "no name", "{line}");
             }
@@ -1164,6 +1315,10 @@ mod tests {
         assert_eq!(said(&d, &format!("wake {w}")), "ok");
         assert_eq!(said(&d, &format!("awake {w} 100")), "asked");
         assert_eq!(said(&d, &format!("stopped {w}")), "ok");
+        // #6531: who could see it, answered and starting nothing; a count that is not a number is not read.
+        assert_eq!(said(&d, &format!("agents {w} 2")), "ok");
+        assert_eq!(said(&d, &format!("watched {w}")), "ok");
+        assert!(said(&d, &format!("agents {w} many")).starts_with("no unread"));
         assert_eq!(*d.woken.lock().expect("woken"), std::slice::from_ref(w));
         assert_eq!(said(&d, "hello"), "no unread \"hello\"");
     }
