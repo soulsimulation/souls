@@ -71,8 +71,12 @@ async fn tell(socket: &std::path::Path, name: &str, n: usize) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use std::{pin::Pin, sync::Mutex, task::Poll};
     use tokio::{io::AsyncBufReadExt, net::UnixListener, sync::oneshot};
+
+    async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
+        std::future::poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await
+    }
 
     #[tokio::test]
     async fn a_reconnect_cannot_overtake_the_unacknowledged_zero() {
@@ -85,21 +89,21 @@ mod tests {
             async move { wait.await.unwrap() }
         });
         tokio::pin!(worker);
-        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(poll_once(worker.as_mut()).await.is_pending());
         tx.send_replace(Some(1));
-        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(poll_once(worker.as_mut()).await.is_pending());
         assert_eq!(sent.lock().unwrap().len(), 1, "one transport in flight");
         let (n, answer) = sent.lock().unwrap().remove(0);
         assert_eq!(n, 0);
         answer.send(Ok(())).unwrap();
-        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(poll_once(worker.as_mut()).await.is_pending());
         let (n, answer) = sent.lock().unwrap().remove(0);
         assert_eq!(n, 1, "latest state follows the old acknowledgment");
         // Several transitions while this request is pending collapse to the latest value.
         tx.send_replace(Some(0));
         tx.send_replace(Some(1));
         answer.send(Ok(())).unwrap();
-        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(poll_once(worker.as_mut()).await.is_pending());
         assert!(sent.lock().unwrap().is_empty());
         drop(tx);
         worker.await;
