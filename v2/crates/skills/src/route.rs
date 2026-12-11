@@ -9,9 +9,9 @@
 //!   below a tenth of free speed, and sideways; the sum never exceeds free speed.
 //! - **Its own space** (#4215). Under the push, a hard guard: over a tick a walker closes on each body near it by at
 //!   most half the gap beyond two radii ([`ROOM`] each), and not at all when already inside; the other keeps its own
-//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. While the
-//!   mover slides it along an edge, its whole speed keeps within each bound, since a slide may turn it any way
-//!   (#6719). Under the
+//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. The part of
+//!   a step the mover slides along an edge keeps within each bound too, along the edge it met last, which it
+//!   remembers while it stands (#6719). Under the
 //!   ladder's shoulder turn the still bodies the world names keep one radius and [`SLACK`], not two (E16), so one
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
@@ -542,19 +542,15 @@ fn guard_by(
     if bounds.iter().any(|b| over(v, b) > 0) {
         return [0, 0];
     }
-    // Along an edge the mover slides the part of a step past it along the edge, and at a corner along another edge
-    // than the one it slid along last (#6719: a walker in a corner turned 45 degrees toward a body beside it, 31 mm
-    // nearer in one tick). A slid step is the step asked projected on an edge, so whatever the edge it closes on a body
-    // at most as the edge halving the angle between the step and the way to that body lets it: while the walker slides
-    // (`slide`, an edge met lately), that keeps within each bound (#4215, A2-2). The step keeps `keep` millionths of
-    // itself.
-    if slide.is_some() {
-        let speed = (v[0] * v[0] + v[1] * v[1]).isqrt();
+    // Along an edge the mover slides the part of a step past it along the edge (its line `slide`): that part keeps
+    // within each bound too, so any mix of the two does (#4215, A2-2). The step keeps `keep` millionths of itself.
+    if let Some(t) = slide.map(|t| [i128::from(t[0]), i128::from(t[1])]) {
+        let tl = (t[0] * t[0] + t[1] * t[1]).isqrt().max(1);
+        let along = (v[0] * t[0] + v[1] * t[1]) / tl;
         let mut keep = 1_000_000i128;
         for (u, gap, most) in &bounds {
-            // The most a slid step closes on the body: along the edge that halves the angle between the step and the
-            // way to the body, |v| (1 + cos) / 2, times the gap. A step straight away from it closes on it not at all.
-            let toward = (speed * gap + v[0] * u[0] + v[1] * u[1]) / 2;
+            // Its speed toward the body, times the gap, and the most it may be.
+            let toward = along * ((t[0] * u[0] + t[1] * u[1]) / tl);
             let may = most * gap;
             if toward > may {
                 keep = keep.min(may * 1_000_000 / toward);
