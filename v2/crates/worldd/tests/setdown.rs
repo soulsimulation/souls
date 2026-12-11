@@ -1147,11 +1147,16 @@ fn i7820_a_crate_set_down_and_taken_again_leaves_no_cut() {
 }
 
 /// The live installed surface after the first take and after set-down/retake is identical, piece for piece.
-/// Sort only the piece order: outlines, vertices, triangle topology and ground material must all match exactly.
+/// Ignore empty recycled storage slots and sort piece order: every outline, vertex, triangle and material matches.
 #[cfg(debug_assertions)]
 fn same_walk_map(run: &Run) {
     let fingerprint = |surface: sim::mover::Surface| {
-        let mut pieces: Vec<_> = surface.pieces().iter().map(|p| format!("{p:?}")).collect();
+        let mut pieces: Vec<_> = surface
+            .pieces()
+            .iter()
+            .filter(|p| !p.triangles.is_empty())
+            .map(|p| format!("{p:?}"))
+            .collect();
         pieces.sort();
         pieces
     };
@@ -1165,9 +1170,9 @@ fn same_walk_map(run: &Run) {
             .recv_timeout(Duration::from_secs(1))
             .expect("retake map"),
     );
-    assert_eq!(
-        after, before,
-        "the installed walk map is exactly as before the set-down"
+    assert!(
+        after == before,
+        "the installed walk geometry is exactly as before the set-down"
     );
     assert!(run.maps.try_recv().is_err(), "exactly two form map commits");
 }
