@@ -48,7 +48,7 @@
 # Placeholders, never real values in this repository; moved-install.sh takes both from the live file it replaces:
 # @@LAUNCHER_PORT@@ is today's launcher's loopback port and @@TRUSTED_PROXIES@@ the live file's trusted_proxies.
 (moved-gateway) {
-  @gateway-{args[0]} path_regexp ^/w/{args[0]}/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads/1220[0-9a-f]{64})$
+  @gateway-{args[0]} path_regexp ^/w/{args[0]}/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads|uploads/1220[0-9a-f]{64})$
   handle @gateway-{args[0]} {
     header X-Souls-System v2
     header X-Robots-Tag "noindex, nofollow"
