@@ -299,13 +299,37 @@ export class NothingOwned extends Error {
 
 /** The directory's session exchange (V13b, v2/web/src/source/socket.ts `exchange`): a short-lived view token, held in
  *  memory alone, and the grants it may watch. Throws `NothingOwned` for a signed-in person with no Soul. */
-export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<{ token: string; expires: number; owned: { grant: string }[] }> {
+export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<ViewAnswer> {
   let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
   if (!name) {
     const t = await signedIn().catch(() => null);
     if (!t) throw new Error('no view: not signed in');
     if (t.startsWith('dev:')) name = t.slice(4); else bearer = t;
   }
+  // #7516: one exchange for the page's readers that ask within moments of each other (the owned list, the heard
+  // socket, the creator's check and mailbox, each Soul's box: five at once on an owner's page load); keyed by the
+  // directory and this sign-in, so another account never gets this one's grants
+  if (!watchingViews && typeof window !== 'undefined') { watchingViews = true; watchAccountChanges(() => { sharedViews = new WeakMap(); }); }
+  const key = `${place.directory} ${name === null ? `bearer ${bearer}` : `name ${name}`}`;
+  const shared = sharedViews.get(post) ?? new Map<string, SharedView>();
+  sharedViews.set(post, shared);
+  const held = shared.get(key), now = Date.now();
+  if (held && !held.got) return held.asked;
+  if (held?.got && now - held.at < VIEW_SHARED_MS && held.got.expires * 1000 - now > VIEW_LEFT_MS) return held.got;
+  const view: SharedView = { at: now, got: null, asked: askView(place, post, name, bearer) };
+  shared.set(key, view);
+  view.asked.then((g) => { view.got = g; }, () => { if (shared.get(key) === view) shared.delete(key); });
+  return view.asked;
+}
+type ViewAnswer = { token: string; expires: number; owned: { grant: string }[] };
+type SharedView = { at: number; got: ViewAnswer | null; asked: Promise<ViewAnswer> };
+/** #7516: an answered view token is reused this long after it was asked, while it has at least VIEW_LEFT_MS to live
+ *  (directoryd gives 120 s); a failure is never kept, and the account changing (an approval here or in another tab)
+ *  drops them all, so a new Soul's grant is asked for. Shared per `post`, so a test's stand-in has its own. */
+const VIEW_SHARED_MS = 10_000, VIEW_LEFT_MS = 60_000;
+let sharedViews = new WeakMap<typeof fetch, Map<string, SharedView>>(), watchingViews = false;
+
+async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null): Promise<ViewAnswer> {
   const res = await post(`${place.directory}/v1/account/view-token`, { method: 'POST',
     headers: bearer ? { authorization: `Bearer ${bearer}` } : { 'content-type': 'application/json' },
     ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
