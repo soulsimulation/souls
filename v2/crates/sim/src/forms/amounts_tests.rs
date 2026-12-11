@@ -2523,6 +2523,24 @@ fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
 /// first form's argument from the second. Both arrival orders and cancellation/replacement release the reservation.
 #[test]
 fn i7820_body_owned_takes_reserve_the_pending_argument() {
+    let start_take = |b: &mut Bench, body, thing, it| {
+        let steps = bind(&b.entry, "lift_other").unwrap();
+        let effects = vec![skills::form_runner::Effect::Take {
+            what: skills::form_runner::Of::Node(thing),
+        }];
+        let now = b.now;
+        let (mut w, forms) = b.world();
+        forms.start(
+            &mut w,
+            body,
+            body,
+            it,
+            steps,
+            effects,
+            Limits::default(),
+            now,
+        )
+    };
     for bodies in [[id(2), id(3)], [id(3), id(2)]] {
         for outcome in ["commit", "leave", "replace"] {
             let mut b = Bench::new(2, 1, &[0]);
@@ -2541,10 +2559,9 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
             };
             b.commit(vec![solid]);
             b.p.forms.defer_solids = true;
-            let entry = b.entry.clone();
             let intents = [intent(bodies[0], 910), intent(bodies[1], 911)];
             for (body, it) in bodies.into_iter().zip(intents) {
-                b.ask(&entry, body, body, "lift_other", Some(thing), it)
+                start_take(&mut b, body, thing, it)
                     .expect("both body-owned forms start before contact");
             }
             for _ in 0..100 {
