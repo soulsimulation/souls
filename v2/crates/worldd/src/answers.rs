@@ -1024,6 +1024,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 pub type Entries = Vec<(String, replica::rules::json::Value)>;
 
 pub struct Config {
+    /// A debug build's test rendezvous after a part's maps are checked (#7760, [`Config::test_part_checked`]).
+    #[cfg(any(test, debug_assertions))]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1353,8 +1356,21 @@ pub type Definitions = Vec<Name>;
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
 impl Config {
+    /// A debug build's test rendezvous (#7760): `hook` is called with each part checked against the walkers' maps and
+    /// whether its maps were prepared, before the result reaches the clock. Release builds have neither this setter
+    /// nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
+            #[cfg(any(test, debug_assertions))]
+            part_checked: None,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -8772,6 +8788,10 @@ fn time(e: replica::time::TimeRefusal) -> Refusal {
 /// The mappings a start applies, and the one in force, for its first tick to write (E7b).
 type Publish = (Vec<Mapping>, Mapping);
 
+/// A part's check, seen by a debug build's test ([`Config::test_part_checked`]).
+#[cfg(any(test, debug_assertions))]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
 /// The world's time line at a start (E7b, #3516): the first mapping (world time is real time), then each the log
 /// holds; with a rate (`Config::rate`), a new mapping at real time `real0` when the last one's rate differs, on its
 /// line, so world time does not jump. Gives the line, the mapping in force, and what the first tick writes: the
@@ -9458,6 +9478,8 @@ pub fn start<S: Storage + 'static>(
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
                 place_classes,
+                #[cfg(any(test, debug_assertions))]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -10199,6 +10221,7 @@ fn edit_checker(
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -10611,6 +10634,10 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
+                        #[cfg(any(test, debug_assertions))]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, matches!(checked, Ok(Some(_))));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -14422,3 +14449,7 @@ mod commit_verdict_tests {
 #[cfg(test)]
 #[path = "../tests/setdown_restart/mod.rs"]
 mod setdown_restart_tests;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;
