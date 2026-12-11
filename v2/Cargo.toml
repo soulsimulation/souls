@@ -26,6 +26,7 @@ members = [
     "tools/stream-check",
     "tools/templates",
     "tools/testworld",
+    "tools/walk-gate",
     "tools/wasm-load",
 ]
 resolver = "3"

@@ -11,6 +11,11 @@ Group=souls
 Slice=souls.slice
 # Public provider fields and private ops owner/upstream settings; never receives secrets.env.
 EnvironmentFile=-/etc/souls/origin.env
+# #6531: a world's stream pointer served is told to the alarm daemon (`watched <world>`, at most once a minute a world),
+# so a sleeping world someone watches is woken for its due changes. Connecting needs no write access to the folder (a
+# socket is not refused by the read-only mount ProtectSystem makes, only by its own mode: the daemon's group, souls),
+# and a bind of the socket itself would go stale when the daemon makes it again.
+Environment=ORIGIN_ALARMS=/var/lib/souls/worlds/alarms.sock
 # Starts ORIGIN_PROCESSES serving processes on the one port (default: the cores less 2 for the worlds; 6 on 8 cores)
 # and starts again any that ends. Stop signals only the starter, which ends the rest; a process the kernel kills for
 # memory is started again by the starter while the others keep serving (OOMPolicy=continue).

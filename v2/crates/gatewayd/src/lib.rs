@@ -71,6 +71,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use replica::encode::Value;
 use tokio::sync::mpsc;
 
+pub mod agents;
 pub mod bulk;
 pub mod control;
 pub mod creator;
@@ -160,6 +161,9 @@ pub struct Gateway {
     pub uploads: std::sync::OnceLock<uploads::Uploads>,
     /// The oldest Soul client the world accepts, from the pin file (`GATEWAYD_CLIENT_PIN`, #6544); unset, no floor.
     pub floor: std::sync::OnceLock<floor::Floor>,
+    /// #6531: told how many grants hold an open socket each time that goes between zero and more (the alarm daemon's
+    /// `agents`, with `--wake`); it must not block. Unset, nobody is told.
+    pub agents: std::sync::OnceLock<Agents>,
     /// Set once when the gateway stops: every signed-in socket closes with [`RESTART`].
     pub closing: tokio::sync::watch::Sender<bool>,
     hub: Mutex<Hub>,
@@ -216,6 +220,9 @@ pub const GAUGE_EVERY: u64 = 10;
 /// Every how many [`TIDY`]s the mailbox's refused frames are logged, when there were any (1 min, #6585).
 pub const MAILBOX_GAUGE_EVERY: u64 = 2;
 
+/// #6531: is told how many grants hold an open socket ([`Gateway::agents`]).
+pub type Agents = Arc<dyn Fn(usize) + Send + Sync>;
+
 #[derive(Default)]
 struct Hub {
     next_session: u64,
@@ -226,6 +233,8 @@ struct Hub {
     gone: BTreeMap<Vec<u8>, u64>,
     /// How many grants were let go since the gateway started (the gauge).
     let_go: u64,
+    /// #6531: last state handed to the transport, which retains it until acknowledged by the daemon.
+    said_agents: Option<bool>,
 }
 
 impl Hub {
@@ -418,6 +427,7 @@ impl Gateway {
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
+            agents: std::sync::OnceLock::new(),
             closing: tokio::sync::watch::channel(false).0,
             hub: Mutex::new(Hub::default()),
             watchers: Mutex::new(BTreeMap::new()),
@@ -491,6 +501,8 @@ impl Gateway {
                 .tell(world_link::presence_frame(&[(grant, true)], false));
         }
         let newest = if shared(grant) { 0 } else { held.newest };
+        self.agents_changed(&mut hub);
+        let held = hub.held(grant.key());
         let (outcome, replay) = match cursor {
             None => (resume::STARTED, Vec::new()),
             Some(v) => match Cursor::from_value(v).map(|c| held.kept.resume(&c, seen)) {
@@ -560,6 +572,29 @@ impl Gateway {
                     mailbox::agent(grant, true, held.said_listening),
                 );
             }
+        }
+        self.agents_changed(&mut hub);
+    }
+
+    /// #6531: tells [`Gateway::agents`] how many grants hold an open socket, now, if it was never told or that went
+    /// between zero and more since.
+    pub fn tell_agents(&self) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        self.agents_changed(&mut hub);
+    }
+
+    fn agents_changed(&self, hub: &mut Hub) {
+        let Some(tell) = self.agents.get() else {
+            return;
+        };
+        let n = hub
+            .grants
+            .values()
+            .filter(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+            .count();
+        if hub.said_agents != Some(n > 0) {
+            hub.said_agents = Some(n > 0);
+            tell(n);
         }
     }
 
@@ -1095,6 +1130,29 @@ mod tests {
 
     fn sign_in(gw: &Gateway, g: Grant) -> Attached {
         gw.attach(g, None, 1, Arc::new(Who::default()))
+    }
+
+    /// #6531: the alarm daemon is told how many grants hold an open socket when that goes between zero and more: none
+    /// at the start, one at the first sign-in, nothing while a second comes and one goes, none when the last goes.
+    #[test]
+    fn the_daemon_is_told_when_open_agent_sockets_go_between_none_and_some() {
+        let gw = gateway();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let t = Arc::clone(&told);
+        let _ = gw.agents.set(Arc::new(move |n| t.lock().unwrap().push(n)));
+        gw.tell_agents();
+        let a = sign_in(&gw, grant("soul"));
+        let b = Grant::parse(&format!("soul-{}-1", "6b".repeat(16))).unwrap();
+        let second = sign_in(&gw, b);
+        gw.detach(grant("soul"), a.session);
+        assert_eq!(
+            *told.lock().unwrap(),
+            [0, 1],
+            "a second socket and one going are not news"
+        );
+        gw.detach(b, second.session);
+        gw.tell_agents();
+        assert_eq!(*told.lock().unwrap(), [0, 1, 0]);
     }
 
     fn ends(sequence: u64) -> Answering {

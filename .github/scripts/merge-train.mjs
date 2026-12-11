@@ -54,7 +54,7 @@ export const STRICT_PATHS = [
   [/^(mars\/|packages\/(engine-[^/]+|kernel|world-compiler)\/)/, 'engine-sensitive paths'],
   [/^packages\/conformance\//, 'conformance pins'],
   [/^pnpm-lock\.yaml$/, 'lockfile'],
-  [/^tools\/test-harness\/(walk\/baseline\/|bundle-budget\/baseline\.json$)/, 'walk or bundle baseline'],
+  [/^(?:v2\/tools\/walk-gate\/baseline\/|tools\/test-harness\/bundle-budget\/baseline\.json$)/, 'walk or bundle baseline'],
   [/^\.github\/workflows\//, 'workflows'],
 ];
 const strictPath = files => STRICT_PATHS.find(([re]) => files.some(f => re.test(f)))?.[1];
