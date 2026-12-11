@@ -10,6 +10,11 @@
 //!   sample a tick, and goes on at its new heading.
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
 //!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it).
+//! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round
+//!   the load, as its controller will step it tick by tick, would leave the surface it stands on, change its support,
+//!   cross a step between two supported places, or not land exactly where its arc ends. Checked on a copy of the
+//!   carrier, before any walk is installed. The world's step length must be known for that, or the turn is refused
+//!   (`carry-turn-duration`).
 //! - **Words.** `souls:carry-track` `souls:turn` with the turn's start and end.
 
 use replica::effects::{Actor, Cause};
@@ -20,6 +25,7 @@ use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::carry::{Fixed, HOIST_TICK, outline};
 use sim::controller::{Controller, Track};
+use sim::walk::town::Town;
 
 use super::{Act, Engine, R, refusal, stands};
 
@@ -66,15 +72,120 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
     Ok(Vec3::new(mid.x + v.x, p.y, mid.z + v.z))
 }
 
+/// Whether `body`'s walk on `track` stays supported the whole way (#7758), refused `carry-turn-blocked` naming why if
+/// not. A copy of the body walks the track in the controller's own steps of `dt` from `now`, so what is checked is
+/// the movement the world will make: at each step it keeps its surface and support, makes progress, and crosses no
+/// step between its two places (`check_level_chord`); at the end it stands exactly on the track's end, supported.
+/// Nothing is changed.
+fn check_track_support(
+    c: &Controller,
+    body: Id,
+    track: &Track,
+    town: &Town,
+    dt: Micros,
+    now: Micros,
+) -> R<()> {
+    let blocked = |why: &str| refusal("carry-turn-blocked", format!("{}: {why}", show(body)));
+    if dt <= 0 || track.speed <= 0 {
+        return Err(blocked("track needs a positive duration and speed"));
+    }
+    let moved = *c.body(body).ok_or_else(|| blocked("body is missing"))?;
+    let build = c
+        .build(body)
+        .ok_or_else(|| blocked("body build is missing"))?;
+    let surfaces = town
+        .surfaces_for(build.size)
+        .ok_or_else(|| blocked("the admitted body class has no prepared surfaces"))?;
+    let floor = surfaces
+        .get(&moved.pose.frame.node)
+        .ok_or_else(|| blocked("the body's surface is missing"))?;
+    let end = *track
+        .line
+        .last()
+        .ok_or_else(|| blocked("track has no endpoint"))?;
+    let family = c
+        .claims(body)
+        .ok_or_else(|| blocked("body claims are missing"))?
+        .family()
+        .clone();
+    let mut preview = Controller::new();
+    preview
+        .add_built(family, moved, build)
+        .map_err(|r| blocked(r.name))?;
+    preview
+        .carry_on(body, track.clone())
+        .map_err(|r| blocked(r.name))?;
+    let mut at = now;
+    while preview.carried(body) {
+        let before = *preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        // Track motion retains its old triangle until landing. Placement re-establishes
+        // the current footing for the certificate, without changing the preview movement.
+        let footing = floor
+            .place_built(
+                body,
+                before.pose.frame,
+                before.pose.position,
+                before.pose.orientation,
+                build,
+            )
+            .map_err(|r| blocked(r.name))?;
+        if footing.pose != before.pose {
+            return Err(blocked("the exact starting footing is no longer supported"));
+        }
+        let step = preview.step(surfaces, dt, at);
+        if let Some((_, r)) = step.refused.first() {
+            return Err(blocked(r.name));
+        }
+        let after = preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        if after.pose.frame != before.pose.frame || after.pose.support != before.pose.support {
+            return Err(blocked("track changed frame or support"));
+        }
+        floor
+            .check_level_chord(&footing, after.pose.position)
+            .map_err(|r| blocked(r.name))?;
+        if preview.carried(body) {
+            if after.pose.position == before.pose.position {
+                return Err(blocked("track makes no integer progress"));
+            }
+            at = at
+                .checked_add(dt)
+                .ok_or_else(|| blocked("preview time is out of range"))?;
+        }
+    }
+    let after = preview
+        .body(body)
+        .ok_or_else(|| blocked("preview body is missing"))?;
+    let landing = floor
+        .place_built(body, after.pose.frame, end, after.pose.orientation, build)
+        .map_err(|r| blocked(r.name))?;
+    if after.pose.position != end || after.pose != landing.pose {
+        return Err(blocked(
+            "track did not land at its exact supported endpoint",
+        ));
+    }
+    Ok(())
+}
+
 impl Engine {
     /// The act `carry:turn` on `tree`. See the module's notes.
     pub(super) fn turn_act(
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
+        town: &Town,
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        let Some(dt) = self.controller_tick.filter(|tick| *tick > 0) else {
+            return Err(refusal(
+                "carry-turn-duration",
+                "the world's step length is not known; next: ask again",
+            ));
+        };
         let activity = a
             .target
             .ok_or_else(|| refusal("carry-needs-an-activity", "a target node"))?;
@@ -222,11 +333,6 @@ impl Engine {
             let speed = i64::try_from(far * 1_000_000 / i128::from(span))
                 .unwrap_or(1)
                 .max(1);
-            walks.push((*body, line, speed));
-        }
-        // A walk the front led is over: the world walks every carrier now.
-        self.led.remove(&activity);
-        for (body, line, speed) in walks {
             let track = Track {
                 link: None,
                 line,
@@ -235,6 +341,12 @@ impl Engine {
                 arrive: None,
                 hold: false,
             };
+            check_track_support(c, *body, &track, town, dt, now)?;
+            walks.push((*body, track));
+        }
+        // A walk the front led is over: the world walks every carrier now.
+        self.led.remove(&activity);
+        for (body, track) in walks {
             if let Err(e) = c.carry_on(body, track) {
                 eprintln!("worldd: {} was not walked round its load: {e}", show(body));
             }
