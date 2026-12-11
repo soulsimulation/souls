@@ -125,10 +125,10 @@ on:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
       front_door:
-        description: 'Engine v2 only, the front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        description: 'Engine v2 only, the front door (#6558): install (the default: the owner''s yes of 7 Dec 2026, #6004) = the move installs it, checks it through the front door and puts the file before back on a failed check (unchanged: no reload; a failure only warns); compare = only say whether the live one is this release''s, and the one root command that installs it when not'
         type: choice
         options: [compare, install]
-        default: compare
+        default: install
 permissions:
   contents: read
 concurrency:
