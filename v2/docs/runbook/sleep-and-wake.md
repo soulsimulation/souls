@@ -90,8 +90,24 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`; only a world asleep is
   started); the intent goes when the world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before
   its first intent, so a Soul arriving at a sleeping world would otherwise wait forever); it is still answered
-  `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer never reaches
-  the daemon.
+  `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer reaches the
+  daemon only through the origin's `watched` (below), never by a request of its own.
+- **Lazy when nobody could see (#6531):** a world nobody is connected to and nobody has watched for ten minutes is
+  not started when its alarm comes due. Two lines say who could see it, kept in the daemon's memory only:
+  `agents <world> <n>` from its gateway (at its start, and each time its grants with an open socket go between none
+  and some), and `watched <world>` from the viewers' origin when it serves the world's stream pointer (at most once a
+  minute a world in each origin process; the origin's unit names the socket, `ORIGIN_ALARMS`). An alarm is lazy when
+  the gateway said `agents 0` and neither that nor a `watched` came in the last ten minutes. A lazy alarm past due is
+  started at once when an agent connects (`agents` above 0) or a viewer looks (`watched`), as an alarm start, four
+  at a time like any other; an intent's `wake` starts it too. The world then runs every owed tick, each due change at
+  its due world time, before it answers: world time stays exact, only the wall clock is late, and only where nobody
+  could see. A world with an agent connected, or watched in the last ten minutes, is woken before its due change as
+  above. A daemon restarted has heard no `agents`, so every alarm is eager until the gateways next say so, which is
+  safe. The look and the canary read files and the gateway, never the stream pointer, so they do not count as
+  watching; a crawler reading pointers does, bounded by the four-at-a-time starts.
+- **What a visitor sees** of a lazy world: the still picture the stream's pointer kept when it slept (the sky and
+  everything as they were), then, a few seconds after the first look (its start and the owed ticks), the world as it
+  is now, its owed changes committed at their world times while it caught up, and movement from there.
 - **Waking** is `systemctl start --no-block worldd@<world>.service` (a world already running is left as it is), or
   with `$SUPERVISOR_WAKE` set, that program run with the world's name.
 - **Idle**, it blocks on its queue and reads the wall clock again at least once a second, so a stepped clock moves an
