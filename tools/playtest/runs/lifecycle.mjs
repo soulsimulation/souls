@@ -47,7 +47,7 @@ function bytesUnder(dir) {
  *  preflight (providers, quota, machine gate). Returns {ok, errors, checks}. */
 export async function preflightRun({ validation, serverRoot, scenarioPreflight, tapCheck = checkTap }) {
   const errors = [];
-  const files = { server: 'apps/server/src/main.ts', webDist: 'apps/web/dist/index.html', controllerCli: 'tools/world-launcher/soul/eden.mjs' };
+  const files = { server: 'v2/tools/dev/run.sh', controllerCli: 'v2/client/release.json' };   // #7780: the new engine's world and the client it serves
   const checks = { files: {} };
   for (const [k, f] of Object.entries(files)) { checks.files[k] = existsSync(join(serverRoot, f)); if (!checks.files[k]) errors.push({ code: `executable.${k}`, message: `${f} missing under the server root` }); }
   checks.portFree = await portFree(validation.effective.world.port);
@@ -57,7 +57,7 @@ export async function preflightRun({ validation, serverRoot, scenarioPreflight, 
     catch (e) { checks.scenario = { ok: false, error: short(e) }; }
     if (!checks.scenario.ok) {
       const c = checks.scenario.checks ?? {};
-      const why = [...['serverRoot', 'webDist', 'controllerCli', 'playwright', 'providersOk'].filter((k) => c[k] === false || c[k] == null && k in c).map((k) => `${k} ${c.providerError ?? 'missing'}`),
+      const why = [...['serverRoot', 'controllerCli', 'playwright', 'providersOk'].filter((k) => c[k] === false || c[k] == null && k in c).map((k) => `${k} ${c.providerError ?? 'missing'}`),
         ...(c.machineOk === false ? [`machine gate: load ${c.laptopLoad?.[0]}, free ${c.freeGb} GB (needs load < 10 and 6 GB; --force-machine records a breach)`] : []),
         ...(checks.scenario.allow?.allowed === false ? [`quota: ${checks.scenario.allow.note}`] : []), ...(checks.scenario.error ? [checks.scenario.error] : [])];
       errors.push({ code: 'preflight.scenario', message: `scenario preflight refused: ${why.join('; ') || 'see checks.scenario'}` });

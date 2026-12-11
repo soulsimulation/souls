@@ -47,3 +47,17 @@ test('A2: the outer place is always accepted, a room only when every room of tha
   const ok = accepted([t('Timer', 'Eden Café', 'Cafe'), t('Board', 'Eden Café', 'Cafe'), t('Hearth', 'Workshop 3', 'Barn'), t('Press', 'Village Barn', 'Barn')]);
   assert.deepEqual(ok.map((p) => p.map((x) => x.name)), [['Eden Café', 'Cafe'], ['Eden Café', 'Cafe'], ['Workshop 3'], ['Village Barn']]);
 });
+
+test('A3: a kind with no act of its own passes through a kind placed in it or one whose forms name it', async () => {
+  const { usedThrough } = await import('./use-check.mjs');
+  const placed = placedKinds([plan('library', [place('showcase-library-book', 'test:book', 'Book'), { ...place('showcase-library-line-1', 'test:line', 'Line'), in: 'showcase-library-book' }]),
+    plan('garden', [place('showcase-garden-rabbit', 'test:rabbit', 'Rabbit'), place('showcase-garden-feed', 'test:feed', 'Feed'), place('showcase-garden-stone', 'test:stone', 'Stone')])]);
+  const entries = new Map([['test:feed', { forms: { feed: { takes: { rabbit: { select: { kind: 'test:rabbit' } } } } } }]]);
+  const through = usedThrough(placed, entries);
+  assert.deepEqual(Object.fromEntries(through), { 'test:book': ['test:line'], 'test:rabbit': ['test:feed'] });
+  const catalog = ['book', 'line', 'rabbit', 'feed', 'stone'].map((k) => ({ kind: `test:${k}`, offers: ['line', 'feed'].includes(k) ? ['walk', 'go'] : ['walk'] }));
+  const rows = [{ kind: 'test:line', act: 'go', result: 'done' }, { kind: 'test:feed', act: 'go', result: 'refused', code: 'no_free_hand' }];
+  const v = Object.fromEntries(verdicts(placed, rows, catalog, through).map((x) => [x.kind, x]));
+  assert.deepEqual([v['test:book'].verdict, v['test:book'].why], ['pass', 'used through test:line: go done']);
+  assert.deepEqual([v['test:rabbit'].verdict, v['test:stone'].verdict], ['no act', 'no act']);
+});

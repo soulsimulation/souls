@@ -46,11 +46,11 @@ function cutsIn(shot: { t: number; c: DirectorChoice | null }[], into: (c: Direc
   return bad;
 }
 
-test('#7667: a scheduled town view does not cut into Souls together live on screen before HOLD_LIMIT; it waits, then has its turn', () => {
+test('#7667, #6513: a scheduled town view never cuts into Souls together while they act', () => {
   for (const seed of [1, 5, 9]) {
     const shot = film(new WorldDirector(seed, { cast: true, stories: true }), scene(false), 400).filter((x) => x.t >= 10);
     assert.deepEqual(cutsIn(shot, (c) => c.kind === 'landmark'), [], `seed ${seed}`);
-    assert.ok(shot.some((x) => x.c?.kind === 'landmark'), `seed ${seed}: views still have their turn`);
+    assert.ok(!shot.some((x) => x.c?.kind === 'landmark'), `seed ${seed}: no view while Souls act (#6513)`);
   }
 });
 

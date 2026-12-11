@@ -34,7 +34,9 @@
 //!    key `$SOULS_BACKUP_KEY_FILE` names.
 //! 5. **The support files** the release's bundle gives (a seed of the same facts for an imported world, `worldd fork`
 //!    of the template at the world's pinned build for a created one), copied from `--from` when it is given:
-//!    [`SUPPORT`]. Its `world.json` must name this instance.
+//!    [`SUPPORT`]. Its `world.json` must name this instance. The world's own `facts.json` and `world.json` are among
+//!    its stores (#7797), shipped when it is placed or reseeded: step 4 brings them back, and the support folder's are
+//!    used only when the bucket holds none, so an imported world needs nothing from the lost machine.
 //!
 //! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
 //! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
@@ -205,9 +207,24 @@ fn restore(args: &[String]) -> R<()> {
             label
         }
     };
+    // #7797: the world's own `world.json` and `facts.json` are among its stores; the support folder's are used only
+    // when the bucket holds none. Whether it is a fork is read from the support's `world.json`, else the world's own.
     let fork = match &from {
-        Some(f) => support_world(f, instance)?,
-        None => false,
+        Some(f) if f.join("world.json").is_file() => support_world(f, instance)?,
+        _ => {
+            io(&to, std::fs::create_dir_all(&to))?;
+            let lineage = to_hex(&world.lineage);
+            let got = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
+                Some(b) => backup::restore_world_store(&ReadOnly(b), &lineage, &to, "world-json")?,
+                None => backup::restore_world_store(
+                    &ReadOnly(Bucket::from_spec(&spec)?.for_world()),
+                    &lineage,
+                    &to,
+                    "world-json",
+                )?,
+            };
+            got.is_some() && support_world(&to, instance)?
+        }
     };
     let store = ReadOnly(Generation::new(
         Bucket::from_spec(&spec)?.for_world(),
@@ -257,7 +274,8 @@ fn restore(args: &[String]) -> R<()> {
         copy_support(f, &to)?;
     } else {
         say(
-            "support: none copied (no --from): the folder needs world.json and the rest the release's bundle gives",
+            "support: none copied (no --from): the folder has the world's own world.json and facts.json when its stores \
+             shipped them; the rest is a seed of those facts on its build (or a fork of its template)",
         );
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
@@ -610,7 +628,8 @@ fn cut_bytes(at: At, note: u64) -> [u8; 32] {
     b
 }
 
-/// [`SUPPORT`] and [`SUPPORT_DIRS`] from `from`, those it has.
+/// [`SUPPORT`] and [`SUPPORT_DIRS`] from `from`, those it has, but a file the world's own stores brought back from the
+/// bucket (its `facts.json` and `world.json`, #7797): the world's own copy is kept.
 fn copy_support(from: &Path, to: &Path) -> R<()> {
     let mut copied = Vec::new();
     for name in SUPPORT.iter().chain(&SUPPORT_DIRS) {
@@ -618,6 +637,9 @@ fn copy_support(from: &Path, to: &Path) -> R<()> {
         let Ok(meta) = std::fs::symlink_metadata(&src) else {
             continue;
         };
+        if meta.is_file() && dst.is_file() {
+            continue;
+        }
         if meta.is_dir() {
             copy_dir(&src, &dst)?;
         } else if meta.is_file() {

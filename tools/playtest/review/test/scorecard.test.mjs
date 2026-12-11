@@ -39,12 +39,12 @@ test('frozen scripted battery keeps its script verbatim (budgets included)', () 
 
 test('measures, thresholds and the no-new-bugs verdict', () => {
   const m = runMeasures(join(FIX, MAIN));
-  assert.equal(m.requests, 3); assert.deepEqual(m.cardResult, { pass: 2, n: 2 }); assert.equal(m.truth.n, 3);
+  assert.equal(m.requests, 3); assert.deepEqual(m.cardResult, { pass: 2, n: 2 }); assert.deepEqual(m.physical, { intent: 1, arrival: 1, posture: 0 });
   assert.deepEqual(m.sits, { pip: { requestId: 'r1', ok: true } });
-  const worse = structuredClone(m); worse.fidelity.W += 1; worse.physical['no-progress'] += 1; worse.seatH = { pip: { H: 0, n: 3 } };
+  const worse = structuredClone(m); worse.fidelity.W += 1; worse.physical.arrival += 1; worse.seatH = { pip: { H: 0, n: 3 } };
   const base = { ...structuredClone(m), seatH: { pip: { H: 1, n: 3 } } };
   const v = noNewBugs('basics-x', 'battery', base, [worse, worse]);
-  assert.deepEqual(v.filter((c) => c.verdict === 'regression').map((c) => c.check).sort(), ['H pip', 'W', 'no-progress']);
+  assert.deepEqual(v.filter((c) => c.verdict === 'regression').map((c) => c.check).sort(), ['H pip', 'W', 'arrival']);
   assert.equal(noNewBugs('x', 'battery', base, [worse, base]).find((c) => c.check === 'W').verdict, 'inconclusive');
   assert.ok(noNewBugs('x', 'persona', base, [base, base]).every((c) => c.verdict === 'ok'));
   const merged = mergeBase([base, worse]); assert.equal(merged.fidelity.W, worse.fidelity.W); assert.equal(merged.seatH.pip.H, 0);

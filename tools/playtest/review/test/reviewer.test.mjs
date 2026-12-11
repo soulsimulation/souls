@@ -13,12 +13,13 @@ test('reviewRun writes every step-5 artifact from a fake model', async () => {
   const out = await reviewRun({ runDir: main, call: fakeReviewer(calls), log: () => {} });
   for (const f of ['oracles.jsonl', 'reviews.jsonl', 'ledger.tsv', 'issues.md', 'issues.json', 'feature-requests.md', 'feature-requests.json', 'emergence.json', 'desires.tsv']) assert.ok(existsSync(join(main, f)), f);
   assert.equal(calls.length, 4, '3 requests + 1 session call');
-  assert.equal(readJsonl(join(main, 'oracles.jsonl')).length, 45);
+  assert.equal(readJsonl(join(main, 'oracles.jsonl')).length, 15, '5 oracles × 3 requests');
   const byId = Object.fromEntries(out.reviews.map((r) => [r.requestId, r]));
   assert.equal(byId.r1.fidelity, 'H');
   assert.equal(byId.r2.fidelity, 'M'); assert.equal(byId.r2.class, 'O4'); assert.equal(byId.r2.inputDepth, 'realistic');
   assert.equal(byId.r3.fidelity, 'P', 'H vetoed by failing physical oracles');
-  assert.deepEqual(byId.r3.vetoed.by.sort(), ['arrival', 'no-progress', 'truthfulness-basic']);
+  assert.deepEqual(byId.r3.vetoed.by, ['arrival'], 'the walk\'s receipt ended 38 m from the library');
+  assert.equal(byId.r2.verdict.resolved, false); assert.match(byId.r2.verdict.rests, /refused: not-offered/);
   assert.equal(byId.r3.leaked, true);
   assert.equal(byId.r3.reason, 'The card said arrived.');
   assert.doesNotMatch(JSON.stringify(out.issues), /server-side|ledger\.ts|\bcode\b|implement/);
@@ -27,7 +28,7 @@ test('reviewRun writes every step-5 artifact from a fake model', async () => {
   assert.equal(out.issues.length, 2);
   const i3 = out.issues.find((i) => i.requestIds.includes('r3'));
   assert.equal(i3.repro.director.mode, 'scripted'); assert.equal(i3.repro.director.script[0].text, 'go to the library');
-  assert.ok(i3.evidence.some((p) => p.startsWith('evidence/r3.json#samples')) && i3.evidence.includes('shots/pip/185000.png'));
+  assert.ok(i3.evidence.includes('seats/pip/turns.jsonl:7') && i3.evidence.includes('shots/pip/185000.png'), 'the issue points at the receipt it rests on');
   const iDuck = out.issues.find((i) => i.requestIds.includes('r2'));
   assert.deepEqual(iDuck.earlierSessions, ['20261024-100000-fixture-newcomer-1'], 'frequency across earlier sessions');
   assert.equal(out.featureRequests.length, 1, 'the persona desire joins the duck request');
