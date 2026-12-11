@@ -1,7 +1,10 @@
 # mars/ — engine invariants
 
 Repository-wide rules: [../AGENTS.md](../AGENTS.md). Engine docs: [../docs/mars/README.md](../docs/mars/README.md).
-`mars/` is a vendored engine slated for deprecation; prefer generalizing what you need into Sim over growing it.
+`mars/viewer` holds two things. The page (`apps/web`) draws people with its character kit and imports parts of its
+renderer, and `pnpm build:viewer` builds the static site the page loads them from. Its engine (`viewer/engine`) is the
+old engine's, run only by `apps/server`, and leaves with it. Worlds run on the new engine (`v2/`): put new world
+behaviour there, never in `viewer/engine`. The invariants below bind whatever is still changed here.
 
 ## Invariants
 

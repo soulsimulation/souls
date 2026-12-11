@@ -34,6 +34,7 @@
     "front": "none"
   },
   "forms": {
+    "take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
     "bite": {
       "who": "anyone",
       "starts": "act",
@@ -112,7 +113,8 @@
     "shape": {"shapes":[{"kind":"sphere","at":[0,40,0],"r":40,"segments":10,"tint":"skin","role":"body"},{"kind":"cyl","at":[0,85,0],"r":4,"h":15,"segments":5,"tint":"stalk"}],"palette":{"skin":"#c8352b","stalk":"#5a3d24"},"tags":["object","food","fruit","item"]}
   },
   "text": {
-    "card": "A red apple: bite it four times from the hand, then it is eaten.",
+    "card": "A red apple: take it, bite it four times from the hand, then it is eaten.",
+    "howto_eat": "Take the apple, bite it four times, then finish it.",
     "food": "food",
     "fruit": "fruit",
     "snack": "snack"
@@ -124,5 +126,6 @@
       "fruit",
       "snack"
     ]
-  }
+  },
+  "howtos": {"eat": {"text": "howto_eat", "steps": [{"form": "take"}, {"form": "bite"}, {"form": "bite"}, {"form": "bite"}, {"form": "bite"}, {"form": "finish"}]}}
 }

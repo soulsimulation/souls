@@ -19,11 +19,11 @@ test('inputs: ref, command and repeats are checked before anything runs', () => 
 });
 
 test('args: only each command\'s own allowlisted flags, with checked values, once each', () => {
-  assert.deepEqual(checkArgs('walk', ' --world fuzz,bench-hamlet '), ['--world', 'fuzz,bench-hamlet']);
+  assert.deepEqual(checkArgs('walk', ' --template mars-camp,pond-village '), ['--template', 'mars-camp,pond-village']);
   assert.deepEqual(checkArgs('eval-scripted', '--items bench-sit,music --warm-sec 40'), ['--items', 'bench-sit,music', '--warm-sec', '40']);
   assert.deepEqual(checkArgs('eval-scripted', '--battery hostile-v1 --seat scripted --items act-spam'), ['--battery', 'hostile-v1', '--seat', 'scripted', '--items', 'act-spam']);
   for (const [c, a] of [['eval-scripted', '--seat claude-sonnet'], ['eval-scripted', '--battery ../x'], ['eval-scripted', '--battery tools/playtest/eval/battery/m4-v1.json'], ['eval-scripted', '--battery'],
-    ['walk', '--write'], ['walk', '--from x'], ['walk', '--world nowhere'], ['walk', '--world fuzz,fuzz'], ['walk', '--world fuzz --world fuzz'], ['walk', '--world'],
+    ['walk', '--write'], ['walk', '--world fuzz'], ['walk', '--template nowhere'], ['walk', '--template empty,empty'], ['walk', '--template empty --template empty'], ['walk', '--template'],
     ['walk', '--items a'], ['eval-scripted', '--seat tools/playtest/eval/seats/claude-sonnet.json'], ['eval-scripted', '--max-usd 1'], ['eval-scripted', '--out /x'],
     ['eval-scripted', '--world https://example.org'], ['eval-scripted', '--items A;B'], ['eval-scripted', '--warm-sec 0'], ['eval-scripted', '--warm-sec 900'], ['eval-scripted', 'x --items a']])
     assert.throws(() => checkArgs(c, a), /input args/, `${c} ${a}`);
@@ -35,7 +35,7 @@ test('args: only each command\'s own allowlisted flags, with checked values, onc
 });
 
 test('command line: walk once per repeat; the eval runs its own repeats with a scripted seat, on the given port', () => {
-  assert.deepEqual(commandLine(parseInputs({ ...ENV, INPUT_ARGS: '--world fuzz' }), { out: 'o', port: 1 }), ['tools/test-harness/walk/walk.mjs', '--world', 'fuzz']);
+  assert.deepEqual(commandLine(parseInputs({ ...ENV, INPUT_ARGS: '--template mars-camp' }), { out: 'o', port: 1 }), ['v2/tools/walk-gate/walk.mjs', '--template', 'mars-camp']);
   const e = commandLine(parseInputs({ ...ENV, INPUT_COMMAND: 'eval-scripted', INPUT_REPEATS: '2' }), { out: 'o', port: 4321 });
   assert.deepEqual(e, ['tools/playtest/eval/soul-eval.mjs', 'run', '--repeats', '2', '--out', join('o', 'eval'), '--port', '4321']);
   assert.ok(!e.includes('--seat') && !e.includes('--max-usd'));
@@ -74,18 +74,6 @@ test('stage: only allowlisted files, scrubbed; a Soul token refuses the whole up
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('stage: eval-load publishes each world\'s own log, never its data or the Soul folders', () => {
-  const d = mkdtempSync(join(tmpdir(), 'timed-')), out = join(d, 'out'), dest = join(d, 'art');
-  try {
-    for (const p of ['eval-load/n100-r1/server/data', 'eval-load/n100-r1/souls/s0']) mkdirSync(join(out, p), { recursive: true });
-    writeFileSync(join(out, 'eval-load', 'n100-r1', 'server', 'world.log'), '[load] amber→red');
-    writeFileSync(join(out, 'eval-load', 'n100-r1', 'server', 'data', 'live.json'), '{}');
-    writeFileSync(join(out, 'eval-load', 'n100-r1', 'souls', 's0', 'credentials.json'), '{"token":"tok-FAKE-fixture-0001"}');
-    assert.deepEqual(stage({ out, dest, command: 'eval-load', scrubWith: { paths: [], names: [] } }), ['eval-load/n100-r1/server/world.log']);
-    assert.equal(readFileSync(join(dest, 'eval-load', 'n100-r1', 'server', 'world.log'), 'utf8'), '[load] amber→red');
-  } finally { rmSync(d, { recursive: true, force: true }); }
-});
-
 test('strays: entries new since the start snapshot, outside allowed dirs, runner installs and excluded globs', () => {
   const d = mkdtempSync(join(tmpdir(), 'timed-')), touch = (p) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), ''); };
   try {
@@ -121,42 +109,11 @@ test('strays: other jobs\' temp dirs and npm debug logs are a warning; the measu
 // #1970
 const cap = (command, args = '') => parseInputs({ ...ENV, INPUT_REPEATS: '2', INPUT_COMMAND: command, INPUT_ARGS: args });
 
-test('the eval load command: its own allowlisted args, refused otherwise; the old engine\'s capacity benches are gone', () => {
-  assert.deepEqual(cap('eval-load', '--souls 6,12 --duration-sec 60 --card-sec 30').args, ['--souls', '6,12', '--duration-sec', '60', '--card-sec', '30']);
-  for (const [c, a] of [['eval-load', '--souls 0'], ['eval-load', '--souls 501'], ['eval-load', '--raw-from 0'], ['eval-load', '--shape lumpy'], ['eval-load', '--souls 6,6'], ['eval-load', '--keep-data'], ['eval-load', '--server-root /x'],
-    ['eval-load', '--duration-sec 5'], ['eval-load', '--out /x']])
-    assert.throws(() => cap(c, a), /input args/, `${c} ${a}`);
-  for (const c of ['bench-client', 'meetup', 'slopes-profile', 'load', 'settled']) assert.throws(() => cap(c), /input command/, c);
-});
-
 test('command lines: each bench with its repeats, its own output dir under out and its ports', () => {
   const o = { out: 'o', port: 30000 };
-  assert.deepEqual(commandLine(cap('eval-load', '--souls 6'), o), ['tools/playtest/eval/soul-eval.mjs', 'load', '--repeats', '2', '--out', join('o', 'eval-load'), '--port', '30000', '--keep-data', '--souls', '6']);
-  assert.deepEqual(SPLIT, ['eval-load', 'viewers', 'page']);
-});
-
-test('stage, each capacity command: its own files only, scrubbed; a Soul token anywhere under out refuses the upload', () => {
-  const layouts = {
-    'eval-load': [['eval-load/load-result.json', 'eval-load/LOAD.md', 'eval-load.log'], ['eval-load/n6-r1/trace/s0.jsonl', 'eval-load/n6-r1/server/data/sim.db'], 'eval-load/n6-r1/souls/s0'],
-  };
-  const sw = { paths: [['/srv/runner-x/_work', '<runner-work>']], names: [['buildbox', '<host>']] };
-  for (const [command, [pub, keep, soul]] of Object.entries(layouts)) {
-    const d = mkdtempSync(join(tmpdir(), 'timed-')), out = join(d, 'out'), dest = join(d, 'art'), put = (f, t) => { mkdirSync(join(out, f, '..'), { recursive: true }); writeFileSync(join(out, f), t); };
-    try {
-      put('timed-run.json', '{"ran":"/srv/runner-x/_work/souls/src"}');
-      for (const f of [...pub.slice(1), ...keep]) put(f, 'on buildbox');
-      put(pub[0], '{"host":"buildbox"}');
-      put(`${soul}/.eden-agent.json`, '{"token":"tok-FAKE-fixture-1970"}');
-      assert.deepEqual(stage({ out, dest, command, scrubWith: sw }), ['timed-run.json', ...pub], command);
-      assert.equal(readFileSync(join(dest, 'timed-run.json'), 'utf8'), '{"ran":"<runner-work>/souls/src"}');
-      assert.equal(readFileSync(join(dest, pub[0]), 'utf8'), '{"host":"<host>"}', command);
-      for (const f of keep) assert.ok(!existsSync(join(dest, f)), `${command}: ${f} stays on the runner`);
-      rmSync(dest, { recursive: true });
-      put(pub.at(-1), 'joined with tok-FAKE-fixture-1970');
-      assert.throws(() => stage({ out, dest, command, scrubWith: sw }), /holds a Soul token/, command);
-      assert.ok(!existsSync(dest), `${command}: nothing staged`);
-    } finally { rmSync(d, { recursive: true, force: true }); }
-  }
+  assert.deepEqual(commandLine(cap('eval-scripted', '--battery hamlet'), o).slice(0, 7), ['tools/playtest/eval/soul-eval.mjs', 'run', '--repeats', '2', '--out', join('o', 'eval'), '--port']);
+  assert.deepEqual(SPLIT, ['viewers']);
+  for (const c of ['eval-load', 'page']) assert.throws(() => cap(c), /input command/, `#7806: ${c} is gone`);
 });
 
 test('core split: two physical cores for the world, the rest (two of four, one of three) for the load generator; else refused', () => {
@@ -176,7 +133,7 @@ test('core plan (#2507): cores is accepted for the split commands, validated, re
   assert.ok(!('cores' in parseInputs({ ...V, INPUT_CORES: '' })), 'no plan: the inputs are as before');
   for (const v of ['world=0', 'world=2,launcher=0', 'launcher=1', 'world=2,launcher=1,load=1', 'world=65', 'world=2 launcher=1', 'world=x', 'world=2;id'])
     assert.throws(() => parseInputs({ ...V, INPUT_CORES: v }), /input cores=.*world=N or world=N,launcher=M/, v);
-  assert.throws(() => parseInputs({ ...ENV, INPUT_CORES: 'world=2' }), /input cores=.*for eval-load, .*viewers, page only/, 'walk takes no plan');
+  assert.throws(() => parseInputs({ ...ENV, INPUT_CORES: 'world=2' }), /input cores=.*for viewers only/, 'walk takes no plan');
   assert.equal(parseCorePlan('world=2,launcher=1').launcher, 1);
   const smt = (c) => [c % 8, (c % 8) + 8], three = [5, 6, 7, 13, 14, 15];
   assert.deepEqual(splitCores(three, smt, { world: 1, launcher: 1 }), { physicalCores: 3, plan: 'world=1,launcher=1', layout: '1+1+1', world: '5,13', launcher: '6,14', load: '7,15' });
@@ -191,15 +148,12 @@ test('core plan (#2507): cores is accepted for the split commands, validated, re
   assert.deepEqual(groupBusy(a, b, { world: '0,1', load: '2' }), { world: 0.3, load: 1 });
 });
 
-const CNT_WIDE = { INPUT_REF: 'agent/1367-x', INPUT_COMMAND: 'counted', INPUT_REPEATS: '1', INPUT_ARGS: '--scenario stair-foot', INPUT_BASE: 'main', INPUT_CELL: 'cand-1', INPUT_CORES: '' };
 test('wide runner (D5): souls-wide takes the split commands with a core plan; 5,000 and 10,000 viewers run there only', () => {
   const W = { ...ENV, INPUT_RUNNER: 'souls-wide', INPUT_CORES: 'world=6,launcher=1' };
   assert.deepEqual(parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_ARGS: '--viewers 5000,10000' }), { ref: 'main', command: 'viewers', repeats: 1, args: ['--viewers', '5000,10000'], cores: { world: 6, launcher: 1 }, runner: 'souls-wide' });
-  assert.equal(parseInputs({ ...W, INPUT_COMMAND: 'eval-load', INPUT_ARGS: '--souls 500 --raw-from 20' }).runner, 'souls-wide');
   assert.deepEqual(WIDE, SPLIT);
   for (const command of ['walk', 'eval-scripted', 'clip'])
-    assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: command, INPUT_CORES: '' }), /input runner="souls-wide": souls-wide runs eval-load, viewers, page only/, command);
-  assert.throws(() => parseInputs({ ...W, ...CNT_WIDE }), /input runner="souls-wide"/, 'counted');
+    assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: command, INPUT_CORES: '' }), /input runner="souls-wide": souls-wide runs viewers only/, command);
   assert.throws(() => parseInputs({ ...W, INPUT_COMMAND: 'viewers', INPUT_CORES: '' }), /input cores="": souls-wide needs a core plan/);
   for (const v of ['5000', '200,10000']) {
     assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: 'viewers', INPUT_ARGS: `--viewers ${v}` }), /input runner="souls-timed": viewer arms above 2000 run on souls-wide only/, v);
@@ -236,55 +190,6 @@ test('world pinning: only world servers under the run\'s own process tree', () =
   assert.ok(isWorld(['node', '/w/src/tools/bench/capacity/viewers/stub.mjs', '--port', '1'].join('\0')));   // #2512
   for (const c of ['node\0tools/world-launcher/launcher.mjs', 'node\0tools/bench/capacity/bench.mjs', 'grep\0apps/server/src/main.ts.bak'])
     assert.ok(!isWorld(c), c);
-});
-
-// counted scenario cells
-const CNT = { ...ENV, INPUT_REF: 'agent/1367-x', INPUT_COMMAND: 'counted', INPUT_REPEATS: '2', INPUT_ARGS: '--scenario stair-foot', INPUT_BASE: 'main', INPUT_CELL: 'cand-2', INPUT_RUNNER: 'hosted' };
-
-test('counted: one cell per job, base-k on the base branch and cand-k on the ref; hosted runners for counted only', () => {
-  const c = parseInputs(CNT);
-  assert.deepEqual([c.cell, c.arm, c.base, c.scenario, c.runner, target(c)], ['cand-2', 'cand', 'main', 'stair-foot', 'hosted', 'refs/heads/agent/1367-x']);
-  assert.equal(target(parseInputs({ ...CNT, INPUT_CELL: 'base-1' })), 'refs/heads/main');
-  assert.deepEqual(parseInputs({ ...CNT, INPUT_ARGS: '--scenario stair-foot --loop-sec 300' }).args, ['--scenario', 'stair-foot', '--loop-sec', '300']);
-  for (const [k, v] of [['INPUT_CELL', 'cand-3'], ['INPUT_CELL', 'all'], ['INPUT_CELL', 'ref-1'], ['INPUT_CELL', ''], ['INPUT_BASE', ''], ['INPUT_BASE', 'feature/x'], ['INPUT_BASE', 'agent/../main'],
-    ['INPUT_ARGS', ''], ['INPUT_ARGS', '--scenario nowhere'], ['INPUT_ARGS', '--scenario stair-foot --loop-sec 5'], ['INPUT_ARGS', '--scenario stair-foot --port 1'], ['INPUT_RUNNER', 'ubuntu-latest']])
-    assert.throws(() => parseInputs({ ...CNT, [k]: v }), /^Error: input /, `${k}=${v}`);
-  assert.equal(parseInputs({ ...CNT, INPUT_RUNNER: '' }).runner, 'souls-timed');
-  for (const command of ['walk', 'eval-scripted', 'eval-load', 'viewers'])
-    assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: command, INPUT_RUNNER: 'hosted' }), /input runner="hosted": .* souls-timed only/, command);
-  assert.equal(target(parseInputs(ENV)), 'refs/heads/main');
-});
-
-test('counted: the kit runs the cell, scores it and classifies it, writing the workstation session\'s files under out', () => {
-  const steps = countedSteps(parseInputs(CNT), { kit: 'k', out: 'o', port: 30000 });
-  assert.deepEqual(steps.map((s) => [s.step, s.argv, s.stdout, s.stderr ?? null]), [
-    ['run', [join('k', 'run.mjs'), 'cand', '.', '30000', join('o', 'counted', 'cand-2')], null, null],
-    ['score', [join('k', 'score-frozen.mjs'), join('o', 'counted', 'cand-2', 'run.json')], join('o', 'counted', 'cand-2.scores.json'), null],
-    ['classify', [join('k', 'classify-frozen.mjs'), join('o', 'counted', 'cand-2'), '.', '30000'], join('o', 'counted', 'cand-2.class.json'), join('o', 'counted', 'cand-2.class.err')],
-  ]);
-  // the stair kit is the one #1367's declaration names, byte for byte
-  const declared = { 'run.mjs': '02f63c203908290b8ca430f5fcc8858b822fb429ea2ba0d5d5af19b0b1dcbd04', 'score-frozen.mjs': 'dc3b317b622f5be062925244b1a35669c38997b1f00b44f98c8f6c4037c1e64d',
-    'classify-frozen.mjs': '408ef102aa3da67cff0a1657e5dd8d5ae4b04c132b12ff1d62da7838e5258889', 'replay.mjs': 'f18536f28efad26dc6848959d52914d74b3bd3c3234747bc91f9b78e49bd0a1b', 'probe.mjs': 'b3a224c15a5051dae473808eeab22be65b1ef2f0059e16b1a7c9f7b709cd12ae' };
-  const kit = COUNTED['stair-foot'];
-  assert.deepEqual(Object.fromEntries(kit.files.map((f) => [f, createHash('sha256').update(readFileSync(join(import.meta.dirname, '../..', kit.dir, f))).digest('hex')])), declared);
-});
-
-test('stage, counted: the record, log, score, class and probe log only; world data and Soul homes stay; a home\'s token refuses the upload', () => {
-  const d = mkdtempSync(join(tmpdir(), 'timed-')), out = join(d, 'out'), dest = join(d, 'art'), put = (f, t) => { mkdirSync(join(out, f, '..'), { recursive: true }); writeFileSync(join(out, f), t); };
-  const sw = { paths: [['/srv/runner-x/_work', '<runner-work>']], names: [['buildbox', '<host>']] };
-  try {
-    const pub = ['counted/cand-2/run.json', 'counted/cand-2.log', 'counted/cand-2.scores.json', 'counted/cand-2.class.json', 'counted/cand-2.class.err', 'counted/cand-2/probe.log'];
-    put('timed-run.json', '{"ran":"/srv/runner-x/_work/souls/src"}');
-    for (const f of pub) put(f, 'on buildbox');
-    for (const f of ['counted/cand-2/data/sim.db', 'counted/cand-2/s-Ana/x.json']) put(f, 'world');
-    put('counted/cand-2/h-Ana/credentials.json', '{"souls":{"s_1":{"w":{"token":"tok-FAKE-fixture-counted"}}}}');
-    assert.deepEqual(stage({ out, dest, command: 'counted', scrubWith: sw }), ['timed-run.json', ...pub]);
-    assert.equal(readFileSync(join(dest, 'counted/cand-2.log'), 'utf8'), 'on <host>');
-    for (const f of ['counted/cand-2/data/sim.db', 'counted/cand-2/h-Ana/credentials.json']) assert.ok(!existsSync(join(dest, f)), f);
-    rmSync(dest, { recursive: true });
-    put('counted/cand-2/run.json', '{"err":"tok-FAKE-fixture-counted"}');
-    assert.throws(() => stage({ out, dest, command: 'counted', scrubWith: sw }), /run\.json holds a Soul token/);
-  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 test('v2-bench: --bin and plain tokens after --; the bin must be a [[bin]] of the ref\'s bench manifest; build, then cargo run per repeat', () => {

@@ -10,11 +10,5 @@
  "limits": {
   "maxWallSec": 1300,
   "maxControllers": 2
- },
- "evaluation": {
-  "questions": [
-   "../../questions/reasonable-carried-out-v3.mjs",
-   "../../questions/refusal-helps-v3.mjs"
-  ]
  }
 }

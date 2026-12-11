@@ -8,6 +8,7 @@
   "points": {"neck":{"role":"grip","at_mm":[0,800,0]}},
   "geometry": {"bounds_mm":[400,1100,100]},
   "forms": {
+    "take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
     "play": {
       "who": "anyone",
       "starts": "act",
@@ -62,8 +63,8 @@
     "card": "An acoustic guitar: hold it and strum a tune, by mood.",
     "instrument": "instrument",
     "acoustic": "acoustic",
-    "howto_play": "Hold it, play it (play, play_happy or play_sad), then stop."
+    "howto_play": "Take it, play it (play, play_happy or play_sad), then stop."
   },
   "card": {"text":"card","category":"instrument","synonyms":["acoustic"]},
-  "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
+  "howtos": {"play":{"text":"howto_play","steps":[{"form":"take"},{"form":"play"},{"form":"stop"}]}}
 }

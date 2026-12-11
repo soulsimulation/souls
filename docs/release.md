@@ -17,12 +17,11 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Only for a significant upgrade, or for a critical fix: a core path broken on the live site (a world won't draw,
-sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else (first-day polish,
-timing, wording, tests) merges to main and waits for the next real release, about once a day, in the morning EST.
-Prove a fix on the real address or a production-like setup before releasing it. A release costs about two hours (build
-and deploy, the checks on soul.game, a first-day walk) and restarts every awake world, so release at most once a night
-unless a core path is broken: [release cadence](process/development-coordinator.md#release-cadence).
+Release on demand: whenever main holds something a person would see or use and no release is running. The target
+is main to live in under an hour. Batch what is ready, but never hold finished work for a later slot. There is no
+daily slot or nightly gate: the release's own checks and the look on the real address are the gate. With zero users,
+a restarted world costs nothing; a release that breaks a core path is switched back and fixed the same hour. See
+[release cadence](process/development-coordinator.md#release-cadence).
 
 ## Current production topology
 

@@ -2,7 +2,28 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, pairWords } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, pairWords } from './words.ts';
+
+test('#7750: a chat app is named as an app without exposing its redirect as a device', () => {
+  const w = pairWords('soul', null, 'chat app');
+  assert.equal(w.heading, 'A chat app is asking to act as your Soul');
+  assert.equal(w.approved, 'Approved. The chat app can now act as your Soul.');
+  assert.match(w.warn, /started this yourself.*code below matches/);
+  assert.equal(isChatApp('creator', 'chat app'), false, 'creator requests retain their own presentation');
+  assert.equal(isChatApp('soul', 'Claude Code'), false);
+  assert.equal(deviceName('chat: callback.example:8123'), 'a chat app');
+  assert.equal(deviceName('studio laptop'), 'studio laptop');
+  const answered = answeredLine({ state: 'approved', label: 'chat app', device: 'chat: callback.example:8123', scope: 'soul', at: 1_800_000_000 });
+  assert.match(answered, /chat app connects as your Soul/);
+  assert.doesNotMatch(answered, /callback|8123/);
+});
+
+test('#7750: request age uses singular units and whole seconds', () => {
+  for (const [seconds, expected] of [[0, '0 seconds ago'], [1, '1 second ago'], [1.7, '1 second ago'], [2, '2 seconds ago'],
+    [90, '2 minutes ago'], [3600, '60 minutes ago'], [5400, '2 hours ago'], [129600, '2 days ago']] as const) {
+    assert.equal(askedAgo(seconds), expected);
+  }
+});
 
 test('#6304 G1: a creator request says exactly Gene\'s words: godmode in the world, no warning, no extra rows', () => {
   const w = pairWords('creator', 'Mars College 2026');

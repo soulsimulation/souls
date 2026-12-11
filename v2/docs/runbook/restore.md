@@ -53,7 +53,12 @@ enough) and claims nothing:
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
    `bodies.json`, the stock, `hatches/`, ...) from `--from`: for a created world the wrapper makes it by `worldd fork`
    of its template under its lineage and creator, with the build the directory pins (it refuses another); for an
-   imported world it is a seed of the same facts on its build, given as `--instance` and `--support`.
+   imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
+   `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
+   step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.
+   So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
+   once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
+   reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.
 
 **Who claims is decided by how the folder is started.** `worldd serve --dir <folder>` with no store is a drill copy: it
 claims nothing, ships nothing, and production's world is untouched. Started by its unit with the store, it takes the

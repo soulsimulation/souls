@@ -248,6 +248,26 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
   }
 });
 
+test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[Number.MAX_SAFE_INTEGER, 0, 0], [-Number.MAX_SAFE_INTEGER, 0, 0]]]) {
+    if (pair === undefined) delete entry.points.grip.hand_offsets_mm;
+    else entry.points.grip.hand_offsets_mm = pair;
+    assert.deepEqual(F.validateEntry(entry), []);
+  }
+});
+
+test('grip hand offsets refuse malformed, noninteger, uncentered and overflowing pairs', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [null, {}, [], [[0, 0, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 0], [0, 0, 0]], [[0, 0, 0, 0], [0, 0, 0]], [[0.5, 0, 0], [-0.5, 0, 0]], [['1', 0, 0], [-1, 0, 0]], [[true, 0, 0], [-1, 0, 0]], [[1, 0, 0], [0, 0, 0]], [[9_223_372_036_854_776, 0, 0], [-9_223_372_036_854_776, 0, 0]]]) {
+    entry.points.grip.hand_offsets_mm = pair;
+    refused(entry, 'points.grip.hand_offsets_mm', 'two centered');
+  }
+  entry.points.grip.role = 'contact';
+  entry.points.grip.hand_offsets_mm = [[-100, 0, 0], [100, 0, 0]];
+  refused(entry, 'points.grip.hand_offsets_mm', 'grip only');
+});
+
 test('#6929: a form may say it ends its activity (`ends`, the words of why, by key); a wrong key or a kind with no roles is refused', () => {
   const floor = load('content/kinds/together/dance_floor.json');
   assert.equal(floor.forms.stop_the_music.ends, 'the_music_stopped');

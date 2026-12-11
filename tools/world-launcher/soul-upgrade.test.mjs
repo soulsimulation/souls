@@ -11,14 +11,16 @@ import { fileURLToPath } from 'node:url';
 import { createHome, newerThan, openHome } from './soul/home.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
+const OWN_CHILDREN = `--import=${JSON.stringify(new URL('./soul-guide-own-children.mjs', import.meta.url).href)}`;
 const ours = /const VERSION = "([0-9.]+)"/.exec(readFileSync(cli, 'utf8'))[1];
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const describe = (bytes, version, minVersion = '2.0.0') => ({ contract: 'eden-edge/1', version, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), minVersion });
 
-async function world(t, served) {
+async function world(t, served, { feed } = {}) {
   const hits = [];
   const server = createServer((req, res) => { req.resume(); req.on('end', () => {
     const path = req.url.replace(/^\/w\/[a-z]+/, ''); hits.push(path);
+    if (path.startsWith('/v1/feed') && feed) return feed(req, res);
     const w = served[/^\/w\/([a-z]+)/.exec(req.url)?.[1]];
     if (path === '/v1/config' && w?.configRedirect) { res.writeHead(302, { location: w.configRedirect }); return res.end(); }
     if (path === '/v1/config') return json(res, 200, { devAuth: !w?.noAuth, worldId: 'w', worldName: 'W', ...(w?.manifest ? { soulClient: w.manifest } : {}) });
@@ -34,12 +36,20 @@ async function world(t, served) {
 function folder(t) {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'souls-upgrade-'))); t.after(() => rmSync(d, { recursive: true, force: true }));
   copyFileSync(cli, join(d, 'eden.mjs'));
-  return { d, run: (...args) => new Promise((resolve) => {
-    const c = spawn(process.execPath, ['eden.mjs', ...args], { cwd: d, env: { ...process.env, HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = ''; c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { err += x; });
-    c.on('exit', (code) => { let j = null; try { j = JSON.parse(out); } catch { /* words */ } resolve({ code, d: j, err }); });
-  }) };
+  const start = (...args) => {
+    const c = spawn(process.execPath, ['eden.mjs', ...args], { cwd: d, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, OWN_CHILDREN].filter(Boolean).join(' '), HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const exited = new Promise((resolve) => c.once('exit', resolve));
+    const done = new Promise((resolve, reject) => {
+      let out = '', err = ''; c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { err += x; });
+      c.once('error', reject);
+      // A refused command can exit before its detached feed writer; wait for the inherited pipes.
+      c.once('close', (code) => { let j = null; try { j = JSON.parse(out); } catch { /* words */ } resolve({ code, d: j, err }); });
+    });
+    return { exited, done };
+  };
+  return { d, start, run: (...args) => start(...args).done };
 }
+
 const NEWER = '9.9.9', newer = Buffer.from(`// a newer bundle\nconst VERSION = "${NEWER}";\nconsole.log('{"newer":true}');\n`);
 
 test('versions compare by number', () => {
@@ -270,6 +280,26 @@ test('a refused world does not become the current world', async (t) => {
   const { d, run } = folder(t);
   await run('register', `${w.base}/old`); await run('register', `${w.base}/next`);
   assert.equal(JSON.parse(readFileSync(join(d, '.souls/config.json'), 'utf8')).currentWorld, 'old');
+});
+
+test("the upgrade fixture waits for the refused command's feed writer before removing its home", async (t) => {
+  const requested = Promise.withResolvers();
+  const w = await world(t, { old: { manifest: describe(Buffer.from('x'), '2.0.0') }, next: { manifest: describe(newer, NEWER, NEWER), bytes: newer } }, {
+    feed: (_req, res) => requested.resolve(res),
+  });
+  const { d, run, start } = folder(t);
+  await run('register', `${w.base}/old`);
+  const child = start('register', `${w.base}/next`);
+  let completed = false;
+  child.done.then(() => { completed = true; });
+  const [res] = await Promise.all([requested.promise, child.exited]);
+  try {
+    assert.equal(completed, false, 'foreground exit must not release the home while news --fetch is writing');
+  } finally {
+    json(res, 200, { items: [], next: null });
+    await child.done;
+  }
+  assert.equal(configOf(d).feeds[new URL(w.base).origin].checkedAt > 0, true, 'the owned feed writer finished before run resolved');
 });
 
 test('A3: no one bundle serves two contracts', async (t) => {

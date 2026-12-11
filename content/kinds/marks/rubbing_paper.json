@@ -55,6 +55,29 @@
     ]
   },
   "forms": {
+    "take": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "take"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": "this",
+          "into": "actor_hand",
+          "event": "taken"
+        }
+      ]
+    },
     "rub_stone": {
       "who": "anyone",
       "starts": "act",
@@ -524,7 +547,7 @@
     "art": "art",
     "rubbing": "rubbing",
     "paper": "paper",
-    "howto_rub": "Hold the sheet, go to a rubbing stone or wood block, and rub: one charcoal stick becomes one lasting print."
+    "howto_rub": "Take the sheet, go to a rubbing stone or wood block, and rub: one charcoal stick becomes one lasting print."
   },
   "card": {
     "text": "card",
@@ -538,6 +561,9 @@
     "rub": {
       "text": "howto_rub",
       "steps": [
+        {
+          "form": "take"
+        },
         {
           "form": "rub_stone"
         }

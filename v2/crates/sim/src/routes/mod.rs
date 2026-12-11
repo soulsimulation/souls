@@ -1693,6 +1693,34 @@ impl Map {
         self.spot_for(node, at, 0)
     }
 
+    /// The newest version of the pieces of `node` near `p` (mm, `node`'s frame), within `within` (mm) of it on the open
+    /// ground's squares, or the floor's own (#7688). A god's edit cuts again only the squares and floors it changes,
+    /// each at its node's new version, so ground whose stamp is unchanged after an edit is the same ground. 0 off the
+    /// map.
+    pub fn stamp(&self, node: Id, p: [i64; 2], within: i64) -> u64 {
+        let newest = |key: &PatchKey| {
+            self.by_patch
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(|&q| self.pieces[q as usize].at.version)
+                .max()
+                .unwrap_or(0)
+        };
+        let floor = newest(&(node, None));
+        let (lo, hi) = (
+            [p[0] - within, p[1] - within].map(|v| v.div_euclid(SQUARE) as i32),
+            [p[0] + within, p[1] + within].map(|v| v.div_euclid(SQUARE) as i32),
+        );
+        let mut most = floor;
+        for i in lo[0]..=hi[0] {
+            for j in lo[1]..=hi[1] {
+                most = most.max(newest(&(node, Some((i, j)))));
+            }
+        }
+        most
+    }
+
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
     /// Of the pieces that hold the point, the nearest `at.y` in height, then the drier (a body on a shore's line is
     /// ashore), then the square first in [`squares_at`]' order (#5602): never the piece's number, which a square cut

@@ -87,7 +87,7 @@ export function validate(ask, list) {
   wholeNumbers(ask, '', bad);
   const things = isObj(ask.things) ? ask.things : {};
   if (ask.things !== undefined && !isObj(ask.things)) bad('things', 'a map of name -> kind');
-  if (ask.given !== undefined && !(isObj(ask.given) && Object.entries(ask.given).every(([k, v]) => k in things && isObj(v)))) bad('given', 'a map of thing -> {field: value}: the state the request\'s own words presume');
+  if (ask.given !== undefined && !(isObj(ask.given) && Object.entries(ask.given).every(([k, v]) => k in things && isObj(v)))) bad('given', 'a map of thing -> {field: value}, or its `slots` and `links` -> {name: [who]}: the state the request\'s own words presume');
   for (const [k, v] of Object.entries(things)) if (k === 'me' || k === 'here' || typeof v !== 'string' || !/^[a-z0-9_]+:[a-z0-9_]+$/.test(v)) bad(`things.${k}`, 'a kind, "namespace:name"; "me" is the acting body and "here" the place');
   if (('chain' in ask) === ('none' in ask)) bad('chain', 'exactly one of "chain" and "none"');
   if ('chain' in ask) steps(ask.chain, 'chain', things, bad);
@@ -202,8 +202,18 @@ export function judge(ask, kinds, moves) {
   for (const [id, kind] of Object.entries(things)) {
     nodes[id] = {kind};
     for (const [field, value] of Object.entries(ask.given?.[id] ?? {})) {
-      const def = kinds[kind]?.state?.[field];
       if (!kinds[kind]) continue;
+      // Who is in its places and its links, by the request's names (#7638: "push her on the swing": she is on it).
+      if (field === 'slots' || field === 'links') {
+        const table = field === 'slots' ? kinds[kind].slots : kinds[kind].links;
+        for (const [name, who] of Object.entries(isObj(value) ? value : {})) {
+          if (!table?.[name]) { missing.push(`${field === 'slots' ? 'slot' : 'link'} ${name} of ${kind}`); continue; }
+          if (!Array.isArray(who) || !who.every(w => w in things || w === 'me')) refused ??= {step: 'given', why: `given_value: ${id}.${field}.${name} lists things of the request`};
+          else (nodes[id][field] ??= {})[name] = who;
+        }
+        continue;
+      }
+      const def = kinds[kind]?.state?.[field];
       if (!def) { missing.push(`field ${field} of ${kind}`); continue; }
       if (!holds(def, value)) refused ??= {step: 'given', why: `given_value: ${id}.${field} cannot be ${JSON.stringify(value)}`};
       (nodes[id].fields ??= {})[field] = value;

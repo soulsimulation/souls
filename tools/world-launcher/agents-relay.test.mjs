@@ -81,6 +81,16 @@ test('#6553: a bound world\'s agent paths, socket and bootstrap reach its gatewa
   assert.match(await upgrade('/w/eden/v2/ws?free=1'), /^HTTP\/1\.1 101/);
   assert.deepEqual(seen.slice(6), [['UPGRADE', '/v2/ws'], ['UPGRADE', '/v2/ws?free=1']]);
 
+  // #6339: the creator's bare listing and item removal use the same gateway and preserve its bearer.
+  const hash = `1220${'ab'.repeat(32)}`, auth = { authorization: 'Bearer creator-x' };
+  assert.deepEqual(await call('/w/eden/v2/uploads', { headers: auth }), gatewayd);
+  assert.deepEqual(await call(`/w/eden/v2/uploads/${hash}`), gatewayd);
+  assert.deepEqual(await call(`/w/eden/v2/uploads/${hash}`, { method: 'DELETE', headers: auth }), gatewayd);
+  assert.deepEqual(seen.slice(8), [
+    ['GET', '/v2/uploads', 'Bearer creator-x', ''],
+    ['GET', `/v2/uploads/${hash}`, null, ''],
+    ['DELETE', `/v2/uploads/${hash}`, 'Bearer creator-x', '']]);
+
   // the bootstrap and world.json, from its route, as for a world with no old twin
   const boot = { world: 'eden', stream: '/s/eden/', history: '/s/eden/history/', directory: '/', gateway: '/w/eden/v2/ws', creatorToken: '/w/eden/v2/creator-token' };
   assert.deepEqual(await call('/w/eden/v1/bootstrap'), { status: 200, body: boot });
@@ -89,16 +99,17 @@ test('#6553: a bound world\'s agent paths, socket and bootstrap reach its gatewa
 
   // unchanged: a path outside the agent paths, the archived world's agent paths and socket, and an old route
   const newEngine = (r) => [r.status, r.body.code];
+  for (const suffix of ['uploads/', 'uploads/abc', `uploads/${hash}/`]) assert.deepEqual(newEngine(await call(`/w/eden/v2/${suffix}`)), [404, 'world.new-engine']);
   assert.deepEqual(newEngine(await call('/w/eden/v2/not-an-agent-path')), [404, 'world.new-engine']);
   assert.deepEqual(newEngine(await call('/w/bramble/v2/kinds')), [404, 'world.new-engine'], 'archived: not relayed');
   assert.deepEqual((await call('/w/bramble/v1/bootstrap')).status, 404, 'archived: no bootstrap');
   assert.deepEqual(newEngine(await call('/w/eden/v1/edge/act', post('{}'))), [409, 'world.new-engine'], 'an old write is still the fence\'s');
-  assert.equal(seen.length, 8, 'none of these reached the gatewayd');
+  assert.equal(seen.length, 11, 'none of these reached the gatewayd');
 
   // a gateway not on loopback: refused, as for a world with no old twin
   route('eden', { gateway: 'http://192.0.2.1:9' });
   assert.deepEqual(await call('/w/eden/v2/kinds'), { status: 503, body: { refused: 'world-routing-unconfigured' } });
   assert.match(await upgrade('/w/eden/v2/ws'), /^HTTP\/1\.1 503/);
-  assert.equal(seen.length, 8);
+  assert.equal(seen.length, 11);
   assert.deepEqual(started, [], 'no old world process was started');
 });

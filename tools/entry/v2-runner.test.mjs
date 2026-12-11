@@ -29,25 +29,25 @@ async function world(kinds) {
   return t;
 }
 
-test('an argument naming a body the case names reaches the form (swings push_someone_here)', {skip: unbuilt}, async () => {
-  const t = await world(['eden:swings']);
+test('an argument naming a body the case names reaches the form (bicycle_steer_toward_a_thing)', {skip: unbuilt}, async () => {
+  const t = await world(['eden:bicycle']);
   try {
-    const c = caseNamed('push_someone_here');
-    const id = await t.place('eden:swings');
-    const got = await t.act(id, 'push', c.act.args, {case: c, ids: {t1: id}});
+    const c = caseNamed('bicycle_steer_toward_a_thing');
+    const id = await t.place('eden:bicycle');
+    const got = await t.act(id, 'steer', c.act.args, {case: c, ids: {t1: id}});
     assert.notEqual(got.code, 'arg-missing', JSON.stringify(got));
     assert.equal(got.verdict, 'yes', JSON.stringify(got));
   } finally { await t.stop(); }
 });
 
 test("an argument naming a thing by the runner's own key reaches the form", {skip: unbuilt}, async () => {
-  const t = await world(['eden:swings']);
+  const t = await world(['eden:bicycle']);
   try {
-    const c = caseNamed('push_someone_here');
-    const id = await t.place('eden:swings'), other = await t.place('eden:swings');
-    // the case names the other swings by the runner's key and does not map it in ids
-    const nodes = {...c.state.nodes, room: {loose: [...c.state.nodes.room.loose, other]}, [other]: {kind: 'eden:swings'}};
-    const got = await t.act(id, 'push', {who: other}, {case: {act: {...c.act, args: {who: other}}, state: {...c.state, nodes}}, ids: {t1: id}});
+    const c = caseNamed('bicycle_steer_toward_a_thing');
+    const id = await t.place('eden:bicycle'), other = await t.place('eden:bicycle');
+    // the case names the other bicycle by the runner's key and does not map it in ids
+    const nodes = {...c.state.nodes, room: {loose: [...c.state.nodes.room.loose, other]}, [other]: {kind: 'eden:bicycle'}};
+    const got = await t.act(id, 'steer', {toward: other}, {case: {act: {...c.act, args: {toward: other}}, state: {...c.state, nodes}}, ids: {t1: id}});
     assert.notEqual(got.code, 'arg-missing', JSON.stringify(got));
     assert.equal(got.verdict, 'yes', JSON.stringify(got));
   } finally { await t.stop(); }

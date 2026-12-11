@@ -3529,6 +3529,8 @@ mod six_beam;
 #[path = "edit_served/slow_edit.rs"]
 mod slow_edit;
 
+#[path = "edit_served/held_unstuck.rs"]
+mod held_unstuck;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -3830,9 +3832,13 @@ async fn p3697_a_creator_kind_buries_no_soul_and_souls_walk_round_it() {
         (boot_no.kind, boot_no.reason.as_str()),
         "an unknown form is refused by the same name"
     );
-    // The form runner's path checks no form's `needs` for any kind, content or creator's (the Soul's own check
-    // stops it before it is sent, as the client test shows): the same answer as a content form's.
-    assert_eq!(again.kind, 1, "{again:?}");
+    // The world judges a creator's form's `needs` as it judges a content form's, from the kind's record as the world
+    // holds it (#7662): the bell is rung, so its `ring` (`rung` is false) is refused by the need's name.
+    assert_eq!(
+        (again.kind, again.reason.as_str()),
+        (2, "field_differs"),
+        "{again:?}"
+    );
 
     drop(s);
 }
@@ -4401,7 +4407,7 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa, fb) = (
@@ -4425,9 +4431,11 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
                 assert_eq!(y.kind, 1, "{what}: {y:?}");
                 continue;
             }
+            // The first walk births a body. Finish it before the next Soul acts so body ids and
+            // approach paths do not depend on which connection the server happens to read first.
             hands[a].walk_to(g, pa);
-            hands[b].walk_to(g, pb);
             let x = socket_end(&mut hands[a].s);
+            hands[b].walk_to(g, pb);
             let y = socket_end(&mut hands[b].s);
             assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
         }
@@ -4514,6 +4522,10 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
         Some(rack_waits(&slots, &["upright_a", "upright_b"])),
         "waits with both frames in"
     );
+    // The put's receipt precedes the holders' steps round their frame ends. The beam needs those
+    // paths clear; wait for the world's final stances before bringing its crew through them.
+    at_stances(&w, crew_a, fa, "frame A held");
+    at_stances(&w, crew_b, fb, "frame B held");
     // Crew C (Souls 5, 6) puts beam 1 in beam_low_l, joined to both frames.
     let b1 = im.nodes["yard-beam-1"];
     let (p, q) = beam_ends(where_is(&w, b1).2);
@@ -4542,6 +4554,8 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
     );
     drop(hands);
     drop(s);
+    // Recovery is observed without issuing any more commands. A restarted test clock has no
+    // first tick yet, so use the normal startup path for the recovery assertions.
     let s = serve_with(&w, &socket, None);
     let mut dropped = Vec::new();
     loop {
@@ -6052,11 +6066,12 @@ fn logged_all(w: &Seeded) -> Vec<replica::effects::Part> {
         .collect()
 }
 
-/// Crew `crew`'s last word of who holds which grip (#5067, `souls:carry-grips`) once `ok` takes it, within 10 s: its
+/// Crew `crew`'s last word of who holds which grip (#5067, `souls:carry-grips`) once `ok` takes it, within 10 s of world time: its
 /// phase and the bodies holding, in order.
 fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String, Vec<Id>) {
     use sim::activity::carry::grips::{GRIPS, Holds};
-    let t0 = std::time::Instant::now();
+    let c = clock_of(&w.dir).expect("grips waits use the test clock");
+    let from = c.lock().unwrap().tick;
     loop {
         let last = logged(w)
             .iter()
@@ -6070,7 +6085,7 @@ fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String
             return (phase, bodies);
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(10),
+            c.lock().unwrap().tick - from < 10_000_000 / TICK_US,
             "no grips word for {}",
             crew.counter()
         );
@@ -8929,6 +8944,13 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
         "in upright_a"
     );
     assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
+    // #7757: its crew's hands go on from where the raise ended to where a standing part is held, sampled for a second
+    // of world time (`raise::CONTACT_SETTLE`): held once they are there. The world runs on until then, at most 5 s.
+    let mut ran = Duration::ZERO;
+    while grips_of(crew).is_none_or(|h| h.phase != HELD) && ran < Duration::from_secs(5) {
+        pass(&w, step);
+        ran += step;
+    }
     assert!(
         grips_of(crew).is_some_and(|h| h.phase == HELD),
         "held by its crew"
@@ -9511,7 +9533,7 @@ fn hands_on_the_end_held_from(w: &Seeded, crew: Id, part: Id) {
 /// otherwise, naming how far.
 fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
     use sim::activity::carry::grips::{GRIPS, Holds, stance};
-    let end = Instant::now() + Duration::from_secs(60);
+    let mut elapsed = Duration::ZERO;
     let mut last: Option<Vec<Vec3>> = None;
     loop {
         let (copy, _) = served_copy(w);
@@ -9539,11 +9561,12 @@ fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
             return;
         }
         assert!(
-            Instant::now() < end,
+            elapsed < Duration::from_secs(60),
             "{what}: the holders not at their stances, mm off {offs:?}"
         );
         last = Some(feet);
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
     }
 }
 
@@ -10705,8 +10728,8 @@ fn walk_end(w: &Seeded, body: Id) -> Option<String> {
 /// 0.4 m of `at` (the world keeps a place within 0.3 m; its own walk then closes the rest): while it gets nearer, up
 /// to 90 s; it fails once it has stood still for 10 s further off.
 fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
-    let t0 = std::time::Instant::now();
-    let (mut best, mut nearer) = (i64::MAX, t0);
+    let mut elapsed = Duration::ZERO;
+    let (mut best, mut nearer) = (i64::MAX, elapsed);
     loop {
         let here = stand_now(w, soul, soul).map(|p| p.0);
         let off = here.map_or(i64::MAX, |p| {
@@ -10716,20 +10739,21 @@ fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
             return;
         }
         if off.saturating_add(10_000) < best {
-            (best, nearer) = (off, std::time::Instant::now());
+            (best, nearer) = (off, elapsed);
         }
         assert!(
-            nearer.elapsed() < Duration::from_secs(10) && t0.elapsed() < Duration::from_secs(90),
+            elapsed - nearer < Duration::from_secs(10) && elapsed < Duration::from_secs(90),
             "{what}: the one behind stands {off} µm from its place {at:?}, at {here:?}"
         );
         pass(w, Duration::from_millis(200));
+        elapsed += Duration::from_millis(200);
     }
 }
 
 /// #5373: waits until Soul `soul`, walked in its place by the world, stands still: its place read twice 0.3 s apart
 /// within 10 mm, for at most 10 s. A carrier no longer closes on its place by a walk of its own.
 fn still(w: &Seeded, soul: Id) {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let mut last = None;
     loop {
         let here = stand_now(w, soul, soul).map(|p| p.0);
@@ -10738,28 +10762,30 @@ fn still(w: &Seeded, soul: Id) {
         {
             return;
         }
-        if t0.elapsed() > Duration::from_secs(10) {
+        if elapsed > Duration::from_secs(10) {
             return;
         }
         last = here;
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
     }
 }
 
 /// Where `bodies` stand once the world has brought them all to rest (#6994): every one's place read twice 0.3 s apart
 /// and exactly the same, as [`crew_settled`] reads a crew's node; at most 30 s.
 fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let read = || bodies.iter().map(|b| body_at(w, *b)).collect::<Vec<_>>();
     let mut last = read();
     loop {
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
         let here = read();
         if here == last {
             return here;
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(30),
+            elapsed < Duration::from_secs(30),
             "{what}: the bodies never came to rest: {last:?} then {here:?}"
         );
         last = here;
@@ -10770,16 +10796,17 @@ fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
 /// same (each walk's receipt comes when its carrier arrives, and the world still brings the crew to rest between them
 /// for a few ticks after). Exact, so a move it waits out is never mistaken for none; at most 30 s.
 fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let mut last = where_is(w, crew);
     loop {
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
         let here = where_is(w, crew);
         if here == last {
             return here;
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(30),
+            elapsed < Duration::from_secs(30),
             "the crew {crew:?} never settled: {last:?} then {here:?}"
         );
         last = here;

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "name": "eden-district",
+  "totals": {"things": 165, "roots": 38, "seats": 103, "unreachable": 5, "oneWay": 0, "noRoom": 0, "goalless": 1, "float": 1, "unusable": 0},
+  "places": {
+    "eden-house-3": {"unreachable": 2},
+    "eden-house-4": {"unreachable": 3},
+    "lilypads": {"float": 1},
+    "mother-duck": {"goalless": 1}
+  },
+  "unreachable": [
+    ["eden-house-3-roof-planter-1 e_9cd0acbd (sealed off)", "eden-house-3"],
+    ["eden-house-3-roof-planter-2 e_f071fa8e (sealed off)", "eden-house-3"],
+    ["eden-house-4-roof-bench e_1826e248 (sealed off)", "eden-house-4"],
+    ["eden-house-4-roof-planter-1 e_942aa40f (sealed off)", "eden-house-4"],
+    ["eden-house-4-roof-planter-2 e_3d043a74 (sealed off)", "eden-house-4"]
+  ],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [
+    ["mother-duck e_3d8d921c", "mother-duck"]
+  ],
+  "float": [
+    ["lilypads e_aee5965c", "1.4", "lilypads"]
+  ],
+  "unusable": []
+}

@@ -675,25 +675,35 @@ pub fn decide_parts(
         read: Vec::new(),
     };
     let v = r.run();
-    // Told only once every need holds, so a far act is never a way to learn what a hiding place holds.
+    // Told only once every need holds, so a far act is never a way to learn what a hiding place holds; and in place of
+    // a need's argument missing when that argument is the one its selector found none of, as the world refuses it
+    // (`thing.none-selected`, #7638).
+    let missing = |arg: &str| {
+        let detail = v.get("detail");
+        v.get("reason").and_then(Value::str) == Some("bad_input")
+            && detail.and_then(|d| d.get("what")).and_then(Value::str) == Some("argument_missing")
+            && detail.and_then(|d| d.get("arg")).and_then(Value::str) == Some(arg)
+    };
     match none {
-        Some(arg) if v.get("verdict").and_then(Value::str) == Some("yes") => Value::object([
-            ("verdict", Value::s("no")),
-            ("reason", Value::s("none_selected")),
-            ("need", Value::Int(-1)),
-            (
-                "detail",
-                Value::object([
-                    ("node", act.get("this").cloned().unwrap_or(Value::Null)),
-                    ("arg", Value::s(&arg)),
-                ]),
-            ),
-            ("fix", Value::Null),
-            (
-                "read",
-                v.get("read").cloned().unwrap_or(Value::Arr(Vec::new())),
-            ),
-        ]),
+        Some(arg) if v.get("verdict").and_then(Value::str) == Some("yes") || missing(&arg) => {
+            Value::object([
+                ("verdict", Value::s("no")),
+                ("reason", Value::s("none_selected")),
+                ("need", Value::Int(-1)),
+                (
+                    "detail",
+                    Value::object([
+                        ("node", act.get("this").cloned().unwrap_or(Value::Null)),
+                        ("arg", Value::s(&arg)),
+                    ]),
+                ),
+                ("fix", Value::Null),
+                (
+                    "read",
+                    v.get("read").cloned().unwrap_or(Value::Arr(Vec::new())),
+                ),
+            ])
+        }
         _ => v,
     }
 }

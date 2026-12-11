@@ -60,7 +60,7 @@ fix.**
     watcher: test message from the scheduled workflow`; the run is red when it is not delivered).
   - Read production without a shell there: `-f mode=facts` (the slice's memory and cap, one row per world) or
     `-f mode=restarts -f since=2026-12-01T00:00:00Z` (each world's unplanned restarts since then, by reason), then
-    `gh run view <id>`; the table is in the job summary. Both send nothing and change nothing. A world is named by its
+    `gh run view <id> --log`: the table is in the job summary and, for a reader not signed in to GitHub (an agent), in the step's log. Both send nothing and change nothing. A world is named by its
     slug only when the public world list has it; any other is `unlisted-<n>`.
   - If the front door answers the runner 403 or a challenge page, the first message is `instance m1: HTTP 403`: the
     owner allows automated readers on `/ops/watch`; nothing in the workflow works around it.

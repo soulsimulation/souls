@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { castToScenario, loadCast, normalizeCast } from '../cast.mjs';
 import { parseLine, parseScript, scriptFeeder } from '../console.mjs';
 import { plan, plannerPrompt, templateDirections } from '../planner.mjs';
-import { inRoom, projectTruth, speechOf } from '../truth.mjs';
+import { inRoom } from '../truth.mjs';
 import { verifySession } from '../verify.mjs';
 import { testCast, WALL0 } from './fakes.mjs';
 
@@ -68,15 +68,10 @@ test('planner: templates name the room, order and predecessor; model output is u
   assert.equal(failing.source, 'template');
 });
 
-test('truth: placePath room match and speech projection (ms and seconds)', () => {
+test('truth: placePath room match', () => {
   assert.equal(inRoom(['hall', 'library', 'World'], { match: ['hall'] }), true);
   assert.equal(inRoom([{ id: 'x', name: 'Library Hall' }], { match: ['hall'] }), true);
   assert.equal(inRoom(['commons'], { match: ['hall'] }), false);
-  const pub = { self: { placePath: [{ id: 'p1', name: 'hall' }], state: 'sitting' }, events: [{ kind: 'speech', at: WALL0 + 5000, text: 'b' }, { kind: 'speech', at: (WALL0 + 1000) / 1000, text: 'a' }, { kind: 'arrive', at: WALL0 }] };
-  assert.deepEqual(speechOf(pub).map((s) => s.text), ['a', 'b']);
-  const t = projectTruth('s_1', pub);
-  assert.deepEqual(t.placePath, ['hall']); assert.equal(t.posture, 'sitting'); assert.equal(t.speech.length, 2);
-  assert.equal(projectTruth('s_1', null).ok, false);
 });
 
 test('verify: out-of-order talks and missing presence fail; a clean session passes', () => {

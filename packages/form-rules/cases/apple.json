@@ -203,6 +203,8 @@
         "reason": "field_differs",
         "need": 1
       }
-    }
-  ]
+    },
+  {"name": "apple_take_every_need_met", "act": {"this": "x1", "form": "take"}, "state": {"actor": "b1", "nodes": {"x1": {"kind": "eden:apple"}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+  {"name": "apple_take_no_free_hand", "act": {"this": "x1", "form": "take"}, "state": {"actor": "b1", "nodes": {"x1": {"kind": "eden:apple"}, "h1": {"kind": "eden:kindling_bundle"}, "h2": {"kind": "eden:kindling_bundle"}, "b1": {"hands": {"left": "h1", "right": "h2"}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_free_hand", "need": 0, "detail": {}, "fix": {"step": "put"}}}
+ ]
 }

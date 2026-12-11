@@ -320,6 +320,21 @@ export async function frontFor(served, upstream) {
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
+/** Route notifications without hiding repeat deliveries from the response queue or counters. */
+export function routeStreamItem(line, run, ev, enqueue) {
+  if (line.kind === 'mail' && line.id) {
+    ev({ ev: 'seen', run, id: line.id, replay: line.replay ?? null });
+    enqueue(line);
+  } else if (['wake', 'invite', 'called', 'act-end', 'plan'].includes(line.kind)) enqueue(line);
+}
+
+/** An ordinary command confirms a hand-back; only a reminder's message id is explicitly closed. */
+export async function answerNotification(line, cli) {
+  const r = await cli(['look'], { why: line.kind });
+  if (line.kind === 'wake' && line.id) await cli(['ack', line.id, 'seen the reminder', '--close', 'done'], { why: 'wake' });
+  return r;
+}
+
 export async function run(o) {
   const out = resolve(o.out);
   mkdirSync(out, { recursive: true });
@@ -430,12 +445,7 @@ export async function run(o) {
     };
     const answered = new Set();
     async function answer(line) {
-      if (line.kind !== 'mail') {
-        // a wake, an act's end, an invitation: one ordinary command, as a turn would take it; a wake is closed by its id
-        const r = await cli(['look'], { why: line.kind });
-        if (line.kind === 'wake' && line.id) await cli(['ack', line.id, 'seen the reminder', '--close', 'done'], { why: 'wake' });
-        return r;
-      }
+      if (line.kind !== 'mail') return answerNotification(line, cli);
       if (answered.has(line.id)) return; // printed again by a replay after it was served: served once
       answered.add(line.id);
       const m = open.get(line.id), kind = m?.kind ?? 'look', at = Date.now();
@@ -484,8 +494,7 @@ export async function run(o) {
           last = l;
           ev({ ev: 'line', run: n, kind: l.kind ?? null, id: l.id ?? null, replay: l.replay ?? null, ...(l.kind === 'mail' ? {} : { raw: s.slice(0, 400) }) });
           if (/"missed"/.test(s)) { const ids = [...s.matchAll(MISSED_IDS)].map((x) => x[1]); if (ids.length) ev({ ev: 'missed-told', via: 'stream', ids: [...new Set(ids)] }); }
-          if (l.kind === 'mail' && l.id) { ev({ ev: 'seen', run: n, id: l.id, replay: l.replay ?? null }); queue.push(l); serveNext(); }
-          else if (['wake', 'invite', 'called', 'act-end'].includes(l.kind)) { queue.push(l); serveNext(); }
+          routeStreamItem(l, n, ev, (line) => { queue.push(line); serveNext(); });
         }
       });
       child.stderr.on('data', (d) => { err = (err + d).slice(-500); });

@@ -16,7 +16,7 @@
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// The host agent's port (host.mjs's `PORT`), `DIRECTORYD_HOST_PORT` for a stand-in.
@@ -51,7 +51,8 @@ pub struct Hosts {
     /// The listed machines, in the list's order, and whether each accepts new worlds.
     pub machines: Vec<(String, bool)>,
     call: Call,
-    down: Arc<Mutex<BTreeMap<String, bool>>>,
+    /// The machines marked down (whether a probe asks each), and a signal when a probe brings one back.
+    down: Arc<(Mutex<BTreeMap<String, bool>>, Condvar)>,
 }
 
 impl Hosts {
@@ -89,7 +90,7 @@ impl Hosts {
             return Err("host-machine-unlisted".into());
         }
         {
-            let mut down = self.down.lock().unwrap_or_else(|e| e.into_inner());
+            let mut down = self.down.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(probing) = down.get_mut(&machine) {
                 if !*probing {
                     *probing = true;
@@ -104,6 +105,7 @@ impl Hosts {
                 "directoryd: degraded: machine {machine}: its host agent did not answer {verb}"
             );
             self.down
+                .0
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .entry(machine)
@@ -122,9 +124,11 @@ impl Hosts {
                 if call(&machine, "status", &nothing, limit("status"))
                     .map_or_else(|e| e != UNREACHABLE, |_| true)
                 {
-                    down.lock()
+                    down.0
+                        .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&machine);
+                    down.1.notify_all();
                     eprintln!("directoryd: machine {machine}: its host agent answers again");
                     return;
                 }
@@ -136,9 +140,22 @@ impl Hosts {
     /// Whether `machine` is marked down now (it did not answer, and has not answered since).
     pub fn down(&self, machine: Option<&str>) -> bool {
         self.down
+            .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(self.machine(machine))
+    }
+
+    /// Waits until a probe brings `machine` back (#7736): on the probe's own signal, not a guess at its timing. `guard`
+    /// only ends a wait for a probe that never does; whether it is up is the answer.
+    #[cfg(test)]
+    fn wait_up(&self, machine: &str, guard: Duration) -> bool {
+        let (down, back) = &*self.down;
+        let held = down.lock().unwrap_or_else(|e| e.into_inner());
+        let (held, _) = back
+            .wait_timeout_while(held, guard, |d| d.contains_key(machine))
+            .unwrap_or_else(|e| e.into_inner());
+        !held.contains_key(machine)
     }
 
     /// The machines and keys the environment names, each reached over plain HTTP; `Err` with why the directory may
@@ -498,8 +515,11 @@ mod tests {
 
     #[test]
     fn a_machine_that_does_not_answer_fails_at_once_until_it_answers_again() {
-        let root =
-            std::env::temp_dir().join(format!("souls-host-{}", crate::accounts::serve::now()));
+        let root = std::env::temp_dir().join(format!(
+            "souls-host-{}-{}",
+            std::process::id(),
+            crate::accounts::serve::now()
+        ));
         let (hosts, stand_in) = stand_in::hosts(&[("m1", &root, false), ("m2", &root, true)]);
         stand_in.stopped.lock().unwrap().insert("m2".into());
         let body = json!({"name": "lab", "lineage": "0".repeat(32)});
@@ -517,11 +537,12 @@ mod tests {
             "the other machine is served"
         );
         stand_in.stopped.lock().unwrap().clear();
-        let back = (0..100).any(|_| {
-            std::thread::sleep(Duration::from_millis(20));
-            !hosts.down(Some("m2"))
-        });
-        assert!(back, "the probe brings the machine back");
+        // #7736: the probe may have asked before the restart (its ask then waits out the limit, and it asks again a
+        // moment later) or after it; either way the test waits for the probe to bring the machine back.
+        assert!(
+            hosts.wait_up("m2", Duration::from_secs(60)),
+            "the probe brings the machine back"
+        );
         assert!(hosts.call(Some("m2"), "status", &body).is_ok());
         assert_eq!(
             hosts.call(Some("m3"), "status", &body),
@@ -531,8 +552,11 @@ mod tests {
 
     #[test]
     fn the_machines_list_is_read_in_its_own_order_and_must_name_this_machine() {
-        let dir =
-            std::env::temp_dir().join(format!("souls-machines-{}", crate::accounts::serve::now()));
+        let dir = std::env::temp_dir().join(format!(
+            "souls-machines-{}-{}",
+            std::process::id(),
+            crate::accounts::serve::now()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("machines.json");
         std::fs::write(

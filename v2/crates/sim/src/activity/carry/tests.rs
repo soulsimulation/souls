@@ -519,6 +519,18 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         .expect("on the ground");
         (at.pos, at.rot)
     };
+    let lay_pose = {
+        let t = &s.town.tree;
+        let n = t
+            .node(t.handle(s.board).expect("the board"))
+            .expect("a node");
+        (n.parent(), n.place().expect("a place").position)
+    };
+    assert_eq!(
+        super::origin(&s.town.tree, s.board),
+        None,
+        "no origin before"
+    );
     carry
         .lift(
             &mut s.town.tree,
@@ -529,6 +541,13 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
             lift,
         )
         .expect("lifted");
+    // #5453: the lift from rest records where the board lay, in the same part.
+    let o = super::origin(&s.town.tree, s.board).expect("an origin");
+    assert_eq!(
+        (Some(o.frame.node), o.position),
+        lay_pose,
+        "the origin is where it lay"
+    );
 
     // A4: E23's group read from the tree, and its check.
     let parent = |t: &Tree, id: Id| {
@@ -652,6 +671,11 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         assert_eq!(done, t0 + k * TICK >= t1);
     }
     assert_eq!(parent(&s.town.tree, s.board), s.door.floor);
+    assert_eq!(
+        super::origin(&s.town.tree, s.board),
+        Some(o),
+        "set down elsewhere, it keeps its origin"
+    );
     let spans: Vec<i64> = grips
         .iter()
         .map(|(f, b)| {
@@ -1046,7 +1070,9 @@ mod from_entry {
             Load {
                 half_length: 3_048_000,
                 half_width: 609_500,
-                grips: [-2_748_000, 2_748_000],
+                // #7755: its top grip is on its top crossbar, 5.965 m up (was 5.796 m, off the bar), so the two ends'
+                // grips are no longer even about its middle.
+                grips: [-2_748_000, 2_917_000],
                 inner: [
                     Some(-1_649_000),
                     Some(-550_000),
@@ -2505,7 +2531,7 @@ mod retake {
     use replica::rules::json::parse;
     use replica::world_model::Audience;
 
-    use super::super::{Carry, DRIFT_SLACK, Fixed, Load, STAND_LIFT, outline};
+    use super::super::{Carry, DRIFT_SLACK, Fixed, Load, Phase, STAND_LIFT, depth_in, outline};
     use super::{ACTIVITY, TICK, ask, carry_kind, header, n, with_carry};
     use crate::activity::Activities;
 
@@ -2708,6 +2734,51 @@ mod retake {
             written.push(depth(&frame_ring(k.node(), k.inside), &k.leg_ring));
         }
         (written, None)
+    }
+
+    /// #6500: a write refused at its first step (its sample's commit refused, as a tree can refuse it) keeps what the
+    /// load began in and how deep, as read before the check, exactly as one step that checks and writes always has;
+    /// its track and its lift's track stay as they were, and no step waits. The next step goes on from there, never
+    /// reading them again from where the carriers have it by then.
+    #[test]
+    fn a_write_refused_at_the_first_step_keeps_what_the_load_began_in() {
+        let mut k = taken_as(0, false);
+        assert!(
+            k.carry.began_in.is_none(),
+            "nothing read before its first step"
+        );
+        let (track, hoist) = (k.carry.track.clone(), k.carry.hoist);
+        // What its first step reads: the held outline's ends now, and where the node is now (a lift's track's).
+        let (plan, _) = k.carry.load.as_held().unwrap();
+        let (f, b) = k.carry.ends().unwrap().unwrap();
+        let boxes = k.fixed.hits(&outline(f, b, &plan));
+        assert!(!boxes.is_empty(), "it begins in the leg");
+        let was = hoist.filter(|h| h.phase == Phase::Lift).map_or_else(
+            || (track.last().unwrap().1, track.last().unwrap().2),
+            |h| h.at,
+        );
+        let deep: Vec<i64> = boxes
+            .iter()
+            .map(|q| depth_in(&k.fixed, &k.carry.load, was, q).unwrap())
+            .collect();
+        // A tree with no crew's node to write to: the sample's commit is refused.
+        let (mut elsewhere, _, _, _) = with_carry(&testworld::generate(1, 40).unwrap().text, &[]);
+        let t = k.times.0 + TICK;
+        let refused = k
+            .carry
+            .step(&mut elsewhere, t, k.front, k.back, &k.fixed)
+            .expect_err("the write is refused");
+        println!("refused: {} ({})", refused.name, refused.detail);
+        assert_eq!(k.carry.began_in, Some(boxes), "what it began in, as read");
+        assert_eq!(k.carry.began_deep, deep, "how deep, as read");
+        assert_eq!(k.carry.track, track);
+        assert_eq!(k.carry.hoist, hoist);
+        assert!(k.carry.staged.is_none());
+        // The next step, a tick on, checks from what it began in and writes.
+        k.carry
+            .step(&mut k.tree, t + TICK, k.front, k.back, &k.fixed)
+            .unwrap();
+        assert_eq!(k.carry.track.len(), track.len() + 1);
     }
 
     /// Taken again with its carriers' middle 30 mm toward the leg: the frame never goes into the leg. Its lift goes

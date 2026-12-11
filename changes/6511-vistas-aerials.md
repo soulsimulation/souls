@@ -1,4 +1,0 @@
----
-type: feature
----
-Broadcast has views in every world (camera/broadcast-views.ts): the named places as before, an aerial over each group of three or more Souls (35 to 60 m up, looking down about 40°, from the side with the lowest skyline, never with the sun within 25° of the lens), and an overview of what is built where nothing is named. At night lit places come before water and open ground. With the director's stories on (`?director=stories`), while anyone acts (talks, plays, rides, dances, or a story is live) a view is a short establishing beat, every 60 to 90 s and at most 15% of the air time, and before a story it is the view nearest that story. In a quiet world each view is shown once in five minutes and runs on, with walkers in between; once all are shown a view comes again on another move rather than a Soul standing idle. Where nothing is named, the largest built places are views too. The new code loads in its own chunk.

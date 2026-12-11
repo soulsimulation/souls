@@ -10,7 +10,10 @@
     "tear": { "role": "contact", "at_mm": [0, 750, 1120] }
   },
   "geometry": { "bounds_mm": [1981, 1330, 2500] },
+  "slots": {"awl_rest": {"admits": "thing", "kinds": ["eden:sewing_awl"], "most": 1, "at_mm": [-700, 40, 1000]}},
   "forms": {
+    "take_awl": {"who": "anyone", "starts": "act", "takes": {"awl": {"type": "thing", "select": {"of": "things", "kind": "eden:sewing_awl", "in": "this", "anchor": "this", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "work"}], "effects": [{"change": "reparent", "what": {"arg": "awl"}, "into": "actor_hand", "event": "took_the_awl"}]},
+    "put_back_awl": {"who": "anyone", "starts": "act", "takes": {"awl": {"type": "thing", "select": {"of": "things", "kind": "eden:sewing_awl", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "awl"}}, {"need": "slot_free", "slot": "awl_rest"}], "steps": [{"step": "walk_to", "point": "work"}], "effects": [{"change": "reparent", "what": {"arg": "awl"}, "into": "awl_rest", "event": "put_the_awl_back"}]},
     "mend": {
       "who": "anyone",
       "starts": "act",
@@ -46,10 +49,10 @@
     "mend": "mend",
     "repair": "repair",
     "sew": "sew",
-    "howto_mend": "Holding a sewing awl, mend the torn flap: six passes of the point at the tear. The tear stays open until you finish, and the awl stays in your hand."
+    "howto_mend": "Take the sewing awl from its rest by the door, mend the torn flap with six passes of the point at the tear, then put the awl back. The tear stays open until you finish."
   },
   "card": { "text": "card", "category": "camp", "synonyms": ["mend", "repair", "sew"] },
   "howtos": {
-    "mend": { "text": "howto_mend", "steps": [{ "form": "mend" }] }
+    "mend": { "text": "howto_mend", "steps": [{ "form": "take_awl" }, { "form": "mend" }, { "form": "put_back_awl" }] }
   }
 }
