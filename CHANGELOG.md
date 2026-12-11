@@ -6,6 +6,15 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.170 (2026-12-11)
+
+### Fixes
+
+- Creators can list their uploads through the public front door.
+- Tests now show that a crate's set-down cut off by a crash after its landing was checked, before it was written, comes back on restart from the world as it was written: the crate lands once, nobody moves, the walkers go round it, and the interrupted request is never taken twice; a lift whose member leaves while its check is out is never committed (rack cut 2j1).
+- A god edit refuses a seat in a doorway or stair clearance when no legal walk endpoint reaches its final stand point, including doorways added in the same batch. Eden showcase seats sit clear of doorways (#7820).
+- A thing walkers go round, set down and then taken again by a form (a guitar taken back after playing the kit), no longer leaves a no-go patch where it stood: a form's take or put of such a thing commits through the walkers' prepared maps, as a set-down does, so the ground is cut again without it (#7820).
+
 ## 0.169 (2026-12-11)
 
 ### Features
