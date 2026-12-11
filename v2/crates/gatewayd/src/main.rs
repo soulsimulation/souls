@@ -265,20 +265,29 @@ async fn main() {
     );
     tokio::spawn(gatewayd::views::run(gw.clone(), views));
     if let (Some(socket), Some(name)) = (arg("--wake"), arg("--world-name")) {
-        gw.link.set_wake(Arc::new(move || {
-            let (socket, name) = (socket.clone(), name.clone());
-            // Off the socket's task: one line to the local daemon, its answer read and dropped.
+        // Off the socket's task: one line to the local daemon, its answer read and dropped.
+        let say = move |line: String| {
+            let socket = socket.clone();
             std::thread::spawn(move || {
                 use std::io::{Read, Write};
                 match std::os::unix::net::UnixStream::connect(&socket) {
                     Ok(mut s) => {
-                        let _ = s.write_all(format!("wake {name}\n").as_bytes());
+                        let _ = s.write_all(format!("{line}\n").as_bytes());
                         let _ = s.read(&mut [0u8; 64]);
                     }
-                    Err(e) => eprintln!("gatewayd: wake {name}: {e}"),
+                    Err(e) => eprintln!("gatewayd: {line}: {e}"),
                 }
             });
-        }));
+        };
+        let (wake, wake_name) = (say.clone(), name.clone());
+        gw.link
+            .set_wake(Arc::new(move || wake(format!("wake {wake_name}"))));
+        // #6531: whether any agent could see the world, so the daemon wakes it for its due changes only then; told
+        // now (none yet), and each time that changes.
+        let _ = gw
+            .agents
+            .set(Arc::new(move |n| say(format!("agents {name} {n}"))));
+        gw.tell_agents();
     }
     tokio::spawn(world_link::run(gw.clone(), PathBuf::from(world)));
     // A grant with no socket past the resume window is let go; the hub's gauge is logged every 5 min.
