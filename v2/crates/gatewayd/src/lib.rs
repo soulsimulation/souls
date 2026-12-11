@@ -71,6 +71,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use replica::encode::Value;
 use tokio::sync::mpsc;
 
+pub mod agents;
 pub mod bulk;
 pub mod control;
 pub mod creator;
@@ -232,7 +233,7 @@ struct Hub {
     gone: BTreeMap<Vec<u8>, u64>,
     /// How many grants were let go since the gateway started (the gauge).
     let_go: u64,
-    /// #6531: whether [`Gateway::agents`] was last told some grant holds an open socket.
+    /// #6531: last state handed to the transport, which retains it until acknowledged by the daemon.
     said_agents: Option<bool>,
 }
 

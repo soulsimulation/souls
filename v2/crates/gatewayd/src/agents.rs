@@ -1,0 +1,161 @@
+//! Latest agent presence delivered in acknowledgment order to the alarm daemon (#6531).
+//! Socket callbacks only replace a watch value; one task owns transport and retries failed delivery.
+
+use std::{future::Future, io, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+    sync::watch,
+};
+
+const RETRY: Duration = Duration::from_millis(250);
+
+pub fn start(socket: PathBuf, name: String) -> crate::Agents {
+    let (tx, rx) = watch::channel(None);
+    tokio::spawn(run(rx, move |n| {
+        let (socket, name) = (socket.clone(), name.clone());
+        async move { tell(&socket, &name, n).await }
+    }));
+    Arc::new(move |n| {
+        tx.send_replace(Some(n));
+    })
+}
+
+async fn run<F, Fut>(mut latest: watch::Receiver<Option<usize>>, mut send: F)
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = io::Result<()>>,
+{
+    let mut acknowledged = None;
+    loop {
+        let wanted = *latest.borrow_and_update();
+        if wanted == acknowledged {
+            if latest.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        let Some(n) = wanted else { continue };
+        match send(n).await {
+            Ok(()) => acknowledged = Some(n),
+            Err(e) => {
+                // Delivery may have reached the daemon before its connection failed. Even if the desired
+                // value returns to the previously acknowledged one, it must now be delivered again.
+                acknowledged = None;
+                eprintln!("gatewayd: agents-not-acknowledged ({})", e.kind());
+                if latest.has_changed().is_err() {
+                    return;
+                }
+                tokio::time::sleep(RETRY).await;
+            }
+        }
+    }
+}
+
+async fn tell(socket: &std::path::Path, name: &str, n: usize) -> io::Result<()> {
+    let mut stream = UnixStream::connect(socket).await?;
+    stream
+        .write_all(format!("agents {name} {n}\n").as_bytes())
+        .await?;
+    // Do not abandon a submitted request on a response timeout: the daemon could still handle that old
+    // count after a newer connection. It bounds line ingestion to 2s, then replies after handling. There
+    // is no end-to-end ack deadline; a stalled daemon must resume or close before the next count is sent.
+    let mut answer = [0; 3];
+    stream.read_exact(&mut answer).await?;
+    if answer != *b"ok\n" {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "agents-refused"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::{io::AsyncBufReadExt, net::UnixListener, sync::oneshot};
+
+    #[tokio::test]
+    async fn a_reconnect_cannot_overtake_the_unacknowledged_zero() {
+        let (tx, rx) = watch::channel(Some(0));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let held = sent.clone();
+        let worker = run(rx, move |n| {
+            let (answer, wait) = oneshot::channel();
+            held.lock().unwrap().push((n, answer));
+            async move { wait.await.unwrap() }
+        });
+        tokio::pin!(worker);
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        tx.send_replace(Some(1));
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert_eq!(sent.lock().unwrap().len(), 1, "one transport in flight");
+        let (n, answer) = sent.lock().unwrap().remove(0);
+        assert_eq!(n, 0);
+        answer.send(Ok(())).unwrap();
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        let (n, answer) = sent.lock().unwrap().remove(0);
+        assert_eq!(n, 1, "latest state follows the old acknowledgment");
+        // Several transitions while this request is pending collapse to the latest value.
+        tx.send_replace(Some(0));
+        tx.send_replace(Some(1));
+        answer.send(Ok(())).unwrap();
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(sent.lock().unwrap().is_empty());
+        drop(tx);
+        worker.await;
+    }
+
+    struct Socket(PathBuf);
+    impl Socket {
+        fn new() -> (Self, UnixListener) {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "agents-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let listener = UnixListener::bind(&path).unwrap();
+            (Self(path), listener)
+        }
+    }
+    impl Drop for Socket {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    async fn receive(listener: &UnixListener) -> (String, tokio::io::BufReader<UnixStream>) {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = tokio::io::BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        (line, reader)
+    }
+
+    #[tokio::test]
+    async fn failed_transport_retries_the_latest_state_without_another_transition() {
+        let (socket, listener) = Socket::new();
+        let (tx, rx) = watch::channel(Some(0));
+        let worker = tokio::spawn(run(rx, move |n| {
+            let path = socket.0.clone();
+            async move { tell(&path, "test-world", n).await }
+        }));
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (line, first) = receive(&listener).await;
+            assert_eq!(line, "agents test-world 0\n");
+            tx.send_replace(Some(1));
+            drop(first); // EOF before acknowledgment: the old zero is not retried.
+            let (line, mut second) = receive(&listener).await;
+            assert_eq!(line, "agents test-world 1\n");
+            second.get_mut().write_all(b"no\n").await.unwrap();
+            drop(second); // Refusal also must not cache the attempted one as acknowledged.
+            let (line, mut third) = receive(&listener).await;
+            assert_eq!(line, "agents test-world 1\n");
+            third.get_mut().write_all(b"ok\n").await.unwrap();
+            drop(tx);
+            worker.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}
