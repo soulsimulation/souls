@@ -2614,14 +2614,14 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
                 )
                 .expect("cancelled boundary releases its argument");
                 assert!(!b.p.forms.committing(first));
-                // The old callback cannot revive the canceled transfer or clear the new run's reservation.
-                let now = b.now;
-                let (mut w, forms) = b.world();
-                forms.committed(&mut w, first, Ok(()), now);
                 for _ in 0..100 {
                     b.tick();
                     b.flush();
                 }
+                // The old callback cannot revive the canceled transfer or clear the new run's reservation.
+                let now = b.now;
+                let (mut w, forms) = b.world();
+                forms.committed(&mut w, first, Ok(()), now);
                 let [(next_id, next_effects)] = std::mem::take(&mut b.p.forms.map_effects)
                     .try_into()
                     .unwrap();
