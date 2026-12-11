@@ -1,0 +1,130 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-10 #7675 (PR #7680): a kit's `@field` gates read the def's state defaults under the entity's own state, so a part gated on a field the gallery sample does not carry is now drawn, as the def's default has it. No def revision or hash changed. Every tuple here re-pins an overrun already documented for the same def, field and code, now one draw higher (core-spawn-point@1 two): arcade cabinet 9 to 10, drinks fridge @1 10 to 11 (construction and both random samples), @2 11 to 12, floodlight 25 to 26, fuel pump 9 to 10, office desk @1 (construction and both random samples) and @2 9 to 10, spawn point 9 to 11, string lights 15 to 16, vending machine 9 to 10. The extra part adds one material over the budget on core-drinks-fridge@2 and core-spawn-point@1 (5 > 4), both construction views. A full production K=2 sweep on main finds exactly these 16 tuples undocumented; with #7680's kit.mesh.ts change reverted it finds none. Exact re-pins only: no budget, sample or gap check relaxed, no rendering gap changed.",
+  "findings": [
+    {
+      "def": "core-arcade-cabinet@1",
+      "hash": "20a0e42c907636d9dfe1618d403852b65bc653896ffeaba404035e95daa5fdde",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-drinks-fridge@1",
+      "hash": "d539bcb3d016b0f0fed74dae362bd44ca2b258e370a8151c73201e44ba676c48",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "11 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-drinks-fridge@2",
+      "hash": "48e353e1a2ad430829de870d1f318584a04955c1fff659eea3961da5a599dfdd",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "12 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-drinks-fridge@2",
+      "hash": "48e353e1a2ad430829de870d1f318584a04955c1fff659eea3961da5a599dfdd",
+      "stage": "gallery-budget",
+      "code": "materials",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-floodlight@1",
+      "hash": "da811b822de92693ddf1241218d90217f0d6ac473b5b48b02f4e735f6e6c12d1",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "26 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-fuel-pump@1",
+      "hash": "fb9086113b0772cbbf794bbd082e0bd225e9f43c30e058b593b568971564315f",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-office-desk@1",
+      "hash": "d1639b7357bef81463874090868c25984d9d66ca13cbeece43c1711591214bdd",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-desk@2",
+      "hash": "6583bddfe6454990c9611d4c9d3c267eee8cde061a1378c00ceccddbea4e9f0a",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-spawn-point@1",
+      "hash": "5a3c4357d5bda0ac7d0a9f464c3ce236bef781ccd4101b7b329b41bd95541238",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "11 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-spawn-point@1",
+      "hash": "5a3c4357d5bda0ac7d0a9f464c3ce236bef781ccd4101b7b329b41bd95541238",
+      "stage": "gallery-budget",
+      "code": "materials",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-string-lights@1",
+      "hash": "5137a90ef1898cfff6b29da22c5576ce120b4c5ec2339bf47b9f4d4dd28e800e",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "16 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-vending-machine@1",
+      "hash": "8b3d272b0ba90c9fc162c41e941f386fe3a59488115f94985da5c9bb121b3332",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}

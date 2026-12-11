@@ -1907,5 +1907,24 @@
       "braid",
       "cord"
     ]
+  },
+  "howtos": {
+    "braid": {
+      "text": "howto_braid",
+      "steps": [
+        {
+          "form": "braid",
+          "args": {
+            "after": 0
+          }
+        },
+        {
+          "form": "undo",
+          "args": {
+            "after": 1
+          }
+        }
+      ]
+    }
   }
 }

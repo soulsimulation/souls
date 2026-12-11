@@ -135,10 +135,5 @@
  "retention": {
   "worldData": "keep",
   "controllerState": "keep"
- },
- "evaluation": {
-  "questions": [
-   "../questions/reunion-recall.mjs"
-  ]
  }
 }

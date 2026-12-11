@@ -27,7 +27,7 @@ const RAIL: &str = r#"{"format": "souls-entry/1", "kind": "yard:rail", "owner": 
 
 /// A creator's place of a thing of the kind named `kind` (its full name begins so) into slot `slot` of `holder`, or
 /// on the ground at (x, z) µm when `holder` is none, the batch's name `name`.
-fn place(
+pub(super) fn place(
     name: u64,
     w: &Seeded,
     rules: &replica::tree::Rules,

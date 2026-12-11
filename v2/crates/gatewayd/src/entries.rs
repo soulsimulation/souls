@@ -11,7 +11,8 @@
 //! one `souls-no-reach/1` record naming each form of a thing whose walk point no body reaches, and why
 //! (`no-place-to-stand`, `not-reached`), so a client leaves that offer out or shows it with its reason.
 //!
-//! Then the world's `place-classes.json` (#7671, written at each start beside it): one `souls-place-classes/1` record
+//! Then the world's `place-classes.json` (#7671, written at each start beside it, and again after a god's edit that
+//! changes it, #7688): one `souls-place-classes/1` record
 //! naming the body classes judged and each place to sit or lie some of them cannot take, with those classes (certain;
 //! a class not named is not proved able), so a client does not offer its body a place its class cannot walk to.
 //!
@@ -53,10 +54,11 @@ pub const NO_REACH: &str = "no-reach.json";
 /// Which body classes each place to sit or lie takes (`souls-place-classes/1`, #7671), beside the activities; served last.
 pub const PLACE_CLASSES: &str = "place-classes.json";
 /// The world's own records served after its entries, in order: each file beside the entries folder, and its format.
-const SERVED: [(&str, &str); 3] = [
+const SERVED: [(&str, &str); 4] = [
     (ACTIVITIES, "souls-activities/1"),
     (NO_REACH, "souls-no-reach/1"),
     (PLACE_CLASSES, "souls-place-classes/1"),
+    ("kind-bindings.json", "souls-kind-bindings/1"),
 ];
 /// Where a creator's client fetches the world's kinds text.
 pub const KINDS_PATH: &str = "/v2/kinds";
@@ -117,6 +119,11 @@ fn stamps(dir: &Path) -> Result<Vec<Stamp>, String> {
             out.push((served, m.len(), m.modified().ok()));
         }
     }
+    // A pre-binding worldd rewrites this on rollback; that must invalidate a cached binding response too.
+    let kinds = dir.parent().unwrap_or(dir).join("world.kinds");
+    if let Ok(m) = std::fs::metadata(&kinds) {
+        out.push((kinds, m.len(), m.modified().ok()));
+    }
     Ok(out)
 }
 
@@ -140,6 +147,20 @@ fn build(stamps: &[Stamp]) -> Result<Built, String> {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         let Ok(v) = json::parse(&text) else { continue };
         let format = v.get("format").and_then(json::Value::str);
+        if format == Some("souls-kind-bindings/1") {
+            // Validate the complete embedded record, never reconstruct pin/entry associations from other files.
+            let kinds =
+                std::fs::read_to_string(p.with_file_name("world.kinds")).unwrap_or_default();
+            let mut tags = kinds
+                .lines()
+                .filter_map(|l| l.strip_prefix("# souls-kind-bindings "));
+            if p.file_name().and_then(|f| f.to_str()) != Some("kind-bindings.json")
+                || tags.next() != Some(to_hex(&sha256(text.as_bytes())).as_str())
+                || tags.next().is_some()
+            {
+                continue;
+            }
+        }
         if SERVED.iter().any(|(_, f)| format == Some(f)) {
             raw.push_str(if count > 0 || served { "," } else { "" });
             raw.push_str(text.trim());

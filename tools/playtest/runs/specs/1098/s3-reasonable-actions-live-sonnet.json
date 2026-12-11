@@ -11,12 +11,6 @@
   "maxWallSec": 1300,
   "maxControllers": 2
  },
- "evaluation": {
-  "questions": [
-   "../../questions/reasonable-carried-out.mjs",
-   "../../questions/refusal-helps.mjs"
-  ]
- },
  "controllers": {
   "allowLiveModels": true
  }

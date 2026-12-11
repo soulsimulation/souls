@@ -58,7 +58,7 @@ export function retireResidentsMode(dataDir: string | undefined, env: Record<str
   return { mode, file };
 }
 
-/** Boot hook shared by main.ts and the old-world servers (tools/core/edge-server.mjs, multiworld/world-server.mjs). */
+/** Boot hook for main.ts (the old-world servers under tools/core went with #7806). */
 export async function retireResidentsBootHook(souls: Pick<Souls, 'operatorRetire'>, db: Db, worldId: string, dataDir: string | undefined, env: Record<string, string | undefined>, log: (line: string) => void = console.log) {
   const fs = await import('node:fs');
   const { mode, file } = retireResidentsMode(dataDir, env, (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } });

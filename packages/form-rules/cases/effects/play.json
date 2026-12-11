@@ -534,7 +534,7 @@
             "this": "t1",
             "form": "push",
             "args": {
-              "who": "b1"
+              "swing": "swing_1"
             }
           },
           "actor": "b2",

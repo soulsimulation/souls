@@ -779,7 +779,7 @@ export class TakePeople {
       const r = seatMoveRecOf(value); if (r && !newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
     }
     for (const r of newest.values()) {
-      // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (takes.ts glideOf)
+      // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (take-gestures.ts glideOf)
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(Math.min(r.land, r.contact + Math.round(RISE_LEAN * 1e6)))]); }
       // a sit cut before its contact glides back for as long as it had run (D1b)
       else if (r.cut !== undefined && r.cut < r.contact) { if (r.cut > r.start) out.push([tick(r.start), tick(r.cut + Math.max(r.cut - r.start, this.take.dt * 1e6))]); }

@@ -244,6 +244,7 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
         Some("this") => Some(this.to_owned()),
         Some("here") => holder(actor).or_else(|| holder(this)),
         Some("parent") => holder(this),
+        Some("held") => Some(actor.to_owned()),
         _ => return None,
     };
     let anchor = match select.get("anchor").and_then(Value::str) {
@@ -264,10 +265,20 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
     let set = set?;
     has(nodes, &set)?;
     let here = within == Some("here");
-    let kind = select.get("kind").and_then(Value::str);
+    let in_hand = here || within == Some("held");
+    // `kind`: one kind, or any of a list (#7638).
+    let kinds: Option<Vec<&str>> = match select.get("kind") {
+        None => None,
+        Some(Value::Arr(l)) => Some(l.iter().filter_map(Value::str).collect()),
+        Some(k) => Some(k.str().into_iter().collect()),
+    };
     let from = at(has(has(nodes, anchor), "at_mm"));
-    let mut ids = held(has(nodes, &set));
-    if here {
+    let mut ids = if within == Some("held") {
+        Vec::new()
+    } else {
+        held(has(nodes, &set))
+    };
+    if in_hand {
         for (_, h) in has(has(nodes, actor), "hands")
             .and_then(Value::obj)
             .unwrap_or(&[])
@@ -286,7 +297,12 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
         .filter_map(|id| {
             let n = has(nodes, &id)?;
             let body = n.get("hands").is_some() || has(n.get("links"), "souls:body-of").is_some();
-            if body || kind.is_some_and(|k| n.get("kind").and_then(Value::str) != Some(k)) {
+            let of = n.get("kind").and_then(Value::str);
+            if body
+                || kinds
+                    .as_ref()
+                    .is_some_and(|k| !of.is_some_and(|o| k.contains(&o)))
+            {
                 return None;
             }
             let d = from

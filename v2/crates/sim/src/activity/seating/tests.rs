@@ -1065,6 +1065,89 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
     }
 }
 
+/// #5453 (task 1, (c)): a beam taken from where it lies records that as its origin; set down on the way and taken again,
+/// it keeps its first; laid back there, its origin is `[]`, plain stock again.
+#[test]
+fn origin_a_part_set_down_on_the_way_and_taken_again_keeps_its_first_until_laid_back() {
+    use crate::activity::carry::{F_ORIGIN, origin};
+    let mut w = world();
+    let ground = w.ground;
+    let b1 = w.beams[0];
+    let beam_across = v(0, 0, BEAM_HANDS);
+    let home = w.place_of(b1);
+    assert_eq!(home, beam_at(0));
+    assert_eq!(origin(&w.tree, b1), None, "stock as placed has none");
+    let away = v(home.x + 3_000_000, 0, home.z + 1_000_000);
+    let act = w.crew(ground, &[4, 5]);
+    let target = w.onto_ground(away);
+    w.move_part(
+        act,
+        [4, 5],
+        b1,
+        home,
+        beam_across,
+        W::beam_inside(),
+        &target,
+    )
+    .expect("set down on the way");
+    let first = origin(&w.tree, b1).expect("an origin");
+    println!(
+        "taken from ({}, {}) mm, set down at ({}, {}) mm: origin on {} at ({}, {}) mm",
+        home.x / 1000,
+        home.z / 1000,
+        away.x / 1000,
+        away.z / 1000,
+        first.frame.node.counter(),
+        first.position.x / 1000,
+        first.position.z / 1000
+    );
+    assert_eq!(
+        (first.frame, first.position),
+        (
+            Frame {
+                node: ground,
+                slot: None
+            },
+            home
+        )
+    );
+    w.leave(act, 4).expect("go");
+    w.leave(act, 5).expect("go");
+    let act = w.crew(ground, &[4, 5]);
+    let from = w.place_of(b1);
+    assert_eq!(from, away);
+    // Taken again: its origin is still its first, not where it was set down.
+    let target = w.onto_ground(home);
+    let taken = w.seating.parts.len();
+    w.move_part(
+        act,
+        [4, 5],
+        b1,
+        from,
+        beam_across,
+        W::beam_inside(),
+        &target,
+    )
+    .expect("laid back");
+    let wrote_origin = w.seating.parts[taken..].iter().flatten().any(|e| {
+        matches!(&e.body, EffectBody::Changes(cs) if cs.iter().any(|c| matches!(
+            &c.change,
+            Change::Set { field, to, .. } if *field == F_ORIGIN && *to != Value::Array(Vec::new())
+        )))
+    });
+    assert!(
+        !wrote_origin,
+        "taken again, the origin is not written again"
+    );
+    assert_eq!(w.place_of(b1), home);
+    assert_eq!(origin(&w.tree, b1), None, "laid back, plain stock again");
+    let field = w
+        .tree
+        .node(w.tree.handle(b1).expect("live"))
+        .and_then(|n| n.fields().get(&F_ORIGIN).cloned());
+    assert_eq!(field, Some(Value::Array(Vec::new())));
+}
+
 /// `part` takes the crew that carries (0.135 C5): a crew of three, a side beside its front and back, passes the
 /// checks a pair passes. One Soul alone is still too few.
 #[test]

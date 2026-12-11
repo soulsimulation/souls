@@ -80,6 +80,12 @@ export function floorOf(line) {
   return s.match(/, ([^,()]+?) (?:has|have) the floor\b/)?.[1] ?? null;
 }
 
+/** A public end for this exact activity, with its reason and ordinary leave command. */
+export function publishedEnd(answer, id, why) {
+  return (answer?.events ?? []).find((event) => event.what === 'ended' && event.activity === id
+    && event.why === why && event.next === `it is over: \`leave ${id}\``) ?? null;
+}
+
 /** How far `look` says thing `id` is, metres, from its `here` list (`<name> (<id>, <n> m)`), or null. */
 export function metresTo(look, id) {
   for (const h of look?.here ?? []) {
@@ -298,6 +304,16 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null, events: done.events ?? null }; save();
       log(`${seat.name}: ${ws.join(' ')} -> ${done.phase ?? 'ok'}`);
       await sleep(c.clearedMs ?? 4000);
+    }
+    // A published end is read by every member, including the lead, before anyone sends leave.
+    // `events` is the client's nondestructive public history, so an earlier `wait` cannot erase this proof.
+    if (c.endBeforeLeave) {
+      for (const seat of seats) {
+        const answer = await seat.cli('events');
+        const event = publishedEnd(answer, id, c.endBeforeLeave);
+        assert(event, `${seat.name}: no published end with reason and ordinary leave for this activity`);
+        report.seats[seat.name].publishedEnd = event; save();
+      }
     }
     // each one's own leave, then its own walk away (`leaveInTurn`: right after its leave), then two reads at rest that
     // must agree

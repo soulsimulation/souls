@@ -48,6 +48,25 @@ test('a thing selector here: what the actor holds counts, a thing past 20 m and 
 });
 
 
+test('a thing selector held: only what the actor holds, of a kind or of one of a list (#7638)', () => {
+  const st = {
+    actor: 'me',
+    nodes: {
+      room: { children: ['me', 'kit', 'near'] },
+      me: { hands: { left: 'cup', right: 'rag' }, at_mm: [0, 0, 0] },
+      cup: { kind: 'test:cup', at_mm: [200, 0, 0] },
+      rag: { kind: 'test:rag', at_mm: [100, 0, 0] },
+      near: { kind: 'test:cup', at_mm: [50, 0, 0] },
+      kit: { kind: 'test:kit', at_mm: [500, 0, 0] },
+    },
+  };
+  assert.equal(selectThing(sel({ in: 'held' }), 'kit', st), 'rag');
+  assert.equal(selectThing(sel({ in: 'held', kind: 'test:cup' }), 'kit', st), 'cup');
+  assert.equal(selectThing(sel({ in: 'held', kind: ['test:bowl', 'test:cup'] }), 'kit', st), 'cup');
+  assert.equal(selectThing(sel({ in: 'held', kind: 'test:bowl' }), 'kit', st), null);
+  assert.equal(selectThing(sel({ kind: ['test:cup', 'test:kit'] }), 'kit', st), 'near');
+});
+
 test('#7395: a here set is never what the body stands on, and a thing in a slot finds the thing that holds it (as worldd)', () => {
   const st = {
     actor: 'me',

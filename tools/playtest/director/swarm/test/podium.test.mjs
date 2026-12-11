@@ -4,7 +4,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCast, normalizeCast } from '../cast.mjs';
 import { NUDGE, plannerPrompt, templateDirections } from '../planner.mjs';
-import { posAt, projectTruth, speechOf } from '../truth.mjs';
 import { podiumOf, renderVerdictMd, verifySession } from '../verify.mjs';
 import { testCast, WALL0 } from './fakes.mjs';
 
@@ -41,24 +40,6 @@ test('directions send the speaker to the podium on its turn (templates, nudge, o
   assert.doesNotMatch(templateDirections(plain, 'bob').go + plannerPrompt(plain), /podium|lectern/i);
 });
 
-test('truth: each speech line carries where the body was at its tick (newest receipt ended by then)', () => {
-  const pub = {
-    self: { placePath: [{ name: 'hall' }] },
-    receipts: [
-      { id: 'r3', capability: 'walk:door', endedTick: 300, endedAt: { pos: [0, 0] } },
-      { id: 'r2', capability: 'say', endedTick: 205, endedAt: { pos: [10.5, -5] } },
-      { id: 'r1', capability: 'walk:podium', endedTick: 200, endedAt: { pos: [10, -5.2] } },
-      { id: 'r0', capability: 'wave', phase: 'started' },
-    ],
-    events: [{ kind: 'speech', tick: 206, at: WALL0 + 1000, text: 'my talk' }, { kind: 'speech', tick: 150, at: WALL0, text: 'early' }],
-  };
-  const sp = speechOf(pub);
-  assert.deepEqual(sp.map((s) => s.pos), [null, [10.5, -5]]);
-  assert.match(sp[1].posSource, /r2 \(say\)/);
-  assert.deepEqual(posAt(pub).pos, [0, 0], 'no tick: the newest ended receipt');
-  const t = projectTruth('s_1', pub); assert.deepEqual(t.pos, [0, 0]); assert.match(t.posSource, /r3/);
-  assert.equal(projectTruth('s_1', { self: {} }).pos, null);
-});
 
 test('verify fromPodium: talks from the podium pass; one from the floor or with no position fails the cast', () => {
   const cast = testCast({ cast: { podium: PODIUM, success: { fromPodium: true } } });

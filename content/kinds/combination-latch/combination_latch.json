@@ -1723,5 +1723,39 @@
       "latch",
       "combination"
     ]
+  },
+  "howtos": {
+    "set": {
+      "text": "howto_set",
+      "steps": [
+        {
+          "form": "set_dial",
+          "args": {
+            "dial": "left",
+            "position": 2
+          }
+        },
+        {
+          "form": "set_dial",
+          "args": {
+            "dial": "middle",
+            "position": 1
+          }
+        },
+        {
+          "form": "set_dial",
+          "args": {
+            "dial": "right",
+            "position": 3
+          }
+        },
+        {
+          "form": "release"
+        },
+        {
+          "form": "relatch"
+        }
+      ]
+    }
   }
 }

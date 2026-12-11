@@ -58,7 +58,7 @@ async function call(path: string, body?: unknown): Promise<GodInbox> {
 
 // --- polling: only while an owner page has asked for it (GodButton mounts it for the owner) ---
 let availabilityTimer: ReturnType<typeof setInterval> | undefined;
-let watchers = 0, timer: ReturnType<typeof setTimeout> | undefined, generation = 0, inflight = false;
+let watchers = 0, timer: ReturnType<typeof setTimeout> | undefined, generation = 0, inflight = false, unwatchBox: (() => void) | null = null;
 async function pollNow() {
   if (!watchers || inflight) return;
   inflight = true; const gen = generation; clearTimeout(timer);
@@ -71,8 +71,12 @@ export function watchInbox() {
   watchers++; if (watchers === 1) {
     void pollNow();
     availabilityTimer = setInterval(() => { if (state.inbox) { const inbox = freshInbox(state.inbox); if (inbox !== state.inbox) set({ inbox }); } }, 1000);
+    // #7516: on a v2 world the creator's mailbox says when the gateway's word on the agent comes, so the panel reads it
+    // then (as the Soul card does), not at the next quarter-second poll
+    const c = v2Creator(), gen = generation;
+    if (c) void c.then((v) => { if (watchers && gen === generation) unwatchBox = v.mailbox().watch(() => { if (!state.inbox || state.inbox.unknown) void pollNow(); }); }).catch(() => {});
   }
-  return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { clearTimeout(timer); clearInterval(availabilityTimer); generation++; set({ inbox: null, inboxError: false }); } };
+  return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { clearTimeout(timer); clearInterval(availabilityTimer); unwatchBox?.(); unwatchBox = null; generation++; set({ inbox: null, inboxError: false }); } };
 }
 /** Send a command; the answer is the new log. */
 export async function sendCommand(text: string) { generation++; const inbox = await call('/v1/god/inbox', { text }); set({ inbox, inboxError: false }); return inbox; }

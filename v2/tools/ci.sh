@@ -583,6 +583,12 @@ if on facts-sim-0 && [[ -n $full ]]; then
     cargo build -p worldd -p templates --locked --quiet && node --test --test-reporter=tap tools/templates/publish.test.mjs |
     tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
+# The walk gate (#7805): every committed template's world, walked by the engine's own rules, against its baseline
+# (tools/walk-gate/baseline), and the faults it plants; each template exported here, so a skip fails the step.
+if on facts-sim-1 && [[ -n $full ]]; then
+  step walk-gate bash -c 'set -o pipefail; cd .. && node --test --test-reporter=tap --test-concurrency=1 \
+    v2/tools/walk-gate/walk-gate.test.mjs | tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
+fi
 for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
 # The tools' crates' facts tests (#7684), each crate's all, after worldd's part on its last leg, on that leg's export.
 if on facts-worldd-6 && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done; fi

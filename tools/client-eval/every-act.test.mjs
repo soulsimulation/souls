@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, kindWords, markdown, summary, RULES } from './every-act.mjs';
+import { judge, kindWords, markdown, offerTogether, summary, RULES } from './every-act.mjs';
 
 test('kindWords: a kind as an agent says it', () => {
   assert.equal(kindWords('eden:floor_lamp'), 'floor lamp');
@@ -127,4 +127,20 @@ test('#7615: a kind\'s acts are set up from its entry: its Souls, its how-to\'s 
   const s = summary([{ kind: 'k:a', act: 'x', result: 'not-set-up', why: 'no how-to step gives x\'s n (count)' }, { kind: 'k:a', act: 'y', result: 'refused', code: 'arg-missing', reason: 'n' }]);
   assert.deepEqual([s.notSetUp, s.setupRefused], [1, 1]);
   assert.match(markdown([{ kind: 'k:a', thing: 't', act: 'x', result: 'not-set-up', why: "no how-to step gives x's n (count)" }]), /\| x \| not set up \| no how-to step gives x's n \(count\) \|/);
+});
+
+test('#6217: an activity played at a kind is offered to the second Soul, which joins by its to_join line', async () => {
+  const id = 'aa-1', sent = [];
+  const kinds = { ok: true, activities: [{ word: 'hug', where: 'anywhere' }, { word: 'harvest-together', where: 'at a harvest together (eden:harvest_together)' }] };
+  const seat = { name: 'Wren', cli: async (...a) => (sent.push(['Wren', ...a]), a[0] === 'together' && a[1] === 'kinds' ? kinds
+    : a[0] === 'look' ? { to_join: [`you are the one at the harvest together (${id}), waiting: its other; to go: \`leave ${id}\``] } : { ok: true }) };
+  let looks = 0;
+  const other = { name: 'Otto', cli: async (...a) => (sent.push(['Otto', ...a]), a[0] === 'look'
+    ? { to_join: looks++ === 0 ? [] : looks === 2 ? [`Wren's harvest-together (act-9, 1 m, not started yet) has free places: other: \`join act-9\``] : [`you are the other at the harvest together (${id}): stay as long as you like; to go: \`leave ${id}\``] }
+    : { phase: 'done' }) };
+  const got = await offerTogether(seat, other, 'eden:harvest_together', id, { pause: 0 });
+  assert.deepEqual(got, { word: 'harvest-together', roles: ['one', 'other'] });
+  assert.ok(sent.some((s) => s.join(' ') === 'Wren together offer harvest-together Otto'));
+  assert.ok(sent.some((s) => s.join(' ') === 'Otto join act-9 --wait'), 'the join is the command its line gives');
+  assert.equal(await offerTogether(seat, other, 'eden:bench', id, { pause: 0 }), null, 'no activity is played at a bench');
 });

@@ -2,7 +2,8 @@
 //! with one Soul walks and ships its log and its own stores to folders standing in for the bucket (as `o12-restore.sh`
 //! does); it is killed and its folder deleted. It is on a store generation (a reseed's label) and holds a creator's
 //! uploads, a kept one and a held one: both come back, and the restore finds the label with no `--generation` (#6752). `world-restore` writes a new folder from the bucket and the seed's
-//! support files (the release's bundle, for an imported world). Started with no store it prints the state hash the lost
+//! support files (the release's bundle, for an imported world), all but the world's `facts.json` and `world.json`, which
+//! come back byte for byte from the bucket alone (#7797). Started with no store it prints the state hash the lost
 //! world had at its last shipped record and answers the Soul's next act with a receipt; the tool wrote nothing to
 //! either store. Restored again and started with the store, it takes the next epoch, and the lost writer's next write
 //! is refused (`claim-taken`). No host, bucket or service is touched.
@@ -358,9 +359,15 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     let (ops, worldd) = programs();
     let d = scratch("wr");
     let (seed, body, root, ground) = seeded(&worldd, &d);
-    // The release's bundle for an imported world: a seed of the same facts, kept apart from the world's own folder.
+    // The release's bundle for an imported world: a seed of the same facts, kept apart from the world's own folder. The
+    // world's `facts.json` and `world.json` are not in it (#7797): an imported world's facts exist only on its machine,
+    // so they come back from the bucket, where its stores shipped them.
     let support = d.join("support");
     copy_tree(&seed, &support);
+    for f in ["facts.json", "world.json"] {
+        std::fs::remove_file(support.join(f)).unwrap();
+    }
+    let own = ["facts.json", "world.json"].map(|f| std::fs::read(seed.join(f)).unwrap());
     let lost = d.join("a");
     std::fs::rename(&seed, &lost).unwrap();
     // #6752: a reseeded world's label, and the gateway's uploads as it keeps them (by hash; a held one under held/).
@@ -416,8 +423,8 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     }
     // Still: the records on the disk all landed, twice over a second apart, and the world's stores shipped.
     let tokens = format!("store/worlds/{}/world-tokens", to_hex(&root.scope().0));
-    let shipped_too =
-        ["uploads", "generation"].map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
+    let shipped_too = ["uploads", "generation", "facts", "world-json"]
+        .map(|n| format!("store/worlds/{}/{n}", to_hex(&root.scope().0)));
     let mut last = (0, 0);
     let end = Instant::now() + Duration::from_secs(60);
     loop {
@@ -511,6 +518,14 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         "the world's tokens came back"
     );
     assert!(b.join("log.text").is_dir(), "the world's words came back");
+    // #7797 A1: the world's facts and world.json, byte for byte, from the bucket alone (the support had neither).
+    for (f, bytes) in ["facts.json", "world.json"].iter().zip(&own) {
+        assert_eq!(
+            &std::fs::read(b.join(f)).unwrap(),
+            bytes,
+            "{f} came back from the bucket"
+        );
+    }
     // #6752: no `--generation` and none in the support folder: the label the world's stores shipped; and its uploads.
     assert!(
         said.contains(&format!(

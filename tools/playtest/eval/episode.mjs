@@ -10,8 +10,7 @@ import { readJsonl, writeJson } from '../lib/jsonl.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { createSeat, Seat } from '../arena/seat.mjs';
 import { worldBudgetFor } from '../arena/world-budget.mjs';
-import { sendCard, cardView, publicSoul, cardSummary } from '../arena/owner.mjs';
-import { observe, judge, needsLive, cardClosed, httpSince, routeStats, refusalCounts, seatStats, catalogIndex, isLongPoll, validateBattery } from './measure.mjs';
+import { httpSince, refusalCounts } from './measure.mjs';
 
 export const kickoffText = (name, skillFile = 'skill.md') => `Your Soul ${name} lives in this folder; it is already set up and \`serve\` is running. Your guide is ${skillFile} in this folder: read it, then start listening for my messages as it says.`;
 
@@ -134,130 +133,9 @@ export async function attachFolder({ dir, folder, base, seatCfg, rails, refreshC
   return { seat, setup: { soulId, skillFile, name: seat.info.soulName, cliVersion: /const VERSION = "([^"]+)"/.exec(cliText)?.[1] ?? null, skillVersion: /^\s*version:\s*"?([^"\s]+)/m.exec(skill)?.[1] ?? null } };
 }
 
-/** runEpisode({dir, base, item, seatCfg, rails, folder?, deliver?, resetTo?}) → the episode record (also written to dir/episode.json).
- *  deliver "inbox" (default): the instruction is an owner message (local dev worlds: the dev owner identity). "chat": it is
- *  typed into the agent's chat, as a person at their own agent does; there is no card, so card checks read as unknown. */
-export async function runEpisode({ dir, base, item, seatCfg, rails = {}, folder = null, catalogRef = null, refreshClient = false, deliver = 'inbox', resetTo = null, warmSec = 0, sampleMs = 500, holdSec = 15, graceSec = 10, log = () => {} }) {
-  rails = { planWakes: true, ...rails };   // #2498: serve's plan-stopped and plan-finished wakes are a turn, as the owner's scheduler gives
-  let seat, setup;
-  if (folder) ({ seat, setup } = await attachFolder({ dir, folder, base, seatCfg, rails, refreshClient }));
-  else { seat = createSeat({ runDir: dir, seat: { ...seatCfg, id: 'soul' }, worldBase: base, rails }); setup = await prepareFolder(seat, { name: seatCfg.soulName ?? 'Wren' }); }
-  const name = seat.info.soulName ?? 'Wren';
-  // #1989: the seat and its `serve` stop however the episode ends, a throw included (once; the trace is read after).
-  let stopped = false;
-  const stopSeat = async () => {
-    if (stopped) return; stopped = true;
-    let cap; await Promise.race([seat.stop(), new Promise((ok) => { cap = setTimeout(ok, (rails.maxTurnWallSec ?? 240) * 1000 + 5000); })]); clearTimeout(cap);
-    await cli(seat.folder, ['serve', '--stop']).catch(() => {});
-  };
-  try {
-    if (resetTo) { const r = await cli(seat.folder, ['act', `walk:${resetTo}`, '--wait', '60'], 120000); log(`${item.id}: reset to ${resetTo}: ${r.data?.receipt?.phase ?? r.data?.code ?? r.code}`); await cli(seat.folder, ['stop']).catch(() => {}); }
-    // A client before 2.25 keeps no world copy; it is then checked and judged against a saved copy of the same template's
-    // catalog (--catalog), never against nothing.
-    const own = readCatalog(seat.folder, setup.soulId), catalogFrom = own ? 'client' : catalogRef ? 'reference' : null;
-    if (!catalogFrom) throw new Error(`the client keeps no world copy (world-catalog.json)${setup.lookFailed ? ` (${setup.lookFailed})` : ''}; pass --catalog <a saved copy of this template's catalog>`);
-    // #2364: a copy with no acts is a world still laying out (a loaded host: 1-7 s ticks), not a battery that names wrong places
-    if (own && !own.acts?.length && !catalogRef) throw new Error(`world.starting: the world's copy still has no acts ${Math.round((Date.now() - setup.createdAt) / 1000)} s after create`);
-    const catalog = catalogIndex(own ?? catalogRef);
-    const bad = validateBattery({ items: [item] }, catalog);   // the battery is checked against this world's own catalog first
-    if (bad.length) throw new Error(bad.join('; '));
-    const rt = runtimeDir(seat.folder, setup.soulId), traceFile = join(rt, '.eden-report.jsonl');
-    const ownerId = seat.info.ownerIdentity, soulId = setup.soulId;
+// runEpisode (an instruction sent as an old owner card, watched on the old public Soul page) went with #7806; the
+// eval runs on the new engine (arena/new-engine/battery.mjs).
 
-    const pub0 = await publicSoul({ base, soulId });
-    const before = observe(pub0), seen = new Set(before.receipts.map((r) => `${r.id}|${r.phase}`));
-    if (item.start && !before.placeIds.includes(item.start)) throw new Error(`${item.id}: the Soul starts at ${before.place}, not ${item.start}`);
-
-    if (item.calendar) await seedCalendar(dir, base, item.calendar);
-    const others = item.others ? await seedOthers(dir, base, item.others) : [];
-    const kick = await seat.chat(kickoffText(name, setup.skillFile), { reason: 'kickoff' });
-    seat.wakeLoop();
-    // --warm-sec: the instruction waits until the Soul is this old, so a run can show the steady state beside the cold start
-    if (warmSec > 0 && setup.createdAt) { const wait = setup.createdAt + warmSec * 1000 - Date.now(); if (wait > 0) await sleep(wait); }
-    const calendarFirst = item.calendar ? (await calendarNow(base, 60))?.[0]?.id ?? null : null;   // "the first thing" when it was asked
-    const sentLocal = Date.now();
-    const chatMode = deliver === 'chat';
-    const silent = item.instruction == null;   // #2364: nothing from the owner; another Soul's poke wakes the Soul
-    const sent = silent || chatMode ? { messageId: null } : await sendCard({ base, soulId, identity: ownerId, text: item.instruction });
-    if (chatMode && !silent) seat.chat(item.instruction, { reason: 'chat' }).catch(() => {});
-    for (const o of others) for (const s of o.poke ?? []) { const r = await cli(o.folder, s); if (r.code !== 0) throw new Error(`other ${o.name} poke ${s[0]} exited ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`); }
-    log(`${item.id}: sent ${silent ? 'nothing (a poke)' : chatMode ? 'as chat' : sent.messageId}`);
-    // #2364: a heartbeat as the client hands it to a scheduler (wake heartbeat): `pending --check` gates it at no token cost,
-    // and when it lets the run through, its prompt is one turn (here in the seat's own session; a scheduler starts a new one)
-    let heartbeat = null;
-    if (item.heartbeat) {
-      await sleep((item.heartbeat.afterSec ?? 5) * 1000);
-      const hb = await cli(seat.folder, ['wake', 'heartbeat']), prompt = hb.data?.heartbeat?.prompt ?? null;
-      const chk = await cli(seat.folder, ['pending', '--check']);
-      heartbeat = { checkExit: chk.code, woke: chk.code === 0 && !!prompt, prompt: !!prompt };
-      if (heartbeat.woke) seat.chat(prompt, { reason: 'wake' }).catch(() => {});
-      log(`${item.id}: heartbeat check exit ${chk.code}${heartbeat.woke ? ', one turn' : ''}`);
-    }
-
-    const samples = [], deadline = sentLocal + (item.timeoutSec ?? 240) * 1000;
-    let firstMotionMs = null, successAt = null, closedAt = null, verdict = { ok: false, why: 'timeout' }, card = null, endedBy = 'timeout';
-    const priorIds = new Set(before.receipts.map((r) => r.id));
-    while (Date.now() < deadline) {
-      await sleep(sampleMs);
-      let pub, view;
-      try { [pub, view] = await Promise.all([publicSoul({ base, soulId }), chatMode ? null : cardView({ base, soulId, identity: ownerId })]); } catch (e) { samples.push({ t: Date.now() - sentLocal, error: String(e.message ?? e).slice(0, 120) }); continue; }
-      const obs = observe(pub), t = Date.now() - sentLocal;
-      card = cardSummary(view);
-      if (card.messageId && card.messageId !== sent.messageId) card = { ...card, other: true };
-      const newReceipts = obs.receipts.filter((r) => !priorIds.has(r.id) || !seen.has(`${r.id}|${r.phase}`));
-      const moved = obs.place !== before.place || obs.posture !== before.posture || newReceipts.some((r) => r.firstMotionTick != null);
-      if (firstMotionMs == null && moved) firstMotionMs = t;
-      const calendar = item.calendar ? await calendarNow(base) : null, live = needsLive(item.check) ? await liveNow(base) : null;
-      verdict = judge(item.check, { obs, newReceipts, card: card.other || silent ? null : card, catalog, noCard: chatMode || silent, calendar, calendarFirst, soulId, live, sentAt: sentLocal });
-      samples.push({ t, place: obs.place, posture: obs.posture, activity: obs.activity, card: card.state, ok: verdict.ok });
-      const closed = !chatMode && !silent && !card.other && cardClosed(card);
-      if (closed && closedAt == null) closedAt = t;
-      if (verdict.ok && successAt == null) successAt = t;
-      if (!verdict.ok) successAt = null;   // a check must still hold at the end
-      if (verdict.ok && closed) { endedBy = 'success+closed'; break; }
-      if (verdict.ok && t - successAt >= (item.holdSec ?? holdSec) * 1000) { endedBy = 'success-held'; break; }
-      if (closed && !verdict.ok && t - closedAt >= graceSec * 1000) { endedBy = 'closed-unmet'; break; }
-    }
-    const endLocal = Date.now();
-    await stopSeat();
-
-    const trace = readJsonl(traceFile);
-    mkdirSync(join(dir, 'trace'), { recursive: true });
-    if (existsSync(traceFile)) copyFileSync(traceFile, join(dir, 'trace', 'eden-report.jsonl'));
-    const http = httpSince(trace, sentLocal);
-    const routes = routeStats(http);
-    const nonPoll = routes.filter((r) => !r.longPoll);
-    const callsN = nonPoll.reduce((s, r) => s + r.n, 0);
-    const mean = (k) => { const xs = http.filter((r) => !isLongPoll(r.route)).map((r) => r[k]).filter(Number.isFinite); return xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null; };
-    const rec = {
-      item: item.id, instruction: item.instruction, catalogFrom, sinceCreateMs: setup.createdAt ? sentLocal - setup.createdAt : null, succeeded: verdict.ok, why: verdict.why, endedBy, sentAt: new Date(sentLocal).toISOString(), wallMs: endLocal - sentLocal,
-      firstMotionMs, successMs: verdict.ok ? successAt : null, cardClosedMs: closedAt, card: card ? { state: card.state, outcome: card.outcome, acked: !!card.ackAt, closed: cardClosed(card) } : null,
-      seat: seatStats(readJsonl(join(seat.dir, 'turns.jsonl')), readJsonl(join(seat.dir, 'transcript.jsonl')), sentLocal),
-      kickoff: { costUsd: kick?.usage?.costUsd ?? null, wallMs: kick?.wallMs ?? null, refused: kick?.refused ?? null, seatCheck: seat.info.seatCheck ?? null },
-      worldCalls: callsN, longPolls: http.length - callsN, routes, refusals: refusalCounts(http), clientMsPerCall: mean('durationMs'), serverMsPerCall: mean('serverMs'),
-      client: { cli: setup.cliVersion, skill: setup.skillVersion }, samples: samples.length, ...(heartbeat ? { heartbeat } : {}),
-    };
-    writeJson(join(dir, 'episode.json'), rec);
-    writeJson(join(dir, 'samples.json'), samples);
-    return rec;
-  } finally { await stopSeat(); }
-}
-
-// ---- cases (#1950): several scripted Souls on one world, each with its own script and checks, started and judged together
-//
-// A case is {id, bar, souls: [{id, name, folders?: ["second"], script: [step…]}]}. Every Soul is set up as an episode's is
-// (prepareFolder), then all scripts run at once. A step is one of:
-//   {run: [eden.mjs args], in?: "second", expect, keep?: true, withinSec?, from?: "restart"}
-//        expect "ok" (exit 0), "accepted" (exit 0, not refused, no failed receipt), {refused: "<code>"} or {says: "<regex>"};
-//        keep: the step's receipt id becomes {receipt}; {soul} is this Soul's id. withinSec: the step must also end within
-//        that many seconds of the restart's start (from "restart") or of the step's own start.
-//   {until: [eden.mjs args], phase: "ended", withinSec, from?}   rerun every 2 s until the receipt it prints has ended
-//   {world: "restart", afterSec}                                    stop the world and start it again on the same data
-//   {await: "restart"}                                              wait until the restart is done
-// A folder in `folders` holds the same owner identity and is registered, never paired: its script steps say what it does.
-// Every step is judged and the script goes on; the Soul passes when every step met its check, the case when every Soul did.
-// A case with `drive` (#1974) has no scripts: a driver in hostile.mjs plays its Souls (`params` tune it) and reports the case's
-// measures; `relay: true` puts its Souls behind a relay the driver can cut.
 export const DRIVE_NAMES = ['act-spam', 'reconnect-storm', 'god-wall'];
 export const ENDED_PHASES = ['completed', 'failed', 'refused', 'cancelled', 'interrupted', 'replaced', 'expired'];
 const CODE = /\b([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+):/;

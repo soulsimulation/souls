@@ -119,7 +119,8 @@ let tuneNear = false;
 /** #6484: the tune rows heard this tick (thing, row, piece, how many link ends: null when it plays at the thing) and the notes scheduled, newest last. */
 let tuneRows: { id: string; row: number; piece: string; ends: number | null; gain: number }[] = [];
 const tuneLog: { key: string; onset_us: number; midi: number }[] = [];
-const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined);
+// #6832: a row whose piece is a state field's (`tune_from`) is a tune too; without it a band's row was never heard
+const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined || e.spec.tune_from !== undefined);
 function playTunes(host: Host, x: number, y: number, z: number) {
   tuneNear = false; tuneRows = [];
   const nowS = host.worldSeconds, model = host.layer.model; if (typeof nowS !== 'number' || !ctx || !master || !model) return;
