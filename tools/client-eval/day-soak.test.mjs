@@ -1,7 +1,48 @@
 // day-soak.mjs's counts, from made-up events: stalls, losses, stream ends and the replay, restarts, growth, wakes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_FAULTS, count, duration, faultCounts, faultTable, parseFaults, rng, table } from './day-soak.mjs';
+import { DEFAULT_FAULTS, answerNotification, count, duration, faultCounts, faultTable, parseFaults, rng, routeStreamItem, table } from './day-soak.mjs';
+
+test('a completed plan enters the response queue and ends its turn with one ordinary look', async () => {
+  const line = { kind: 'plan', wakeId: 'wake-plan', plan: { status: 'done', what: 'finished' } };
+  const queue = [], seen = [], commands = [];
+  routeStreamItem(line, 1, (event) => seen.push(event), (item) => queue.push(item));
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0], line);
+  assert.deepEqual(seen, []);
+  await answerNotification(queue.shift(), async (...args) => { commands.push(args); return { ok: true }; });
+  assert.deepEqual(commands, [[['look'], { why: 'plan' }]]);
+
+  // The stand-in must respond to, and never conceal, repeated completed-plan deliveries.
+  const replay = { ...line, replay: true };
+  routeStreamItem(line, 1, (event) => seen.push(event), (item) => queue.push(item));
+  routeStreamItem(replay, 1, (event) => seen.push(event), (item) => queue.push(item));
+  assert.deepEqual(queue, [line, replay]);
+  assert.deepEqual(seen, []);
+});
+
+test('stream routing preserves mail accounting and existing notification kinds', () => {
+  for (const [line, accepted] of [
+    [{ kind: 'mail', id: 'message', replay: true }, true], [{ kind: 'mail' }, false],
+    ...['wake', 'invite', 'called', 'act-end'].map((kind) => [{ kind }, true]),
+    [{ kind: 'plan', plan: { status: 'paused' } }, true],
+    [{ kind: 'status' }, false], [{ kind: 'news' }, false],
+  ]) {
+    const queue = [], seen = [];
+    routeStreamItem(line, 2, (event) => seen.push(event), (item) => queue.push(item));
+    assert.deepEqual(queue, accepted ? [line] : [], line.kind);
+    assert.deepEqual(seen, line.kind === 'mail' && line.id
+      ? [{ ev: 'seen', run: 2, id: 'message', replay: true }] : [], line.kind);
+  }
+});
+
+test('ordinary reminders still close their message id after looking', async () => {
+  const commands = [];
+  await answerNotification({ kind: 'wake', id: 'reminder', wakeId: 'delivery' }, async (...args) => { commands.push(args); });
+  assert.deepEqual(commands, [
+    [['look'], { why: 'wake' }], [['ack', 'reminder', 'seen the reminder', '--close', 'done'], { why: 'wake' }],
+  ]);
+});
 
 const M = 60_000;
 const events = [
