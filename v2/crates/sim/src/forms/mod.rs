@@ -728,6 +728,11 @@ pub struct Forms {
     /// What the walks did to their bodies' marks since the caller last took them (#7273, [`Forms::take_marks`]).
     marks: Vec<WalkMarks>,
     planning: BTreeSet<RunId>,
+    /// The host prepares maps off-clock before committing effects that move walk geometry.
+    pub defer_solids: bool,
+    committing: BTreeMap<RunId, Committing>,
+    /// Whole effect groups for the host to commit with prepared maps. Run starts/ends stay in `out`.
+    pub map_effects: Vec<(Id, Vec<Effect>)>,
     last: RunId,
     /// Runs that ended, in order; the caller drains it.
     pub ended: Vec<Ended>,
@@ -803,6 +808,12 @@ pub struct Forms {
     /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
     /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
     over: BTreeMap<Id, Over>,
+}
+
+/// A hand boundary awaiting the host's atomic effect/map commit. Move endings can arrive while it waits.
+struct Committing {
+    next: Next,
+    wakes: Vec<Woke>,
 }
 
 /// An activity a form said is over (#6929), until a state change at its thing begins it anew.
@@ -1338,7 +1349,10 @@ impl Forms {
             });
         };
         // A sit held while a body crosses its way (P4e) has no move to finish: it ends `left` now, never seated later.
-        if self.seat_way.contains_key(&run) || self.rise_way.contains(&run) {
+        if self.seat_way.contains_key(&run)
+            || self.rise_way.contains(&run)
+            || self.committing.contains_key(&run)
+        {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
@@ -2651,6 +2665,37 @@ impl Forms {
         Ok(())
     }
 
+    /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
+    pub fn committing(&self, intent: Id) -> bool {
+        self.by_intent
+            .get(&intent)
+            .is_some_and(|r| self.committing.contains_key(r))
+    }
+
+    /// Resume only after the host committed all effects and their prepared maps, or end by its refusal.
+    pub fn committed<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        intent: Id,
+        result: Result<(), Refusal>,
+        now: Micros,
+    ) {
+        let Some(&run) = self.by_intent.get(&intent) else {
+            return;
+        };
+        let Some(held) = self.committing.remove(&run) else {
+            return;
+        };
+        if let Err(r) = result {
+            self.end_refused(w, run, r, now);
+            return;
+        }
+        self.handle(w, run, held.next, now);
+        for why in held.wakes {
+            self.wake(w, run, why, now);
+        }
+    }
+
     fn wake<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -2658,6 +2703,11 @@ impl Forms {
         why: Woke,
         now: Micros,
     ) {
+        if let Some(held) = self.committing.get_mut(&run) {
+            held.wakes.push(why);
+            return;
+        }
+        let emitted = self.out.len();
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -2692,6 +2742,18 @@ impl Forms {
         }
         if let Err(r) = effect {
             return self.end_refused(w, run, r, now);
+        }
+        if self.defer_solids && crate::ground::moves_solid(w.tree, &self.out[emitted..]) {
+            let intent = self.runs[&run].intent.id;
+            self.map_effects.push((intent, self.out.split_off(emitted)));
+            self.committing.insert(
+                run,
+                Committing {
+                    next,
+                    wakes: Vec::new(),
+                },
+            );
+            return;
         }
         // A run a new act waits on is left once its posture step is done (#4187).
         if !matches!(next, Next::End(_))
@@ -3240,6 +3302,7 @@ impl Forms {
         now: Micros,
     ) {
         self.planning.remove(&run);
+        self.committing.remove(&run);
         self.landing.remove(&run);
         self.seat_way.remove(&run);
         self.rise_way.remove(&run);

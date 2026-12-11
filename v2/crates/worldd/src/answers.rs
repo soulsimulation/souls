@@ -6686,8 +6686,8 @@ impl Clock {
     /// of their own, and an act whose entries are refused is refused by that name, its run left and nothing of it
     /// written but the end of a run that started in an earlier part, which names the refusal ([`refused_ends`]).
     fn write_forms(&mut self, now: Micros) {
-        let forms = self.forms.out();
-        let mut effects = self.hold_solids(forms);
+        let held = std::mem::take(&mut self.forms.forms.map_effects);
+        let mut effects = self.forms.out();
         let mut assembled = (Vec::new(), Vec::new());
         if let Some(e) = self.engine.as_mut() {
             effects.extend(e.out());
@@ -6759,13 +6759,10 @@ impl Clock {
             }
         }
         self.parts_out(assembled);
+        // The run's start/reservation must be published before its transfer is prepared.
+        self.hold_solids(held, now);
         for (id, how, why) in self.forms.ended() {
             self.role_parts.2.ended(id, how == "done", now);
-            // #7820: a run whose entries wait for the walkers' maps is answered once they are written.
-            if let Some(h) = self.held.get_mut(&id) {
-                h.ended.push((how, why));
-                continue;
-            }
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
@@ -6787,63 +6784,34 @@ impl Clock {
     /// #7820: the forms' entries of each intent whose entries move a thing walkers go round
     /// ([`sim::ground::moves_solid`]: a form's take of it from the ground, its put of it) are held, and its walkers'
     /// maps prepared from them off the clock ([`CheckJob::Held`]), as a set-down's are; they are written at a later tick
-    /// through those maps ([`Clock::helds`]), so the ground walkers route on is cut again with them. An intent's later
-    /// entries wait behind them, and its run's answer too. The rest are given back. A world with no walkers, or no
-    /// checker, holds nothing.
-    fn hold_solids(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
-        if self.bodies.is_none() || self.edits.is_none() || effects.is_empty() {
-            return effects;
-        }
-        // Only the entries that move the thing are held: a transfer's leave and its arrive, a reparent, a removal. The
-        // run's own entries (its reservation's unlink, its end) are written now, as they were made for.
-        let tree = self.replica.tree();
-        let moved: BTreeSet<Id> = effects
-            .iter()
-            .filter(|e| sim::ground::moves_solid(tree, std::slice::from_ref(*e)))
-            .filter_map(|e| match &e.body {
-                Body::Transfer(replica::effects::TransferRec::Leave { transfer, .. }) => {
-                    Some(*transfer)
-                }
-                _ => None,
-            })
-            .collect();
-        let holds = |e: &Effect| {
-            matches!(e.envelope.cause, Cause::Intent(_))
-                && match &e.body {
-                    Body::Transfer(
-                        replica::effects::TransferRec::Leave { transfer, .. }
-                        | replica::effects::TransferRec::Arrive { transfer, .. },
-                    ) => moved.contains(transfer),
-                    _ => sim::ground::moves_solid(tree, std::slice::from_ref(e)),
-                }
-        };
-        if !effects.iter().any(holds) {
-            return effects;
-        }
-        let (held, mut rest): (Vec<Effect>, Vec<Effect>) = effects.into_iter().partition(holds);
-        let of = |e: &Effect| match e.envelope.cause {
-            Cause::Intent(id) => Some(id),
-            _ => None,
-        };
-        for id in held.iter().filter_map(of).collect::<BTreeSet<_>>() {
-            let group: Vec<Effect> = held.iter().filter(|e| of(e) == Some(id)).cloned().collect();
-            if let Some(h) = self.held.get_mut(&id) {
-                h.after.push(group);
-            } else if self.held_job(id, group.clone()) {
+    /// through those maps ([`Clock::helds`]), so the ground walkers route on is cut again with them. The form stays
+    /// at its effect boundary until this commit; a leave cancels it without moving the thing.
+    fn hold_solids(&mut self, groups: Vec<(Id, Vec<Effect>)>, now: Micros) {
+        for (id, group) in groups {
+            if !self.forms.forms.committing(id) {
+                continue;
+            }
+            if self.held_job(id, group.clone()) {
                 self.held.insert(
                     id,
                     Held {
                         first: group,
-                        after: Vec::new(),
-                        ended: Vec::new(),
                         tries: 0,
                     },
                 );
             } else {
-                rest.extend(group);
+                self.forms.committed(
+                    self.replica.tree(),
+                    self.bodies.as_mut(),
+                    id,
+                    Err(Refusal {
+                        name: EDIT_NO_CHECKER,
+                        detail: "the form's map checker stopped".into(),
+                    }),
+                    now,
+                );
             }
         }
-        rest
     }
 
     /// One intent's held entries to the edit checker's thread (#7820), counted outstanding until they come back.
@@ -6857,7 +6825,7 @@ impl Clock {
     }
 
     /// #7820: the held entries whose walkers' maps came back, each intent's written as one part through them
-    /// (`Bodies::commit_map`), as a set-down's are, then its later entries and its run's answer. Maps gone stale while
+    /// (`Bodies::commit_map`), as a set-down's are, then its paused form resumes. Maps gone stale while
     /// they were prepared (the map moved on, or a body walked out of its prepared triangle) are prepared again, up to
     /// [`HELD_TRIES`] times; past that, or refused, the entries are refused as a form's unwritten entries are.
     fn helds(&mut self, now: Micros) {
@@ -6870,6 +6838,13 @@ impl Clock {
                 }
                 continue;
             };
+            if !self.forms.forms.committing(id) {
+                self.forms.unwritten(&h.first);
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                continue;
+            }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
                     name: r.name,
@@ -6935,21 +6910,27 @@ impl Clock {
                         self.forms.forms.logged(e);
                     }
                     self.receipts.index(&c.part.effects);
+                    self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    self.forms.committed(
+                        self.replica.tree(),
+                        self.bodies.as_mut(),
+                        id,
+                        Ok(()),
+                        now,
+                    );
                 }
                 Err(r) => {
-                    eprintln!("worldd: a form's held entries were not written: {r}");
-                    self.group_refused(Some(id), first, &r, !h.ended.is_empty(), now);
+                    self.forms.unwritten(&first);
+                    self.forms.committed(
+                        self.replica.tree(),
+                        self.bodies.as_mut(),
+                        id,
+                        Err(r),
+                        now,
+                    );
                 }
-            }
-            for group in h.after {
-                if let Err(r) = self.commit_forms(group.clone()) {
-                    self.group_refused(Some(id), group, &r, true, now);
-                }
-            }
-            for (how, why) in h.ended {
-                self.form_ended(id, how, why, now);
             }
         }
         if !kept.is_empty()
@@ -9830,6 +9811,7 @@ pub fn start<S: Storage + 'static>(
         walkers,
         forms: {
             let mut acts = Acts::pinned(kinds, library, header, forms_scope);
+            acts.defer_solids = judges;
             acts.stocks(Arc::clone(&cfg.stocks));
             acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
@@ -11044,12 +11026,9 @@ fn edit_checker(
 const HELD_TRIES: u8 = 8;
 
 /// #7820: one intent's form entries that move a thing walkers go round, held until the walkers' maps are prepared
-/// from them ([`Clock::hold_solids`]): those entries, its entries since (each tick's apart), its run's ends, and how
-/// many times they were prepared again.
+/// from them ([`Clock::hold_solids`]): the complete effect group and its stale-map retry count.
 struct Held {
     first: Vec<Effect>,
-    after: Vec<Vec<Effect>>,
-    ended: Vec<(String, Option<String>)>,
     tries: u8,
 }
 
