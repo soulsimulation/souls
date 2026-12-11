@@ -1196,6 +1196,50 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// Exact release-marker bindings (#7848), from the entries handed to this start's Rules. A marker with no
+/// admitted revision, multiple revisions, or authored bytes never borrows a plain-name entry.
+fn served_kind_bindings(
+    built: &Built,
+    definitions: Vec<(String, bool)>,
+    fresh: &[Name],
+    entries: &[(String, Json)],
+) -> Json {
+    let mut names = BTreeMap::<String, Vec<(String, bool)>>::new();
+    for (full, empty) in definitions {
+        names
+            .entry(plain(&full).to_owned())
+            .or_default()
+            .push((full, empty));
+    }
+    for full in fresh {
+        names
+            .entry(plain(full.as_str()).to_owned())
+            .or_default()
+            .push((full.as_str().to_owned(), true));
+    }
+    let bindings = names
+        .into_iter()
+        .filter_map(|(name, revisions)| {
+            let [(full, true)] = revisions.as_slice() else {
+                return None;
+            };
+            if !built.rules.kinds.contains_key(full) || built.anew.contains(full) {
+                return None;
+            }
+            let mut found = entries.iter().filter(|(k, _)| k == &name);
+            let (_, entry) = found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            Some((full.clone(), entry.clone()))
+        })
+        .collect();
+    Json::Obj(vec![
+        ("format".into(), Json::Str("souls-kind-bindings/1".into())),
+        ("bindings".into(), Json::Obj(bindings)),
+    ])
+}
+
 /// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
@@ -4364,6 +4408,15 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    let kind_bindings = served_kind_bindings(
+        &built,
+        replica::kinds::defined::nodes(&town.tree)
+            .into_iter()
+            .map(|(_, full, bytes)| (full, bytes.is_empty()))
+            .collect(),
+        &define,
+        &kinds,
+    );
     // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
     // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
     // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
@@ -4737,6 +4790,15 @@ fn serve(args: &[String]) -> R<()> {
         });
     }
     let kinds_path = dir.join("world.kinds");
+    let kind_bindings = kind_bindings.to_json();
+    // The generated text attests this complete record. Older worldd regenerates the text without this annotation,
+    // so rollback cannot leave a newer gateway serving a stale binding file. Mixed writes are withheld.
+    built.kinds_text.push_str(&format!(
+        "# souls-kind-bindings {}\n",
+        to_hex(&sha256(kind_bindings.as_bytes()))
+    ));
+    view_out::write_whole(&dir.join("kind-bindings.json"), kind_bindings.as_bytes())
+        .map_err(refusal)?;
     // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
     view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
@@ -8333,6 +8395,68 @@ mod header_tests {
             "the header's kind's revision stays unmade"
         );
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    #[test]
+    fn release_bindings_keep_runtime_entries_at_exact_new_and_adopted_pins() {
+        let mut b = built();
+        let kind = b
+            .rules
+            .kinds
+            .values()
+            .find(|k| k.owner == "thing")
+            .unwrap()
+            .clone();
+        let names = ["eden:party", "eden:indexing_head"];
+        let entries: Vec<_> = names.iter().map(|name| ((*name).to_owned(), json::parse(&format!(
+            r#"{{"format":"souls-entry/1","kind":"{name}","forms":{{"current_only":{{}}}}}}"#)).unwrap())).collect();
+        let pins: Vec<_> = names.iter().map(|name| pin(name, 5)).collect();
+        for full in &pins {
+            b.rules.kinds.insert(full.clone(), kind.clone());
+        }
+        let fresh: Vec<_> = pins.iter().map(|p| Name::new(p).unwrap()).collect();
+        let record = served_kind_bindings(&b, vec![], &fresh, &entries);
+        for (full, (_, entry)) in pins.iter().zip(&entries) {
+            assert_eq!(record.get("bindings").unwrap().get(full), Some(entry));
+        }
+        let old = pin(names[0], 7);
+        b.rules.kinds.insert(old.clone(), kind);
+        renamed(&mut b, &BTreeMap::from([(pins[0].clone(), old.clone())]));
+        let adopted = served_kind_bindings(&b, vec![(old.clone(), true)], &[], &entries);
+        assert_eq!(
+            adopted.get("bindings").unwrap().get(&old),
+            Some(&entries[0].1)
+        );
+        assert!(adopted.get("bindings").unwrap().get(&pins[0]).is_none());
+        // Later edits of ordinary files cannot change the record's embedded rules.
+        let mut changed = entries.clone();
+        changed[0].1 = json::parse(r#"{"forms":{"wrong_only":{}}}"#).unwrap();
+        assert_eq!(
+            adopted.get("bindings").unwrap().get(&old),
+            Some(&entries[0].1)
+        );
+        for definitions in [
+            vec![(old.clone(), false)],
+            vec![(old.clone(), true), (pins[0].clone(), true)],
+        ] {
+            assert!(
+                served_kind_bindings(&b, definitions, &[], &entries)
+                    .get("bindings")
+                    .unwrap()
+                    .obj()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        b.anew.push(old.clone());
+        assert!(
+            served_kind_bindings(&b, vec![(old, true)], &[], &entries)
+                .get("bindings")
+                .unwrap()
+                .obj()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A kind as two builds make it (#7715): this build's pin, the fork's, the fork's kept line and this build's line.
