@@ -1,5 +1,6 @@
 //! Latest agent presence delivered in acknowledgment order to the alarm daemon (#6531).
 //! Socket callbacks only replace a watch value; one task owns transport and retries failed delivery.
+//! Positive presence is reconciled periodically across gateway lifetimes; zero is transition-only.
 
 use std::{future::Future, io, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
@@ -9,6 +10,9 @@ use tokio::{
 };
 
 const RETRY: Duration = Duration::from_millis(250);
+// Well inside the daemon's ten-minute quiet interval. An old gateway's fully read zero may still
+// reach the daemon after that gateway exits and its replacement has already acknowledged one.
+const REASSERT: Duration = Duration::from_secs(60);
 
 pub fn start(socket: PathBuf, name: String) -> crate::Agents {
     let (tx, rx) = watch::channel(None);
@@ -30,8 +34,15 @@ where
     loop {
         let wanted = *latest.borrow_and_update();
         if wanted == acknowledged {
-            if latest.changed().await.is_err() {
-                return;
+            tokio::select! {
+                changed = latest.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                _ = tokio::time::sleep(REASSERT), if wanted.is_some_and(|n| n > 0) => {
+                    acknowledged = None;
+                }
             }
             continue;
         }
@@ -107,6 +118,54 @@ mod tests {
         assert!(sent.lock().unwrap().is_empty());
         drop(tx);
         worker.await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_replacement_reasserts_presence_after_an_old_gateways_zero_arrives_late() {
+        let (old_tx, old_rx) = watch::channel(Some(0));
+        let request = Arc::new(Mutex::new(None));
+        let held = request.clone();
+        let mut old_worker = Box::pin(run(old_rx, move |n| {
+            let (answer, wait) = oneshot::channel();
+            *held.lock().unwrap() = Some((n, answer));
+            async move { wait.await.unwrap() }
+        }));
+        assert!(poll_once(old_worker.as_mut()).await.is_pending());
+        // The daemon has read the line but not enqueued it. Losing the gateway does not cancel that line.
+        drop(old_worker);
+        drop(old_tx);
+
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let received = applied.clone();
+        let (tx, rx) = watch::channel(Some(0));
+        let mut replacement = Box::pin(run(rx, move |n| {
+            received.lock().unwrap().push(n);
+            std::future::ready(Ok(()))
+        }));
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        tx.send_replace(Some(1));
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        assert_eq!(*applied.lock().unwrap(), [0, 1]);
+
+        let (old_count, old_answer) = request.lock().unwrap().take().unwrap();
+        applied.lock().unwrap().push(old_count);
+        assert!(old_answer.send(Ok(())).is_err(), "old gateway is gone");
+        assert_eq!(applied.lock().unwrap().last(), Some(&0));
+        tokio::time::advance(REASSERT).await;
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        assert_eq!(*applied.lock().unwrap(), [0, 1, 0, 1]);
+        tokio::time::advance(REASSERT).await;
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        assert_eq!(*applied.lock().unwrap(), [0, 1, 0, 1, 1]);
+
+        // A normal detach sends zero once. Reconciliation must not continually reset the quiet interval.
+        tx.send_replace(Some(0));
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        tokio::time::advance(Duration::from_secs(20 * 60)).await;
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        assert_eq!(*applied.lock().unwrap(), [0, 1, 0, 1, 1, 0]);
+        drop(tx);
+        replacement.await;
     }
 
     struct Socket(PathBuf);
