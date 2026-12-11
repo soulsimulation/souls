@@ -1283,3 +1283,5 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod recovery_tests;
