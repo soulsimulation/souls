@@ -4578,6 +4578,176 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
     );
 }
 
+/// #7722 probe, not a check: builds the state the climbing fork's start logs (a beam joined to two frames whose crews
+/// kept their holds, those holds stored as a build before #7725 stored them, so they no longer count) and copies the
+/// stopped world to `.local/x7722-world` to serve by hand (`worldd serve --dir … --rate 1000/1`) and sample. Its
+/// restart logs the live line, `support.none: … would hang by its joints to …`; its ticks stay cheap and flat.
+#[test]
+#[ignore = "#7722 probe: builds a world folder to serve by hand"]
+fn x7722_probe() {
+    let d = scratch("x7722");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
+    let socket = d.join("s");
+    let s = serve_clocked(&w, &socket);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, fa, fb) = (
+        im.nodes["site-bay"],
+        im.nodes["yard-frame-1"],
+        im.nodes["yard-frame-2"],
+    );
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], (a, b): (usize, usize), pa: Vec3, pb: Vec3, what: &str| {
+        let legs = frame_legs(crew_now(&w, hands[a].soul, hands[b].soul), (pa, pb));
+        let led = legs.len() > 1;
+        for (pa, pb) in legs {
+            if led {
+                hands[a].send("eden:walk", g, heading_walk(pa, pb));
+                let x = socket_end(&mut hands[a].s);
+                assert_eq!(x.kind, 1, "{what}: {x:?}");
+                settled(&w, hands[b].soul, pb, what);
+                hands[b].walk_to(g, pb);
+                let y = socket_end(&mut hands[b].s);
+                assert_eq!(y.kind, 1, "{what}: {y:?}");
+                continue;
+            }
+            // The first walk births a body. Finish it before the next Soul acts so body ids and
+            // approach paths do not depend on which connection the server happens to read first.
+            hands[a].walk_to(g, pa);
+            let x = socket_end(&mut hands[a].s);
+            hands[b].walk_to(g, pb);
+            let y = socket_end(&mut hands[b].s);
+            assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
+        }
+    };
+    let crew = |hands: &mut [Hand], (a, b): (usize, usize)| {
+        let body = body_of(&w, w.souls[b]);
+        let got = hands[a].act(
+            "activity:offer",
+            g,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let made = created_by(&w, &got.entries, "mars:carry_activity@");
+        let got = hands[b].act("activity:accept", made, BTreeMap::new());
+        assert_eq!(got.kind, 1, "accepted: {got:?}");
+        made
+    };
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    let slot_at = |slot: &str| {
+        let k = slots[slot];
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == k)
+            .unwrap()
+            .1
+    };
+    let ends = |at: Vec3| frame_ends(v3(at.x, 0, at.z));
+    // Two answers sent together: each its own crew's, both admitted.
+    let together = |hands: &mut [Hand],
+                    x: (usize, &str, Id, BTreeMap<u64, Value>),
+                    y: (usize, &str, Id, BTreeMap<u64, Value>),
+                    what: &str| {
+        hands[x.0].send(x.1, x.2, x.3);
+        hands[y.0].send(y.1, y.2, y.3);
+        let (a, b) = (socket_end(&mut hands[x.0].s), socket_end(&mut hands[y.0].s));
+        println!("{what}: {a:?} {b:?}");
+        assert_eq!((a.kind, b.kind), (1, 1), "{what}: {a:?} {b:?}");
+    };
+
+    // Crews A (Souls 1, 2) and B (Souls 3, 4) each take a frame off the stand and carry it to its slot.
+    let (p, q) = ends(where_is(&w, fa).2);
+    both(&mut hands, (0, 1), p, q, "crew A to frame A");
+    let crew_a = crew(&mut hands, (0, 1));
+    assert_eq!(
+        hands[0].act("part:take", crew_a, part(fa)).kind,
+        1,
+        "frame A taken"
+    );
+    let (p, q) = ends(where_is(&w, fb).2);
+    both(&mut hands, (2, 3), p, q, "crew B to frame B");
+    let crew_b = crew(&mut hands, (2, 3));
+    assert_eq!(
+        hands[2].act("part:take", crew_b, part(fb)).kind,
+        1,
+        "frame B taken"
+    );
+    let (ua, ub) = (slot_at("upright_a"), slot_at("upright_b"));
+    let (p, q) = ends(ua);
+    both(&mut hands, (0, 1), p, q, "frame A to upright_a");
+    let (p, q) = ends(ub);
+    both(&mut hands, (2, 3), p, q, "frame B to upright_b");
+
+    // Two frames put in together: the beams wait on nothing, whichever seating committed last.
+    together(
+        &mut hands,
+        (0, "part:put", crew_a, into("upright_a")),
+        (2, "part:put", crew_b, into("upright_b")),
+        "both frames put in",
+    );
+    assert_eq!(
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(bay))
+    );
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_a", "upright_b"])),
+        "waits with both frames in"
+    );
+    // The put's receipt precedes the holders' steps round their frame ends. The beam needs those
+    // paths clear; wait for the world's final stances before bringing its crew through them.
+    at_stances(&w, crew_a, fa, "frame A held");
+    at_stances(&w, crew_b, fb, "frame B held");
+    // Crew C (Souls 5, 6) puts beam 1 in beam_low_l, joined to both frames.
+    let b1 = im.nodes["yard-beam-1"];
+    let (p, q) = beam_ends(where_is(&w, b1).2);
+    both(&mut hands, (4, 5), p, q, "crew C to beam 1");
+    let crew_c = crew(&mut hands, (4, 5));
+    assert_eq!(
+        hands[4].act("part:take", crew_c, part(b1)).kind,
+        1,
+        "beam 1 taken"
+    );
+    let (p, q) = beam_ends(slot_at("beam_low_l"));
+    both(&mut hands, (4, 5), p, q, "beam 1 to the bay");
+    let got = hands[4].act("part:put", crew_c, into("beam_low_l"));
+    assert_eq!(got.kind, 1, "beam 1 in: {got:?}");
+    // Every Soul leaves the world: each frame's last holder leaves with beam 1 joined to it, so its hold is kept.
+    for (k, h) in hands.iter_mut().enumerate() {
+        h.send_to(answers::LEAVE, None, BTreeMap::new());
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+    }
+    let kept = (crews_on(&w, fa), crews_on(&w, fb));
+    assert_eq!(
+        kept,
+        ((1, 1), (1, 1)),
+        "each frame held by one kept crew before the restart"
+    );
+    drop(hands);
+    drop(s);
+    // The store a build before #7725 wrote: each crew's kept count in the node's pairs field (5), none in its own.
+    for crew in [crew_a, crew_b] {
+        plant(&w, &[crew], replica::activity::F_PAIRS, Value::Uint(1));
+        plant(&w, &[crew], sim::structure::F_KEPT, Value::Uint(0));
+    }
+    let keep = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.local/x7722-world");
+    let _ = std::fs::remove_dir_all(&keep);
+    assert!(std::process::Command::new("cp").arg("-R").arg(&w.dir).arg(&keep).status().unwrap().success());
+    println!("KEPT {}", keep.display());
+}
+
+
 /// #7728: appends one record to the stopped world `w`'s log that sets `field` of each of `nodes` to `to`, unchecked by
 /// this build's rules: it stands for a store written by another build, whose activity nodes this one may not read.
 fn plant(w: &Seeded, nodes: &[Id], field: u64, to: Value) {
