@@ -149,10 +149,15 @@ fn build(stamps: &[Stamp]) -> Result<Built, String> {
         let format = v.get("format").and_then(json::Value::str);
         if format == Some("souls-kind-bindings/1") {
             // Validate the complete embedded record, never reconstruct pin/entry associations from other files.
-            let kinds = std::fs::read_to_string(p.with_file_name("world.kinds")).unwrap_or_default();
-            let mut tags = kinds.lines().filter_map(|l| l.strip_prefix("# souls-kind-bindings "));
+            let kinds =
+                std::fs::read_to_string(p.with_file_name("world.kinds")).unwrap_or_default();
+            let mut tags = kinds
+                .lines()
+                .filter_map(|l| l.strip_prefix("# souls-kind-bindings "));
             if p.file_name().and_then(|f| f.to_str()) != Some("kind-bindings.json")
-                || tags.next() != Some(to_hex(&sha256(text.as_bytes())).as_str()) || tags.next().is_some() {
+                || tags.next() != Some(to_hex(&sha256(text.as_bytes())).as_str())
+                || tags.next().is_some()
+            {
                 continue;
             }
         }
