@@ -2406,3 +2406,115 @@ fn i7235_a_loose_thing_is_put_only_from_within_reach() {
         ("done", (Some(vessel), Some(1)))
     );
 }
+
+/// A form's effect boundary remains reserved until its map commit; move endings cannot finish it early.
+/// The same boundary handles a take with a move and a bare hand (whose runner already returned End).
+#[test]
+fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
+    for bare in [false, true] {
+        for outcome in ["commit", "leave", "refuse"] {
+            let mut b = Bench::new(1, 1, &[0]);
+            let (body, thing) = (id(2), id(100));
+            let mut solid = world_set(thing, 0);
+            let Body::Changes(cs) = &mut solid.body else {
+                unreachable!()
+            };
+            cs[0].change = Change::Set {
+                node: thing,
+                field: crate::ground::scene::F_SOLIDS,
+                to: Value::Array(vec![Value::Array(
+                    [0, 0, 100, 100, 0, 0, 200].map(Value::Uint).to_vec(),
+                )]),
+                by: None,
+            };
+            b.commit(vec![solid]);
+            b.p.forms.defer_solids = true;
+            let entry = if bare {
+                parse(&b.entry.to_json().replace(
+                    r#""step":"take","move":"press","at":"grip""#,
+                    r#""step":"take""#,
+                ))
+                .unwrap()
+            } else {
+                b.entry.clone()
+            };
+            let it = intent(body, 900);
+            b.ask(&entry, body, thing, "take", None, it)
+                .expect("started");
+            for _ in 0..100 {
+                b.flush();
+                if b.p.forms.committing(it.id) {
+                    break;
+                }
+                b.tick();
+            }
+            assert!(b.p.forms.committing(it.id), "effect boundary reached");
+            let [(held_intent, effects)] = std::mem::take(&mut b.p.forms.map_effects)
+                .try_into()
+                .unwrap();
+            assert_eq!(held_intent, it.id);
+            assert!(!effects.is_empty());
+            // Let the move and deadline timers finish while the map checker is held.
+            for _ in 0..100 {
+                b.tick();
+                b.flush();
+            }
+            assert!(b.p.forms.ended.is_empty(), "no answer before commit");
+            assert!(
+                b.p.forms.reserved.contains_key(&thing),
+                "reservation stays held"
+            );
+            assert_eq!(
+                b.tree.node(b.tree.handle(thing).unwrap()).unwrap().parent(),
+                Some(id(1))
+            );
+            let now = b.now;
+            match outcome {
+                "commit" => {
+                    b.commit(effects.clone());
+                    for e in &effects {
+                        b.p.forms.logged(e);
+                    }
+                    let (mut w, forms) = b.world();
+                    forms.committed(&mut w, it.id, Ok(()), now);
+                }
+                "leave" => {
+                    let (mut w, forms) = b.world();
+                    forms.leave(&mut w, body, Some(it.id), now).unwrap();
+                    assert!(!forms.committing(it.id));
+                    // A result arriving after leave cannot restart the run.
+                    forms.committed(&mut w, it.id, Ok(()), now);
+                }
+                _ => {
+                    let (mut w, forms) = b.world();
+                    forms.committed(
+                        &mut w,
+                        it.id,
+                        Err(replica::effects::Refusal {
+                            name: "edit.stale",
+                            detail: "test refusal".into(),
+                        }),
+                        now,
+                    );
+                }
+            }
+            b.flush();
+            assert!(b.p.forms.is_empty());
+            assert!(!b.p.forms.reserved.contains_key(&thing));
+            let ended = b.p.forms.ended.pop().expect("one end");
+            assert_eq!(
+                ended.how.as_str(),
+                match outcome {
+                    "commit" => "done",
+                    "leave" => "left",
+                    _ => "edit.stale",
+                }
+            );
+            assert!(b.p.forms.ended.is_empty());
+            assert_eq!(
+                b.tree.node(b.tree.handle(thing).unwrap()).unwrap().parent(),
+                Some(if outcome == "commit" { body } else { id(1) })
+            );
+        }
+    }
+}

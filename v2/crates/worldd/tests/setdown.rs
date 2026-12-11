@@ -671,6 +671,8 @@ struct Run {
     path: std::path::PathBuf,
     /// The world as built, which the log is replayed on.
     built: fn() -> Replica,
+    #[cfg(debug_assertions)]
+    maps: std::sync::mpsc::Receiver<sim::mover::Surface>,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -699,6 +701,12 @@ fn serve_built(
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
+    #[cfg(debug_assertions)]
+    let (map_tx, maps) = std::sync::mpsc::channel();
+    #[cfg(debug_assertions)]
+    cfg.test_form_committed(move |b| {
+        let _ = map_tx.send(b.town.surfaces[&b.town.ground].clone());
+    });
     // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
     let (mut town, on) = world_town_on(built);
     if medium {
@@ -756,6 +764,8 @@ fn serve_built(
             store,
             path,
             built,
+            #[cfg(debug_assertions)]
+            maps,
         },
         a,
         b,
@@ -1129,9 +1139,37 @@ fn i7820_a_crate_set_down_and_taken_again_leaves_no_cut() {
         .expect("the crate is taken again");
     let ada_body = run.body_of(ada()).expect("Ada is born");
     assert_eq!(at(&run.replay(), crate_()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
     walk_to(&mut a, c.x, c.z + 3_000_000);
     walked_straight_through(&run, &mut b, bo_body, c, "the crate");
     run.stop();
+}
+
+/// The live installed surface after the first take and after set-down/retake is identical, piece for piece.
+/// Sort only the piece order: outlines, vertices, triangle topology and ground material must all match exactly.
+#[cfg(debug_assertions)]
+fn same_walk_map(run: &Run) {
+    let fingerprint = |surface: sim::mover::Surface| {
+        let mut pieces: Vec<_> = surface.pieces().iter().map(|p| format!("{p:?}")).collect();
+        pieces.sort();
+        pieces
+    };
+    let before = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first take map"),
+    );
+    let after = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("retake map"),
+    );
+    assert_eq!(
+        after, before,
+        "the installed walk map is exactly as before the set-down"
+    );
+    assert!(run.maps.try_recv().is_err(), "exactly two form map commits");
 }
 
 /// Bo walks from 3 m west of `c` to 3 m east of it, then onto `c` itself: the first walk passes within 150 mm of `c`
@@ -1217,6 +1255,8 @@ fn i7820_a_chest_set_down_and_lifted_again_leaves_no_cut() {
     a.act("test:lift", Some(chest()), BTreeMap::new())
         .expect("the chest is lifted again");
     assert_eq!(at(&run.replay(), chest()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
     walk_to(&mut a, c.x, c.z + 3_000_000);
     walked_straight_through(&run, &mut b, bo_body, c, "the chest");
     run.stop();

@@ -1027,6 +1027,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 pub type Entries = Vec<(String, replica::rules::json::Value)>;
 
 pub struct Config {
+    /// Debug-only observation of the live map after a form's atomic effect/map commit (#7820).
+    #[cfg(any(test, debug_assertions))]
+    form_committed: Option<FormCommitHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1355,9 +1358,20 @@ pub type Definitions = Vec<Name>;
 /// See [`Config::follow`].
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
+#[cfg(any(test, debug_assertions))]
+type FormCommitHook = Box<dyn Fn(&Bodies) + Send>;
+
 impl Config {
+    /// Observe the installed live map in a debug test; absent from release builds.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_form_committed(&mut self, hook: impl Fn(&Bodies) + Send + 'static) {
+        self.form_committed = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
+            #[cfg(any(test, debug_assertions))]
+            form_committed: None,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -1713,6 +1727,8 @@ struct Tick {
 }
 
 struct Clock {
+    #[cfg(any(test, debug_assertions))]
+    form_committed: Option<FormCommitHook>,
     replica: Replica,
     /// The world's joined-part rule, read from its kinds at start (B18, B20 #3356): every act, form and creator's edit
     /// is checked on it before it applies.
@@ -6913,6 +6929,10 @@ impl Clock {
                     self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.parts.push(c.part);
+                    #[cfg(any(test, debug_assertions))]
+                    if let (Some(hook), Some(b)) = (&self.form_committed, &self.bodies) {
+                        hook(b);
+                    }
                     self.forms.committed(
                         self.replica.tree(),
                         self.bodies.as_mut(),
@@ -9751,6 +9771,8 @@ pub fn start<S: Storage + 'static>(
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
     let build = move || Clock {
+        #[cfg(any(test, debug_assertions))]
+        form_committed: cfg.form_committed.take(),
         replica: world,
         structure,
         timed,
