@@ -119,6 +119,11 @@ fn stamps(dir: &Path) -> Result<Vec<Stamp>, String> {
             out.push((served, m.len(), m.modified().ok()));
         }
     }
+    // A pre-binding worldd rewrites this on rollback; that must invalidate a cached binding response too.
+    let kinds = dir.parent().unwrap_or(dir).join("world.kinds");
+    if let Ok(m) = std::fs::metadata(&kinds) {
+        out.push((kinds, m.len(), m.modified().ok()));
+    }
     Ok(out)
 }
 
@@ -142,6 +147,15 @@ fn build(stamps: &[Stamp]) -> Result<Built, String> {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         let Ok(v) = json::parse(&text) else { continue };
         let format = v.get("format").and_then(json::Value::str);
+        if format == Some("souls-kind-bindings/1") {
+            // Validate the complete embedded record, never reconstruct pin/entry associations from other files.
+            let kinds = std::fs::read_to_string(p.with_file_name("world.kinds")).unwrap_or_default();
+            let mut tags = kinds.lines().filter_map(|l| l.strip_prefix("# souls-kind-bindings "));
+            if p.file_name().and_then(|f| f.to_str()) != Some("kind-bindings.json")
+                || tags.next() != Some(to_hex(&sha256(text.as_bytes())).as_str()) || tags.next().is_some() {
+                continue;
+            }
+        }
         if SERVED.iter().any(|(_, f)| format == Some(f)) {
             raw.push_str(if count > 0 || served { "," } else { "" });
             raw.push_str(text.trim());

@@ -4790,14 +4790,13 @@ fn serve(args: &[String]) -> R<()> {
         });
     }
     let kinds_path = dir.join("world.kinds");
+    let kind_bindings = kind_bindings.to_json();
+    // The generated text attests this complete record. Older worldd regenerates the text without this annotation,
+    // so rollback cannot leave a newer gateway serving a stale binding file. Mixed writes are withheld.
+    built.kinds_text.push_str(&format!("# souls-kind-bindings {}\n", to_hex(&sha256(kind_bindings.as_bytes()))));
+    view_out::write_whole(&dir.join("kind-bindings.json"), kind_bindings.as_bytes()).map_err(refusal)?;
     // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
     view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
-    // One complete record: gateway clients never join separately refreshed pin and entry files.
-    view_out::write_whole(
-        &dir.join("kind-bindings.json"),
-        kind_bindings.to_json().as_bytes(),
-    )
-    .map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
     // Whole or not at all: the gateway may read it at any moment.
     let served_path = dir.join(ACTIVITIES_FILE);

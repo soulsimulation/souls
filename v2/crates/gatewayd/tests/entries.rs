@@ -199,6 +199,8 @@ async fn release_bindings_are_authenticated_revalidated_and_independent_of_entry
     let binding =
         format!(r#"{{"format":"souls-kind-bindings/1","bindings":{{"trial:bell@old":{entry}}}}}"#);
     std::fs::write(dir.join("kind-bindings.json"), &binding).unwrap();
+    let annotation = format!("# souls-kind-bindings {}\n", replica::encode::to_hex(&replica::ids::sha256(binding.as_bytes())));
+    std::fs::write(dir.join("world.kinds"), &annotation).unwrap();
     let soul = Grant::Actor(Actor::Soul(Id::new(Scope([0xe3; 16]), 1).unwrap()));
     let token = Token::issue(soul).unwrap();
     let gw = Gateway::with_receipts(
@@ -231,5 +233,20 @@ async fn release_bindings_are_authenticated_revalidated_and_independent_of_entry
         String::from_utf8(raw).unwrap().contains(&binding),
         "binding is never reconstructed from mutable entries"
     );
+    // A rollback to an older worldd regenerates kinds text without the annotation, even if the record remains.
+    std::fs::write(dir.join("world.kinds"), "{1:\"trial:bell\",2:\"thing\"}\n").unwrap();
+    let (status, head, body) = get(&base, Some(token.reveal()), Some(tag)).await;
+    assert_eq!(status, 200);
+    let raw = miniz_oxide::inflate::decompress_to_vec(&body[10..body.len()-8]).unwrap();
+    assert!(!String::from_utf8(raw).unwrap().contains("souls-kind-bindings/1"));
+    let old_tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap();
+    // A torn two-file publication also stays unresolved; only a matching complete record may appear.
+    std::fs::write(dir.join("world.kinds"), "# souls-kind-bindings wrong\n").unwrap();
+    assert_eq!(get(&base, Some(token.reveal()), Some(old_tag)).await.0, 304);
+    std::fs::write(dir.join("world.kinds"), &annotation).unwrap();
+    let (status, _, body) = get(&base, Some(token.reveal()), Some(old_tag)).await;
+    assert_eq!(status, 200);
+    let raw = miniz_oxide::inflate::decompress_to_vec(&body[10..body.len()-8]).unwrap();
+    assert!(String::from_utf8(raw).unwrap().contains(&binding));
     let _ = std::fs::remove_dir_all(dir);
 }
