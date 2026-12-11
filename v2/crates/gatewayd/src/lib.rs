@@ -1421,6 +1421,58 @@ mod tests {
         assert!(page.mail.try_recv().is_err());
     }
 
+    #[test]
+    fn i7842_reloading_an_owners_box_reports_every_grant_before_later_changes() {
+        let gw = gateway();
+        let grants: Vec<_> = (1..=OUTBOUND as u64 + 3)
+            .map(|n| Grant::parse(&format!("soul-{}-{n}", "3c".repeat(16))).unwrap())
+            .collect();
+        let soul = *grants.last().unwrap();
+        let (before, _, mut original) = gw.watch(&grants);
+        // Approval happened after this page subscribed: even the old implementation
+        // delivered the change for a grant beyond its truncated initial snapshot.
+        while original.try_recv().is_ok() {}
+        let first = sign_in(&gw, soul);
+        assert_eq!(
+            original.try_recv().unwrap(),
+            mailbox::agent(soul, true, false)
+        );
+        gw.set_listening(soul, first.session, true);
+        assert_eq!(
+            original.try_recv().unwrap(),
+            mailbox::agent(soul, true, true)
+        );
+        gw.unwatch(before);
+
+        let (reloaded, reply, mut page) = gw.watch(&grants);
+        // A change arriving while the snapshot is being drawn must follow it, never
+        // be overwritten by an older snapshot entry or consume its capacity.
+        gw.set_listening(soul, first.session, false);
+        reply.try_send("message-accepted".into()).unwrap();
+        for grant in &grants {
+            assert_eq!(
+                page.try_recv().ok(),
+                Some(mailbox::agent(*grant, *grant == soul, *grant == soul)),
+                "reload must report every owned grant, including those beyond the outbound queue"
+            );
+        }
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, false));
+        assert_eq!(page.try_recv().unwrap(), "message-accepted");
+        gw.detach(soul, first.session);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, false, false));
+        let second = sign_in(&gw, soul);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, false));
+        gw.set_listening(soul, second.session, true);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, true));
+        let other = Grant::parse(&format!("soul-{}-1", "4d".repeat(16))).unwrap();
+        let _other = sign_in(&gw, other);
+        assert!(
+            page.try_recv().is_err(),
+            "another owner's presence is not published"
+        );
+        gw.unwatch(reloaded);
+    }
+
     /// First-day 27 Nov: a connected client is not an agent reading its messages. The owner's box is told whether
     /// the client said a reader is open, and when the agent read a message, not only that the client was given it.
     #[test]
