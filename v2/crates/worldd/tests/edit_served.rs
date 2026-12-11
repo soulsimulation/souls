@@ -4741,12 +4741,20 @@ fn x7722_probe() {
         plant(&w, &[crew], replica::activity::F_PAIRS, Value::Uint(1));
         plant(&w, &[crew], sim::structure::F_KEPT, Value::Uint(0));
     }
-    let keep = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.local/x7722-world");
+    let keep =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.local/x7722-world");
     let _ = std::fs::remove_dir_all(&keep);
-    assert!(std::process::Command::new("cp").arg("-R").arg(&w.dir).arg(&keep).status().unwrap().success());
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&w.dir)
+            .arg(&keep)
+            .status()
+            .unwrap()
+            .success()
+    );
     println!("KEPT {}", keep.display());
 }
-
 
 /// #7728: appends one record to the stopped world `w`'s log that sets `field` of each of `nodes` to `to`, unchecked by
 /// this build's rules: it stands for a store written by another build, whose activity nodes this one may not read.
