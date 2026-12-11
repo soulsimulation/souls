@@ -8,7 +8,7 @@ test('settle waits for set-down completion and reads back empty hands', async ()
   const seat = { cli: async (...a) => {
     calls.push(a);
     if (a[0] === 'look') return { doing: 'standing', holding: looks++ ? [] : [{ id: 'held-1' }] };
-    if (a[0] === 'set-down') return { stillRunning: true, sequence: 7, phase: 'running' };
+    if (a[0] === 'set-down') return { ok: true, sent: true, sequence: 7, verb: 'hands:set-down' };
     if (a[0] === 'receipt') return { receipt: { answers: ++receipts === 1 ? [{ answer: 'accepted' }] : [{ answer: 'receipt' }] } };
     return { ok: true };
   } };
@@ -30,12 +30,22 @@ test('settle reads activity departures from the published to_join line', async (
   const { settle } = await import('./every-act.mjs');
   const id = 'a'.repeat(32) + '-1'; let looks = 0; const left = [];
   const seat = { cli: async (...a) => {
-    if (a[0] === 'look') return { doing: 'standing', holding: [], to_join: looks++ ? [] : [`to go: \`leave ${id}\``] };
+    if (a[0] === 'look') return { doing: 'standing', holding: [], to_join: looks++ ? [] : [`you are the player at the game: to go: \`leave ${id}\``] };
     if (a[0] === 'leave') left.push(a[1]);
     return { phase: 'done' };
   } };
   await settle(seat);
   assert.deepEqual(left, [id]);
+});
+
+test('settle does not mistake an invitation explaining leave for membership', async () => {
+  const { settle } = await import('./every-act.mjs');
+  const calls = []; const id = 'b'.repeat(32) + '-2';
+  await settle({ cli: async (...args) => {
+    calls.push(args);
+    return { doing: 'standing', holding: 'nothing', to_join: [`the band has free places; you stay until you send leave ${id}`] };
+  } });
+  assert.equal(calls.some(([cmd]) => cmd === 'leave'), false);
 });
 
 test('kindWords: a kind as an agent says it', () => {

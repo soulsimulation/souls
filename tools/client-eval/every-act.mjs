@@ -177,12 +177,14 @@ export async function catalog(seat) {
 /** Back to standing, empty-handed, in nothing. */
 export async function settle(seat, wait = {}) {
   await seat.cli('stop');
+  const complete = (answer) => finish(seat, answer?.sent && Number.isInteger(answer.sequence) && !answer.phase
+    ? { ...answer, stillRunning: true } : answer, wait);
   const look = await seat.cli('look');
-  const memberships = (l) => [...new Set([...(l.in ?? []), ...(l.to_join ?? [])]
+  const memberships = (l) => [...new Set([...(l.in ?? []), ...(l.to_join ?? []).filter((line) => /^you are /.test(String(line)))]
     .flatMap((line) => [...String(line).matchAll(/leave ([0-9a-f]{32}-\d+)/g)].map((m) => m[1])))];
-  if (!/^standing/.test(String(look.doing ?? 'standing'))) await finish(seat, await seat.cli('act', 'rise', '--wait'), wait);
-  for (const id of memberships(look)) await finish(seat, await seat.cli('leave', id), wait);
-  for (const held of heldIds(look.holding)) await finish(seat, await seat.cli('set-down', held, 'here'), wait);
+  if (!/^standing/.test(String(look.doing ?? 'standing'))) await complete(await seat.cli('act', 'rise', '--wait'));
+  for (const id of memberships(look)) await complete(await seat.cli('leave', id));
+  for (const held of heldIds(look.holding)) await complete(await seat.cli('set-down', held, 'here'));
   const after = await seat.cli('look');
   const empty = after.holding === 'nothing' || Array.isArray(after.holding) && after.holding.length === 0;
   if (after.ok === false || after.hang || !empty || memberships(after).length
