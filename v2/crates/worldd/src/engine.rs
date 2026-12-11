@@ -459,6 +459,9 @@ pub struct Engine {
     /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
     /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
+    /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
+    /// contacts sampled until they are there (`raise::Finishing`): held only then.
+    finishing_holds: BTreeMap<Id, raise::Finishing>,
     stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
@@ -1560,6 +1563,7 @@ impl Engine {
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
+            finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
@@ -1897,6 +1901,7 @@ impl Engine {
                 self.set_down.insert(a);
             }
         }
+        self.restore_finishing(live);
         Ok(())
     }
 
@@ -4799,6 +4804,11 @@ impl Engine {
         if !self.raising.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.raise_tick(tr, c, town, now);
+        }
+        // #7757: a raise's crew's hands go on to where a standing part is held, sampled until they are there.
+        if !self.finishing_holds.is_empty() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.finish_holds(tr, c, slots, now);
         }
         // #5067: while it holds a load, each carrier faces its hold: through the lift, the walk, every stop, the set-in
         // and the way back. Where the crew's node is: its last sample, or where its seating's track has it now.
