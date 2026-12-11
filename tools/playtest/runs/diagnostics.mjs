@@ -1,7 +1,7 @@
 // Soul Runs diagnostics (SR3, #752): opt-in attachment of the passive soul-trace capture (#733, tools/soul-trace/tap.mjs,
 // contract soul-trace/1) to temporary run controllers, plus correlation of the trace with the run's own records and a
 // link to the local inspector (#624, tools/soul-trace/inspect.mjs). Capture, viewing and analysis are separate choices:
-// the spec only turns capture on for named seats; `run.mjs inspect` opens the viewer; `run.mjs correlate` analyses.
+// the spec only turns capture on for named seats; `run.mjs inspect` opens the viewer; `run.mjs correlate` (analysis) went with #7806.
 // Nothing here re-implements capture, the readout or the inspector; when they are not in this checkout the capability
 // is reported unavailable and a run that asks for it is refused before anything starts.
 import { existsSync, readFileSync, statSync, mkdirSync } from 'node:fs';
@@ -78,7 +78,7 @@ export function attachTrace(scenario, { effective, runId, runDir, root = REPO_RO
     capture: { capability: TRACE.capability, contract: TRACE.contract, tap: effective.trace.tap, seats },
     // Viewer and analysis are separate, explicit choices; neither starts with the run.
     viewer: effective.trace.inspector ? { command: 'node tools/playtest/runs/run.mjs inspect <runDir> --seat <id>', inspector: effective.trace.inspector, startedByRun: false } : { available: false, reason: effective.trace.inspectorReason },
-    analysis: { command: 'node tools/playtest/runs/run.mjs correlate <runDir>', readout: effective.trace.readout, startedByRun: false },
+    analysis: { command: null, readout: effective.trace.readout, startedByRun: false },
     sharing: 'none: traces are private run evidence (retention class evidence), never a publication input',
   };
 }
@@ -112,46 +112,4 @@ export function summarizeTraces(runDir, section) {
   return out;
 }
 
-/** Correlate a finished run's traces with its director records and seat transcripts. Keeps every original id and clock,
- *  lists what is missing, and keeps ack, admission (accepted), physical start and completion as separate facts. */
-export async function correlateRun(runDir, { root = REPO_ROOT } = {}) {
-  const { loadSoulRun, joinRequests } = await import('./evaluate.mjs');
-  const sr = loadSoulRun(runDir);
-  const section = sr.receipt?.diagnostics ?? null;
-  const cap = traceCapability({ root });
-  if (!section?.capture) return { runId: sr.runId, capture: 'off', note: 'this run did not request diagnostics; nothing was captured' };
-  if (!cap.readout) return { runId: sr.runId, capture: 'on', analysis: 'unavailable', reason: `${TRACE.readout} is not in this checkout (${TRACE.owners.capture})` };
-  const { reconstruct } = await import(pathToFileURL(join(root, TRACE.readout)).href);
-  const requests = joinRequests(sr);
-  const seats = {};
-  for (const [seat, s] of Object.entries(section.capture.seats)) {
-    const f = join(sr.runDir, s.file);
-    if (!existsSync(f)) { seats[seat] = { trace: s.file, present: false }; continue; }
-    const t = reconstruct(readFileSync(f, 'utf8'));
-    const procs = t.processes;
-    const foreign = procs.filter((p) => p.run !== s.run || p.seat !== s.seat);
-    const rows = requests.filter((r) => r.seat === seat).map((r) => {
-      const ep = t.episodes.find((e) => e.origin.id === r.messageId) ?? null;
-      const missing = [];
-      if (!r.messageId) missing.push('director record has no owner message id');
-      if (!ep) missing.push('no traced delivery of this owner message (listen not traced, killed, or capture lost)');
-      if (ep && !ep.acts.length && r.physical.length) missing.push('the seat ran acts the trace did not link to this message');
-      if (r.ackSec == null) missing.push('no ack in the seat transcript');
-      return {
-        requestId: r.requestId, seat, run: s.run, messageId: r.messageId,
-        director: { sentAt: r.sentAt, cutoff: r.director },
-        seatTranscript: { ackAt: r.ackAt, result: r.seatResult, refs: r.refs.map((x) => `${x.path}:${x.line ?? ''}`) },
-        trace: ep ? {
-          sentAt: ep.origin.sentAt, deliveredAt: ep.deliveredAt, deliveredBy: ep.deliveredBy, firstCommand: ep.firstCommand,
-          inbox: ep.inbox, acts: ep.acts.map((a) => ({ op: a.op, link: a.link, attempts: a.attempts, outcome: a.outcome, code: a.code, receipt: a.receipt })),
-        } : null,
-        clocks: { director: 'local wall (decisions.jsonl t)', seat: 'local wall (transcript _rx)', trace: 'local wall `at`, process `mono`; owner sentAt is server wall; receipt ticks are world ticks' },
-        // Never equated: the seat's ack (owner told), the world's admission (accepted), physical start and terminal phase.
-        stages: ep ? ep.acts.map((a) => ({ receipt: a.receipt?.id ?? null, capability: a.receipt?.capability ?? null, ackedByOwnerCard: ep.inbox.some((x) => x.verb === 'ack'), admitted: a.outcome, acceptedTick: a.receipt?.ticks?.accepted ?? null, startedTick: a.receipt?.ticks?.started ?? null, endedTick: a.receipt?.ticks?.ended ?? null, terminal: a.receipt?.terminal ?? null })) : [],
-        missing,
-      };
-    });
-    seats[seat] = { trace: s.file, records: t.records, processes: procs.length, foreignProcesses: foreign.length, anomalies: t.anomalies, episodes: t.episodes.length, unlinked: t.unlinked, requests: rows };
-  }
-  return { schema: 'soul-run-trace-correlation/1', runId: sr.runId, replay: false, capability: { contract: TRACE.contract, readout: cap.readout, tapAtRun: section.capture.tap }, seats };
-}
+// correlateRun (a trace against the old client's run records, read by runs/evaluate.mjs) went with #7806.

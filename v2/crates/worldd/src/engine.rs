@@ -362,6 +362,9 @@ fn fixed_seated(
 
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
+    /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
+    /// in it ([`Engine::turn_act`], #7758). `None` until given.
+    pub(crate) controller_tick: Option<Micros>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -459,6 +462,9 @@ pub struct Engine {
     /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
     /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
+    /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
+    /// contacts sampled until they are there (`raise::Finishing`): held only then.
+    finishing_holds: BTreeMap<Id, raise::Finishing>,
     stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
@@ -1504,6 +1510,7 @@ impl Engine {
     /// The systems for a zone under `header`, checked by `rules`, with activities of `kinds`, minting ids of `scope`.
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
+            controller_tick: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -1560,6 +1567,7 @@ impl Engine {
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
+            finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
@@ -1897,6 +1905,7 @@ impl Engine {
                 self.set_down.insert(a);
             }
         }
+        self.restore_finishing(live);
         Ok(())
     }
 
@@ -2478,7 +2487,7 @@ impl Engine {
                 return self.raise_act(&mut tree, c, slots, town, a, now);
             }
             Verb::Turn => {
-                return self.turn_act(&mut tree, c, a, now);
+                return self.turn_act(&mut tree, c, town, a, now);
             }
             Verb::Take | Verb::Unseat | Verb::Put => {
                 // A lone holder of a seated part lays it down beside its bay (0.135 A2): it cannot carry it alone, and
@@ -3873,13 +3882,32 @@ impl Engine {
         else {
             return Vec::new();
         };
+        let grips = tree
+            .handle(h.load)
+            .and_then(|n| tree.node(n))
+            .and_then(|n| self.grips.get(plain(n.kind().as_str())));
         h.holds
             .iter()
             .filter_map(|hold| {
                 let [a, b] = hold.hands;
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
+                // Both hands' contacts on the crew's ground: admission checks each of an authored pair (#7755).
+                let contact = |p| {
+                    at.orientation.rotate(p).ok().map(|p| {
+                        Vec3::new(
+                            at.position.x + p.x,
+                            at.position.y + p.y,
+                            at.position.z + p.z,
+                        )
+                    })
+                };
+                let authored = grips.is_some_and(|g| crate::assembly::authored_hands(g, hold));
                 let carrier = crate::assembly::Carrier {
+                    hands: match authored {
+                        true => Some([contact(a)?, contact(b)?]),
+                        false => None,
+                    },
                     body: hold.body,
                     feet: Vec3::ZERO,
                     reach: slots.reach_of(hold.body),
@@ -4780,6 +4808,11 @@ impl Engine {
         if !self.raising.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.raise_tick(tr, c, town, now);
+        }
+        // #7757: a raise's crew's hands go on to where a standing part is held, sampled until they are there.
+        if !self.finishing_holds.is_empty() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.finish_holds(tr, c, slots, now);
         }
         // #5067: while it holds a load, each carrier faces its hold: through the lift, the walk, every stop, the set-in
         // and the way back. Where the crew's node is: its last sample, or where its seating's track has it now.

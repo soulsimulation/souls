@@ -296,10 +296,16 @@
       "text": "howto_trace",
       "steps": [
         {
-          "form": "trace_in"
+          "form": "trace_in",
+          "args": {
+            "steps": 24
+          }
         },
         {
-          "form": "trace_out"
+          "form": "trace_out",
+          "args": {
+            "steps": 24
+          }
         }
       ]
     }

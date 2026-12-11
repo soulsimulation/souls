@@ -46,6 +46,29 @@
     ]
   },
   "forms": {
+    "take": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "take"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": "this",
+          "into": "actor_hand",
+          "event": "taken"
+        }
+      ]
+    },
     "read": {
       "who": "anyone",
       "starts": "act",
@@ -135,11 +158,11 @@
     "shape": {"shapes":[{"kind":"box","at":[0,18,0],"size":[170,35,240],"round":0,"tint":"cover","role":"body"},{"kind":"box","at":[4,18,0],"size":[160,26,230],"round":0,"tint":"pages","role":"body"},{"kind":"box","at":[-84,18,0],"size":[6,36,240],"round":0,"tint":"cover","role":"body"},{"kind":"box","at":[-85,4,0],"size":[170,8,240],"round":0,"tint":"cover","roll":4584,"role":"flip"},{"kind":"box","at":[-80,14,0],"size":[155,12,225],"round":0,"tint":"pages","roll":4584,"role":"flip"},{"kind":"box","at":[85,4,0],"size":[170,8,240],"round":0,"tint":"cover","roll":-4584,"role":"flip"},{"kind":"box","at":[80,14,0],"size":[155,12,225],"round":0,"tint":"pages","roll":-4584,"role":"flip"},{"kind":"box","at":[50,22,20],"size":[80,2,120],"round":0,"tint":"ink","role":"flip"}],"palette":{"cover":"#7a2e2e","pages":"#efe6cf","ink":"#3a3a3a"},"tags":["object","media"]}
   },
   "text": {
-    "card": "A hardback book: hold it to read; its title and first page come with it.",
+    "card": "A hardback book: take it and read it; its title and first page come with it.",
     "reading": "reading",
     "novel": "novel",
     "volume": "volume",
-    "howto_read": "Take a book from a shelf, hold it and read it; close it when done."
+    "howto_read": "Take the book in a free hand and read it; close it when done."
   },
   "card": {
     "text": "card",
@@ -153,6 +176,9 @@
     "read": {
       "text": "howto_read",
       "steps": [
+        {
+          "form": "take"
+        },
         {
           "form": "read"
         },

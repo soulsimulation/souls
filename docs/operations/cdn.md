@@ -154,9 +154,6 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 - Local tests (no credentials or network): `node --test tools/cdn/cdn.test.mjs tools/cdn/manifest-integrity.test.mjs
   tools/cdn/world-scoped.test.mjs tools/cdn/origin-cache.test.mjs` and `python3 -B tools/cdn/install_key_test.py`.
   `manifest-integrity.test.mjs` checks every manifest alias against the repository files.
-- Local browser proofs against stand-ins: `tools/cdn/browser-proof.mjs serve|check` (CDN delivery, a closed CDN and
-  corrupt bodies falling back to the origin, at dpr 1 and 2) and `tools/cdn/world-scoped-proof.mjs`; their headers
-  give the exact commands.
 
 ## The uploads Worker
 

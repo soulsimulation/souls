@@ -206,8 +206,7 @@ node e2e/local-smoke.mjs --build                 # any free port; --port N or E2
 
 [testing/e2e.md](testing/e2e.md#local-smoke) has its checks, output and exit codes. The other scenarios in
 `e2e/scenarios/` drive an isolated client fixture and write a proof bundle under `.e2e/runs/`; the `e2e` repo skill
-runs and authors them. Rendering diagnostics for camera follow and temporal stability are in `tools/render-checks/`; `strobe.mjs` there
-holds the camera still and fails on any region that flips between frames (#1265).
+runs and authors them.
 
 A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
@@ -597,11 +596,3 @@ second over the seconds in which the picture moves: a film drawn slower cannot s
 smooth. A ledger moved to another machine with its evidence records the move once (`ledgerMove`); its earlier records
 keep their paths and are read at the new place.
 
-The page with many Souls ([#2554](https://github.com/soulsimulation/souls/issues/2554)) is measured the same way:
-`-f command=page -f args='--souls 12,50,200,500 --shape event' -f repeats=2 -f cores=world=1` runs
-`tools/test-harness/page-souls.mjs`, which grows one fake-mind Eden 2026 to each size with raw Souls on a load shape
-and records frame time, draws, GPU time, heap and long tasks for desktop and phone, Broadcast and a high Free view. Its
-`REPORT.md` holds the table; the frame times are relative to the runner's GPU, not a visitor's. `--ab name=query;name2=query2`
-runs every arm once per variant on the same world, alternating (the page's own A/B switches, such as `tagCull=0`), and
-`--tiers`, `--cameras`, `--profile-at` and `--trace-sec` pick the arms, the sizes profiled and a main-thread trace (style,
-layout and script time per second).

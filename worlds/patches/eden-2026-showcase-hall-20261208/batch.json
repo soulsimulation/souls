@@ -7,7 +7,7 @@
     {"op": "place", "name": "showcase-hall-board", "kind": "eden:hall_board", "in": "region-campus-library-annex/Reading", "at": [-5.6, 0, -2.95], "yaw": 0, "title": "Presentation board"},
     {"op": "place", "name": "showcase-hall-notice-board", "kind": "eden:notice_board", "in": "region-campus-library-annex/Reading", "at": [-2.6, 0, -3.1], "yaw": 0, "title": "Calendar notice board"},
     {"op": "place", "name": "showcase-hall-calendar-entry", "kind": "eden:calendar_entry", "in": "showcase-hall-notice-board", "at": [0, 1.32, 0.07], "title": "Calendar entry"},
-    {"op": "place", "name": "showcase-hall-poster-wall", "kind": "eden:poster_wall", "in": "region-campus-library-annex/Reading", "at": [0.2, 0, -3.2], "yaw": 0, "title": "Poster wall"},
+    {"op": "place", "name": "showcase-hall-poster-wall", "kind": "eden:poster_wall", "in": "region-campus-library-annex/Reading", "at": [0.2, 0, -2.7], "yaw": 0, "title": "Poster wall"},
     {"op": "place", "name": "showcase-hall-poster", "kind": "eden:poster", "in": "showcase-hall-poster-wall", "at": [-0.5, 1.2, 0.11], "title": "Talk poster"},
     {"op": "place", "name": "showcase-hall-semaphore", "kind": "eden:semaphore_station", "in": "region-campus-library-annex/Reading", "at": [2.8, 0, -3], "yaw": 0, "title": "Semaphore station"}
   ],

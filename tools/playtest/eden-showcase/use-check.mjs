@@ -9,9 +9,11 @@
 // creator (test person Ada, rack-bay.mjs `pairCreator`) applies each plan, as showcase.mjs does; then the sweep tries
 // every act of each placed kind, on the plan's own thing first (`find <its name>`). A kind passes when `find <the
 // kind's words>` names a thing of it and one of its acts is done. Fake minds, loopback, everything under --dir.
-import { existsSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
+import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { pairCreator } from '../rack-bay/rack-bay.mjs';
 import { applyPlan, plansIn, PATCHES } from './showcase.mjs';
@@ -23,13 +25,39 @@ export function placedKinds(plans) {
   for (const p of plans) for (const op of p.batch.ops ?? []) {
     if (op.op !== 'place' || !op.kind) continue;
     if (!kinds.has(op.kind)) kinds.set(op.kind, []);
-    kinds.get(op.kind).push({ name: op.name, title: op.title ?? null, area: p.area });
+    kinds.get(op.kind).push({ name: op.name, title: op.title ?? null, area: p.area, in: op.in ?? null });
   }
   return kinds;
 }
 
-/** One verdict per placed kind from the sweep's rows and catalog. → [{kind, areas, found, used, verdict, why}] */
-export function verdicts(placed, rows, catalog) {
+/** The kinds a kind with no act of its own is used through: the kinds of things the plans place in one of its things
+ *  (a guestbook's lines, a poll board's options), and the kinds whose entry's forms name it (the rabbit's feed, the
+ *  knife's honing stone). `entries`: Map kind → entry. → Map kind → [kind] */
+export function usedThrough(placed, entries = new Map()) {
+  const out = new Map(), owner = new Map();
+  for (const [kind, things] of placed) for (const t of things) owner.set(t.name, kind);
+  for (const [kind, things] of placed) for (const t of things) {
+    const host = owner.get(t.in);
+    if (host && host !== kind) out.set(host, [...new Set([...(out.get(host) ?? []), kind])]);
+  }
+  for (const [kind, e] of entries) for (const host of placed.keys()) {
+    if (host !== kind && placed.has(kind) && JSON.stringify(e?.forms ?? {}).includes(`"${host}"`)) out.set(host, [...new Set([...(out.get(host) ?? []), kind])]);
+  }
+  return out;
+}
+
+/** One verdict per placed kind from the sweep's rows and catalog. A kind with no act of its own passes when a kind it
+ *  is used through passes. → [{kind, areas, found, used, verdict, why}] */
+export function verdicts(placed, rows, catalog, through = new Map()) {
+  const own = verdictsOwn(placed, rows, catalog), by = new Map(own.map((v) => [v.kind, v]));
+  return own.map((v) => {
+    if (v.verdict !== 'no act') return v;
+    const via = (through.get(v.kind) ?? []).map((k) => by.get(k)).find((x) => x?.verdict === 'pass');
+    return via ? { ...v, used: true, verdict: 'pass', why: `used through ${via.kind}: ${via.why}` } : { ...v, why: `${v.why}${through.get(v.kind)?.length ? `; used through ${through.get(v.kind).join(', ')}, none passed` : ''}` };
+  }).sort((a, b) => (a.verdict === b.verdict ? a.kind.localeCompare(b.kind) : a.verdict === 'fail' ? -1 : b.verdict === 'fail' ? 1 : a.verdict === 'no act' ? -1 : 1));
+}
+
+function verdictsOwn(placed, rows, catalog) {
   const listed = new Map((catalog ?? []).map((k) => [k.kind, k]));
   return [...placed].map(([kind, things]) => {
     const areas = [...new Set(things.map((t) => t.area))];
@@ -73,12 +101,16 @@ if (isMain(import.meta.url)) {
   if (!opt('dir')) { console.error('usage: use-check.mjs --dir .local/<fresh> [--only <area>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md]'); process.exit(2); }
   const dir = resolve(opt('dir'));
   if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
-  const plans = plansIn(PATCHES, opt('only') ?? null), placed = placedKinds(plans);
+  const plans = plansIn(PATCHES, opt('only') ?? null), placed = placedKinds(plans), allPlaced = placedKinds(plans);
   const kinds = opt('kinds')?.split(',') ?? [...placed.keys()];
   for (const k of [...placed.keys()]) if (!kinds.includes(k)) placed.delete(k);
   const prefer = new Map([...placed].map(([k, t]) => [k, t.map((x) => x.name)]));
   const t = await sweep({ dir, seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) });
-  const list = verdicts(placed, t.rows, t.catalog);
+  const entries = new Map();
+  for (const f of execFileSync('git', ['ls-files', 'content/kinds'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => f.endsWith('.json'))) {
+    try { const e = JSON.parse(readFileSync(join(REPO_ROOT, f), 'utf8')); if (e.kind) entries.set(e.kind, e); } catch {}
+  }
+  const list = verdicts(placed, t.rows, t.catalog, usedThrough(allPlaced, entries));
   const s = sweepSummary(t.rows);
   const n = (v) => list.filter((x) => x.verdict === v).length;
   console.log(JSON.stringify({ kinds: list.length, pass: n('pass'), fail: n('fail'), noAct: n('no act'), plans: t.set?.plans?.filter((p) => !p.ok).map((p) => p.folder) ?? [] }));

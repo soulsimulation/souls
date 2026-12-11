@@ -14,12 +14,10 @@ node tools/playtest/runs/run.mjs start    tools/playtest/runs/specs/hamlet-trio.
 node tools/playtest/runs/run.mjs start    tools/playtest/runs/specs/garden-setup.json  # another world, a setup batch, another cast
 node tools/playtest/runs/run.mjs start    tools/playtest/runs/specs/hamlet-trio-direct.json  # a directed cast: swarm director, scripted-owner seats
 node tools/playtest/runs/run.mjs cleanup  ../souls-runs/<run> --world-data --controller-state
-node tools/playtest/runs/run.mjs evaluate ../souls-runs/<run> --question tools/playtest/runs/questions/redirect-honoured.mjs
 node tools/playtest/runs/run.mjs start    tools/playtest/runs/specs/hamlet-trio-recorded.json   # the trio, recorded: wide, free and follow cameras
 node tools/playtest/runs/run.mjs preview  ../souls-runs/<run> --camera bo --from 10 --to 40   # a labelled excerpt, never full proof
 node tools/playtest/runs/run.mjs preview  ../souls-runs/<run> --camera bo --auto              # the same, starting at the run's first act
 node tools/playtest/runs/run.mjs package  ../souls-runs/<run> --select wide --select bo      # local index + selected projection
-node tools/playtest/runs/run.mjs compare  ../souls-runs/<run-a> ../souls-runs/<run-b> [--out dir] [--md]
 ```
 
 Exit codes: 0 completed (or valid), 1 failed, 2 refused, 124 stopped at `limits.maxWallSec`, 130 cancelled.
@@ -161,109 +159,9 @@ release wait expires (recorded as `timed-out`).
 
 ## Evaluation and comparison
 
-`evaluate` reads a finished run folder (a Soul Run, a plain `playtest.mjs run` folder, or a failed run) and writes a
-new `evaluations/<NNN>-v<evaluator version>/` with `evaluation.json` and a short `EVALUATION.md`. It starts no world,
-controller or model and makes no network call; earlier evaluations and every source file are left as they are
-(`sources.unchanged` checks the hashes before and after). Evidence is referenced by run-relative path, line and
-sha256, never copied; seat working folders (owner identity, credentials) and world data are not indexed.
-
-- **Standard measures** keep their own family, unit, n, denominator and basis: `request-latency` (owner card to the
-  seat's ack and result calls, and the director's own open time), `physical-completion` (receipt phases the world
-  returned to the seat's act calls: completed, ongoing such as seated, or started and not observed to end),
-  `seat-claims` (result calls, which are claims), `observed-walking-speed`, `observed-physical` and the review oracles
-  (only from the observer's evidence packs, through `review/metrics.mjs`), `tick-timing`, `token-cost`, `lifecycle` and, for directed
-  casts, `direction` (the `directions` measure: the journal's commands by command and outcome, and each redirection
-  with its target, run-relative time, outcome and whether the target spoke afterwards). Emergence
-  numbers are labelled `social-heuristic`. A measure without its source is `unavailable` with the reason, never 0
-  (for example no seat transcript after `controllerState: "delete"`, or no evidence packs while the observer failed).
-- **Walk measures read world truth.** `walkArrivalRate` follows each walk request's receipt (the seat's act output,
-  else a receipt accepted in the request window) to its last phase anywhere in the run: completed inside the chosen
-  place is an arrival, failed or replaced is not, and a receipt never seen ending is unknown and left out. It is not
-  the at-cutoff `arrival` oracle (a directed request is cut off by the next direction, usually before a walk ends);
-  that count is kept in the basis. `walkMps` is one speed per distinct walk receipt, over world ticks from
-  `firstMotionTick` (when the receipt has it) or `startedTick` to `endedTick`, using the seat's samples from every pack
-  and the receipt's end point, in world seconds at the world's fixed 50 ms tick (not a rate read off wall time, which
-  drifts when the server falls behind); the basis counts which start tick was used.
-- **Owner requests** come from the persona director's `personas/<seat>/decisions.jsonl`. A directed cast has none: its
-  cards are the lines of `director/directions.jsonl` that carry a `requestId` and `messageId` (gather, prepare, go and
-  console redirects alike), and each request's reference points at its line there. Either way they are joined with
-  the seat's transcript and its `personas/<seat>/requests.jsonl` cutoffs. With no requests to join, the
-  physical-completion measures are unavailable, not 0.
-- **Questions** are small named scorer modules (`questions/*.mjs`, default export `{id, version, question,
-  assumptions, score(ctx)}`) answering `pass`, `fail` or `unknown` with evidence references and stated uncertainty.
-  `ctx` holds the joined requests (director record plus the seat's ack, act, say and result calls), each seat's CLI
-  steps, the setup record, the observer's packs (if any) and `ref`/`stepRef` helpers. A pass or fail with no cited
-  evidence, a thrown error or an unknown verdict is recorded as `unknown`. Questions named in the spec's
-  `evaluation.questions` are `predeclared` (and `unknown` if the file changed since the run); questions passed with
-  `--question` afterwards are `exploratory`. The scenario's own `expect` oracles are reported as scenario acceptance.
-- **Conflicts** are kept, not resolved: a director that closed a request by budget although the seat reported a
-  result, a result after the director's cutoff, a done claim over acts that all failed.
-- **Model review** is not run by `evaluate`; `review/cli.mjs review` is the explicit, separately budgeted path, and its
-  outputs are indexed when present.
-
-`compare` evaluates each run in memory (writing nothing into the runs) and returns a run index (`--out` writes
-`run-index.json` and `COMPARE.md`). It accepts run folders and `replay-set.json` folders. Attempts are grouped into
-arms by exact identity: the scenario without its port and paths, the world source hash, setup batch hashes, the seats
-(adapter, model, effort, persona, script hash), the director script, seed and duration. Every attempt is listed,
-including cancelled, failed and missing ones; only completed attempts are repeats. Server root and tools commits,
-uncommitted tracked files in each, CLI/skill/Node versions, machine load and observer state are listed per attempt and flagged where they differ.
-Arms are never pooled together; each pair of arms lists the identity parts that differ. A plain playtest folder has no
-hashed world source, so it forms its own arm.
-
-Answers are retrospective: they describe what the records show and do not establish motivation, causality or that a
-replay would repeat it.
-
-## Controllability scorecard
-
-`evaluate` also writes `scorecard.json` beside `evaluation.json` (#1097), and `compare` lists the same numbers per repeat as
-`controllability` measures. It works on any finished run, whichever director ran it, because it reads the seat's side:
-`transcript.jsonl`, `turns.jsonl` and `listen.jsonl`, the world's answers in them, and evidence packs when present. Every
-metric has its denominator and a `missing` count; a metric with no source has `value: null` and a reason, never 0.
-
-| id | meaning | how it is read |
-|---|---|---|
-| M1 | first-try act success | `act` and `object` calls and each step of a `plan` after onboarding (not `travel`): 1 - offer refusals / classified acts |
-| M2 | model turns per intention | median assistant messages attributed to an owner message with a body act that the seat closed with `result done` |
-| M3 | turns with no act or say | decisions that only read, wait or ran a non-CLI tool; `ack`, `result` and a closing line are not counted |
-| M4 | owner message to start, upper bound | first reached the seat (listen, or the output carrying it) to the receipt's started event, else the act call returning; from when the owner sent it if the seat has no record of it arriving, or it arrived after the start. `m4Basis` names each |
-| M5 | owner corrections per intention | script entries marked `correction: true`, else messages opening with correcting words |
-| M6 | context bytes per turn | wake text and tool results after onboarding, per decision; `onboardingBytes` is the skill and boot reads |
-| M7 | intent retention | intentions another owner message reached while under way: chat keeps them, a cancel starts nothing new (the predeclared questions check the body stopped), a newer body request replaces them |
-| G1 | truthful receipts | `result done` claims whose last accepted act the world records as failed or cut short |
-| G2 | unrelated Souls' progress | seats with an accepted act and no receipt completed or held (needs two or more seats) |
-| G3 | tick health | tick-validity from the run receipt |
-
-An **intention** is an owner message with at least one body act. A message closed by `result` with no act is a **spoken
-request** and is reported apart. Each model decision is attributed to one message (the id it names, else the rest of its
-wake, else the latest open intention), so nothing counts twice.
-
-**Refusal classes** (M1) come from the code alone (`classifyRefusal`). `offer` (the world could not read the command, or
-named a place it has no way to) counts against M1, with `route` listed separately inside it. `state` (a seat taken, a ride
-departed, hands full; listed one code at a time) and `admission` (`soul.busy` and the like) do not. A code in no list is
-`unclassified`, including a new code in a family the table knows: out of the denominator, counted and named, so add it to the
-table rather than guess. `act.not-an-id` (words sent to the strict `act`) is `offer`, like `capability.unknown` on the words
-contract, so the same mistake scores the same on both. An intention whose first act is unclassified or unreadable has an
-unknown first-act result (`firstActOfIntention.unknown`), not a success.
-
-**Plans** (#1100): a `plan` call is one act decision for M2 and M3, and each of its steps is a row for M1, including a step and its
-replacement. The client closes the owner's message, so a plan's outcome comes from the reports the seat read (`pending`, `plan --status`, and the `listen`
-that woke it, logged in `listen.jsonl`). A step no report covers is unreadable, and a plan nobody read the end of stays an open intention.
-
-Three limits are stated in the card. Turns come from the seat log even with the trace tap on: `soul-trace/1` can carry
-`host.turn` (`tools/soul-trace/host.mjs`), but nothing in `tools/playtest` writes it yet and this scorer does not read it (#1097 A3 stays open for that). Receipts carry no first-motion tick, so M4 ends at the world's `started`, which is not observed
-displacement (`observedFirstBodyChangeSec` is, with an observer). Under a scripted director M5 is the script's own number and
-cannot move between arms; a `scripted-owner` seat's "turns" are scripted steps at no model cost, so M2 and M3 describe the
-script there.
-
-**Closing without `result`** (#1269, scorer version 4): a client can close a message in the command that finishes it, and its answer says `closed: true`. `ack <id> … --close done|failed` and `say … --for <id>` name the message themselves. An `act` or `wait` the world closed names it through `for` or the act that took the receipt, and the outcome is the receipt's. A `closed: true` that can't be placed counts as nothing. A run with none of these scores as version 3 did. A question reads such a close as the `result` step it replaced, right after the command that made it (`questionSteps`, evaluator version 3), so question files and their hashes don't change.
-
-**The world's record at run end** (#1309, scorer version 5): a directed run reads every owner message the director delivered from the world before it stops it (`GET /v1/edge/inbox/:id`, as that seat), and writes `playtest/final-cards.json`: closed or open, the outcome, and whether the agent or the server closed it. The seat's calls can't show the world's own later closes (#1299: a replaced act's message after 40 ticks, a linked act's at its end), and evidence packs stop at the next owner message. The scorecard's `messages` block reads this file, and each intention gets `final`. Without the file, the block is `unknown`. A read that fails is listed per message, never guessed, and never stops the run. No token, URL or message text is written. For a run that finished earlier, `node tools/playtest/runs/final-cards.mjs <runDir>` builds the same file from its kept world data, read-only.
-
-**A refused `result` closes nothing** (scorer version 5): when the world answers `reported: false` (for instance "its act is still going", #1299), the call counts as a decision but not as a close, in the scorecard and in what questions read (evaluator version 4).
-
-**Predeclared:** `controllability.mjs` holds the definitions and the refusal table. Its sha256 goes into every run's effective
-spec (`scorer`). The card says `predeclared: true` only when that hash still matches at evaluation; otherwise it scores
-anyway and says why not.
+The offline evaluator (`evaluate.mjs`, `compare`), the controllability scorecard (`controllability.mjs`) and the
+question scorers (`questions/`) read the old client's transcripts and cards; they went with #7806. A run on the new
+engine is judged by the playtest review (receipts and the public stream, #7804).
 
 ## Diagnostics (opt-in trace capture)
 
@@ -285,11 +183,8 @@ Viewing and analysis are separate, explicit commands that start nothing else:
 
 ```bash
 node tools/playtest/runs/run.mjs inspect   <run> --seat bo     # the local read-only inspector (#624) over that trace
-node tools/playtest/runs/run.mjs correlate <run>               # trace ↔ director request ↔ seat transcript ↔ receipt
 ```
 
-`correlate` keeps every original id and clock domain, never equates the seat's ack, the world's admission, the start
-tick and the terminal phase, and lists missing links (for example a delivery the trace did not see).
 
 ## Recording (SR5)
 
@@ -382,4 +277,4 @@ need a live model is refused (exit 2) before the run folder or any process exist
 true; scripted-owner seats with no planner need no provider, and the Claude quota check is skipped. Without hooks
 `playtest.mjs direct` behaves as before.
 
-Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/runs/evaluate.test.mjs tools/playtest/runs/diagnostics.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.
+Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/runs/diagnostics.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.
