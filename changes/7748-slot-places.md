@@ -1,1 +1,4 @@
-A thing slot that holds several things names a place for each (`places_mm`), and a line's slot says what it holds hangs (`hang`): two linens on one line are drawn apart and hanging, not in one spot as a level board. An entry with several at one point is refused `kind.slot-one-point`.
+---
+type: fix
+---
+Linens on one washing line hang apart, each from its own place on the line, instead of lying in one spot as a flat board.
