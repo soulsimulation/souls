@@ -1013,7 +1013,8 @@ fn r6370_a_failed_activity_with_a_node_under_it_is_not_ended_with_that_node() {
 /// #6370: a node that does not read as an activity, and an activity of a kind with no entry, are each named by the
 /// restore and left in the tree; the other activities are restored. #7728: the unreadable one's members, as the tree
 /// links them, are restored withdrawn: they take no claims, are each let go by the ordinary leave, and the last leave
-/// takes the node and its memberships, as for a withdrawn kind.
+/// takes the node and its memberships, as for a withdrawn kind. #7732: so are the unknown kind's, in the roles its node
+/// gives them, told `souls:activity-kind-unknown`, and its kind is offered to nobody.
 #[test]
 fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored() {
     let mut w = world(6, 0x64);
@@ -1100,7 +1101,18 @@ fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored(
         w.tree.handle(broken).is_some() && w.tree.handle(talking).is_some(),
         "left in the tree"
     );
-    assert!(w.acts.members(talking).is_none());
+    let members: Vec<(Id, Name)> = w
+        .acts
+        .members(talking)
+        .expect("restored withdrawn")
+        .iter()
+        .map(|m| (m.body, m.role.clone()))
+        .collect();
+    assert_eq!(
+        members,
+        vec![(b[4], n("souls:opener")), (b[5], n("souls:member"))]
+    );
+    assert!(!w.acts.has_kind(&n(TALK)), "its kind is offered to nobody");
     let members: Vec<Id> = w
         .acts
         .members(broken)
@@ -1109,9 +1121,9 @@ fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored(
         .map(|m| m.body)
         .collect();
     assert_eq!(members, vec![b[2], b[3]]);
-    let withdrawing: Vec<Id> = w.acts.withdrawing().iter().map(|(a, _)| *a).collect();
-    assert_eq!(withdrawing, vec![broken]);
-    for body in [b[2], b[3]] {
+    let withdrawing: BTreeSet<Id> = w.acts.withdrawing().iter().map(|(a, _)| *a).collect();
+    assert_eq!(withdrawing, BTreeSet::from([broken, talking]));
+    for body in [b[2], b[3], b[4], b[5]] {
         assert_eq!(w.acts.holder(body), None);
         assert!(w.free(body), "no claim taken for an unreadable activity");
     }
@@ -1124,8 +1136,15 @@ fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored(
         w.tree.handle(broken).is_none(),
         "its node goes with its last member"
     );
-    assert!(w.acts.members(broken).is_none() && w.acts.withdrawing().is_empty());
-    for body in [b[2], b[3]] {
+    for who in [4, 5] {
+        w.leave(who, talking, 1);
+    }
+    w.acts
+        .end_withdrawn(&mut w.tree, &mut w.c, talking, &[b[4], b[5]], 1);
+    assert!(w.tree.handle(talking).is_none());
+    assert!(w.acts.members(broken).is_none() && w.acts.members(talking).is_none());
+    assert!(w.acts.withdrawing().is_empty());
+    for body in [b[2], b[3], b[4], b[5]] {
         assert!(w.memberships(body).is_empty());
     }
     for (id, k, r) in &unrestored {

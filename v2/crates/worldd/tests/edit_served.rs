@@ -4633,7 +4633,48 @@ fn plant(w: &Seeded, nodes: &[Id], field: u64, to: Value) {
 /// `souls:activity-unreadable`. Nothing moves in the bay.
 #[test]
 fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely() {
-    let d = scratch("unreadable");
+    crews_let_go_at_a_restart(
+        "unreadable",
+        &|w, crews| {
+            plant(
+                w,
+                &crews,
+                replica::activity::F_EXPIRES,
+                Value::Bytes(vec![9]),
+            )
+        },
+        "not-an-activity",
+        sim::activity::ACTIVITY_UNREADABLE,
+    );
+}
+
+/// #7732: an activity whose kind has no definition at a restart is never left with its members still linked to it.
+/// The crews of the #7728 test above; the world stops, and the crews' kind (the carry entry's activity) is taken out
+/// of the world's entries. At the restart each crew is named (`activity-kind-unknown`) and its members are taken out
+/// by the kind's stand-in, which holds nobody to anybody, pairs nobody and waits on no move: crew C's carry breaks off
+/// and beam 2 is set down; in crews A and B the first holder lets go with its share kept and the last keeps holding
+/// (`souls:hold-kept`), since the structure says letting go would leave its frame held by nobody; crew C, emptied,
+/// ends, told `souls:activity-kind-unknown`, and no body is left its member. Nothing moves in the bay.
+#[test]
+fn an_activity_of_a_kind_gone_at_a_restart_is_named_and_its_members_taken_out_safely() {
+    crews_let_go_at_a_restart(
+        "kindgone",
+        &|w, _| {
+            let entry = w.dir.join("entries").join("mars.carry.json");
+            assert!(entry.is_file(), "the crews' kind's entry in the world");
+            std::fs::remove_file(entry).unwrap();
+        },
+        "activity-kind-unknown",
+        sim::activity::ACTIVITY_KIND_UNKNOWN,
+    );
+}
+
+/// The #7728 and #7732 tests: crews A and B hold the two frames in the bay and crew C carries beam 2; the world stops,
+/// `spoil` changes what the next start reads (the world, the three crews), and the world starts again. Each crew is
+/// named `named` at the start; crew C ends told `why` with beam 2 set down and no member left; crews A and B keep
+/// one holder each, named; nothing moves in the bay.
+fn crews_let_go_at_a_restart(tag: &str, spoil: &dyn Fn(&Seeded, [Id; 3]), named: &str, why: &str) {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
@@ -4763,27 +4804,23 @@ fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely
     drop(hands);
     drop(s);
     let before = logged(&w).len();
-    plant(
-        &w,
-        &[crew_a, crew_b, crew_c],
-        replica::activity::F_EXPIRES,
-        Value::Bytes(vec![9]),
-    );
+    spoil(&w, [crew_a, crew_b, crew_c]);
     let s = serve_with(&w, &socket, None);
+    let restart = format!("not restored: {named}");
     let mut named = 0;
     loop {
         let l = s
             .lines
             .recv_timeout(Duration::from_secs(120))
             .expect("listening");
-        if l.contains("not restored: not-an-activity") {
+        if l.contains(&restart) {
             named += 1;
         }
         if l.starts_with("listening ") {
             break;
         }
     }
-    assert_eq!(named, 3, "each unreadable crew named at the start");
+    assert_eq!(named, 3, "each crew named at the start ({restart})");
     let events = |name: &str| -> Vec<BTreeMap<u64, Value>> {
         logged(&w)[before..]
             .iter()
@@ -4793,12 +4830,12 @@ fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely
             .map(|ev| ev.fields.clone())
             .collect()
     };
-    let unreadable = Value::Text(Name::new(sim::activity::ACTIVITY_UNREADABLE).unwrap());
+    let told = Value::Text(Name::new(why).unwrap());
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let ended = events("souls:activity-ended")
             .iter()
-            .any(|f| f.get(&1) == Some(&crew_c.to_value()) && f.get(&2) == Some(&unreadable));
+            .any(|f| f.get(&1) == Some(&crew_c.to_value()) && f.get(&2) == Some(&told));
         if ended && where_is(&w, b2).0 == Some(g) {
             break;
         }
