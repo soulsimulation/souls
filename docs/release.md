@@ -186,7 +186,9 @@ one table, a row per step with its seconds; a failed step fails the job by name,
   climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
   from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar. Each runs
   whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
-  warning and fails nothing: these are open issues' checks, not the release's.
+  warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
+  the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
+  not one of them: its ten-minute wait and two more pairings would double the look for a check that is needed once.
 - **A wrong address:** `gh workflow run release.yml --ref main -f version=<v> -f eyes_only=true -f
   look_origin=https://wrong.invalid` looks there, signed out only (a sign-in token is never sent anywhere but
   `SIM_ORIGIN`), and fails with each step named.

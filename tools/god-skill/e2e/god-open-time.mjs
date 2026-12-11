@@ -47,7 +47,7 @@ export function watchGodOpen() {
 
 /** Takes on `url` in a browser context `ctx` already signed in as the world's owner (the release look's first day, #7741,
  *  or the command below): a new page, cold first, then each warm take a reload. → [{kind, shownMs, usableMs, usable,
- *  buttonMs, requests, sockets, longTasks}]. A God button not drawn in `waitMs` throws `god-open.no-button`. */
+ *  buttonMs, requests, sockets, longTasks}]. A God button not drawn in `waitMs` throws `god-open.no-button`; a throw carries the takes made before it (`.takes`). */
 export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs = 120_000 } = {}) {
   const takes = [];
   await ctx.addInitScript(watchGodOpen);
@@ -57,7 +57,7 @@ export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs =
   try {
     for (let k = 0; k < repeats; k++) {
       const kind = k === 0 ? 'cold' : 'warm';
-      if (k === 0) await tab.goto(url, { waitUntil: 'domcontentloaded' }); else await tab.reload({ waitUntil: 'domcontentloaded' });
+      if (k === 0) await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: waitMs }); else await tab.reload({ waitUntil: 'domcontentloaded', timeout: waitMs });
       const god = tab.locator('[data-god-open="owner"]');
       if (!await god.waitFor({ state: 'visible', timeout: waitMs }).then(() => true, () => false)) throw new Error(`god-open.no-button: no God button in ${Math.round(waitMs / 1000)} s`);
       const button = await tab.evaluate(() => performance.now());
@@ -78,7 +78,7 @@ export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs =
       await tab.keyboard.press('Escape');
       await tab.waitForTimeout(500);
     }
-  } finally { await tab.close().catch(() => {}); }
+  } catch (e) { e.takes = takes; throw e; } finally { await tab.close().catch(() => {}); }
   return takes;
 }
 

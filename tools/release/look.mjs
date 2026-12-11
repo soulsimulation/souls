@@ -321,7 +321,15 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await shot('first-day-card');
       if (!at) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
       const button = page.locator(`[data-pair-approve="${code}"]`).nth(at.i);
-      const err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
+      // a test person who owns the world (a local dry run) has God Mode open by itself on a first visit, over the card,
+      // whenever the world has loaded: it is closed, and the click tried once more
+      const godOver = async () => (await page.locator('dialog[data-god-modal][open]').count()) > 0;
+      let err = null;
+      for (let k = 0; k < 2; k++) {
+        if (await godOver()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+        err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
+        if (!err || !await godOver()) break;
+      }
       if (err) return ['fail', `Approve (${at.i + 1} of ${at.of}) did not take the click: ${err}`];
       return ['pass', 'the card\'s Approve clicked'];
     });
@@ -344,6 +352,8 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       const set = await until(async () => { const r = await home.cli('look', 'set', file); return refusal(r) === 'body-change-in-use' ? null : r; }, LIMITS.look * 1000, 2000);
       if (!set || refusal(set)) return ['fail', `look set refused: ${set ? refusal(set) : 'body-change-in-use'}`];
       const now = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.look && d.look !== before ? d : null; }, LIMITS.look * 1000, 1000);
+      // the new body's parts load after the look changes: the picture a few seconds on, for an eye to judge
+      if (now) await page.waitForTimeout(4000);
       await shot('first-day-look');
       return now ? ['pass', `"${LOOK_WORDS}": set by the client; the page draws ${SOUL_NAME} in the new look`]
         : ['fail', `"${LOOK_WORDS}": set by the client; the page's look of ${SOUL_NAME} did not change in ${LIMITS.look} s`];
@@ -368,15 +378,22 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   try {
     if (!rows.some((r) => r.issue === 7548)) rows.push({ part: 'first day', step: 'a look from words, drawn on the page', result: 'skipped', s: null, note: 'the first day stopped before it', issue: 7548 });
     await check(7454, 'climb Eden\'s ladder, seen on the holds', stood, async () => {
+      const drawnY = async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p?.[1] ?? null;
+      const y0 = await drawnY();
       const a = await actFollowing(home, CLIMB);
       if (!a.sent) return ['fail', `the climb was refused: ${a.why}`];
-      const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, LIMITS.climb * 1000, 1000);
+      const t0 = Date.now(), left = () => Math.max(1000, LIMITS.climb * 1000 - (Date.now() - t0));
+      const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, left(), 1000);
+      // the takes the page holds can run ahead of what it draws: seen means the drawn Soul is half a metre above where
+      // it stood when told to climb, on the ladder
+      const up = on && y0 !== null ? await until(async () => { const y = await drawnY(); return y !== null && y >= y0 + 0.5 ? y : null; }, left(), 500) : null;
       await shot('first-day-ladder');
+      if (on && up === null) return ['fail', `${a.sent.split(':')[0]} sent; the takes have ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), the page never drew it off the ground in ${LIMITS.climb} s`];
       // not on the holds: how the world ended the climb, from its receipt (its last answer and reason)
       const end = on || a.sequence === undefined ? null : await home.cli('receipt', String(a.sequence)).catch(() => null);
       const last = end?.receipt?.answers?.at(-1) ?? end?.answers?.at(-1) ?? null;
       const why = last ? `; its receipt: ${[last.answer, last.reason ?? last.code ?? last.refused].filter(Boolean).join(' ')}` : '';
-      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page has ${SOUL_NAME} on the ladder's holds (${on.holds} contacts)`]
+      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), ${Math.round((up - y0) * 10) / 10} m up`]
         : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
     });
     await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {
@@ -386,13 +403,15 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       const own = Array.isArray(mine.body?.worlds) ? mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string') : [];
       const at = own.includes(world) || !own.length ? world : own[0];
       let takes;
+      const ms = (v) => (v === null ? 'never' : `${v} ms`);
+      const said = (t) => `${t.kind} shown ${ms(t.shownMs)}, usable ${ms(t.usableMs)}`;
       try { takes = await godOpenTakes(ctx, `${origin}/w/${at}/`, { repeats: 2, waitMs: LIMITS.god * 1000 }); } catch (e) {
-        if (!String(e?.message).startsWith('god-open.no-button')) throw e;
+        const before = e?.takes?.length ? `${e.takes.map(said).join('; ')}; then ` : '';
+        if (!String(e?.message).startsWith('god-open.no-button')) return ['fail', `/w/${at}/: ${before}${String(e?.message ?? e).split('\n')[0].slice(0, 120)}`];
         return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${own.length ? 'a world the test person owns' : `the directory lists no world of the test person's (${mine.status}), so its own world was not tried`})`];
       }
-      const ms = (v) => (v === null ? 'never' : `${v} ms`);
       const slowest = takes.flatMap((t) => t.requests).sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))[0];
-      const note = `/w/${at}/: ${takes.map((t) => `${t.kind} shown ${ms(t.shownMs)}, usable ${ms(t.usableMs)}`).join('; ')}`
+      const note = `/w/${at}/: ${takes.map(said).join('; ')}`
         + (slowest ? `; slowest request ${slowest.path} ${slowest.endMs - slowest.startMs} ms` : '') + ' (bar: shown within 100 ms, warm usable within 2 s)';
       log(`god open: ${JSON.stringify(takes.map(({ kind, shownMs, usableMs, usable, requests }) => ({ kind, shownMs, usableMs, usable, requests })))}`);
       return [godOpenOk(takes) ? 'pass' : 'fail', note];
