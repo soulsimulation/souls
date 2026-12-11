@@ -139,7 +139,7 @@ jobs:
       # #6559: the release head's client pin against soul's newest release (and, to read, soul's kit pin against the
       # newest kit). A real run stops when soul has a newer release and the pin holds no "hold": "<reason>"; a dry run
       # prints the same line and goes on (v2/client/pin.mjs stale --release). Once per release: not in part=move.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ inputs.part != 'move' }}
         with: { node-version: 22 }
       - name: The client pin against soul's releases
@@ -201,7 +201,7 @@ jobs:
           echo "::add-mask::$SIM_DEPLOY_USER"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Build the world process, the gateway, the directory, the page's WASM and the tools, once
         if: ${{ inputs.part != 'move' }}
@@ -427,7 +427,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Front check (the site from outside)
         env:
