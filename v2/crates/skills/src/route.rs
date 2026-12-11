@@ -339,9 +339,10 @@ fn name(t: &str) -> Name {
 }
 
 /// Whether a body is being carried across `link` toward its end `end` (#7664), still on its way there: it shows the
-/// link's id ([`F_CROSSING`], the world's fact on a carried body), its velocity points at `end`, and it is more than
-/// two rooms from it. A link's line is one track, so one about to cross toward it, or standing in its mouth, would
-/// meet it: it keeps out of the mouth until that one has landed.
+/// link's id ([`F_CROSSING`], the world's fact on a carried body) and its velocity points at `end`, up to where it lands
+/// (#6719: a waiter that went back to the end while the carry's last two rooms were left was landed on, 88 mm off).
+/// A link's line is one track, so one about to cross toward it, or standing in its mouth, would meet it: it keeps out
+/// of the mouth until that one has landed, or stands held at its end.
 fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
     let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
         return false;
@@ -351,7 +352,6 @@ fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
             && i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
                 + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
                 > 0
-            && len([end.x - n.position.x, end.z - n.position.z]) > 2 * ROOM
     })
 }
 
@@ -544,15 +544,20 @@ fn guard_by(
     }
     // Along an edge the mover slides the part of a step past it along the edge, and at a corner along another edge
     // than the one it slid along last (#6719: a walker in a corner turned 45 degrees toward a body beside it, 31 mm
-    // nearer in one tick). A slid step is never longer than the step asked, whatever way it turns: so while the walker
-    // slides (`slide`, the edge it slid along lately), its whole speed keeps within each bound, any way it may turn
-    // (#4215, A2-2). The step keeps `keep` millionths of itself.
+    // nearer in one tick). A slid step is the step asked projected on an edge, so whatever the edge it closes on a body
+    // at most as the edge halving the angle between the step and the way to that body lets it: while the walker slides
+    // (`slide`, an edge met lately), that keeps within each bound (#4215, A2-2). The step keeps `keep` millionths of
+    // itself.
     if slide.is_some() {
         let speed = (v[0] * v[0] + v[1] * v[1]).isqrt();
         let mut keep = 1_000_000i128;
-        for (_, _, most) in &bounds {
-            if speed > *most {
-                keep = keep.min(most * 1_000_000 / speed);
+        for (u, gap, most) in &bounds {
+            // The most a slid step closes on the body: along the edge that halves the angle between the step and the
+            // way to the body, |v| (1 + cos) / 2, times the gap. A step straight away from it closes on it not at all.
+            let toward = (speed * gap + v[0] * u[0] + v[1] * u[1]) / 2;
+            let may = most * gap;
+            if toward > may {
+                keep = keep.min(may * 1_000_000 / toward);
             }
         }
         v = [v[0] * keep / 1_000_000, v[1] * keep / 1_000_000];
@@ -1241,13 +1246,15 @@ impl Skill for Route {
             Some((q, w, _)) if w != [0, 0] => {
                 let moved = [p.x - q.x, p.z - q.z];
                 let asked = [w[0] * self.tick / 1_000_000, w[1] * self.tick / 1_000_000];
-                if moved != [0, 0] && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
-                    Some((moved, SLID))
+                if len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
+                    // Slid, or cut to nothing by an edge (#6719: either is an edge against it).
+                    Some((if moved == [0, 0] { asked } else { moved }, SLID))
                 } else {
                     self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1)))
                 }
             }
-            _ => self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1))),
+            // A walker standing learns nothing of the edge it last slid along (#6719): it is still beside it.
+            _ => self.slide,
         };
         // The shoulder turn (N10's rung, E16): a body the world named as it began keeps one radius and slack, not two,
         // so one standing still in the only way (a doorway, the one gap, by its own order to stay) never walls it in:
