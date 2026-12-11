@@ -284,6 +284,8 @@ pub struct Worlds<S: Store> {
     /// Rule 4: accounts no limit applies to ([`SITE_OWNERS_ENV`]).
     pub site_owners: std::collections::BTreeSet<String>,
     starter: Starter,
+    /// Read-only placement confirmation and publication for an interrupted create, when the host path is configured.
+    recovery: Option<recovery::Placement>,
     /// The host agent of every world machine (#6591): where a world is placed, and its Souls asked (rule 9).
     pub hosts: Option<crate::host::Hosts>,
     /// Rule 9: the counts asked of the worlds' machines: when (seconds), and by world folder.
@@ -347,6 +349,7 @@ impl<S: Store> Worlds<S> {
             limits: Limits::default(),
             site_owners: Default::default(),
             starter,
+            recovery: None,
             hosts: None,
             counts_read: Mutex::new((0, BTreeMap::new())),
             fit: fit::Fit::default(),
@@ -1254,8 +1257,9 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
         let mut worlds = Worlds::new(
             Directory::new(store, machine),
             found,
-            placement::starter(hosts.clone(), placed, crate::accounts::serve::now),
+            placement::starter(hosts.clone(), placed.clone(), crate::accounts::serve::now),
         );
+        worlds.recovery = Some(recovery::Placement::new(hosts.clone(), placed));
         worlds.hosts = Some(hosts);
         worlds.fit = fit::Fit::from_env();
         let slice = var(fit::SLICE_ENV, fit::SLICE_DEFAULT);
@@ -1281,5 +1285,8 @@ pub fn from_env(machine: &str) -> Option<R<Worlds<&'static (dyn Store + Send + S
     Some(run())
 }
 
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
