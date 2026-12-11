@@ -60,8 +60,8 @@ step V2-build-worlds 900 bash -c "cd apps/web && npx vite build --base /worlds/ 
 # V3 package and engine suites (no ports)
 # Preserve actual executed-file proof for harness tests, including baseline loader repairs.
 step V3-harness 1200 node --test --test-reporter=tap --test-reporter="$ROOT/tools/test-harness/file-reporter.mjs" --test-reporter-destination=stdout --test-reporter-destination="$OUT/V3-harness-files.jsonl" --test-concurrency=1 tools/test-harness/*.test.mjs
-# lane WALK: no place of the fixed world fixtures / a fresh Eden 2026 genesis less walkable than tools/test-harness/walk/baseline
-step V3-walk 900 node --test --test-reporter=tap --test-concurrency=1 tools/test-harness/walk/walk-gate.test.mjs
+# #7805: no place of any committed template's world less walkable, on the new engine, than v2/tools/walk-gate/baseline
+step V3-walk 900 node --test --test-reporter=tap --test-concurrency=1 v2/tools/walk-gate/walk-gate.test.mjs
 # lane BUDGET: no web chunk (or the total) of the build V2-build-root just made >= 10% over tools/test-harness/bundle-budget/baseline.json
 step V3-bundle 600 node --test --test-reporter=tap --test-concurrency=1 tools/test-harness/bundle-budget/budget.test.mjs tools/test-harness/bundle-budget/bundle-gate.test.mjs
 step V3-packages 2400 bash tools/test-harness/package-suite.sh

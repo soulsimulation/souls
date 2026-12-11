@@ -66,25 +66,26 @@ current.
 
 ## Walk gate
 
-Walkability is a release invariant. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
-a fresh genesis and a generated fuzz world (every building type at several yaws and grounds, packed, furnished,
-stacked and nested), and the gate fails when any place is worse than `tools/test-harness/walk/baseline/`: more
-destinations a Soul cannot walk to and back, more one-way links, more goalless things, or floating things.
+Walkability is a release invariant (#7805). `v2/tools/walk-gate` judges each committed template's world
+(`worlds/templates`) as `worldd serve` judges it at its start, by the engine's own rules: the walk map from the
+world's entry, the seats and beds it places, the body classes that can take each, and the walk points no body
+reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
+predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
+that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
+place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 
 ```sh
-node tools/test-harness/walk/walk.mjs                       # audit and compare (about a minute)
-node tools/test-harness/walk/walk.mjs --world fuzz,bench-hamlet
-node tools/test-harness/walk/walk.mjs --write               # accept a deliberate change as the new baseline
-node tools/test-harness/walk/walk.mjs --from <gate out>/candidate/out/suite/walk --write
-node tools/test-harness/walk/walk.mjs --keep                # keep each audit's walk-audit-* scratch world copy
+node v2/tools/walk-gate/walk.mjs                            # export, walk and compare every template (about 3 minutes)
+node v2/tools/walk-gate/walk.mjs --template mars-camp,pond-village
+node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberate change as the new baseline
+node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-Each audit copies its world into a `walk-audit-*` folder in the temp directory and removes it when it exits, also
-after a failure or a kill (a detached watcher removes a killed audit's copy); `--keep` keeps it (`WALK_KEEP=1` for
-`walk-gate.test.mjs`).
-
-The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
-its own reviewed commit before the final gate.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
+`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why.
 
 ## Crowd gate
 
