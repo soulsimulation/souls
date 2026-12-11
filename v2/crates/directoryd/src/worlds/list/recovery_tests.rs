@@ -143,6 +143,23 @@ impl Fixture {
         assert_eq!(self.host.requests.lock().unwrap().len(), 1);
     }
 
+    fn grant_failure(&mut self, fail: bool) {
+        // The account store deliberately holds an exclusive SQLite lock. Install the fixture while it is closed,
+        // then reopen normally; no production test hook or sharing-mode change is needed.
+        let old = std::mem::replace(
+            &mut self.app.store,
+            crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        );
+        drop(old);
+        let path = self.root.join("accounts.sqlite");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(if fail {
+            "CREATE TRIGGER refuse_grant BEFORE INSERT ON account_grants_v1 BEGIN SELECT RAISE(FAIL, 'fixture'); END;"
+        } else { "DROP TRIGGER refuse_grant;" }).unwrap();
+        drop(db);
+        self.app.store = crate::accounts::store::Store::open(&path).unwrap();
+    }
+
     fn place(&self) {
         let row = self.row();
         let request = self.host.requests.lock().unwrap()[0].1.clone();
@@ -262,14 +279,13 @@ fn i7864_recovery_preserves_concurrent_settings_and_does_not_duplicate_a_create(
 
 #[test]
 fn i7864_a_failed_grant_write_is_retried_after_the_row_is_ready() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     f.place();
-    let db = rusqlite::Connection::open(f.root.join("accounts.sqlite")).unwrap();
-    db.execute_batch("CREATE TRIGGER refuse_grant BEFORE INSERT ON account_grants_v1 BEGIN SELECT RAISE(FAIL, 'fixture'); END;").unwrap();
+    f.grant_failure(true);
     assert_eq!(f.mine(Some("maker")).0, 503);
     assert_eq!(f.row()["ready"], true);
     assert!(f.app.store.grants(&f.account.account).unwrap().is_empty());
-    db.execute_batch("DROP TRIGGER refuse_grant;").unwrap();
+    f.grant_failure(false);
     assert_eq!(f.mine(Some("maker")).0, 200);
     assert_eq!(f.app.store.grants(&f.account.account).unwrap().len(), 1);
     assert_eq!(f.host.requests.lock().unwrap().len(), 1);
