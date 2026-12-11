@@ -499,7 +499,8 @@ mod tests {
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
         let town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
-        let passage = |p: Vec3| sim::walk::town::in_passage(&town.buildings, &[], ground, ground, p);
+        let passage =
+            |p: Vec3| sim::walk::town::in_passage(&town.buildings, &[], ground, ground, p);
         let near: Vec<Vec3> = (-200..200)
             .flat_map(|i| {
                 (-200..200).map(move |j| Vec3::new(house.x + i * 50_000, 0, house.z + j * 50_000))
@@ -515,7 +516,7 @@ mod tests {
             .expect("a point clear of every doorway");
         let thing = Id::new(replica::ids::Scope([0x67; 16]), 1).unwrap();
         // A seat whose stand point is its own point (stand [0, 0]): on the doorway, then off it.
-        let seat = |at: Vec3| {
+        let placed = |at: Vec3| {
             Projection(
                 vec![(
                     Ref::Node(thing),
@@ -543,20 +544,24 @@ mod tests {
                 Vec::new(),
             )
         };
-        let r = seat(inside)
+        let r = placed(inside)
             .passages(&town.buildings, ground)
             .expect_err("refused");
         println!("#7820 A4 refused: {} ({})", r.name, r.detail);
         assert_eq!(r.name, PLACE_IN_PASSAGE);
-        assert!(r.detail.starts_with("slot 3 of "), "names the slot: {}", r.detail);
+        assert!(
+            r.detail.starts_with("slot 3 of "),
+            "names the slot: {}",
+            r.detail
+        );
         assert!(
             r.detail.contains(&replica::world_model::show(thing)),
             "names the thing: {}",
             r.detail
         );
-        seat(clear)
+        placed(clear)
             .passages(&town.buildings, ground)
-            .expect("a seat clear of every doorway is placed");
+            .expect("a place clear of every doorway is kept");
     }
 
     /// N14 review: a god edit that moves a ride registers its places again (`replace` retires its runs) and with them
