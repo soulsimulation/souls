@@ -2107,7 +2107,11 @@ pub fn turned_into_slots(
 /// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]) and what keeps each filled place filled
 /// ([`sim::structure::F_KEEPS`], [`Structure::keeps`], #5453), those the fields do not hold already; empty when all
 /// hold them, None when `assembly` is not one.
-pub fn waits_set(tree: &Tree, s: &Structure, assembly: Id) -> Option<Vec<replica::effects::Change>> {
+pub fn waits_set(
+    tree: &Tree,
+    s: &Structure,
+    assembly: Id,
+) -> Option<Vec<replica::effects::Change>> {
     let (sets, held) = waits_change(tree, s, assembly)?;
     Some(
         sets.into_iter()
