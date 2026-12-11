@@ -435,6 +435,14 @@ fn entries() -> Json {
           "needs": [{ "need": "state", "field": "ringing", "is": true }],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
         "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
+        "stow": { "who": "anyone", "takes": { "item": { "type": "thing", "select": { "of": "things", "in": "held",
+            "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }],
+          "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
+        "stow_listed": { "who": "anyone", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "kind": ["test:none", "test:vessel"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }],
+          "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
         "overstock": { "who": "anyone", "steps": [],
@@ -1892,6 +1900,8 @@ mod form_walk_bodies;
 mod form_walk_marks;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
+#[path = "acts/held_select.rs"]
+mod held_select;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
 #[path = "acts/make_way_one.rs"]
@@ -1966,7 +1976,7 @@ fn at(r: &Replica, n: Id) -> Vec3 {
 }
 
 /// #6980: a move toward a thing argument, with no walk before it, walks first to that argument, not to the form's own
-/// thing. The planter's `push` (a press `toward` its `who`, as the swings' push with its walk left out) asked toward the
+/// thing. The planter's `push` (a press `toward` its `who`, with no walk before it) asked toward the
 /// vessel 0.3 m away is made where the body stands; toward the watering can 2.2 m south, out of the press's reach and
 /// away from the planter (2 m east, 1 m north), the body walks to the can and the press ends `done` beside it.
 #[test]

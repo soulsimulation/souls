@@ -149,6 +149,8 @@ test('move: the directory and the origin go on the release once, after the world
   // ARCHIVED_ROW: the world whose directory row the launch guard reads as archived (#7677); ROW_DURING: a world whose
   // row the first deploy marks so, as an archive asked for while the move runs
   exe(join(bins, 'deploy'), ['if [ "$1" = archived ]; then if [ "$2" = "${ARCHIVED_ROW:-}" ] || { [ -n "${ROW_DURING:-}" ] && [ -e "$LOG.row" ] && [ "$2" = "$ROW_DURING" ]; }; then echo "archived world-archived"; else echo active; fi; exit 0; fi',
+    // #6586: a world ASLEEP names, deployed with --leave-asleep, is pinned and not started: it ends MovedAsleep
+    'case " $* " in *" --leave-asleep "*) case " ${ASLEEP:-} " in *" $1 "*) echo "deploy $1 moved asleep" >> "$LOG"; echo MovedAsleep; exit 0 ;; esac ;; esac',
     'echo "deploy $1" >> "$LOG"; [ -z "${FENCE_DURING:-}" ] || touch "$FENCE_DURING"; [ -z "${ROW_DURING:-}" ] || touch "$LOG.row"'].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'echo "gateway-upgrade" >> "$LOG"; echo "$*" >> "$LOG.gateways"');
   exe(join(bins, 'world-aside'), 'exit 0');
@@ -198,7 +200,10 @@ test('move: the directory and the origin go on the release once, after the world
     }
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
+    // #6586: worldd@<world> is inactive with last exit 75 (asleep) when ASLEEP names it, else active; unlogged
     exe(join(shim, 'systemctl'), [
+      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
+      'case "$1 $2 $3 $4" in "show -p ExecMainStatus --value") w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac; exit 0 ;; esac',
       'case "$1 $2" in "is-enabled souls-mcp.service") if [ -f "$LOG.mcp-enabled" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;; esac',
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
       'case "$1 $3" in "enable souls-mcp.service") touch "$LOG.mcp-enabled" ;; esac',
@@ -291,6 +296,24 @@ test('move: the directory and the origin go on the release once, after the world
   assert.doesNotMatch(read(`${off.env.LOG}.gateways`), new RegExp(off.worlds[1]));
   assert.match(skipped.stdout, new RegExp(`move: ${off.worlds[1]} stays stopped: worldd@${off.worlds[1]} is disabled`));
   assert.match(skipped.stdout, /is live on 1 worlds/);
+
+  // #6586: a sleeper is deployed --leave-asleep, pinned and not started, and the move is green; with no canary named the
+  // canary is the first awake world. A sleeping canary is restarted and watched (deployed without the flag).
+  const sleepy = machine('asleep');
+  sleepy.env.ASLEEP = sleepy.worlds[0];
+  const slept = run(['move', sha], sleepy.env);
+  assert.equal(slept.status, 0, slept.stdout + slept.stderr);
+  assert.deepEqual(sleepy.lines().filter((l) => l.startsWith('deploy')), [`deploy ${sleepy.worlds[1]}`, `deploy ${sleepy.worlds[0]} moved asleep`]);
+  assert.match(slept.stdout, new RegExp(`move: ${sleepy.worlds[0]} is asleep: it is moved asleep unless it is the canary`));
+  assert.match(slept.stdout, new RegExp(`canary ${sleepy.worlds[1]}, then 2 worlds`));
+  assert.match(slept.stdout, new RegExp(`move: 1 moved asleep \\(pinned, not started; each takes the build at its next wake\\): ${sleepy.worlds[0]}$`, 'm'));
+  assert.match(slept.stdout, /is live on 2 worlds \(1 of them asleep, at their next wake\)/);
+  assert.equal(read(join(sleepy.rel, 'moved', sleepy.worlds[0])), 'asleep\n');
+  const woken = machine('asleep-canary');
+  woken.env.ASLEEP = woken.worlds[0];
+  const named = run(['move', sha, woken.worlds[0]], woken.env);
+  assert.equal(named.status, 0, named.stdout + named.stderr);
+  assert.deepEqual(woken.lines().filter((l) => l.startsWith('deploy')), [`deploy ${woken.worlds[0]}`, `deploy ${woken.worlds[1]}`]);
 
   // #7498: a world being archived carries the archive's fence, which both its units test before they start, so a
   // deploy could only fail (0.163). The move names it and leaves it, and news announces the release without it.
@@ -579,15 +602,29 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   assert.match(oneOff.stdout, /mailbox: a: not asked, stopped on purpose \(worldd@a is disabled\)/);
   assert.match(oneOff.stdout, /mailbox: b: an owner send was not accepted \(not-reachable\)/);
   assert.doesNotMatch(oneOff.stderr, /RangeError/, 'a socket that fails ends once');
+  // #6586: gateways here and none asked is no check: it fails, named
   const bothOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a worldd@b' });
-  assert.equal(bothOff.status, 0, bothOff.stdout + bothOff.stderr);
+  assert.equal(bothOff.status, 1, bothOff.stdout + bothOff.stderr);
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
+  assert.match(bothOff.stdout, /mailbox: no gateway was asked: every world here was set aside$/m);
   // #7498: a world whose archive fence is set is not asked either, and the check says so
   mkdirSync(join(etc, 'placement-data/archived'), { recursive: true });
   writeFileSync(join(etc, 'placement-data/archived/b'), '{}\n');
   const fencedOff = run(['mailbox', 'check'], { ...shimmed, DISABLED: 'worldd@a' });
-  assert.equal(fencedOff.status, 0, fencedOff.stdout + fencedOff.stderr);
+  assert.equal(fencedOff.status, 1, fencedOff.stdout + fencedOff.stderr);
   assert.match(fencedOff.stdout, /mailbox: b: not asked, its archive fence is set \(archived, or being archived\)/);
+  assert.match(fencedOff.stdout, /mailbox: no gateway was asked/);
+  rmSync(join(etc, 'placement-data/archived/b'));
+  // #6586: a world asleep is not asked, save the move's canary: an all-asleep machine still asks its canary
+  exe(join(shim, 'systemctl'), ['case "$1" in is-enabled) echo enabled; exit 0 ;; is-active) exit 3 ;;',
+    '  show) w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac ;; esac'].join('\n'));
+  const allAsleep = run(['mailbox', 'check'], { ...shimmed, ASLEEP: 'a b' });
+  assert.equal(allAsleep.status, 1, allAsleep.stdout + allAsleep.stderr);
+  assert.match(allAsleep.stdout, /mailbox: a: not asked, asleep[\s\S]*mailbox: b: not asked, asleep[\s\S]*no gateway was asked/);
+  const canaryAsked = run(['mailbox', 'check'], { ...shimmed, ASLEEP: 'a b', RELEASE_CANARY: 'a' });
+  assert.match(canaryAsked.stdout, /mailbox: a: an owner send was not accepted \(not-reachable\)/, 'the canary is asked, asleep or not');
+  assert.match(canaryAsked.stdout, /mailbox: b: not asked, asleep/);
+  assert.doesNotMatch(canaryAsked.stdout, /no gateway was asked/);
 });
 
 test('inbox: plan names each gateway file without --inbox-dir and changes nothing; apply adds it once, last; a placed world is left alone and still resumes', () => {
@@ -791,11 +828,11 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   const old = run(['rollback', toOld, from, fresh, kept], env);
   assert.equal(old.status, 3, old.stdout + old.stderr);
   assert.match(old.stdout, new RegExp(`refused: rollback\\.generation: ${fresh} is on store generation g/20261125T010000Z/, which 1220000000000000… cannot read`));
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from}`], 'only the world on no generation');
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep`], 'only the world on no generation');
   rmSync(log);
   const ok = run(['rollback', to, from, fresh], env);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from}`]);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep`]);
 });
 
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
@@ -1106,7 +1143,7 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
   const [verdict, command, ...more] = plan.stdout.trim().split('\n');
   assert.deepEqual(more, [], plan.stdout);
-  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds \S+\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
+  assert.match(verdict, /^front-door: differs: the live file lacks gateway \(ws creator-token creator-upload creator-edit creator-helper entries kinds uploads uploads\/1220\[0-9a-f\]\{64\}\), directory \([^)]*\/v1\/agent\/feedback [^)]*\/v1\/agent\/reports [^)]*\), connector, origin \(\/w\/<slug>\/v1\/bootstrap\); 1 world line differs$/);
   assert.equal(command, `front-door: to install it, as root, once this release's move is done: sudo bash ${lib}/proxy/frontdoor-install.sh`);
   assert.doesNotMatch(plan.stdout, /\/s\/\*/, 'the live file has the streams');
   printsNoLine(plan.stdout + plan.stderr);

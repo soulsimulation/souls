@@ -81,6 +81,8 @@ const PAIR: &str = "test:pair";
 const CRATE: &str = "test:crate";
 /// A bench whose `make` makes a vessel into its slot, 2.5 m from its origin (#4120).
 const BENCH: &str = "test:bench";
+/// #7820 A2: a second kind walkers go round, taken by a form, not a crate.
+const CHEST: &str = "test:chest";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
 /// #6520: two families whose forms make things where the body stands, with the kinds they make (their entries are
@@ -109,6 +111,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         PAPER_HALF,
         PAPER_QUARTER,
         PAPER_THREE_QUARTER,
+        CHEST,
     ]
     .iter()
     .enumerate()
@@ -203,6 +206,9 @@ fn crate_() -> Id {
 fn bench() -> Id {
     id(7)
 }
+fn chest() -> Id {
+    id(8)
+}
 
 /// The world's entry on the open ground, west of the square, µm: the first birth stands 1 m east of it (K10's ring).
 fn entry() -> Vec3 {
@@ -264,6 +270,7 @@ fn ours() -> BTreeMap<String, Kind> {
             (fullname(PAPER_HALF), k("thing", &[], &[], Some(1))),
             (fullname(PAPER_QUARTER), k("thing", &[], &[], Some(1))),
             (fullname(PAPER_THREE_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(CHEST), k("thing", &[], &[], Some(2))),
         ])
     }
 }
@@ -335,6 +342,15 @@ fn entries() -> Json {
         (RACK.into(), rack),
         (CRATE.into(), crate_),
         (BENCH.into(), bench_entry()),
+        (
+            CHEST.into(),
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:chest", "owner": "thing",
+      "points": { "handle": { "role": "grip", "at_mm": [0, 300, 0] } },
+      "forms": { "lift": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "handle" }] } } }"#,
+            )
+            .unwrap(),
+        ),
         (
             LOAF.into(),
             library(include_str!("../../../../content/kinds/food/loaf.json")),
@@ -409,6 +425,19 @@ fn bench_at() -> Vec3 {
 
 fn create(sequence: u64, node: Id, kind: &str, parent: Id, at: Vec3) -> Value {
     create_with(sequence, node, kind, parent, at, BTreeMap::new())
+}
+
+/// #7820 A2: the chest's two boxes (N1's solids, mm): a body 700 by 400 mm and 500 mm high, and a lid on it, so
+/// walkers go round it where it is set down; it stands 2.5 m north-west of the first birth, off every other test's way.
+fn chest_boxes() -> BTreeMap<u64, Value> {
+    let row = |r: [u64; 7]| Value::Array(r.map(Value::Uint).to_vec());
+    BTreeMap::from([(
+        sim::ground::scene::F_SOLIDS,
+        Value::Array(vec![
+            row([0, 0, 350, 200, 0, 0, 500]),
+            row([0, 0, 350, 200, 0, 500, 600]),
+        ]),
+    )])
 }
 
 /// The crate's one box (N1's solids, mm): 600 mm square, 800 mm high, so walkers go round it where it is set down.
@@ -642,6 +671,8 @@ struct Run {
     path: std::path::PathBuf,
     /// The world as built, which the log is replayed on.
     built: fn() -> Replica,
+    #[cfg(debug_assertions)]
+    maps: std::sync::mpsc::Receiver<sim::mover::Surface>,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -670,6 +701,12 @@ fn serve_built(
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
+    #[cfg(debug_assertions)]
+    let (map_tx, maps) = std::sync::mpsc::channel();
+    #[cfg(debug_assertions)]
+    cfg.test_form_committed(move |b| {
+        let _ = map_tx.send(b.town.surfaces[&b.town.ground].clone());
+    });
     // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
     let (mut town, on) = world_town_on(built);
     if medium {
@@ -727,6 +764,8 @@ fn serve_built(
             store,
             path,
             built,
+            #[cfg(debug_assertions)]
+            maps,
         },
         a,
         b,
@@ -1075,6 +1114,156 @@ fn a_crate_set_down_across_a_route_is_walked_round() {
         (end.x - (c.x + 3_000_000)).abs() < 500_000,
         "Bo got across: {end:?}"
     );
+    run.stop();
+}
+
+/// #7820 A1: a thing walkers go round, set down and then taken again by a form's take, leaves the walk map as it was
+/// before it was set down: the take commits through the walkers' prepared maps, as the set-down did, so the ground it
+/// stood on is cut again without it. Bo's straight walk through where it stood goes straight, and ends on that spot.
+#[test]
+fn i7820_a_crate_set_down_and_taken_again_leaves_no_cut() {
+    let (run, mut a, mut b) = serve("i7820-crate");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = run.body_of(bo()).expect("Bo is born");
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z);
+    a.act(SET_DOWN, Some(crate_()), word("here"))
+        .expect("set down: one receipt");
+    let (parent, _, c) = at(&run.replay(), crate_());
+    assert_eq!(parent, Some(ground()), "the crate is on the open ground");
+    // Ada takes it again with the crate's own form, and carries it 3 m north, out of the way.
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken again");
+    let ada_body = run.body_of(ada()).expect("Ada is born");
+    assert_eq!(at(&run.replay(), crate_()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
+    walk_to(&mut a, c.x, c.z + 3_000_000);
+    walked_straight_through(&run, &mut b, bo_body, c, "the crate");
+    run.stop();
+}
+
+/// The live installed surface after the first take and after set-down/retake is identical, piece for piece.
+/// Ignore empty recycled storage slots and sort piece order: every outline, vertex, triangle and material matches.
+#[cfg(debug_assertions)]
+fn same_walk_map(run: &Run) {
+    let fingerprint = |surface: sim::mover::Surface| {
+        let mut pieces: Vec<_> = surface
+            .pieces()
+            .iter()
+            .filter(|p| !p.triangles.is_empty())
+            .map(|p| format!("{p:?}"))
+            .collect();
+        pieces.sort();
+        pieces
+    };
+    let before = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first take map"),
+    );
+    let after = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("retake map"),
+    );
+    assert!(
+        after == before,
+        "the installed walk geometry is exactly as before the set-down"
+    );
+    assert!(run.maps.try_recv().is_err(), "exactly two form map commits");
+}
+
+/// Bo walks from 3 m west of `c` to 3 m east of it, then onto `c` itself: the first walk passes within 150 mm of `c`
+/// (its line runs straight through), and the second ends on it, so no cut is left where `what` stood.
+fn walked_straight_through(run: &Run, b: &mut Client, bo_body: Id, c: Vec3, what: &str) {
+    walk_to(b, c.x - 3_000_000, c.z);
+    let from = track(run, bo_body).len();
+    walk_to(b, c.x + 3_000_000, c.z);
+    let path = &track(run, bo_body)[from..];
+    let nearest = path
+        .iter()
+        .map(|p| ((p.x - c.x).pow(2) + (p.z - c.z).pow(2)).isqrt())
+        .min()
+        .expect("Bo moved");
+    let end = *path.last().expect("Bo moved");
+    walk_to(b, c.x, c.z);
+    let on = *track(run, bo_body).last().expect("Bo moved");
+    let off = ((on.x - c.x).pow(2) + (on.z - c.z).pow(2)).isqrt();
+    println!(
+        "#7820 where {what} stood ({c:?}): Bo's walk across passed {nearest} um from it and ended at {end:?}; \
+         the walk onto it ended {off} um from it"
+    );
+    assert!(
+        nearest < 150_000,
+        "Bo's walk went straight through where {what} stood: nearest {nearest} um"
+    );
+    assert!(
+        (end.x - (c.x + 3_000_000)).abs() < 500_000,
+        "Bo got across: {end:?}"
+    );
+    assert!(off < 150_000, "Bo stands where {what} stood: {off} um off");
+}
+
+/// [`world`] with the chest (#7820 A2) on the open ground, 2.5 m north-west of the first birth.
+fn world_chest() -> Replica {
+    let mut r = world();
+    let s = first_spot();
+    let at = Vec3::new(s.x - 2_500_000, 0, s.z - 2_500_000);
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (
+            2,
+            Value::Array(vec![create_with(
+                r.version(),
+                chest(),
+                CHEST,
+                ground(),
+                at,
+                chest_boxes(),
+            )]),
+        ),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap())
+        .expect("the chest placed");
+    r
+}
+
+/// #7820 A2: as A1, on a second kind walkers go round (a chest of two boxes, taken by its own `lift` form): set down
+/// and lifted again, it leaves no cut where it stood.
+#[test]
+fn i7820_a_chest_set_down_and_lifted_again_leaves_no_cut() {
+    let (run, mut a, mut b) = serve_built(
+        "i7820-chest",
+        Mem::with(Vec::new()),
+        None,
+        world_chest,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = run.body_of(bo()).expect("Bo is born");
+    let ada_body = run.body_of(ada()).expect("Ada is born");
+    a.act("test:lift", Some(chest()), BTreeMap::new())
+        .expect("the chest is lifted");
+    assert_eq!(at(&run.replay(), chest()).0, Some(ada_body), "held by Ada");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z);
+    a.act(SET_DOWN, Some(chest()), word("here"))
+        .expect("set down: one receipt");
+    let (parent, _, c) = at(&run.replay(), chest());
+    assert_eq!(parent, Some(ground()), "the chest is on the open ground");
+    a.act("test:lift", Some(chest()), BTreeMap::new())
+        .expect("the chest is lifted again");
+    assert_eq!(at(&run.replay(), chest()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
+    walk_to(&mut a, c.x, c.z + 3_000_000);
+    walked_straight_through(&run, &mut b, bo_body, c, "the chest");
     run.stop();
 }
 

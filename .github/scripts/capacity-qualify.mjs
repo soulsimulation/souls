@@ -156,7 +156,8 @@ export function stage({ out, dest, qualify, scrubWith }) {
 
 // ------------------------------------------------------------------ impure side (the workflow's steps)
 const sh = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return e.status === 1 ? '' : null; } };
-const otherSoulsNow = () => { const v = sh('pgrep', ['-f', 'apps/server/src/main.ts']); return v == null ? null : v.split('\n').filter(Boolean).length; };
+const otherSoulsNow = () => { const v = sh('pgrep', ['-x', 'worldd']);   // #7780: a world is a worldd process, the old server is gone
+  return v == null ? null : v.split('\n').filter(Boolean).length; };
 async function api(path) {
   const r = await fetch(`${process.env.GITHUB_API_URL || 'https://api.github.com'}${path}`, { headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`GitHub API ${r.status}`);

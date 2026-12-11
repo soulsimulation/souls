@@ -64,11 +64,11 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | [Soul Actions](architecture/soul-actions.md) |
-| add something a Soul can do | [adding a Soul action](architecture/adding-an-action.md) |
+| add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
 | work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
-| work on worlds or the launcher | [worlds](architecture/worlds.md), [data](architecture/data.md), [load](architecture/load.md), [split](architecture/split.md) |
+| work on worlds or the launcher | [worlds](architecture/worlds.md), [data](architecture/data.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |
-| touch an engine | [engine contract](architecture/engine-contract.md), the [Mars engine docs](mars/README.md) |
+| touch the engine | [engine contract](architecture/engine-contract.md), the engine's own docs under `v2/docs`, its [runbook](../v2/docs/runbook/README.md) |
 | touch model calls or the budget | [brain](architecture/brain.md) |
 | know which tests to run | [testing](testing.md) |
 | run a playtest or direct a cast | [playtests](testing/playtests.md), [swarm director](testing/swarm-director.md) |
@@ -84,7 +84,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
   - [architecture/](architecture/): [map](architecture/map.md), [api](architecture/api.md), [protocol](architecture/protocol.md),
     [engine contract](architecture/engine-contract.md), [brain](architecture/brain.md), [data](architecture/data.md),
     [worlds](architecture/worlds.md), [souls](architecture/souls.md), [god mode](architecture/godmode.md),
-    [contracts](architecture/contracts.md), [load](architecture/load.md), [split](architecture/split.md), [scaling](architecture/scaling.md), [Soul Actions](architecture/soul-actions.md), [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md)
+    [contracts](architecture/contracts.md), [scaling](architecture/scaling.md), [Soul Actions](architecture/soul-actions.md), [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md)
 - [glossary.md](glossary.md)
 - [development.md](development.md): setup, environment variables, local worlds, media
 - [testing.md](testing.md): unit tests, gates, e2e, playtests, proof tiers

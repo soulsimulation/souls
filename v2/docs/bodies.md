@@ -442,7 +442,10 @@ writes `place-classes.json` (`souls-place-classes/1`) beside the entries, served
 the classes judged, then each seat some class cannot take, with its thing, its slot's name and those classes
 (`cannot`). Unusable is certain; usable is not proved, as no route is searched (`"proves": "cannot"`). A seat not
 listed is one every judged class can use, as far as the fact proves. An agent does not offer its body a seat its class
-cannot take. The fact is the world as it starts: a god's edit since is not judged until the next start.
+cannot take. After a god's edit or its undo (#7688), the edit checker's thread, never the clock, judges again the
+places the edit touched and those near ground it cut again, and writes the file again when the fact changed; a
+failed write is tried again and counted as the fault `place-classes.failed`. A Soul's set-down or an assembly's parts
+do not have it judged again until the next start or edit near them.
 
 ## Moves from the gateway (I4b)
 

@@ -82,7 +82,7 @@ The same as the command `souls.mjs find`.
 
 ### `eden_act`
 
-Do one thing: a ranked list of verbs, best first; the first that can be done is done, the rest are its fallbacks. Sent once, even if you retry the call.
+Do one thing: a ranked list of verbs, best first; the first that can be done is done, the rest are its fallbacks. An ambiguous name refuses the whole list: nothing is sent and no fallback is tried. Choose an id from the answer and send it. Sent once, even if you retry the call.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |

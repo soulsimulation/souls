@@ -310,3 +310,44 @@ fn deck_parts_of_kinds_that_name_each_other_are_held_up_by_nothing() {
         "two ring parts joined to each other",
     );
 }
+
+/// #5453 (task 1): on the deck (a sheet on joists, on rails, on bents), what keeps each filled place agrees with a real
+/// take-out at three stages: the bents held with the rails in, the bents let go with the joists in, and the sheet on.
+#[test]
+fn deck_keeps_agree_with_a_real_take_out_at_three_stages() {
+    let mut w = deck();
+    let [a, b] = w.bents;
+    let [rl, rr] = w.rails;
+    let (jb, jf, sheet) = (w.id(), w.id(), w.id());
+    let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    accepted(w.raise(0, "bent_a", 1), "bent a");
+    accepted(w.raise(1, "bent_b", 1), "bent b");
+    accepted(w.put(rl, "mars:timber_rail", "rail_l", &[a, b]), "rail l");
+    accepted(w.put(rr, "mars:timber_rail", "rail_r", &[a, b]), "rail r");
+    let keeps = w.keeps_agree("bents held, both rails");
+    assert_eq!(keeps["rail_l"], list(&[]), "held bents: a rail may go");
+    assert_eq!(keeps["bent_a"], list(&["rail_l", "rail_r"]));
+    accepted(w.release(0), "bent a let go");
+    accepted(w.release(1), "bent b let go");
+    accepted(
+        w.put(jb, "mars:test_joist", "joist_back", &[rl, rr]),
+        "back joist",
+    );
+    accepted(
+        w.put(jf, "mars:test_joist", "joist_front", &[rl, rr]),
+        "front joist",
+    );
+    let keeps = w.keeps_agree("bents let go, both joists");
+    assert_eq!(keeps["joist_back"], list(&[]), "nothing on a joist");
+    assert_eq!(
+        keeps["rail_l"],
+        list(&["bent_a", "bent_b", "joist_back", "joist_front", "rail_r"])
+    );
+    accepted(
+        w.put(sheet, "mars:test_sheet", "sheet", &[jb, jf]),
+        "the sheet",
+    );
+    let keeps = w.keeps_agree("the sheet on");
+    assert_eq!(keeps["sheet"], list(&[]), "the sheet leaves first");
+    assert_eq!(keeps["joist_back"], list(&["sheet"]));
+}

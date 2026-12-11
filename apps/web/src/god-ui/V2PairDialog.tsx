@@ -135,7 +135,14 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     const node = ref.current;
     if (!node || typeof node.showModal !== 'function') return;
     try { node.showModal(); node.focus({ preventScroll: true }); } catch { /* not in the document */ }
-    return () => { if (node.open) node.close(); };
+    // #7772: the card stays on top and clickable whatever opens after it (God Mode, Explore): a modal shown later would
+    // take the top layer, and its backdrop the Approve click, so the card shows itself again above it
+    const raised = new MutationObserver((changes) => {
+      if (!node.open || !changes.some((c) => c.target !== node && c.target instanceof HTMLDialogElement && c.target.open)) return;
+      try { node.close(); node.showModal(); } catch { /* left the document */ }
+    });
+    raised.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    return () => { raised.disconnect(); if (node.open) node.close(); };
   }, [request.code]);
   const close = () => { closeApproval(request.code); onDone(); };
   // approved: wait for the Soul's body in this page's picture, then close and follow it

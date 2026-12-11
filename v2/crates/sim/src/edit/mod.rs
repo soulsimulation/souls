@@ -1176,12 +1176,27 @@ mod on_top_tests {
     /// admits), its boxes in mm: a base 0 to 450 high with a shelf board 1200 to 1250 over it; 2 m east a block turned a
     /// quarter, 600 by 200 before its turn, 0 to 700; 2 m west two boxes stacked, 0 to 500 and 500 to 900.
     fn cabinet() -> (Tree, Id) {
+        host(
+            &[
+                [0, 0, 400, 200, 0, 0, 450],
+                [0, 0, 400, 200, 0, 1200, 1250],
+                [2000, 0, 300, 100, 90_000, 0, 700],
+                [-2000, 0, 300, 300, 0, 0, 500],
+                [-2000, 0, 300, 300, 0, 500, 900],
+            ],
+            &[],
+        )
+    }
+
+    /// A thing put on the test world's ground with boxes `solids` (N1's rows, mm: `[cx, cz, hx, hz, yaw mdeg, y0, y1]`)
+    /// and slots `slots` (`[n, x, y, z]`, mm, its frame).
+    fn host(solids: &[[i64; 7]], slots: &[[i64; 4]]) -> (Tree, Id) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
         let ring = im.nodes["ring"];
         let ring = im.tree.node(im.tree.handle(ring).unwrap()).unwrap();
         let (kind, ground) = (ring.kind().clone(), ring.parent().unwrap());
-        let row = |r: [i64; 7]| {
+        let row = |r: &[i64]| {
             Value::Array(
                 r.iter()
                     .map(|n| match u64::try_from(*n) {
@@ -1191,13 +1206,14 @@ mod on_top_tests {
                     .collect(),
             )
         };
-        let solids = Value::Array(vec![
-            row([0, 0, 400, 200, 0, 0, 450]),
-            row([0, 0, 400, 200, 0, 1200, 1250]),
-            row([2000, 0, 300, 100, 90_000, 0, 700]),
-            row([-2000, 0, 300, 300, 0, 0, 500]),
-            row([-2000, 0, 300, 300, 0, 500, 900]),
-        ]);
+        let solids = Value::Array(solids.iter().map(|r| row(r)).collect());
+        let mut fields = BTreeMap::from([(F_SOLIDS, solids)]);
+        if !slots.is_empty() {
+            fields.insert(
+                crate::ground::scene::F_SLOTS,
+                Value::Array(slots.iter().map(|r| row(r)).collect()),
+            );
+        }
         let node = Id::new(Scope([0xca; 16]), 1).unwrap();
         let create = Change::Create {
             node,
@@ -1215,7 +1231,7 @@ mod on_top_tests {
                 },
             },
             audience: Audience::Everyone,
-            fields: BTreeMap::from([(F_SOLIDS, solids)]),
+            fields,
         };
         let effect = Effect {
             envelope: Envelope {
@@ -1365,6 +1381,55 @@ mod on_top_tests {
             lowered(&tree, Ref::New(2), [0, 0, 0], None, none),
             ([0, 0, 0], none),
             "a parent the same edit places"
+        );
+    }
+
+    /// #7503: a host whose own boxes leave its top out stands what is placed in it on that top, the box under it that
+    /// the ground draws (its legs or sides spanning up to its top slot): a long table (two leg panels 25 to 695 mm, its
+    /// top slot 760 mm up, Eden's seeded one) and a shelf unit that is no table (two side panels 0 to 1800 mm, shelves
+    /// at 400, 800 and 1200 mm). Beside it, or above its top, the place is as written.
+    #[test]
+    fn a_thing_placed_in_a_host_with_no_slot_stands_on_its_top() {
+        let none = Support::None;
+        let (tree, table) = host(
+            &[
+                [-1200, 0, 25, 335, 0, 25, 695],
+                [1200, 0, 25, 335, 0, 25, 695],
+            ],
+            &[[1, 0, 760, 0]],
+        );
+        let on = Support::Surface {
+            surface: table,
+            height: 0,
+        };
+        let at = |p: [i64; 3]| lowered(&tree, Ref::Node(table), p, None, none);
+        assert_eq!(
+            at([0, 0, 0]),
+            ([0, 760, 0], on),
+            "at its origin: on its top"
+        );
+        assert_eq!(
+            at([600, 0, 200]),
+            ([600, 760, 200], on),
+            "off its middle: on its top"
+        );
+        assert_eq!(at([0, 900, 0]), ([0, 900, 0], none), "above its top");
+        assert_eq!(at([0, 0, 1000]), ([0, 0, 1000], none), "beside it");
+        let (tree, shelf) = host(
+            &[
+                [-450, 0, 20, 150, 0, 0, 1800],
+                [450, 0, 20, 150, 0, 0, 1800],
+            ],
+            &[[1, 0, 400, 0], [2, 0, 800, 0], [3, 0, 1200, 0]],
+        );
+        let on = Support::Surface {
+            surface: shelf,
+            height: 0,
+        };
+        assert_eq!(
+            lowered(&tree, Ref::Node(shelf), [0, 0, 0], None, none),
+            ([0, 1200, 0], on),
+            "a shelf unit: on its top shelf"
         );
     }
 }

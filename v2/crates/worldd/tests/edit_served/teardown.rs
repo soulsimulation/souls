@@ -213,13 +213,13 @@ fn bay_world(d: &Path) -> (String, BTreeMap<String, u64>) {
 }
 
 /// The deck bay's world served, its Souls each on its own connection, and its parts.
-struct Bay {
-    w: Seeded,
-    _s: Served,
-    hands: Vec<Hand>,
+pub(super) struct Bay {
+    pub(super) w: Seeded,
+    pub(super) _s: Served,
+    pub(super) hands: Vec<Hand>,
     slots: BTreeMap<String, u64>,
     bay: Id,
-    frames: [Id; 2],
+    pub(super) frames: [Id; 2],
     low: [Id; 2],
     high: [Id; 2],
     joists: [Id; 3],
@@ -230,7 +230,7 @@ struct Bay {
 }
 
 impl Bay {
-    fn at(dx: i64, dz: i64) -> Vec3 {
+    pub(super) fn at(dx: i64, dz: i64) -> Vec3 {
         v3(
             (testworld::SITE_X + dx) * 1000,
             0,
@@ -238,9 +238,15 @@ impl Bay {
         )
     }
 
-    fn serve(tag: &str, souls: u64) -> Bay {
+    pub(super) fn serve(tag: &str, souls: u64) -> Bay {
+        Bay::serve_entries(tag, souls, |_| {})
+    }
+
+    /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
+    fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world(&d);
+        more(&d.join("entries"));
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -284,7 +290,7 @@ impl Bay {
         }
     }
 
-    fn ok(&self, got: Got, what: &str) {
+    pub(super) fn ok(&self, got: Got, what: &str) {
         println!("{what}: {got:?}");
         if got.kind != 1 {
             for l in self
@@ -299,25 +305,25 @@ impl Bay {
         }
     }
 
-    fn walk(&mut self, to: &[(usize, Vec3)], what: &str) {
+    pub(super) fn walk(&mut self, to: &[(usize, Vec3)], what: &str) {
         walk_all(&mut self.hands, self.w.ground, to, what);
     }
 
-    fn crew(&mut self, a: usize, others: &[usize]) -> Id {
+    pub(super) fn crew(&mut self, a: usize, others: &[usize]) -> Id {
         crew_of_all(&self.w, &mut self.hands, a, others)
     }
 
-    fn act(&mut self, k: usize, form: &str, c: Id, p: Id) -> Got {
+    pub(super) fn act(&mut self, k: usize, form: &str, c: Id, p: Id) -> Got {
         self.hands[k].act(form, c, BTreeMap::from([(1, p.to_value())]))
     }
 
-    fn leave(&mut self, k: usize, c: Id) {
+    pub(super) fn leave(&mut self, k: usize, c: Id) {
         let got = self.hands[k].act("activity:leave", c, BTreeMap::new());
         self.ok(got, &format!("Soul {} leaves", k + 1));
     }
 
     /// `part:put` into the bay's `slot`, joined to `joins` when given.
-    fn put(&mut self, k: usize, c: Id, slot: &str, joins: Option<&[Id]>) -> Got {
+    pub(super) fn put(&mut self, k: usize, c: Id, slot: &str, joins: Option<&[Id]>) -> Got {
         let mut p = BTreeMap::from([(1, self.bay.to_value()), (2, Value::Uint(self.slots[slot]))]);
         if let Some(j) = joins {
             p.insert(4, Value::Array(j.iter().map(|i| i.to_value()).collect()));
@@ -862,6 +868,162 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
     );
 }
 
+// --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
+
+/// The take-apart activity's entry, as this test's own copy until a shipped entry says it (#5453; the member tests opt
+/// their copies in the same way): the crew's entry under another kind, with `state.member_steps: assembly` as the
+/// build's activity says it, `state.member_parts: out` (the direction: parts come out of their places; absent, they go
+/// in), and the crew kind it forms as its child; and the plan's entry with that activity listed as its child.
+fn take_apart_entry(entries: &Path) {
+    let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
+    let mut e = json::parse(&text).unwrap();
+    let json::Value::Obj(top) = &mut e else {
+        panic!("an entry")
+    };
+    let field = |n: u32, values: &str, default: &str| {
+        json::parse(&format!(
+            r#"{{"n":{n},"type":"enum","values":[{values}],"default":"{default}","audience":{{"rule":"everyone"}}}}"#
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        if k == "kind" {
+            *v = json::Value::s("mars:take_apart");
+        }
+    }
+    top.push((
+        "state".into(),
+        json::Value::Obj(vec![
+            (
+                "member_steps".into(),
+                field(61, r#""none","assembly","moves""#, "assembly"),
+            ),
+            ("member_parts".into(), field(62, r#""in","out""#, "out")),
+        ]),
+    ));
+    top.push((
+        "children".into(),
+        json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
+    ));
+    std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
+    // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
+    // `child-not-admitted`.
+    let plan = entries.join("test_deck_bay.json");
+    let mut e = json::parse(&std::fs::read_to_string(&plan).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut e else {
+        panic!("an entry")
+    };
+    assert!(
+        top.iter().all(|(k, _)| k != "children"),
+        "the test bay lists no child yet"
+    );
+    top.push((
+        "children".into(),
+        json::parse(r#"{"take_apart":{"kind":"mars:take_apart_activity","most":1}}"#).unwrap(),
+    ));
+    std::fs::write(&plan, e.to_json()).unwrap();
+}
+
+/// #5453, the acceptance of its first runner task: four members join once and the world takes one seated beam down.
+///
+/// The deck bay's frame stands on its four beams, built by Souls 1 to 4's ordinary intents ([`Bay::frame`]). Soul 5,
+/// who never joins, proposes the take-apart activity on the standing bay, as a build is proposed on a plan
+/// (`activity:propose` on the assembly, parameter 1 the activity's served name). Souls 1 to 4 each send one
+/// `activity:join` on it, with no parameter, and nothing after it. The world then does what the take-down by intents
+/// below does by hand, each move caused by a join: a member holds each frame (with one beam out neither frame is
+/// braced on two levels; the test frame's hold crew is 1), two unseat a beam nothing rests on, carry it and lay it
+/// where it lay before the build.
+///
+/// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
+/// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
+///
+/// Gap: nothing takes a part out for a joined member. On main no runner reads `state.member_steps` (it lands with
+/// #6494); the runner there only fills empty places, from `Structure::waits`. The propose and the four joins are
+/// accepted and no part moves: "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
+#[test]
+#[ignore = "gap: #5453"]
+fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
+    let mut k = Bay::serve_entries("td5453", 5, take_apart_entry);
+    k.frame();
+    // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
+    let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
+        .into_iter()
+        .enumerate()
+        .map(|(s, dz)| (s, Bay::at(-3_000, dz)))
+        .collect();
+    k.walk(&stations, "the four members to their stations");
+    k.walk(&[(4, Bay::at(-3_700, 0))], "the opener behind them");
+    let got = k.hands[4].act(
+        "activity:propose",
+        k.bay,
+        BTreeMap::from([(1, pinned_activity(&k.w, "mars:take_apart_activity"))]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "the take-apart proposed on the standing bay");
+    let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
+    let sent: Vec<u64> = k.hands.iter().map(|h| h.sequence).collect();
+    let joins: Vec<Got> = k
+        .hands
+        .iter_mut()
+        .take(4)
+        .map(|h| h.act("activity:join", activity, BTreeMap::new()))
+        .collect();
+    for (s, got) in joins.into_iter().enumerate() {
+        k.ok(got, &format!("Soul {} joins", s + 1));
+    }
+    // One beam out and let go of, on the ground: world time, on the test clock.
+    let beams: Vec<(Id, [i64; 2])> = vec![
+        (k.low[0], [LOW_X[0], 0]),
+        (k.low[1], [LOW_X[1], 0]),
+        (k.high[0], [HIGH_X[0], 0]),
+        (k.high[1], [HIGH_X[1], 0]),
+    ];
+    let down = |k: &Bay| {
+        beams
+            .iter()
+            .copied()
+            .find(|(b, _)| where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0)
+    };
+    let mut passed = 0;
+    let (beam, [dx, dz]) = loop {
+        if let Some(found) = down(&k) {
+            break found;
+        }
+        assert!(
+            passed < 240,
+            "gap: #5453: no seated beam was taken down within 240 s of the four joins"
+        );
+        pass(&k.w, Duration::from_secs(1));
+        passed += 1;
+    };
+    let (_, _, at) = where_is(&k.w, beam);
+    let pile = Bay::at(dx, dz);
+    let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
+    println!(
+        "{} taken down after {passed} s, {} mm from its pile",
+        show(beam),
+        off / 1000
+    );
+    assert!(
+        off < 1_000_000,
+        "{} within 1 m of its pile: {} mm",
+        show(beam),
+        off / 1000
+    );
+    assert_eq!(joints_at(&k.w, beam), 0, "{} joined to nothing", show(beam));
+    for f in k.frames {
+        assert_eq!(where_is(&k.w, f).0, Some(k.bay), "{} in its place", show(f));
+    }
+    for (s, (hand, before)) in k.hands.iter().zip(&sent).take(4).enumerate() {
+        assert_eq!(
+            hand.sequence,
+            before + 1,
+            "Soul {} sent its join and nothing else",
+            s + 1
+        );
+    }
+}
+
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------
 //
 // The bay `deck_kinds.rs` builds (`content/kinds/construction/`: two 12 ft frames, four 9 ft deck beams, five 2x4s)
@@ -1261,6 +1423,13 @@ impl Kinds {
     }
 }
 
+/// #5453: `part`'s origin as the served tree holds it ([`sim::activity::carry::F_ORIGIN`]): where it lay or stood before
+/// a crew first took it up, until it is laid back there.
+fn origin_at(w: &Seeded, part: Id) -> Option<replica::pose::Pose> {
+    let (copy, _) = served_copy(w);
+    sim::activity::carry::origin(copy.tree(), part)
+}
+
 /// The take-down without the deck (N5), on the scripted build's kinds, by six Souls' ordinary intents:
 ///
 /// - built: two frames held by two each, four beams, the holders let go, five 2x4s across the 1.8 m beams;
@@ -1272,11 +1441,44 @@ impl Kinds {
 /// - wrong: a holder letting go of an unbraced frame is refused `support.holders`;
 /// - (4) each frame lowered out of its slot by its holders, away from the bay, laid down; its holders let go;
 /// - (5) every part on the ground within 1 m of where it lay or stood before the build (a frame by its foot).
+///
+/// #5453: once built, each seated part's origin is its pile, on the ground; each part laid back on its pile is plain
+/// stock again (its origin `[]`).
 #[test]
 fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
     let mut k = Kinds::serve("tdk");
     k.build();
     let (bay, g) = (k.bay(), k.w.ground);
+    let mut piles: Vec<(Id, (i64, i64))> = vec![
+        (k.frames()[0], (0, FRAME_Z[0])),
+        (k.frames()[1], (0, FRAME_Z[1])),
+    ];
+    for (slot, _, pile) in KBEAM {
+        piles.push((k.beam(slot), (pile, 0)));
+    }
+    for (j, dz) in KJ_Z.iter().enumerate() {
+        piles.push((k.joist(j), (0, *dz)));
+    }
+    for (part, (dx, dz)) in &piles {
+        assert_eq!(where_is(&k.w, *part).0, Some(bay), "{} seated", show(*part));
+        let o = origin_at(&k.w, *part).unwrap_or_else(|| panic!("{}'s origin", show(*part)));
+        let pile = Bay::at(*dx, *dz);
+        println!(
+            "{}'s origin: on {}, at ({}, {}) mm; its pile ({}, {}) mm",
+            show(*part),
+            show(o.frame.node),
+            o.position.x / 1000,
+            o.position.z / 1000,
+            pile.x / 1000,
+            pile.z / 1000
+        );
+        assert_eq!(o.frame.node, g, "{}'s origin is on the ground", show(*part));
+        assert!(
+            (o.position.x - pile.x).abs() < 1_000 && (o.position.z - pile.z).abs() < 1_000,
+            "{}'s origin is its pile",
+            show(*part)
+        );
+    }
 
     // Wrong: a 1.8 m beam out from under the 2x4s.
     k.walk(
@@ -1314,6 +1516,12 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         assert_eq!(joints_at(&k.w, k.joist(j)), 0, "j{}'s joints undone", j + 1);
         std::thread::sleep(Duration::from_millis(1500));
         k.lay(0, c, (0, dz), &format!("j{} laid on its pile", j + 1));
+        assert_eq!(
+            origin_at(&k.w, k.joist(j)),
+            None,
+            "j{} laid back: no origin",
+            j + 1
+        );
         k.leave(0, c);
         k.leave(5, c);
     }
@@ -1351,6 +1559,7 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         }
         std::thread::sleep(Duration::from_millis(1500));
         k.lay(0, c, (pile, 0), &format!("{slot} laid on its pile"));
+        assert_eq!(origin_at(&k.w, beam), None, "{slot} laid back: no origin");
         k.leave(0, c);
         k.leave(5, c);
     }
@@ -1411,16 +1620,13 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         }
     }
 
-    // (5) Every part on its pile.
-    let mut piles: Vec<(Id, (i64, i64))> = vec![
-        (k.frames()[0], (0, FRAME_Z[0])),
-        (k.frames()[1], (0, FRAME_Z[1])),
-    ];
-    for (slot, _, pile) in KBEAM {
-        piles.push((k.beam(slot), (pile, 0)));
-    }
-    for (j, dz) in KJ_Z.iter().enumerate() {
-        piles.push((k.joist(j), (0, *dz)));
+    // (5) Every part on its pile. A frame lowered where it stood lies there, not as it stood: it keeps its origin.
+    for f in k.frames() {
+        assert!(
+            origin_at(&k.w, f).is_some(),
+            "{} lowered keeps its origin",
+            show(f)
+        );
     }
     for (part, (dx, dz)) in piles {
         let (parent, _, at) = where_is(&k.w, part);

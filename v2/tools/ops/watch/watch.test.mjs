@@ -113,10 +113,12 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   m.set(W(7), { state: 'running', frozen: true, ageMs: 600_000 });         // gone to sleep: the directory says so
   m.sleep(W(7));
   m.set(W(8), { state: 'asleep', frozen: true, ageMs: 600_000 });          // gone to sleep: its health record says so (#6377)
+  m.set(W(9), { state: 'held', lastExit: 'held: pin.missing: record-missing: w/x', frozen: true, ageMs: 600_000 }); // #7783
   const t = Date.now();
   const r = await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() });
   const trouble = Object.fromEntries(r.worlds.map((w) => [w.world, w.trouble]));
-  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null });
+  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null, [W(9)]: 'held' });
+  assert.equal(r.worlds.find((w) => w.world === W(9)).detail, 'held: pin.missing: record-missing: w/x', 'a held world is listed with its reason');
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
   assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');

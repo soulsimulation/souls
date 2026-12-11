@@ -4750,6 +4750,16 @@ impl<'a> View<'a> {
         }
     }
 
+    /// This view's walk map's stamp near `at` (µm, `node`'s frame), within `within` (µm) of it ([`Map::stamp`],
+    /// #7688): unchanged by an edit that cut nothing there again.
+    pub fn map_stamp(&self, node: Id, at: Vec3, within: i64) -> u64 {
+        self.map.stamp(
+            node,
+            [at.x.div_euclid(1000), at.z.div_euclid(1000)],
+            within / 1000,
+        )
+    }
+
     /// Where a form's walk to `at` (µm, `node`'s frame) ends for the step after it, within `reach` of the point: the
     /// planner's one rule for it (#7671; [`crate::planner`]'s form walk and worldd's published place classes both ask
     /// it), as the floor it is on and the point in that floor's frame. The point is carried onto the floor a body

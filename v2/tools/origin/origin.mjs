@@ -39,6 +39,7 @@ import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createConnection } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
@@ -132,6 +133,31 @@ export function kindOf(path) {
 
 /** The most paths of numbered files (parts) a process keeps its requests for: 34 minutes of one busy world's parts. */
 const PATHS_MOST = 4096;
+/** #6531: a world's stream pointer, as the origin is asked for it (`/s/w/<world>/...` less the proxy's `/s`). */
+const WORLD_POINTER = /^w\/([0-9a-f]{32}-[0-9a-f]{32}-[0-9]+)\/(?:[^/]+\/)*pointer$/;
+
+/**
+ * #6531: tells the machine's alarm daemon (`socket`, ORIGIN_ALARMS) that a world's stream pointer was served, so a
+ * sleeping world someone watches is woken for its due changes: `watched <world>`, at most once each `everyMs` a world,
+ * sent and forgotten (a daemon that is down or refuses changes nothing here). No socket: nothing is sent.
+ */
+export function watchedSender(socket, { everyMs = 60_000, now = Date.now } = {}) {
+  const last = new Map();
+  return (served) => {
+    const world = socket && WORLD_POINTER.exec(served.split(sep).join('/'))?.[1];
+    if (!world) return false;
+    const t = now();
+    if (t - (last.get(world) ?? -Infinity) < everyMs) return false;
+    // A name read more than a minute ago is forgotten, so the map holds about a minute's worlds.
+    if (last.size >= 1024) for (const [w, at] of last) if (t - at >= everyMs) last.delete(w);
+    last.set(world, t);
+    const c = createConnection(socket, () => c.end(`watched ${world}\n`));
+    c.on('error', () => {});
+    c.on('data', () => {});
+    c.setTimeout(2_000, () => c.destroy());
+    return true;
+  };
+}
 const NUMBERED = /(?:^|\/)\d+$/;
 
 /**
@@ -322,7 +348,8 @@ async function sendJoined(res, { size, path, inos, sizes }, stats) {
  * their files (sendJoined; `stats.joined`). `stallMs` is how long a response may go with its reader taking nothing
  * before the connection is closed (`stats.stalled`).
  */
-export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000 } = {}) {
+export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000, alarms = process.env.ORIGIN_ALARMS } = {}) {
+  const watched = watchedSender(alarms);
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes, site.machines), upgrade = upgradeRefusal(site.client);
   const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, passed: 0, passFailed: 0, passRefused: 0, machines: worlds.state.machines, perPath: recentCounts(PATHS_MOST), bytes: {}, // bytes: served, by first segment (O11)
     joined: { sent: 0, cut: 0, sending: 0, sendingMost: 0 } };
@@ -387,6 +414,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     } catch {
       return miss();
     }
+    if (kind === 'pointer') watched(served);
     const again = kind === 'immutable' && rewritten(file);
     const cache = kind === 'pointer' ? POINTER : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
     const headers = { 'content-type': 'application/octet-stream', 'cache-control': cache, etag };

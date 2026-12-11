@@ -61,8 +61,7 @@ with `Authorization` never gets the header. The cache rule for these two paths i
 origin's headers", applied only to requests without `Authorization`. Add them to the rule set with the hashed and
 stable classes.
 
-The world page itself is not edge-cached. The launcher keeps it for 2 s
-([load contract §2](../architecture/load.md#2-request-classes)), so a burst of arrivals costs the world one page
+The world page itself is not edge-cached. The launcher keeps it for 2 s, so a burst of arrivals costs the world one page
 build every 2 s.
 
 ## The client
@@ -154,9 +153,6 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 - Local tests (no credentials or network): `node --test tools/cdn/cdn.test.mjs tools/cdn/manifest-integrity.test.mjs
   tools/cdn/world-scoped.test.mjs tools/cdn/origin-cache.test.mjs` and `python3 -B tools/cdn/install_key_test.py`.
   `manifest-integrity.test.mjs` checks every manifest alias against the repository files.
-- Local browser proofs against stand-ins: `tools/cdn/browser-proof.mjs serve|check` (CDN delivery, a closed CDN and
-  corrupt bodies falling back to the origin, at dpr 1 and 2) and `tools/cdn/world-scoped-proof.mjs`; their headers
-  give the exact commands.
 
 ## The uploads Worker
 

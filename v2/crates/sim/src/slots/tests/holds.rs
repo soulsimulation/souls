@@ -279,6 +279,13 @@ fn a_place_above_reach_is_reached_by_its_holds() {
             )
             .remove(0)
             .1;
+        let line: Vec<Vec3> = holds.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+        let audited = check_place_reach(w.chair, high, &line, STANDARD_REACH);
+        assert_eq!(
+            audited.is_ok(),
+            r.is_ok(),
+            "audit and actual climb admission agree"
+        );
         match holds.len() {
             0 => assert_eq!(r.expect_err("above reach").name, "place-out-of-reach"),
             _ => assert!(r.is_ok(), "{r:?}"),
