@@ -54,10 +54,11 @@ pub const NO_REACH: &str = "no-reach.json";
 /// Which body classes each place to sit or lie takes (`souls-place-classes/1`, #7671), beside the activities; served last.
 pub const PLACE_CLASSES: &str = "place-classes.json";
 /// The world's own records served after its entries, in order: each file beside the entries folder, and its format.
-const SERVED: [(&str, &str); 3] = [
+const SERVED: [(&str, &str); 4] = [
     (ACTIVITIES, "souls-activities/1"),
     (NO_REACH, "souls-no-reach/1"),
     (PLACE_CLASSES, "souls-place-classes/1"),
+    ("kind-bindings.json", "souls-kind-bindings/1"),
 ];
 /// Where a creator's client fetches the world's kinds text.
 pub const KINDS_PATH: &str = "/v2/kinds";
