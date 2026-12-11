@@ -213,6 +213,158 @@ fn a5_imported_worlds_count_toward_no_limit() {
 }
 
 #[test]
+fn archived_worlds_free_allowance_without_losing_their_rows_or_names() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let w = worlds(&store, &gets, forks.clone());
+    for i in 0..5 {
+        let name = format!("old-{i}");
+        w.create(&ask(&name, &name, "Ann"), person(1), 0, 10 * DAY)
+            .unwrap();
+        let phase = archive::begin(&store, &name, Some(person(1)), &name, false).unwrap();
+        archive::finish(&store, &phase).unwrap();
+    }
+    assert!(
+        w.mine(person(1)).unwrap()["worlds"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let (_, before) = read_rows(&store).unwrap();
+    // A fresh directory uses retained archive state, not a process-local allowance.
+    let cold = worlds(&store, &gets, forks.clone());
+    cold.create(&ask("new", "new", "Ann"), person(1), 0, 11 * DAY)
+        .expect("five completed archives occupy no allowance");
+    let (_, after) = read_rows(&store).unwrap();
+    assert_eq!(after.len(), 6);
+    for row in before {
+        assert!(after.contains(&row), "the full archived row is retained");
+    }
+    assert_eq!(
+        cold.create(&ask("old-again", "old-0", "Ann"), person(1), 0, 11 * DAY)
+            .unwrap_err()
+            .name,
+        "name-taken",
+        "archiving does not free the reserved address"
+    );
+    cold.create(&ask("other", "other", "Bo"), person(2), 0, 11 * DAY)
+        .expect("one owner's retained worlds do not charge another");
+    assert_eq!(forks.load(Ordering::SeqCst), 7);
+}
+
+#[test]
+fn archived_world_allowance_keeps_unfinished_operations_charged() {
+    for (phase, pending) in [
+        (None, false),
+        (Some("active"), false),
+        (Some("archiving"), false),
+        (Some("restoring"), false),
+        (Some("unknown"), false),
+        (Some(""), false),
+        (None, true),
+        (Some("archived"), true),
+    ] {
+        let (store, gets, forks) = (
+            Memory::default(),
+            AtomicUsize::new(0),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let w = worlds(&store, &gets, forks.clone());
+        for i in 0..5 {
+            let name = format!("held-{i}");
+            w.create(&ask(&name, &name, "Ann"), person(1), 0, 10 * DAY)
+                .unwrap();
+        }
+        let (etag, rows) = read_rows(&store).unwrap();
+        write_rows(&store, etag, rows, |rows| {
+            if let Some(state) = phase {
+                rows[0][archive::FIELD] = json!({"state": state});
+            }
+            if pending {
+                rows[0]["ready"] = json!(false);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            w.create(&ask("sixth", "sixth", "Ann"), person(1), 0, 10 * DAY)
+                .unwrap_err()
+                .name,
+            "world-limit",
+            "phase {phase:?}, pending {pending} must retain its slot"
+        );
+        assert_eq!(forks.load(Ordering::SeqCst), 5);
+    }
+}
+
+#[test]
+fn archived_world_allowance_is_taken_once_by_concurrent_creates() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let w = worlds(&store, &gets, forks.clone());
+    for i in 0..5 {
+        let name = format!("held-{i}");
+        w.create(&ask(&name, &name, "Ann"), person(1), 0, 10 * DAY)
+            .unwrap();
+    }
+    let phase = archive::begin(&store, "held-0", Some(person(1)), "held-0", false).unwrap();
+    archive::finish(&store, &phase).unwrap();
+    let answers = std::thread::scope(|s| {
+        let a = s.spawn(|| w.create(&ask("a", "new-a", "Ann"), person(1), 0, 10 * DAY));
+        let b = s.spawn(|| w.create(&ask("b", "new-b", "Ann"), person(1), 0, 10 * DAY));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(answers.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        answers.iter().find_map(|r| r.as_ref().err()).unwrap().name,
+        "world-limit"
+    );
+    assert_eq!(forks.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn archived_worlds_still_count_toward_first_day_creation_limits() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let w = worlds(&store, &gets, forks);
+    let made = 1_000_000;
+    w.create(&ask("first", "first", "Ann"), person(1), made, made + 60)
+        .unwrap();
+    let phase = archive::begin(&store, "first", Some(person(1)), "first", false).unwrap();
+    archive::finish(&store, &phase).unwrap();
+    assert_eq!(
+        w.create(&ask("early", "early", "Ann"), person(1), made, made + 120)
+            .unwrap_err()
+            .name,
+        "world-limit-hourly"
+    );
+    w.create(
+        &ask("second", "second", "Ann"),
+        person(1),
+        made,
+        made + 3700,
+    )
+    .unwrap();
+    let phase = archive::begin(&store, "second", Some(person(1)), "second", false).unwrap();
+    archive::finish(&store, &phase).unwrap();
+    assert_eq!(
+        w.create(&ask("third", "third", "Ann"), person(1), made, made + 8000)
+            .unwrap_err()
+            .name,
+        "world-limit-new-account"
+    );
+}
+
+#[test]
 fn a5_a_site_owner_has_no_limits_and_a_newcomer_keeps_them() {
     assert_eq!(
         site_owners(" acct_site, ,acct_other ,"),
